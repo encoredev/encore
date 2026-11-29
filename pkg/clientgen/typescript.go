@@ -1769,6 +1769,10 @@ func (ts *typescript) convertStringToBuiltin(typ schema.Builtin, val string) str
 	case schema.Builtin_BYTES:
 		return val
 	case schema.Builtin_TIME:
+		if ts.sharedTypes {
+			// With shared types the field is typed as a Date, as the body's dateReviver produces.
+			return fmt.Sprintf("new Date(%s)", val)
+		}
 		return val
 	case schema.Builtin_JSON:
 		ts.seenJSON = true
