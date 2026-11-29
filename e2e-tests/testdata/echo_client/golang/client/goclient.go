@@ -1595,7 +1595,7 @@ func (e *serde) FromBytes(s []byte) (v string) {
 
 func (e *serde) FromTime(s time.Time) (v string) {
 	e.NonEmptyValues++
-	return s.Format(time.RFC3339)
+	return s.Format(time.RFC3339Nano)
 }
 
 func (e *serde) FromJSON(s json.RawMessage) (v string) {

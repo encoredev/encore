@@ -397,7 +397,7 @@ func (b *MarshallingCodeGenerator) builtinToString(t schema.Builtin, slice, opti
 		}}
 	case schema.Builtin_TIME:
 		fn = methodDescription{false, "FromTime", Qual("time", "Time"), String(), false, false, []Code{
-			Return(Id("s").Dot("Format").Call(Qual("time", "RFC3339"))),
+			Return(Id("s").Dot("Format").Call(Qual("time", "RFC3339Nano"))),
 		}}
 	case schema.Builtin_USER_ID:
 		fn = methodDescription{false, "FromUserID", Qual("encore.dev/beta/auth", "UID"), String(), false, false, []Code{
