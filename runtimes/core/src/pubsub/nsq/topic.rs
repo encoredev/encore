@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -42,15 +43,50 @@ const RECREATE_DELAY: Duration = Duration::from_secs(1);
 /// after a reconnect before it is given up on.
 const MAX_RESENDS: u32 = 3;
 
+/// A message encoded once, so every nsqd it is sent to gets the same ID.
+#[derive(Clone)]
+struct Encoded {
+    id: MessageId,
+    bytes: Vec<u8>,
+}
+
+impl Encoded {
+    fn new(msg: MessageData) -> Result<Self> {
+        let encoded = EncodedMessage::new_for_data(msg);
+        let bytes = serde_json::to_vec(&encoded).context("unable to serialize message")?;
+        Ok(Self {
+            id: encoded.id,
+            bytes,
+        })
+    }
+}
+
 struct PublishRequest {
-    msg: MessageData,
+    msg: Encoded,
+    /// Whether to wait for the connection when it is down, instead of
+    /// failing with `NotConnected` so another nsqd can be tried.
+    wait: bool,
     resp: oneshot::Sender<Result<MessageId>>,
 }
 
+/// The publisher has no healthy connection and was asked not to wait.
+/// The message may have reached nsqd; it is not sent again by this
+/// publisher.
+#[derive(Debug)]
+struct NotConnected;
+
+impl std::fmt::Display for NotConnected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no healthy connection to nsqd")
+    }
+}
+
+impl std::error::Error for NotConnected {}
+
 /// A message being published.
 struct Message {
-    id: MessageId,
-    bytes: Vec<u8>,
+    msg: Encoded,
+    wait: bool,
     /// The caller waiting for the result. `None` once the caller has been
     /// answered.
     resp: Option<oneshot::Sender<Result<MessageId>>>,
@@ -72,19 +108,65 @@ struct Unacked {
     resends: u32,
 }
 
+/// Publishes to one or more nsqd instances, with one connection to each.
 #[derive(Debug)]
 pub struct NsqTopic {
+    publishers: Vec<PublisherHandle>,
+    next: AtomicUsize,
+}
+
+#[derive(Debug)]
+struct PublisherHandle {
     tx: mpsc::Sender<PublishRequest>,
+    healthy: Arc<AtomicBool>,
 }
 
 impl NsqTopic {
-    pub(super) fn new(addr: String, cfg: &pb::PubSubTopic) -> Self {
+    pub(super) fn new(nsqd: &[String], cfg: &pb::PubSubTopic) -> Self {
         let topic =
             NSQTopic::new(&cfg.cloud_name).expect("cloud_name should be valid NSQ topic name");
-        let (tx, rx) = mpsc::channel::<PublishRequest>(32);
-        tokio::spawn(Publisher::new(addr, topic, LIMITS).run(rx));
-        NsqTopic { tx }
+        let publishers = nsqd
+            .iter()
+            .map(|addr| {
+                let (tx, rx) = mpsc::channel::<PublishRequest>(32);
+                let publisher = Publisher::new(addr.clone(), topic.clone(), LIMITS);
+                let healthy = publisher.healthy_flag.clone();
+                tokio::spawn(publisher.run(rx));
+                PublisherHandle { tx, healthy }
+            })
+            .collect();
+        NsqTopic {
+            publishers,
+            next: AtomicUsize::new(0),
+        }
     }
+
+    /// The publishers to try, in order: the ones with a healthy connection
+    /// first, then the rest. The starting point rotates on every call to
+    /// spread messages across nsqd instances.
+    fn order(&self) -> Vec<&PublisherHandle> {
+        let n = self.publishers.len();
+        if n == 0 {
+            return Vec::new();
+        }
+        let start = self.next.fetch_add(1, Ordering::Relaxed) % n;
+        let rotated = (0..n).map(|i| &self.publishers[(start + i) % n]);
+        let (mut healthy, unhealthy): (Vec<_>, Vec<_>) =
+            rotated.partition(|p| p.healthy.load(Ordering::Relaxed));
+        healthy.extend(unhealthy);
+        healthy
+    }
+}
+
+async fn send(tx: &mpsc::Sender<PublishRequest>, msg: Encoded, wait: bool) -> Result<MessageId> {
+    let (resp_tx, resp_rx) = oneshot::channel::<Result<MessageId>>();
+    let req = PublishRequest {
+        msg,
+        wait,
+        resp: resp_tx,
+    };
+    tx.send(req).await.context("failed to send message")?;
+    resp_rx.await.context("failed to receive response")?
 }
 
 /// Publishes messages on a single nsqd connection.
@@ -102,12 +184,18 @@ impl NsqTopic {
 /// after the caller was told it was published. A publish that is not
 /// acknowledged within `publish_timeout` fails; its message may still be
 /// delivered if it reached nsqd, but it is not sent again.
+///
+/// Requests that must not wait fail with `NotConnected` as soon as the
+/// connection is down, including the ones already sent and not yet
+/// acknowledged, so the caller can try another nsqd with the same message.
 struct Publisher {
     addr: String,
     topic: Arc<NSQTopic>,
     limits: Limits,
     producer: NSQProducer,
     healthy: bool,
+    /// Mirrors `healthy` for `NsqTopic` to pick a publisher.
+    healthy_flag: Arc<AtomicBool>,
     /// Messages not handed to nsqd yet, in arrival order.
     waiting: VecDeque<Message>,
     /// Messages handed to nsqd, in the order they were sent.
@@ -123,6 +211,7 @@ impl Publisher {
             limits,
             producer,
             healthy: false,
+            healthy_flag: Arc::new(AtomicBool::new(false)),
             waiting: VecDeque::new(),
             unacked: VecDeque::new(),
         }
@@ -145,13 +234,13 @@ impl Publisher {
                     match event {
                         Some(NSQEvent::Healthy()) => self.on_healthy().await,
                         Some(NSQEvent::Ok()) => self.on_ack().await,
-                        Some(NSQEvent::Unhealthy()) => self.healthy = false,
+                        Some(NSQEvent::Unhealthy()) => self.set_unhealthy(),
                         Some(NSQEvent::Message(_)) => {}
                         None => {
                             // The connection has stopped reconnecting.
                             // Start over with a new producer.
                             log::warn!("nsq: connection to {} closed, reconnecting", self.addr);
-                            self.healthy = false;
+                            self.set_unhealthy();
                             tokio::time::sleep(RECREATE_DELAY).await;
                             self.producer = NSQProducerConfig::new(self.addr.clone()).build();
                         }
@@ -165,21 +254,42 @@ impl Publisher {
         }
     }
 
-    async fn on_request(&mut self, req: PublishRequest) {
-        let encoded = EncodedMessage::new_for_data(req.msg);
-        let bytes = match serde_json::to_vec(&encoded) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                _ = req
-                    .resp
-                    .send(Err(anyhow!(err).context("unable to serialize message")));
-                return;
+    fn set_healthy(&mut self) {
+        self.healthy = true;
+        self.healthy_flag.store(true, Ordering::Relaxed);
+    }
+
+    /// Marks the connection as down and fails the requests that must not
+    /// wait for it.
+    fn set_unhealthy(&mut self) {
+        self.healthy = false;
+        self.healthy_flag.store(false, Ordering::Relaxed);
+
+        self.waiting.retain_mut(|msg| {
+            if msg.wait {
+                true
+            } else {
+                msg.respond(Err(NotConnected.into()));
+                false
             }
-        };
+        });
+        // Unacknowledged messages stay in the queue so later
+        // acknowledgements still match the right message. Answered ones are
+        // not sent again.
+        for sent in self.unacked.iter_mut().filter(|sent| !sent.msg.wait) {
+            sent.msg.respond(Err(NotConnected.into()));
+        }
+    }
+
+    async fn on_request(&mut self, req: PublishRequest) {
+        if !req.wait && !self.healthy {
+            _ = req.resp.send(Err(NotConnected.into()));
+            return;
+        }
 
         self.waiting.push_back(Message {
-            id: encoded.id,
-            bytes,
+            msg: req.msg,
+            wait: req.wait,
             resp: Some(req.resp),
             deadline: Instant::now() + self.limits.publish_timeout,
         });
@@ -190,7 +300,7 @@ impl Publisher {
     /// connection.
     async fn on_ack(&mut self) {
         if let Some(mut acked) = self.unacked.pop_front() {
-            let id = acked.msg.id.clone();
+            let id = acked.msg.msg.id.clone();
             acked.msg.respond(Ok(id));
         }
         self.send_waiting().await;
@@ -198,7 +308,7 @@ impl Publisher {
 
     /// Called when a connection to nsqd has been established.
     async fn on_healthy(&mut self) {
-        self.healthy = true;
+        self.set_healthy();
 
         // Acknowledgements arrive in order on the connection that carried the
         // message, and before the next connection reports healthy. Anything
@@ -207,7 +317,7 @@ impl Publisher {
         let mut lost = std::mem::take(&mut self.unacked).into_iter();
         while let Some(mut sent) = lost.next() {
             if sent.msg.resp.is_none() {
-                // The caller was already told the publish failed.
+                // The caller was already answered.
                 continue;
             }
             if sent.msg.deadline <= now {
@@ -217,7 +327,7 @@ impl Publisher {
             if sent.resends >= MAX_RESENDS {
                 log::error!(
                     "nsq: giving up on message {}: not acknowledged by {} after {} attempts",
-                    sent.msg.id,
+                    sent.msg.msg.id,
                     self.addr,
                     sent.resends + 1
                 );
@@ -231,7 +341,7 @@ impl Publisher {
 
             match self
                 .producer
-                .publish(&self.topic, sent.msg.bytes.clone())
+                .publish(&self.topic, sent.msg.msg.bytes.clone())
                 .await
             {
                 Ok(()) => {
@@ -241,9 +351,9 @@ impl Publisher {
                 }
                 Err(_) => {
                     // The connection dropped again. Keep the rest for the next one.
-                    self.healthy = false;
                     self.unacked.push_back(sent);
                     self.unacked.extend(lost);
+                    self.set_unhealthy();
                     return;
                 }
             }
@@ -265,7 +375,11 @@ impl Publisher {
                 continue;
             }
 
-            match self.producer.publish(&self.topic, msg.bytes.clone()).await {
+            match self
+                .producer
+                .publish(&self.topic, msg.msg.bytes.clone())
+                .await
+            {
                 Ok(()) => self.unacked.push_back(Unacked {
                     msg,
                     sent_at: Instant::now(),
@@ -273,8 +387,8 @@ impl Publisher {
                 }),
                 Err(err) => {
                     log::debug!("nsq: publish failed, waiting for connection: {:?}", err);
-                    self.healthy = false;
                     self.waiting.push_front(msg);
+                    self.set_unhealthy();
                     return;
                 }
             }
@@ -295,8 +409,6 @@ impl Publisher {
         });
         self.waiting = waiting;
 
-        // Unacknowledged messages stay in the queue so later
-        // acknowledgements still match the right message.
         let mut unacked = std::mem::take(&mut self.unacked);
         for sent in unacked.iter_mut() {
             if sent.msg.resp.is_some() && sent.msg.deadline <= now {
@@ -316,7 +428,7 @@ impl Publisher {
                 self.addr,
                 self.limits.ack_timeout
             );
-            self.healthy = false;
+            self.set_unhealthy();
             self.producer = NSQProducerConfig::new(self.addr.clone()).build();
         }
     }
@@ -336,13 +448,29 @@ impl Topic for NsqTopic {
         msg: MessageData,
         _ordering_key: Option<String>,
     ) -> Pin<Box<dyn Future<Output = Result<MessageId>> + Send + '_>> {
-        let tx = self.tx.clone();
+        let txs: Vec<_> = self.order().into_iter().map(|p| p.tx.clone()).collect();
         Box::pin(async move {
-            let (resp_tx, resp_rx) = oneshot::channel::<Result<MessageId>>();
-            let req = PublishRequest { msg, resp: resp_tx };
-            tx.send(req).await.context("failed to send message")?;
+            let Some(first) = txs.first() else {
+                return Err(anyhow!("no nsqd host configured to publish to"));
+            };
 
-            resp_rx.await.context("failed to receive response")?
+            // Encode once: every nsqd tried gets the same message ID, so a
+            // message delivered by more than one of them can be recognized.
+            let msg = Encoded::new(msg)?;
+
+            // With more than one nsqd, try each without waiting so a
+            // disconnected one fails over to the next.
+            if txs.len() > 1 {
+                for tx in &txs {
+                    match send(tx, msg.clone(), false).await {
+                        Err(err) if err.is::<NotConnected>() => continue,
+                        result => return result,
+                    }
+                }
+            }
+
+            // No connection is healthy: wait for one to come back.
+            send(first, msg, true).await
         })
     }
 }
@@ -371,13 +499,12 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::{TcpListener, TcpStream};
 
-    fn request() -> (PublishRequest, oneshot::Receiver<Result<MessageId>>) {
-        let (resp, rx) = oneshot::channel();
-        let msg = MessageData {
+    fn encoded() -> Encoded {
+        Encoded::new(MessageData {
             attrs: HashMap::new(),
             raw_body: b"{\"hello\":\"world\"}".to_vec(),
-        };
-        (PublishRequest { msg, resp }, rx)
+        })
+        .unwrap()
     }
 
     fn limits(publish_timeout_ms: u64, ack_timeout_ms: u64, max_unacked: usize) -> Limits {
@@ -396,9 +523,14 @@ mod tests {
     }
 
     async fn publish(tx: &mpsc::Sender<PublishRequest>) -> oneshot::Receiver<Result<MessageId>> {
-        let (req, resp) = request();
+        let (resp, rx) = oneshot::channel();
+        let req = PublishRequest {
+            msg: encoded(),
+            wait: true,
+            resp,
+        };
         tx.send(req).await.unwrap();
-        resp
+        rx
     }
 
     async fn result(resp: oneshot::Receiver<Result<MessageId>>) -> Result<MessageId> {
@@ -406,6 +538,12 @@ mod tests {
             .await
             .expect("publish should not hang")
             .expect("publisher should respond")
+    }
+
+    fn unused_addr() -> String {
+        // Bind and drop a listener to get a local port nobody listens on.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().to_string()
     }
 
     /// What a fake nsqd connection does with the PUB commands it receives.
@@ -482,12 +620,7 @@ mod tests {
 
     #[tokio::test]
     async fn publish_fails_when_nsqd_is_unreachable() {
-        // Bind and drop a listener to get a local port nobody listens on.
-        let addr = {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            listener.local_addr().unwrap().to_string()
-        };
-        let tx = start(addr, limits(300, 10_000, 16));
+        let tx = start(unused_addr(), limits(300, 10_000, 16));
 
         // Every request gets an error instead of hanging, and the publisher
         // keeps serving requests afterwards.
@@ -548,12 +681,12 @@ mod tests {
     async fn expired_waiting_message_is_not_sent() {
         let topic = NSQTopic::new("test").unwrap();
         let mut publisher = Publisher::new("127.0.0.1:1".to_string(), topic, LIMITS);
-        publisher.healthy = true;
+        publisher.set_healthy();
 
         let (resp, rx) = oneshot::channel();
         publisher.waiting.push_back(Message {
-            id: "expired".to_string(),
-            bytes: b"{}".to_vec(),
+            msg: encoded(),
+            wait: true,
             resp: Some(resp),
             deadline: Instant::now() - Duration::from_millis(1),
         });
@@ -562,5 +695,124 @@ mod tests {
         let err = rx.await.unwrap().unwrap_err();
         assert!(err.to_string().contains("not acknowledged"), "{err}");
         assert!(publisher.unacked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn unacknowledged_no_wait_message_fails_over_when_connection_drops() {
+        let topic = NSQTopic::new("test").unwrap();
+        let mut publisher = Publisher::new("127.0.0.1:1".to_string(), topic, LIMITS);
+        publisher.set_healthy();
+
+        let (resp, rx) = oneshot::channel();
+        publisher.unacked.push_back(Unacked {
+            msg: Message {
+                msg: encoded(),
+                wait: false,
+                resp: Some(resp),
+                deadline: Instant::now() + Duration::from_secs(60),
+            },
+            sent_at: Instant::now(),
+            resends: 0,
+        });
+        publisher.set_unhealthy();
+
+        // The caller can try another nsqd right away...
+        assert!(rx.await.unwrap().unwrap_err().is::<NotConnected>());
+        // ...and the entry stays to match acknowledgements, without being
+        // answered or sent again.
+        assert_eq!(publisher.unacked.len(), 1);
+        assert!(publisher.unacked[0].msg.resp.is_none());
+    }
+
+    #[tokio::test]
+    async fn publish_skips_a_disconnected_nsqd() {
+        // The first nsqd is down, the second one acknowledges.
+        let (up, mut pubs) = fake_nsqd(vec![Mode::Ack]).await;
+        let down = unused_addr();
+        let cfg = pb::PubSubTopic {
+            cloud_name: "test".to_string(),
+            ..Default::default()
+        };
+        let topic = NsqTopic::new(&[down, up], &cfg);
+
+        // Wait for the healthy publisher to connect.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !topic.publishers[1].healthy.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("publisher should connect");
+
+        for _ in 0..4 {
+            let msg = MessageData {
+                attrs: HashMap::new(),
+                raw_body: b"{}".to_vec(),
+            };
+            let id = tokio::time::timeout(Duration::from_secs(5), topic.publish(msg, None))
+                .await
+                .expect("publish should not hang")
+                .unwrap();
+            assert_eq!(pubs.recv().await.unwrap(), id);
+        }
+    }
+
+    fn topic_with(healthy: &[bool]) -> NsqTopic {
+        let publishers = healthy
+            .iter()
+            .map(|&h| PublisherHandle {
+                tx: mpsc::channel(1).0,
+                healthy: Arc::new(AtomicBool::new(h)),
+            })
+            .collect();
+        NsqTopic {
+            publishers,
+            next: AtomicUsize::new(0),
+        }
+    }
+
+    fn order(topic: &NsqTopic) -> Vec<usize> {
+        topic
+            .order()
+            .into_iter()
+            .map(|p| {
+                topic
+                    .publishers
+                    .iter()
+                    .position(|q| std::ptr::eq(p, q))
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn order_puts_healthy_publishers_first_and_rotates() {
+        let topic = topic_with(&[true, false, true]);
+        assert_eq!(order(&topic), vec![0, 2, 1]);
+        assert_eq!(order(&topic), vec![2, 0, 1]);
+        assert_eq!(order(&topic), vec![2, 0, 1]);
+        assert_eq!(order(&topic), vec![0, 2, 1]);
+    }
+
+    #[test]
+    fn order_when_none_is_healthy() {
+        let topic = topic_with(&[false, false]);
+        assert_eq!(order(&topic), vec![0, 1]);
+        assert_eq!(order(&topic), vec![1, 0]);
+    }
+
+    #[test]
+    fn order_without_publishers() {
+        assert!(topic_with(&[]).order().is_empty());
+    }
+
+    #[tokio::test]
+    async fn publish_without_waiting_fails_fast_when_disconnected() {
+        let tx = start(unused_addr(), limits(60_000, 60_000, 16));
+
+        let result = tokio::time::timeout(Duration::from_secs(5), send(&tx, encoded(), false))
+            .await
+            .expect("publish without waiting should not wait for the connection");
+        assert!(result.unwrap_err().is::<NotConnected>());
     }
 }

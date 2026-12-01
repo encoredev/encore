@@ -695,7 +695,11 @@ fn new_cluster(cluster: &pb::PubSubCluster) -> Arc<dyn Cluster> {
     match provider {
         pb::pub_sub_cluster::Provider::Gcp(_) => return Arc::new(gcp::Cluster::new()),
         pb::pub_sub_cluster::Provider::Nsq(cfg) => {
-            return Arc::new(nsq::Cluster::new(cfg.hosts[0].clone()));
+            if cfg.hosts.is_empty() {
+                log::error!("NSQ cluster has no hosts: {}", cluster.rid);
+                return Arc::new(NoopCluster);
+            }
+            return Arc::new(nsq::Cluster::new(&cfg.hosts));
         }
         pb::pub_sub_cluster::Provider::Aws(_) => return Arc::new(sqs_sns::Cluster::new()),
         pb::pub_sub_cluster::Provider::Encore(_) => {
