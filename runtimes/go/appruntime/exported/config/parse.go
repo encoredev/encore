@@ -497,14 +497,38 @@ func ParseRuntime(runtimeConfig, runtimeConfigPath, processCfg, infraCfgPath, de
 	return cfg
 }
 
-// ParseStatic parses the Encore static config.
+// EncodeStatic encodes the Encore static config for linking into a binary, in the form ParseStatic reads.
+// It is gzipped, since a large app's config can pass Linux's 128 KiB limit on one command-line argument.
+func EncodeStatic(static *Static) (string, error) {
+	data, err := json.Marshal(static)
+	if err != nil {
+		return "", fmt.Errorf("marshal the static config: %w", err)
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	if _, err := gz.Write(data); err != nil {
+		return "", fmt.Errorf("gzip the static config: %w", err)
+	}
+	if err := gz.Close(); err != nil {
+		return "", fmt.Errorf("gzip the static config: %w", err)
+	}
+	return "gzip:" + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
+}
+
+// ParseStatic parses the Encore static config, gzipped as EncodeStatic writes it, or as base64 JSON without gzip.
 func ParseStatic(config string) *Static {
 	if config == "" {
 		log.Fatalln("encore runtime: fatal error: no encore static config provided")
 	}
+	config, isGzipped := strings.CutPrefix(config, "gzip:")
 	bytes, err := base64.StdEncoding.DecodeString(config)
 	if err != nil {
 		log.Fatalln("encore runtime: fatal error: could not decode encore static config:", err)
+	}
+	if isGzipped {
+		if bytes, err = gunzip(bytes); err != nil {
+			log.Fatalln("encore runtime: fatal error: could not gunzip encore static config:", err)
+		}
 	}
 	var cfg Static
 	if err := json.Unmarshal(bytes, &cfg); err != nil {

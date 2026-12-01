@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -131,6 +132,51 @@ func buildEmptyMain(t *testing.T, cfg *Config, debug builderpkg.DebugMode) map[s
 		settings[s.Key] = s.Value
 	}
 	return settings
+}
+
+func TestWriteStaticConfig(t *testing.T) {
+	t.Run("a large app's config fits in one Linux command-line argument", func(t *testing.T) {
+		// Linux refuses to start a program with any one argument over 32 pages (128 KiB with 4 KiB pages).
+		const maxArgLen = 128 * 1024
+
+		// A thousand services in a deep checkout, as a large app's test build links them.
+		static := &config.Static{
+			EncoreCompiler: "EncoreCLI/test",
+			Testing:        true,
+			TestServiceMap: map[string]string{},
+			PubsubTopics:   map[string]*config.StaticPubsubTopic{},
+		}
+		root := "/home/someone/src/github.com/example-org/example-app/backend"
+		for i := range 1000 {
+			name := fmt.Sprintf("service-%04d", i)
+			static.TestServiceMap[name] = fmt.Sprintf("%s/services/group-%02d/%s", root, i%40, name)
+			static.PubsubTopics[name+"-events"] = &config.StaticPubsubTopic{
+				Subscriptions: map[string]*config.StaticPubsubSubscription{
+					name + "-events-handler": {Service: name, SvcNum: uint16(i + 1), TraceIdx: uint32(i)},
+				},
+			}
+		}
+
+		ctx := context.Background()
+		b := &builder{ctx: ctx, errs: perr.NewList(ctx, token.NewFileSet())}
+		var ldflags strings.Builder
+		b.writeStaticConfig(&ldflags, static)
+		if b.errs.Len() > 0 {
+			t.Fatalf("write the static config: %s", b.errs.FormatErrors())
+		}
+
+		if n := ldflags.Len(); n > maxArgLen {
+			t.Errorf("-ldflags is %d bytes, over Linux's %d byte limit on one argument", n, maxArgLen)
+		}
+		_, encoded, found := strings.Cut(ldflags.String(), "appconf.static=")
+		if !found {
+			t.Fatalf("no static config in ldflags %q", ldflags.String())
+		}
+		encoded, _, _ = strings.Cut(encoded, "'")
+		if got := config.ParseStatic(encoded); !reflect.DeepEqual(got, static) {
+			t.Errorf("the runtime read back a different static config")
+		}
+	})
 }
 
 func run() int {

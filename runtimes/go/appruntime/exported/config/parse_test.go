@@ -223,3 +223,38 @@ func TestParseInfraConfigSQLAuthMethod(t *testing.T) {
 	}
 	c.Assert(got, qt.DeepEquals, map[string]SQLAuthMethod{"iam": SQLAuthGCPIAM, "pw": SQLAuthPassword})
 }
+
+func TestParseStatic(t *testing.T) {
+	static := &Static{
+		EncoreCompiler: "EncoreCLI/test",
+		AppCommit:      CommitInfo{Revision: "abc123"},
+		Testing:        true,
+		TestServiceMap: map[string]string{"svc": "/app/svc"},
+	}
+
+	t.Run("reads what EncodeStatic writes", func(t *testing.T) {
+		c := qt.New(t)
+		encoded, err := EncodeStatic(static)
+		c.Assert(err, qt.IsNil)
+		c.Assert(ParseStatic(encoded), qt.DeepEquals, static)
+	})
+
+	t.Run("reads base64 JSON without gzip", func(t *testing.T) {
+		c := qt.New(t)
+		data, err := json.Marshal(static)
+		c.Assert(err, qt.IsNil)
+		c.Assert(ParseStatic(base64.StdEncoding.EncodeToString(data)), qt.DeepEquals, static)
+	})
+}
+
+func TestEncodeStatic(t *testing.T) {
+	t.Run("writes the same string for the same config", func(t *testing.T) {
+		c := qt.New(t)
+		static := &Static{TestServiceMap: map[string]string{"a": "/app/a", "b": "/app/b", "c": "/app/c"}}
+		first, err := EncodeStatic(static)
+		c.Assert(err, qt.IsNil)
+		second, err := EncodeStatic(static)
+		c.Assert(err, qt.IsNil)
+		c.Assert(second, qt.Equals, first)
+	})
+}

@@ -5,7 +5,6 @@ package build
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"go/token"
@@ -329,13 +328,13 @@ func (b *builder) buildMain() {
 }
 
 func (b *builder) writeStaticConfig(ldflags *strings.Builder, static *config.Static) {
-	// Marshal the static config and add it as a linker flag.
-	ldflags.WriteString("-X 'encore.dev/appruntime/shared/appconf.static=")
-	data, err := json.Marshal(static)
+	// Encode the static config and add it as a linker flag.
+	encoded, err := config.EncodeStatic(static)
 	if err != nil {
-		b.errs.Fatalf(token.NoPos, "unable to marshal static config: %v", err)
+		b.errs.Fatalf(token.NoPos, "unable to encode static config: %v", err)
 	}
-	ldflags.WriteString(base64.StdEncoding.EncodeToString(data))
+	ldflags.WriteString("-X 'encore.dev/appruntime/shared/appconf.static=")
+	ldflags.WriteString(encoded)
 	ldflags.WriteByte('\'')
 }
 
