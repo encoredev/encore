@@ -45,3 +45,26 @@ func TestFSHasPrefix(t *testing.T) {
 		}
 	})
 }
+
+func TestModLexicallyContainsReservedStdlibNames(t *testing.T) {
+	std := StdlibMod()
+	tests := []struct {
+		pkg  Pkg
+		want bool
+	}{
+		{"fmt", true},
+		{"net/http", true},
+		// The Go spec reserves "example" and "test" for user modules;
+		// they must not be classified as part of the standard library.
+		{"example/hello", false},
+		{"test/hello", false},
+		// "tests" is not reserved, so a dotless path is treated as stdlib.
+		{"tests/hello", true},
+		{"github.com/acme/x", false},
+	}
+	for _, tt := range tests {
+		if got := std.LexicallyContains(tt.pkg); got != tt.want {
+			t.Errorf("StdlibMod().LexicallyContains(%q) = %v, want %v", tt.pkg, got, tt.want)
+		}
+	}
+}
