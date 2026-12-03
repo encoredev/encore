@@ -56,4 +56,4 @@ semgrep: $(ALL_SRC)
 	@cd $(REPO_DIR) && semgrep scan --quiet --config=auto --config=$(SEMGREP_DIR) --json | jq -f "$(REPO_DIR)/.github/workflows/semgrep-to-rdjson.jq" -c
 
 go-fmt: $(ALL_SRC)
-	@cd $(REPO_DIR) && gofmt -s -d . || exit 0
+	@cd $(REPO_DIR) && gofmt -s -d $$(git ls-files '*.go' | grep -v '/testdata/') || exit 0

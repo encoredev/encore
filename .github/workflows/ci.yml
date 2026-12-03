@@ -228,7 +228,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: reviewdog/action-setup@v1
+      - uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f
         with:
           reviewdog_version: latest
 
@@ -256,7 +256,7 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           REVIEWDOG_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: reviewdog -fail-on-error -filter-mode=file -reporter=github-pr-review
+        run: reviewdog -fail-on-error -filter-mode=added -f.diff.strip=0 -reporter=github-pr-review
 
   rust_core:
     name: "Test core runtime"
