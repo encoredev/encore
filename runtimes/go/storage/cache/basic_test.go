@@ -53,6 +53,15 @@ func TestBasicKeyspace(t *testing.T) {
 		t.Errorf("get and delete: want old value %q, got %v", "updated", old)
 	}
 	kt.Missing("one")
+
+	// There is no old value to return if the key is missing.
+	old, err := ks.GetAndSet(ctx, "one", "new")
+	if !errors.Is(err, Miss) {
+		t.Errorf("get and set: unexpected error: %v", err)
+	} else if old != "" {
+		t.Errorf("get and set: want no old value, got %q", old)
+	}
+	kt.Val("one", "new")
 }
 
 func TestStringKeyspace(t *testing.T) {
