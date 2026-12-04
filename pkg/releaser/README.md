@@ -21,7 +21,7 @@ Two commands, run in sequence by the workflow:
   The releaser keeps the supervisor and the checksums in a separate `encore-optional` bucket, from
   which the CLI downloads them on demand (`encore-optional/encore/<version>/<os>-<arch>/`); here
   they sit next to the other per-platform artifacts instead. The prefix defaults to
-  `encore/<version>`; the workflow builds `main` under `latest/<commit sha>` with version
+  `encore/<version>`; the workflow builds `main` and `v1` under `latest/<commit sha>` with version
   `v0.0.0-develop+<commit sha>`. A develop-channel CLI never downloads on demand anyway (it expects
   local development builds), so nothing reads those two files yet.
 
@@ -38,7 +38,7 @@ Two commands, run in sequence by the workflow:
   install script and the Docker image expect.
 
 - `cmd/update-latest` then points `gs://encore-releases2/latest/COMMIT` (one line, the sha) at the
-  commit, so tooling can resolve the newest build of `main` without knowing its sha. It refuses to
+  commit, so tooling can resolve the newest build of Encore v1 without knowing its sha. It refuses to
   run for any prefix other than `latest/<that commit>`, so a proper release can't end up behind it.
 
 ## Toolchain
