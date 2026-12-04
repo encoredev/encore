@@ -17,8 +17,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: sync-v1
@@ -27,6 +26,8 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # moves the v1 ref
     steps:
       - name: Fast-forward v1 to main
         env:
