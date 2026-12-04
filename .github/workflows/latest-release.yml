@@ -1,11 +1,11 @@
 name: Latest Release
 
-# Builds a complete Encore release from every push to main and stores it in
+# Builds a complete Encore release from every push to main or v1 and stores it in
 # the encore-releases2 bucket under latest/<commit sha>/ — nothing is
 # published (no npm, Docker Hub, Homebrew, Nix, GitHub release or encore.dev
 # update), and proper releases' encore/ prefix is never touched. Once the
 # distribution tarballs are in place, latest/COMMIT is pointed at the commit,
-# so tooling can resolve the newest build of main without knowing its sha.
+# so tooling can resolve the newest build of Encore v1 without knowing its sha.
 #
 # Every os/arch is built in its own job on a Blacksmith runner of that OS,
 # with the toolchain installed by the workflow:
@@ -16,7 +16,7 @@ name: Latest Release
 #     Silicon Macs, so darwin/amd64 is a cross-arch build on the same runner.
 #   - Windows Go binaries link with zig cc (mingw-w64); the Rust ones with MSVC.
 #
-# Pushes to main build version v0.0.0-develop+<commit>; a manual dispatch may
+# Pushes build version v0.0.0-develop+<commit>; a manual dispatch may
 # name any release version instead.
 #
 # Auth is keyless: every job that touches the bucket runs under the `latest`
@@ -24,12 +24,16 @@ name: Latest Release
 # Workload Identity Federation (google-github-actions/auth with the org's
 # GCP_WIF_PROVIDER variable, no service account). Access is granted to the
 # principal for runs of encoredev/encore in the `latest` environment; the
-# environment's deployment branch policy (main only) is what limits which
+# environment's deployment branch policy (main and v1) is what limits which
 # branches can obtain it.
+#
+# v1 is Encore v1's branch once Encore v2 takes main over. Until then
+# sync-v1.yml keeps it at main with the workflow token, whose pushes start no
+# workflows, so each commit is built once.
 
 on:
   push:
-    branches: [main]
+    branches: [main, v1]
   workflow_dispatch:
     inputs:
       version:
