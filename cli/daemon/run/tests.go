@@ -18,6 +18,7 @@ import (
 	"encr.dev/cli/daemon/secret"
 	"encr.dev/internal/optracker"
 	"encr.dev/internal/version"
+	"encr.dev/pkg/appfile"
 	"encr.dev/pkg/builder"
 	"encr.dev/pkg/builder/builderimpl"
 	"encr.dev/pkg/cueutil"
@@ -46,10 +47,26 @@ func (mgr *Manager) Test(ctx context.Context, params TestParams) (err error) {
 	defer fns.CloseIgnore(bld)
 	defer releaseMemoryToOS()
 
-	spec, err := mgr.testSpec(ctx, bld, expSet, params.TestSpecParams)
+	return mgr.testWithResources(ctx, bld, expSet, params, mgr.newTestResources(params.TestSpecParams))
+}
+
+// testWithResources owns the infrastructure for a synchronous test command.
+// Binary-export commands retain their infrastructure for later execution,
+// just like TestSpec; neither currently has an explicit session-release API.
+func (mgr *Manager) testWithResources(ctx context.Context, bld builder.Impl, expSet *experiments.Set, params TestParams, rm *infra.ResourceManager) error {
+	spec, err := mgr.testSpec(ctx, bld, expSet, params.TestSpecParams, rm)
 	if err != nil {
 		return err
 	}
+	// A nonzero command exit does not prove there is no compiled binary:
+	// compilation can succeed before a later step fails.
+	retainResources := params.App.Lang() == appfile.LangGo &&
+		!experiments.TypeScript.Enabled(expSet) && builder.TestCompilesBinary(params.Args)
+	defer func() {
+		if !retainResources {
+			rm.StopAll()
+		}
+	}()
 
 	workingDir := paths.RootedFSPath(params.App.Root(), params.WorkingDir)
 	return bld.RunTests(ctx, builder.RunTestsParams{
@@ -106,7 +123,10 @@ func (mgr *Manager) TestSpec(ctx context.Context, params TestSpecParams) (*TestS
 	defer fns.CloseIgnore(bld)
 	defer releaseMemoryToOS()
 
-	spec, err := mgr.testSpec(ctx, bld, expSet, &params)
+	// The client executes this spec after the RPC returns. Only unsuccessful
+	// preparation can be cleaned up here; successful specs need a future session
+	// completion protocol before their resources can be released.
+	spec, err := mgr.testSpec(ctx, bld, expSet, &params, mgr.newTestResources(&params))
 	if err != nil {
 		return nil, err
 	}
@@ -117,8 +137,20 @@ func (mgr *Manager) TestSpec(ctx context.Context, params TestSpecParams) (*TestS
 	}, nil
 }
 
-// testSpec returns how to run the tests.
-func (mgr *Manager) testSpec(ctx context.Context, bld builder.Impl, expSet *experiments.Set, params *TestSpecParams) (*builder.TestSpecResult, error) {
+func (mgr *Manager) newTestResources(params *TestSpecParams) *infra.ResourceManager {
+	return infra.NewResourceManager(params.App, mgr.ClusterMgr, mgr.ObjectsMgr, mgr.PublicBuckets, params.NS, nil, mgr.DBProxyPort, true)
+}
+
+// testSpec owns rm until it successfully returns a spec. On success the caller
+// takes ownership; on error or panic preparation releases the infrastructure.
+func (mgr *Manager) testSpec(ctx context.Context, bld builder.Impl, expSet *experiments.Set, params *TestSpecParams, rm *infra.ResourceManager) (*builder.TestSpecResult, error) {
+	prepared := false
+	defer func() {
+		if !prepared {
+			rm.StopAll()
+		}
+	}()
+
 	var secrets map[string]string
 	if params.Secrets != nil {
 		secretData, err := params.Secrets.Get(ctx, expSet)
@@ -174,9 +206,10 @@ func (mgr *Manager) testSpec(ctx context.Context, bld builder.Impl, expSet *expe
 		return nil, errors.Wrap(err, "cache metadata")
 	}
 
-	rm := infra.NewResourceManager(params.App, mgr.ClusterMgr, mgr.ObjectsMgr, mgr.PublicBuckets, params.NS, nil, mgr.DBProxyPort, true)
-
 	jobs := optracker.NewAsyncBuildJobs(ctx, params.App.PlatformOrLocalID(), nil)
+	// A panic must not let rollback race a service that is still starting.
+	// This defer runs before the resource cleanup above.
+	defer jobs.Wait()
 	rm.StartRequiredServices(jobs, parse.Meta)
 
 	// Note: jobs.Wait must be called before generateConfig.
@@ -247,7 +280,7 @@ func (mgr *Manager) testSpec(ctx context.Context, bld builder.Impl, expSet *expe
 	}
 	env = append(env, encodeServiceConfigs(cfg.Configs)...)
 
-	return bld.TestSpec(ctx, builder.TestSpecParams{
+	spec, err := bld.TestSpec(ctx, builder.TestSpecParams{
 		Compile: builder.CompileParams{
 			Build:       buildInfo,
 			App:         params.App,
@@ -259,4 +292,6 @@ func (mgr *Manager) testSpec(ctx context.Context, bld builder.Impl, expSet *expe
 		Env:  append(params.Environ, env...),
 		Args: params.Args,
 	})
+	prepared = err == nil
+	return spec, err
 }
