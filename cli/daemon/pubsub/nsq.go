@@ -17,6 +17,10 @@ type NSQDaemon struct {
 	startOnce syncutil.Once
 
 	Opts *nsqd.Options
+
+	// dataDir is set when Start creates the on-disk data directory,
+	// so Stop can remove it. It stays empty when the caller supplies Opts.
+	dataDir string
 }
 
 func (n *NSQDaemon) Stats() (*nsqd.Stats, error) {
@@ -52,6 +56,7 @@ func (n *NSQDaemon) Start() error {
 				return errors.Wrap(err, "failed to create tmp nsqd datapath")
 			}
 			n.Opts.DataPath = tmpDir
+			n.dataDir = tmpDir
 
 			n.Opts.LogLevel = nsqd.LOG_WARN
 			n.Opts.Logger = &logAdapter{"nsqd"}
@@ -65,6 +70,7 @@ func (n *NSQDaemon) Start() error {
 		}
 		nsq, err := nsqd.New(n.Opts)
 		if err != nil {
+			n.removeDataDir()
 			return errors.Wrap(err, "failed to create new nsqd")
 		}
 		n.nsqd = nsq
@@ -75,14 +81,34 @@ func (n *NSQDaemon) Start() error {
 			}
 		}()
 		// Ping the daemon to make sure it has started correctly
-		return n.isReady()
+		if err := n.isReady(); err != nil {
+			n.nsqd.Exit()
+			n.nsqd = nil
+			n.removeDataDir()
+			return err
+		}
+		return nil
 	})
 }
 
 func (n *NSQDaemon) Stop() {
 	if n.nsqd != nil {
 		n.nsqd.Exit()
+		n.nsqd = nil
 	}
+	n.removeDataDir()
+}
+
+// removeDataDir removes the data directory Start created, if any.
+func (n *NSQDaemon) removeDataDir() {
+	if n.dataDir == "" {
+		return
+	}
+	if err := os.RemoveAll(n.dataDir); err != nil {
+		log.Warn().Err(err).Str("dir", n.dataDir).Msg("failed to remove nsqd data directory")
+		return
+	}
+	n.dataDir = ""
 }
 
 type logAdapter struct{ serviceName string }
