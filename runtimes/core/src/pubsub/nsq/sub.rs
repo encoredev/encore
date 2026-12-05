@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt::Debug;
 use std::future::Future;
 use std::pin::Pin;
@@ -6,7 +7,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use tokio_nsq::{
-    NSQChannel, NSQConsumerConfig, NSQConsumerConfigSources, NSQMessage, NSQRequeueDelay, NSQTopic,
+    NSQChannel, NSQConsumerConfig, NSQConsumerConfigSources, NSQConsumerLookupConfig, NSQMessage,
+    NSQRequeueDelay, NSQTopic,
 };
 
 use tokio_util::sync::CancellationToken;
@@ -20,7 +22,7 @@ use crate::pubsub::nsq::topic::EncodedMessage;
 use crate::pubsub::Subscription;
 
 pub struct NsqSubscription {
-    addr: String,
+    sources: Vec<String>,
     config: NSQConsumerConfig,
     max_retries: i64,
 }
@@ -28,14 +30,17 @@ pub struct NsqSubscription {
 impl Debug for NsqSubscription {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NsqSubscription")
-            .field("addr", &self.addr)
+            .field("sources", &self.sources)
             .finish()
     }
 }
 
 impl NsqSubscription {
+    /// Consumes from the nsqd instances that `lookupd` reports for the
+    /// topic, or from every address in `nsqd` when no nsqlookupd is given.
     pub(super) fn new(
-        addr: String,
+        nsqd: &[String],
+        lookupd: &[String],
         cfg: &pb::PubSubSubscription,
         meta: &meta::pub_sub_topic::Subscription,
     ) -> Self {
@@ -45,8 +50,23 @@ impl NsqSubscription {
         let channel = NSQChannel::new(&cfg.subscription_cloud_name)
             .expect("subscription_cloud_name should be valid NSQ channel name");
 
+        let (sources, config_sources) = if lookupd.is_empty() {
+            (
+                nsqd.to_vec(),
+                NSQConsumerConfigSources::Daemons(nsqd.to_vec()),
+            )
+        } else {
+            let addresses: HashSet<String> = lookupd.iter().cloned().collect();
+            (
+                lookupd.to_vec(),
+                NSQConsumerConfigSources::Lookup(
+                    NSQConsumerLookupConfig::new().set_addresses(addresses),
+                ),
+            )
+        };
+
         let mut config = NSQConsumerConfig::new(topic, channel)
-            .set_sources(NSQConsumerConfigSources::Daemons(vec![addr.clone()]))
+            .set_sources(config_sources)
             .set_max_in_flight(meta.max_concurrency.map_or(100, |v| v as u32));
 
         // For local development, default to 2 retries if we don't have a retry policy.
@@ -72,7 +92,7 @@ impl NsqSubscription {
         }
 
         NsqSubscription {
-            addr,
+            sources,
             config,
             max_retries,
         }

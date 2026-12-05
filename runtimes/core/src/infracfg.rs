@@ -970,7 +970,14 @@ pub fn map_infra_to_runtime(infra: InfraConfig) -> RuntimeConfig {
                             .collect();
 
                         let provider = pub_sub_cluster::Provider::Nsq(pub_sub_cluster::Nsq {
-                            hosts: vec![nsq.hosts.clone()], // Mapping NSQ hosts
+                            // A comma-separated list of nsqd TCP addresses and
+                            // nsqlookupd HTTP addresses (http://host:port).
+                            hosts: nsq
+                                .hosts
+                                .split(',')
+                                .map(|host| host.trim().to_string())
+                                .filter(|host| !host.is_empty())
+                                .collect(),
                         });
 
                         (Some(provider), topics, subscriptions)
