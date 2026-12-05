@@ -218,7 +218,7 @@ func (m Mod) LexicallyContains(p Pkg) bool {
 		// it's not one of the reserved paths.
 		if first, _, _ := strings.Cut(ps, "/"); strings.Contains(first, ".") {
 			return false
-		} else if first == "example" || first == "tests" {
+		} else if first == "example" || first == "test" {
 			// Reserved; guaranteed not to be part of std
 			return false
 		}
