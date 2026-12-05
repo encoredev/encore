@@ -663,10 +663,10 @@ func (s *basicKeyspace[K, V]) GetAndSet(ctx context.Context, key K, val V) (prev
 	const op = "get and set"
 	res, k, err := s.set(ctx, key, val, setGet, op)
 	if err == nil {
-		val, err = s.fromRedis(res)
+		prev, err = s.fromRedis(res)
 		err = toErr(err, op, k)
 	}
-	return val, err
+	return prev, err
 }
 
 func (s *basicKeyspace[K, V]) GetAndDelete(ctx context.Context, key K) (val V, err error) {
