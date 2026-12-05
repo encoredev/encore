@@ -1094,7 +1094,7 @@ func (e *serde) FromBool(s bool) (v string) {
 
 func (e *serde) FromTime(s time.Time) (v string) {
 	e.NonEmptyValues++
-	return s.Format(time.RFC3339)
+	return s.Format(time.RFC3339Nano)
 }
 
 func (e *serde) FromIntList(s []int) (v []string) {
