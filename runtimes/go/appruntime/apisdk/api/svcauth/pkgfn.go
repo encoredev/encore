@@ -61,6 +61,12 @@ func LoadMethods(clock clock.Clock, cfg *config.Runtime) (inbound, outbound map[
 
 	// Load all the inbound auth methods.
 	for _, authCfg := range cfg.ServiceAuth {
+		// A process hosting a gateway receives requests from outside the application.
+		// The noop method performs no verification, so it's not used to accept
+		// inbound calls there.
+		if authCfg.Method == "noop" && len(cfg.Gateways) > 0 {
+			continue
+		}
 		inbound[authCfg.Method], err = load(authCfg)
 		if err != nil {
 			return nil, nil, err
