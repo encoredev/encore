@@ -520,7 +520,25 @@ func (s *Server) handler(w http.ResponseWriter, req *http.Request) {
 	errs.HTTPError(w, errs.B().Code(errs.NotFound).Msg("endpoint not found").Err())
 }
 
+// isVerifiedInternalCall reports whether req is a service-to-service call
+// that one of the inbound service auth methods verifies.
+func (s *Server) isVerifiedInternalCall(req *http.Request) bool {
+	t := transport.HTTPRequest(req)
+	if _, found := t.ReadMeta(callerMetaName); !found {
+		return false
+	}
+	verified, err := svcauth.Verify(t, s.inboundSvcAuth)
+	return verified && err == nil
+}
+
 func (s *Server) extractCallMeta(w http.ResponseWriter, req *http.Request) (updatedReq *http.Request, internalCaller Caller, ok bool) {
+	// A gateway receives requests from outside the application, so it only reads
+	// call metadata from callers it can verify. Any other request is handled as
+	// an external request, without the metadata it came with.
+	if s.IsGateway() && !s.isVerifiedInternalCall(req) {
+		stripInboundMeta(req.Header)
+	}
+
 	// Extract the metadata from the request so we can allow access to the private router.
 	// If the metadata is not present, then we assume this is a public request.
 	meta, err := s.MetaFromRequest(transport.HTTPRequest(req))
