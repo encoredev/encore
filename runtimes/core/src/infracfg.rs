@@ -182,6 +182,17 @@ pub struct SQLServer {
     pub host: String,
     pub tls_config: Option<TLSConfig>,
     pub databases: HashMap<String, SQLDatabase>,
+    /// How long transmitted data may remain unacknowledged, in milliseconds,
+    /// before the connection is closed. Only honored where TCP_USER_TIMEOUT exists.
+    pub tcp_user_timeout_ms: Option<u32>,
+    /// How many seconds a connection may be idle before a keepalive probe is sent.
+    pub keepalives_idle_s: Option<u32>,
+    /// How many seconds to wait between keepalive probes.
+    pub keepalives_interval_s: Option<u32>,
+    /// How many keepalive probes may go unanswered before the connection is closed.
+    pub keepalives_retries: Option<u32>,
+    /// How long to wait for a connection attempt, in milliseconds.
+    pub connect_timeout_ms: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -731,6 +742,11 @@ pub fn map_infra_to_runtime(infra: InfraConfig) -> RuntimeConfig {
                                 }),
                             },
                         ),
+                        tcp_user_timeout_ms: server.tcp_user_timeout_ms,
+                        keepalives_idle_s: server.keepalives_idle_s,
+                        keepalives_interval_s: server.keepalives_interval_s,
+                        keepalives_retries: server.keepalives_retries,
+                        connect_timeout_ms: server.connect_timeout_ms,
                     }],
                     databases,
                 }
@@ -1148,5 +1164,58 @@ mod tests {
         let owner = role("owner");
         assert_eq!(owner.auth_method(), pbruntime::SqlAuthMethod::Password);
         assert!(owner.password.is_some());
+    }
+
+    #[test]
+    fn socket_settings_are_mapped_to_the_server() {
+        let infra_config: InfraConfig = serde_json::from_value(serde_json::json!({
+            "sql_servers": [{
+                "host": "10.0.0.3:5432",
+                "tcp_user_timeout_ms": 30_000,
+                "keepalives_idle_s": 30,
+                "keepalives_interval_s": 10,
+                "keepalives_retries": 3,
+                "connect_timeout_ms": 10_000,
+                "databases": {
+                    "mydb": {"username": "user"},
+                },
+            }],
+        }))
+        .expect("parse infra config");
+
+        let runtime = map_infra_to_runtime(infra_config);
+        let infra = runtime.infra.expect("infra");
+        let resources = infra.resources.expect("resources");
+        let server = &resources.sql_clusters[0].servers[0];
+
+        assert_eq!(server.tcp_user_timeout_ms, Some(30_000));
+        assert_eq!(server.keepalives_idle_s, Some(30));
+        assert_eq!(server.keepalives_interval_s, Some(10));
+        assert_eq!(server.keepalives_retries, Some(3));
+        assert_eq!(server.connect_timeout_ms, Some(10_000));
+    }
+
+    #[test]
+    fn socket_settings_default_to_unset() {
+        let infra_config: InfraConfig = serde_json::from_value(serde_json::json!({
+            "sql_servers": [{
+                "host": "10.0.0.3:5432",
+                "databases": {
+                    "mydb": {"username": "user"},
+                },
+            }],
+        }))
+        .expect("parse infra config");
+
+        let runtime = map_infra_to_runtime(infra_config);
+        let infra = runtime.infra.expect("infra");
+        let resources = infra.resources.expect("resources");
+        let server = &resources.sql_clusters[0].servers[0];
+
+        assert_eq!(server.tcp_user_timeout_ms, None);
+        assert_eq!(server.keepalives_idle_s, None);
+        assert_eq!(server.keepalives_interval_s, None);
+        assert_eq!(server.keepalives_retries, None);
+        assert_eq!(server.connect_timeout_ms, None);
     }
 }

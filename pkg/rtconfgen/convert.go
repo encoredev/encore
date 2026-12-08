@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"time"
 
 	"github.com/cockroachdb/errors"
 	"github.com/rs/zerolog"
@@ -196,9 +197,14 @@ func (c *legacyConverter) Convert() (*config.Runtime, error) {
 
 					clientCert, clientKey := getClientCert(role.ClientCertRid)
 					candidateServer := &config.SQLServer{
-						Host:       primary.Host,
-						ClientCert: clientCert,
-						ClientKey:  clientKey,
+						Host:               primary.Host,
+						ClientCert:         clientCert,
+						ClientKey:          clientKey,
+						TCPUserTimeout:     time.Duration(primary.GetTcpUserTimeoutMs()) * time.Millisecond,
+						KeepalivesIdle:     time.Duration(primary.GetKeepalivesIdleS()) * time.Second,
+						KeepalivesInterval: time.Duration(primary.GetKeepalivesIntervalS()) * time.Second,
+						KeepalivesRetries:  int(primary.GetKeepalivesRetries()),
+						ConnectTimeout:     time.Duration(primary.GetConnectTimeoutMs()) * time.Millisecond,
 					}
 					if primary.TlsConfig != nil {
 						candidateServer.ServerCACert = primary.TlsConfig.GetServerCaCert()
@@ -208,7 +214,12 @@ func (c *legacyConverter) Convert() (*config.Runtime, error) {
 						return s.Host == candidateServer.Host &&
 							s.ServerCACert == candidateServer.ServerCACert &&
 							s.ClientCert == candidateServer.ClientCert &&
-							s.ClientKey == candidateServer.ClientKey
+							s.ClientKey == candidateServer.ClientKey &&
+							s.TCPUserTimeout == candidateServer.TCPUserTimeout &&
+							s.KeepalivesIdle == candidateServer.KeepalivesIdle &&
+							s.KeepalivesInterval == candidateServer.KeepalivesInterval &&
+							s.KeepalivesRetries == candidateServer.KeepalivesRetries &&
+							s.ConnectTimeout == candidateServer.ConnectTimeout
 					})
 					if serverIdx == -1 {
 						serverIdx = len(cfg.SQLServers)

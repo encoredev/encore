@@ -93,6 +93,29 @@ message SQLServer {
 
   // TLS configuration to use when connecting.
   optional TLSConfig tls_config = 4;
+
+  // The socket-level settings below are optional. When unset the client
+  // library's defaults apply. They have no effect on Unix domain socket
+  // connections.
+
+  // How long, in milliseconds, transmitted data may remain unacknowledged
+  // before the connection is closed. Only supported on systems where
+  // TCP_USER_TIMEOUT is available, such as Linux; elsewhere it is ignored.
+  // Setting it bounds how long a query can hang when a reply is lost on the
+  // network, instead of waiting for the kernel to give up on the socket.
+  optional uint32 tcp_user_timeout_ms = 5;
+
+  // How many seconds a connection may be idle before a keepalive probe is sent.
+  optional uint32 keepalives_idle_s = 6;
+
+  // How many seconds to wait between keepalive probes.
+  optional uint32 keepalives_interval_s = 7;
+
+  // How many keepalive probes may go unanswered before the connection is closed.
+  optional uint32 keepalives_retries = 8;
+
+  // How long, in milliseconds, to wait for a connection attempt to succeed.
+  optional uint32 connect_timeout_ms = 9;
 }
 
 message ClientCert {

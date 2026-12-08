@@ -462,12 +462,37 @@ type SQLServer struct {
 	Host      string                  `json:"host,omitempty"`
 	TLSConfig *TLSConfig              `json:"tls_config,omitempty"`
 	Databases map[string]*SQLDatabase `json:"databases,omitempty"`
+
+	// The optional socket-level settings below have no effect on Unix domain
+	// socket connections, and zero means unset for each of them.
+
+	// TCPUserTimeoutMS is how long, in milliseconds, transmitted data may
+	// remain unacknowledged before the connection is closed. It is only
+	// supported where TCP_USER_TIMEOUT exists, such as Linux, and bounds how
+	// long a query can hang when a reply is lost on the network.
+	TCPUserTimeoutMS int `json:"tcp_user_timeout_ms,omitempty"`
+	// KeepalivesIdleS is how many seconds a connection may be idle before a
+	// keepalive probe is sent.
+	KeepalivesIdleS int `json:"keepalives_idle_s,omitempty"`
+	// KeepalivesIntervalS is how many seconds to wait between keepalive probes.
+	KeepalivesIntervalS int `json:"keepalives_interval_s,omitempty"`
+	// KeepalivesRetries is how many keepalive probes may go unanswered before
+	// the connection is closed.
+	KeepalivesRetries int `json:"keepalives_retries,omitempty"`
+	// ConnectTimeoutMS is how long, in milliseconds, to wait for a connection
+	// attempt to succeed.
+	ConnectTimeoutMS int `json:"connect_timeout_ms,omitempty"`
 }
 
 func (s *SQLServer) Validate(v *validator) {
 	v.ValidateField("host", NotZero(s.Host))
 	v.ValidateChild("tls_config", s.TLSConfig)
 	ValidateChildMap(v, "databases", s.Databases)
+	v.ValidateField("tcp_user_timeout_ms", GreaterOrEqual(0)(s.TCPUserTimeoutMS))
+	v.ValidateField("keepalives_idle_s", GreaterOrEqual(0)(s.KeepalivesIdleS))
+	v.ValidateField("keepalives_interval_s", GreaterOrEqual(0)(s.KeepalivesIntervalS))
+	v.ValidateField("keepalives_retries", GreaterOrEqual(0)(s.KeepalivesRetries))
+	v.ValidateField("connect_timeout_ms", GreaterOrEqual(0)(s.ConnectTimeoutMS))
 }
 
 type TLSConfig struct {

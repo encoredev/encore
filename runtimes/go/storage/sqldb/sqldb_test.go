@@ -1,6 +1,8 @@
 package sqldb
 
 import (
+	"context"
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -167,5 +169,104 @@ func unsetPGEnv(t *testing.T) {
 			t.Setenv(key, "")
 			_ = os.Unsetenv(key)
 		}
+	}
+}
+
+// A server without socket settings keeps the dialer the pool would otherwise
+// use, so the common case is unchanged.
+func TestDBConfSocketSettingsAreOptional(t *testing.T) {
+	unsetPGEnv(t)
+
+	cfg, err := dbConf(&config.SQLServer{Host: "test:123"}, &config.SQLDatabase{
+		DatabaseName: "dbname",
+		User:         "user",
+	}, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.ConnConfig.DialFunc == nil {
+		t.Fatal("no dialer at all")
+	}
+}
+
+// The socket settings have to reach the dialer the pool opens connections
+// with, or a lost reply keeps a query waiting for the kernel's own timeouts.
+// What a platform does with them is covered by the platform's own test.
+func TestDBConfUsesSocketSettings(t *testing.T) {
+	unsetPGEnv(t)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+
+	cfg, err := dbConf(&config.SQLServer{
+		Host:               "test:123",
+		TCPUserTimeout:     30 * time.Second,
+		KeepalivesIdle:     30 * time.Second,
+		KeepalivesInterval: 10 * time.Second,
+		KeepalivesRetries:  3,
+		ConnectTimeout:     10 * time.Second,
+	}, &config.SQLDatabase{
+		DatabaseName: "dbname",
+		User:         "user",
+	}, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	conn, err := cfg.ConnConfig.DialFunc(context.Background(), "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial through the pool's dialer: %v", err)
+	}
+	_ = conn.Close()
+}
+
+func TestNewDialer(t *testing.T) {
+	if d := newDialer(&config.SQLServer{Host: "test:123"}); d != nil {
+		t.Fatalf("got a dialer for a server without socket settings: %+v", d)
+	}
+
+	d := newDialer(&config.SQLServer{
+		Host:               "test:123",
+		TCPUserTimeout:     30 * time.Second,
+		KeepalivesIdle:     30 * time.Second,
+		KeepalivesInterval: 10 * time.Second,
+		KeepalivesRetries:  3,
+		ConnectTimeout:     10 * time.Second,
+	})
+	if d == nil {
+		t.Fatal("got no dialer for a server with socket settings")
+	}
+	if d.Timeout != 10*time.Second {
+		t.Errorf("connect timeout is %v, want %v", d.Timeout, 10*time.Second)
+	}
+	want := net.KeepAliveConfig{
+		Enable:   true,
+		Idle:     30 * time.Second,
+		Interval: 10 * time.Second,
+		Count:    3,
+	}
+	if d.KeepAliveConfig != want {
+		t.Errorf("keepalive config is %+v, want %+v", d.KeepAliveConfig, want)
+	}
+	if d.Control == nil {
+		t.Error("no control function, so TCP_USER_TIMEOUT is never set")
+	}
+
+	// Only keepalive settings still produce a dialer, without a connect
+	// timeout or TCP_USER_TIMEOUT.
+	d = newDialer(&config.SQLServer{Host: "test:123", KeepalivesIdle: 30 * time.Second})
+	if d == nil {
+		t.Fatal("got no dialer for a server with keepalive settings")
+	}
+	if d.Timeout != 0 {
+		t.Errorf("connect timeout is %v, want none", d.Timeout)
+	}
+	if d.Control != nil {
+		t.Error("got a control function without TCP_USER_TIMEOUT configured")
+	}
+	if d.KeepAliveConfig.Idle != 30*time.Second {
+		t.Errorf("keepalive idle is %v, want %v", d.KeepAliveConfig.Idle, 30*time.Second)
 	}
 }

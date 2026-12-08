@@ -350,6 +350,7 @@ fn databases_from_cfg(
 
             config.dbname(&db.cloud_name);
             config.application_name("encore");
+            apply_socket_settings(&mut config, &server);
 
             let mut tls_builder = native_tls::TlsConnector::builder();
             if let Some(tls_config) = &server.tls_config {
@@ -440,6 +441,32 @@ fn databases_from_cfg(
     }
 
     Ok(databases)
+}
+
+/// Applies the optional socket-level settings from the server config.
+///
+/// Zero counts as unset for each of them, since zero is not a useful value for
+/// any of them and the clients read some of them as the system default anyway.
+fn apply_socket_settings(config: &mut tokio_postgres::Config, server: &pb::SqlServer) {
+    use std::time::Duration;
+
+    if let Some(ms) = server.tcp_user_timeout_ms.filter(|ms| *ms > 0) {
+        // Only the platforms that have TCP_USER_TIMEOUT act on this; the
+        // client ignores it elsewhere.
+        config.tcp_user_timeout(Duration::from_millis(ms.into()));
+    }
+    if let Some(secs) = server.keepalives_idle_s.filter(|secs| *secs > 0) {
+        config.keepalives_idle(Duration::from_secs(secs.into()));
+    }
+    if let Some(secs) = server.keepalives_interval_s.filter(|secs| *secs > 0) {
+        config.keepalives_interval(Duration::from_secs(secs.into()));
+    }
+    if let Some(retries) = server.keepalives_retries.filter(|retries| *retries > 0) {
+        config.keepalives_retries(retries);
+    }
+    if let Some(ms) = server.connect_timeout_ms.filter(|ms| *ms > 0) {
+        config.connect_timeout(Duration::from_millis(ms.into()));
+    }
 }
 
 /// Converts the client key from PKCS#1 to PKCS#8 if necessary.
@@ -538,6 +565,7 @@ mod test {
                 host: "10.0.0.3:5432".into(),
                 kind: pb::ServerKind::Primary as i32,
                 tls_config,
+                ..Default::default()
             }],
             databases: vec![pb::SqlDatabase {
                 rid: "db".into(),
@@ -610,6 +638,65 @@ mod test {
             .expect("an unknown auth method was accepted");
         let err = format!("{err:#}");
         assert!(err.contains("unknown auth method 42"), "{err}");
+    }
+
+    /// The socket settings are what let a query fail after a lost reply
+    /// instead of hanging until the kernel gives up, so they have to reach the
+    /// client config.
+    #[tokio::test]
+    async fn socket_settings_reach_the_client_config() {
+        use std::time::Duration;
+
+        let mut cluster = cluster(None);
+        let server = &mut cluster.servers[0];
+        server.tcp_user_timeout_ms = Some(30_000);
+        server.keepalives_idle_s = Some(30);
+        server.keepalives_interval_s = Some(10);
+        server.keepalives_retries = Some(3);
+        server.connect_timeout_ms = Some(10_000);
+
+        let dbs = from_cfg(cluster, &iam_creds(pb::SqlAuthMethod::Password as i32))
+            .await
+            .unwrap();
+        let cfg = &dbs[&EncoreName::from("db")].config;
+
+        assert_eq!(
+            cfg.get_tcp_user_timeout(),
+            Some(&Duration::from_millis(30_000))
+        );
+        assert_eq!(cfg.get_keepalives_idle(), Duration::from_secs(30));
+        assert_eq!(cfg.get_keepalives_interval(), Some(Duration::from_secs(10)));
+        assert_eq!(cfg.get_keepalives_retries(), Some(3));
+        assert_eq!(
+            cfg.get_connect_timeout(),
+            Some(&Duration::from_millis(10_000))
+        );
+    }
+
+    /// Without socket settings the client's own defaults stand, and a zero is
+    /// read as unset rather than as a value.
+    #[tokio::test]
+    async fn socket_settings_are_optional() {
+        use std::time::Duration;
+
+        let mut cluster = cluster(None);
+        let server = &mut cluster.servers[0];
+        server.tcp_user_timeout_ms = Some(0);
+        server.keepalives_idle_s = Some(0);
+        server.keepalives_interval_s = Some(0);
+        server.keepalives_retries = Some(0);
+        server.connect_timeout_ms = Some(0);
+
+        let dbs = from_cfg(cluster, &iam_creds(pb::SqlAuthMethod::Password as i32))
+            .await
+            .unwrap();
+        let cfg = &dbs[&EncoreName::from("db")].config;
+
+        assert_eq!(cfg.get_tcp_user_timeout(), None);
+        assert_eq!(cfg.get_connect_timeout(), None);
+        assert_eq!(cfg.get_keepalives_interval(), None);
+        assert_eq!(cfg.get_keepalives_retries(), None);
+        assert_eq!(cfg.get_keepalives_idle(), Duration::from_secs(2 * 60 * 60));
     }
 
     /// The proxy opens its backend connection with the database's current

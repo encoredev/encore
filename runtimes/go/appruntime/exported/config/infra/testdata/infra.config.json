@@ -10,6 +10,11 @@
   "sql_servers": [
     {
       "host": "my-db-host:5432",
+      "tcp_user_timeout_ms": 30000,
+      "keepalives_idle_s": 30,
+      "keepalives_interval_s": 10,
+      "keepalives_retries": 3,
+      "connect_timeout_ms": 10000,
       "tls_config": {
         "ca": "test",
         "client_cert": {

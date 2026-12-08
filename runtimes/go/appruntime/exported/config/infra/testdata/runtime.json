@@ -47,7 +47,12 @@
       "host": "my-db-host:5432",
       "server_ca_cert": "test",
       "client_cert": "test",
-      "client_key": "test"
+      "client_key": "test",
+      "tcp_user_timeout": 30000000000,
+      "keepalives_idle": 30000000000,
+      "keepalives_interval": 10000000000,
+      "keepalives_retries": 3,
+      "connect_timeout": 10000000000
     }
   ],
   "pubsub_providers": [

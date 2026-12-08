@@ -188,6 +188,11 @@ func dbConf(srv *config.SQLServer, db *config.SQLDatabase, dbNameOverride string
 		return nil, fmt.Errorf("invalid database uri: %v", err)
 	}
 
+	// Set the socket level settings, if any, before the pool opens connections.
+	if dialer := newDialer(srv); dialer != nil {
+		cfg.ConnConfig.DialFunc = dialer.DialContext
+	}
+
 	// Set the pool size based on the config.
 	cfg.MaxConns = 30
 	if n := db.MaxConnections; n > 0 {

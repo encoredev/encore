@@ -344,6 +344,25 @@ type SQLServer struct {
 	ClientCert string `json:"client_cert,omitempty"`
 	// ClientKey is the PEM-encoded client key, or "" if not required.
 	ClientKey string `json:"client_key,omitempty"`
+
+	// The socket settings below are optional and are left to the defaults of
+	// the Postgres client when zero. They have no effect on Unix domain socket
+	// connections.
+
+	// TCPUserTimeout is how long transmitted data may remain unacknowledged
+	// before the connection is closed. It is only honored on systems where
+	// TCP_USER_TIMEOUT exists, such as Linux.
+	TCPUserTimeout time.Duration `json:"tcp_user_timeout,omitempty"`
+	// KeepalivesIdle is how long a connection may be idle before a keepalive
+	// probe is sent.
+	KeepalivesIdle time.Duration `json:"keepalives_idle,omitempty"`
+	// KeepalivesInterval is how long to wait between keepalive probes.
+	KeepalivesInterval time.Duration `json:"keepalives_interval,omitempty"`
+	// KeepalivesRetries is how many keepalive probes may go unanswered before
+	// the connection is closed.
+	KeepalivesRetries int `json:"keepalives_retries,omitempty"`
+	// ConnectTimeout is how long to wait for a connection attempt to succeed.
+	ConnectTimeout time.Duration `json:"connect_timeout,omitempty"`
 }
 
 type SQLDatabase struct {

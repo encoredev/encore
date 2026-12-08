@@ -230,7 +230,12 @@ func parseInfraConfigEnv(infraCfgPath string) *Runtime {
 	cfg.SQLServers = make([]*SQLServer, len(infraCfg.SQLServers))
 	for i, sqlServer := range infraCfg.SQLServers {
 		cfg.SQLServers[i] = &SQLServer{
-			Host: sqlServer.Host,
+			Host:               sqlServer.Host,
+			TCPUserTimeout:     time.Duration(sqlServer.TCPUserTimeoutMS) * time.Millisecond,
+			KeepalivesIdle:     time.Duration(sqlServer.KeepalivesIdleS) * time.Second,
+			KeepalivesInterval: time.Duration(sqlServer.KeepalivesIntervalS) * time.Second,
+			KeepalivesRetries:  sqlServer.KeepalivesRetries,
+			ConnectTimeout:     time.Duration(sqlServer.ConnectTimeoutMS) * time.Millisecond,
 		}
 		if sqlServer.TLSConfig != nil && !sqlServer.TLSConfig.Disabled {
 			cfg.SQLServers[i].ServerCACert = sqlServer.TLSConfig.CA
