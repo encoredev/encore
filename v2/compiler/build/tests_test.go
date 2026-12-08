@@ -2,8 +2,6 @@ package build
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"go/token"
 	"slices"
 	"strings"
@@ -60,13 +58,5 @@ func linkedStaticConfig(t *testing.T, args []string) config.Static {
 		t.Fatalf("no static config in ldflags %q", args[i+1])
 	}
 	encoded, _, _ = strings.Cut(encoded, "'")
-	data, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		t.Fatalf("decode the linked static config: %v", err)
-	}
-	var static config.Static
-	if err := json.Unmarshal(data, &static); err != nil {
-		t.Fatalf("parse the linked static config: %v", err)
-	}
-	return static
+	return *config.ParseStatic(encoded)
 }
