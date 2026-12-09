@@ -2,7 +2,7 @@ name: Latest v2 build
 
 on:
   push:
-    branches: [v2]
+    branches: [main]
   workflow_dispatch:
     inputs:
       skip_smoke:
@@ -23,8 +23,8 @@ concurrency:
 jobs:
   prepare:
     runs-on: blacksmith-4vcpu-ubuntu-2404
-    # Manual runs may only publish the v2 branch.
-    if: github.ref == 'refs/heads/v2'
+    # Manual runs may only publish main.
+    if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
       id-token: write
@@ -446,7 +446,7 @@ jobs:
   notify:
     needs: [prepare, build, components-mirror, smoke, containers, upload]
     if: >-
-      ${{ github.ref == 'refs/heads/v2' && !cancelled() &&
+      ${{ github.ref == 'refs/heads/main' && !cancelled() &&
       (failure() || (needs.smoke.result == 'success' && needs.containers.result == 'success' && needs.upload.result == 'success')) }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     continue-on-error: true

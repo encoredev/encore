@@ -420,7 +420,7 @@ to be confirmed before the first release.
 ### Adding workspace dependencies to published crates
 
 The `Rust SDK publishing` job in `.github/workflows/ci.yml` runs on every pull
-request, and on pushes to `main` and `v2`. It checks the release plan,
+request, and on pushes to `main`. It checks the release plan,
 tests the release validation logic, verifies package archives with Cargo, and
 compiles a standalone SDK consumer. It does not publish anything or require a
 crates.io token.
