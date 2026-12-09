@@ -119,9 +119,12 @@ pub(crate) fn run() -> anyhow::Result<()> {
         .ok()
         .filter(|out| out.status.success())
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string());
-    // `encore 2.0.0-alpha.17+abc123`: the version without its commit.
+    // `encore 2.0.0-alpha.17`, or `encore 2.0.0-alpha.17+abc123` from earlier
+    // releases, or `encore v2.0.0` should --version gain the tag's `v`: the
+    // version without its `v` or commit.
     let installed_version = |installed: &str| {
         let version = installed.split_whitespace().last().unwrap_or_default();
+        let version = version.strip_prefix('v').unwrap_or(version);
         version.split('+').next().unwrap_or_default().to_string()
     };
     match installed {
