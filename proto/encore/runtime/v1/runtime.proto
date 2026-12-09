@@ -2,6 +2,7 @@ syntax = "proto3";
 package encore.runtime.v1;
 
 import "encore/runtime/v1/infra.proto";
+import "encore/runtime/v1/redaction.proto";
 import "encore/runtime/v1/secretdata.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/empty.proto";
@@ -74,6 +75,47 @@ message Deployment {
 
   // The metrics used by this deployment.
   repeated Metric metrics = 10;
+
+  // The VCS revision the deployed application was built from.
+  string revision = 11;
+
+  reserved 12;
+  reserved "hosted_trace_collectors";
+
+  // What the gateway this process hosts serves by, where it differs from
+  // what the process's own code is configured with. Set by the container
+  // supervisor in a gateway program's slice only. Absent: the gateway serves
+  // by the fields above.
+  GatewayProgram gateway_program = 14;
+
+  // The Request Context fields the app declares (parser ADR 0009), each with
+  // how it travels. Every process gets all of them, so a field it only binds
+  // by name travels as declared.
+  repeated ReqctxField reqctx_fields = 15;
+
+  // The Workers hosted by this deployment, each as "<service>.<worker>". A
+  // Worker runs where it is listed, and only there; its service need not be
+  // hosted with it.
+  repeated string hosted_workers = 16;
+}
+
+// A gateway program's gateway, in a container: the process of a service
+// hosting a gateway, which serves it with the service's Middleware. Its code
+// is a service's, configured by the Deployment as a service's is: it calls
+// every service through the container's egress endpoint, which signs those
+// calls. Its gateway dials the services it forwards to itself, and has the
+// supervisor's signing service sign the requests for other containers.
+message GatewayProgram {
+  // Where the gateway sends the requests it routes: the services beside it
+  // on loopback, with noop, and every other at its base URL, with the
+  // method its calls are signed with, without keys.
+  ServiceDiscovery service_discovery = 1;
+
+  // The other services in the container, which the gateway reaches on
+  // loopback without signing. Where the program takes the container's
+  // external port, with their routes and push sockets, for healthz, Pub/Sub
+  // pushes and calls from other containers, as the edge's slice has them.
+  repeated HostedService colocated_services = 2;
 }
 
 message Observability {
@@ -81,6 +123,20 @@ message Observability {
   repeated TracingProvider tracing = 1;
   repeated MetricsProvider metrics = 2;
   repeated LogsProvider logs = 3;
+  Telemetry telemetry = 4;
+}
+
+message Telemetry {
+  reserved 1;
+  reserved "capture_payloads";
+  // Additional headers to redact, case-insensitively.
+  repeated string redacted_headers = 2;
+  // Record cache keys on spans.
+  bool capture_cache_keys = 3;
+  // Mark requests and warn when outgoing calls lose their context.
+  bool check_propagation = 4;
+  // Record credentials unredacted for local request replay.
+  bool record_credentials = 5;
 }
 
 message HostedService {
@@ -96,6 +152,107 @@ message HostedService {
   // The log configuration to use for this service.
   // If unset it defaults to "trace".
   optional string log_config = 3;
+
+  // The routes of every endpoint the service declares, exposed on a gateway
+  // or not: what a gateway names, and captures, the requests it hands the
+  // service by. Carried wherever a gateway hands it requests: in the
+  // gateway's slice, its gateway program's, a local run's, and an infra
+  // config's.
+  repeated Route routes = 4;
+
+  // The unix socket the process serving the service takes Pub/Sub push
+  // messages on (encore.runtime.push.v1.PubSubPush). Set by the container
+  // supervisor, for a service with push subscriptions: in the service's
+  // slice, where its process listens, and in the gateway's, which delivers
+  // to it. In a container without a gateway, the supervisor delivers to it.
+  optional string push_socket = 5;
+
+  // The Worker of the service this process runs, in a process's own slice.
+  // Unset: the service's main process. A Worker's process serves no
+  // requests, and consumes only the subscriptions assigned to it.
+  optional string worker = 6;
+
+  // Route is one route of an endpoint the service declares, which the
+  // service serves.
+  message Route {
+    // The path template, in matchit syntax: "/users/{id}", or
+    // "/assets/{*rest}" for a catch-all. gRPC routes use the literal
+    // "/pkg.Service/Method".
+    string path = 1;
+
+    // The uppercase HTTP methods this route answers. Empty means all methods.
+    repeated string methods = 2;
+
+    // The endpoint the route belongs to. Absent: unknown; nothing of its
+    // requests beyond the route is recorded (no name, no bodies).
+    optional Endpoint endpoint = 3;
+  }
+}
+
+// An endpoint a service declares, as telemetry records its requests.
+message Endpoint {
+  // The Endpoint Name.
+  string name = 1;
+
+  // How its requests are recorded. Unset: headers and URLs as for any
+  // request, no bodies.
+  oneof recording {
+    // A Sensitive Endpoint: only its method, route, status and timing.
+    Sensitive sensitive = 2;
+    Redaction redaction = 3;
+  }
+
+  // For an endpoint written with Encore's API framework, the code that serves
+  // it (api.v1 EndpointDef.handler), which the service's program binds its
+  // handlers by. Empty otherwise.
+  string handler = 4;
+
+  // For an endpoint written with Encore's API framework, the most bytes a
+  // request's body may hold (api.v1 EndpointDef.body_limit), which its
+  // program enforces. Unset: no limit.
+  optional uint64 body_limit = 5;
+
+  // The endpoint's effective key/value tags (domain -> service -> group ->
+  // route), exposed to endpoint middleware via EndpointInfo.
+  map<string, string> tags = 6;
+
+  // The gateways exposing this endpoint, sorted (from effective expose rules).
+  repeated string exposed_on = 7;
+
+  // Whether the endpoint handles the raw HTTP request directly.
+  bool raw = 8;
+
+  // Whether the endpoint is a streaming (WebSocket) endpoint.
+  bool stream = 9;
+}
+
+// A Sensitive Endpoint's recording: none of its bodies, headers, query
+// string, or path parameter values.
+message Sensitive {}
+
+// Recorded, with what is sensitive in it redacted.
+message Redaction {
+  // Bodies, by format. A body in a format listed here is redacted by its
+  // rules; one in another format is withheld. A body is read as each listed
+  // format in turn, strictest first (JSON, then a form, then protobuf), its
+  // declared content type ignored, and redacted by the rules of the first
+  // format it is; withheld when it is none of them or cannot be read. Empty: nothing
+  // to redact; recorded as sent, whatever its format. At most one entry per
+  // format. An omit rule overrides all format rules.
+  repeated RedactionRules request = 1;
+  repeated RedactionRules response = 2;
+
+  // The parameters holding Sensitive Values, each recorded redacted whole:
+  // a header's value as `[REDACTED]` (names lowercase, matched
+  // case-insensitively), a query parameter's value as `REDACTED` (a name
+  // also matches its deep-object form, "card" "card[number]"), a path
+  // parameter's segment as `REDACTED` (named as in the route template),
+  // and a cookie's value as `[REDACTED]` within `cookie` and `set-cookie`.
+  repeated string request_headers = 3;
+  repeated string response_headers = 4;
+  repeated string query = 5;
+  repeated string path_params = 6;
+  repeated string cookies = 7;
 }
 
 message ServiceAuth {
@@ -116,8 +273,14 @@ message TracingProvider {
   // The unique resource id for this provider.
   string rid = 1;
 
+  // The first provider with rules or a legacy rate sets process-wide head sampling.
+  // These rules override that provider's legacy Encore rules and rate.
+  repeated SamplingConfig sampling_config = 2;
+
   oneof provider {
     EncoreTracingProvider encore = 10;
+    OtlpGrpc otlp_grpc = 11;
+    OtlpHttp otlp_http = 12;
   }
 
   message EncoreTracingProvider {
@@ -170,46 +333,24 @@ message MetricsProvider {
   // The unique resource id for this provider.
   string rid = 1;
 
+  // Export interval per provider. Unset: 60s.
   google.protobuf.Duration collection_interval = 2;
+  Temporality temporality = 3;
+
+  enum Temporality {
+    // Cumulative.
+    TEMPORALITY_UNSPECIFIED = 0;
+    TEMPORALITY_CUMULATIVE = 1;
+    // Changes since the last export; gauges and up-down counters stay cumulative.
+    TEMPORALITY_DELTA = 2;
+  }
+
+  reserved 10 to 14;
+  reserved "encore_cloud", "gcp", "aws", "prom_remote_write", "datadog";
 
   oneof provider {
-    GCPCloudMonitoring encore_cloud = 10;
-    GCPCloudMonitoring gcp = 11;
-    AWSCloudWatch aws = 12;
-    PrometheusRemoteWrite prom_remote_write = 13;
-    Datadog datadog = 14;
-  }
-
-  message GCPCloudMonitoring {
-    // The GCP project id to send metrics to.
-    string project_id = 1;
-
-    // The enum value for the monitored resource this application is monitoring.
-    // See https://cloud.google.com/monitoring/api/resources for valid values.
-    string monitored_resource_type = 2;
-
-    // The labels to specify for the monitored resource.
-    // Each monitored resource type has a pre-defined set of labels that must be set.
-    // See https://cloud.google.com/monitoring/api/resources for expected labels.
-    map<string, string> monitored_resource_labels = 3;
-
-    // The mapping between metric names in Encore and metric names in GCP.
-    map<string, string> metric_names = 4;
-  }
-
-  message AWSCloudWatch {
-    // The namespace to use for metrics.
-    string namespace = 1;
-  }
-
-  message PrometheusRemoteWrite {
-    // The URL to send metrics to.
-    SecretData remote_write_url = 1;
-  }
-
-  message Datadog {
-    string site = 1;
-    SecretData api_key = 2;
+    OtlpGrpc otlp_grpc = 15;
+    OtlpHttp otlp_http = 16;
   }
 }
 
@@ -217,7 +358,10 @@ message LogsProvider {
   // The unique resource id for this provider.
   string rid = 1;
 
-  // Not yet implemented.
+  oneof provider {
+    OtlpGrpc otlp_grpc = 10;
+    OtlpHttp otlp_http = 11;
+  }
 }
 
 message EncoreAuthKey {
@@ -236,6 +380,34 @@ message ServiceDiscovery {
 
     // The auth methods to use when talking to this service.
     repeated ServiceAuth auth_methods = 2;
+  }
+
+  // Where gateways this container does not host are served, keyed by the
+  // gateway's encore name. A public request whose host picks one of them is
+  // relayed to its container as it came, signed with the gateway's auth
+  // method, and served there. One this container hosts is served here, its
+  // entry unused.
+  map<string, GatewayLocation> gateways = 2;
+
+  message GatewayLocation {
+    // The base URL of the container serving the gateway (including scheme and
+    // port).
+    string base_url = 1;
+
+    // The auth methods to use when relaying a request to it.
+    repeated ServiceAuth auth_methods = 2;
+
+    // Deprecated: use origins.
+    //
+    // The hostnames the gateway accepts requests for, as written before
+    // origins: read only when origins is empty, as `https://<hostname>`
+    // each, and none making the gateway the catch-all.
+    repeated string hostnames = 3 [deprecated = true];
+
+    // The gateway's origins (gateway ADR 0005), whose hosts the edge matches
+    // as a hosted gateway's: exactly, then the most specific pattern, then
+    // "*", the catch-all.
+    repeated string origins = 4;
   }
 }
 
@@ -291,10 +463,32 @@ message EncoreCloudProvider {
   repeated EncoreAuthKey auth_keys = 3;
 }
 
+// A Request Context field the app declares.
+message ReqctxField {
+  // The field's name.
+  string name = 1;
+
+  // Whether the field travels on the Pub/Sub messages published with it
+  // set, to the handlers that receive them.
+  bool pubsub = 2;
+
+  // Whether the value is put on the request's spans, as the attribute
+  // `encore.ctx.<name>`.
+  bool trace = 3;
+}
+
 message Metric {
   // The encore name of the metric.
   string encore_name = 1;
 
   // The services that have access to this metric.
   repeated string services = 2;
+
+  // What the app declares it with: its exported name's instrument takes
+  // these where it is registered without them, as a metric bound by name
+  // elsewhere than its declaration is.
+  string unit = 3;
+  string description = 4;
+  // A histogram's bucket boundaries; empty for the defaults.
+  repeated double buckets = 5;
 }

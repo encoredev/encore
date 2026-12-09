@@ -1,0 +1,318 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+
+// Objects is the objects in an app's local buckets. It reads the store on
+// disk, so the workspace need not be open.
+//
+// Keys are full object keys, and are what Cloud Storage takes: any name of
+// 1-1024 bytes but "." and "..", without a carriage return or line feed. A key
+// is not a path: "../x" and "/x" are objects in the bucket like any other.
+// A "folder" is a key prefix ending in "/"; an empty folder exists as a
+// zero-byte placeholder object whose key is the prefix itself (see
+// CreateFolder). Listings report placeholders as prefixes, never as objects.
+//
+// An object's bytes do not go through this service: a browser cannot stream a
+// request body, and a download wants a plain URL. DownloadUrl and UploadUrl
+// give URLs to GET and PUT them at instead. They are signed with a key the
+// daemon keeps, so they stay good across the daemon restarting, for as long
+// as they say. An object moved either way is at most 1 GiB.
+service Objects {
+  // ListBuckets lists the buckets the app declares, with what each holds.
+  rpc ListBuckets(ListBucketsRequest) returns (ListBucketsResponse);
+
+  // List lists a page of a bucket's objects.
+  rpc List(ListObjectsRequest) returns (ListObjectsResponse);
+
+  // Search finds objects across a whole folder, not only the pages listed.
+  rpc Search(SearchObjectsRequest) returns (SearchObjectsResponse);
+
+  // Stat returns one object's metadata.
+  rpc Stat(StatObjectRequest) returns (StatObjectResponse);
+
+  // Delete deletes objects.
+  rpc Delete(DeleteObjectsRequest) returns (DeleteObjectsResponse);
+
+  // CreateFolder creates an empty folder by writing its placeholder object.
+  rpc CreateFolder(CreateFolderRequest) returns (CreateFolderResponse);
+
+  // DownloadUrl returns a URL to GET an object's bytes from.
+  rpc DownloadUrl(DownloadUrlRequest) returns (ObjectUrl);
+
+  // UploadUrl returns a URL to PUT an object's bytes to. The request's
+  // Content-Type is stored as the object's.
+  rpc UploadUrl(UploadUrlRequest) returns (ObjectUrl);
+
+  // Usage measures how much a bucket, or part of one, holds.
+  rpc Usage(ObjectUsageRequest) returns (ObjectUsageResponse);
+
+  // Open launches an object, a folder or the bucket itself, as the store keeps
+  // it on disk, with the program this machine has registered for it. For a
+  // client on the machine the daemon runs on, such as the dev dashboard. It
+  // fails with FAILED_PRECONDITION where there is no desktop to open it in, as
+  // over SSH.
+  rpc Open(OpenObjectRequest) returns (OpenObjectResponse);
+
+  // Reveal opens this machine's file manager on the folder holding an object,
+  // a folder or the bucket itself, with it selected where the platform can.
+  // As Open, it needs a desktop.
+  rpc Reveal(RevealObjectRequest) returns (RevealObjectResponse);
+}
+
+message ListBucketsRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ListBucketsResponse {
+  // Sorted by name.
+  repeated BucketInfo buckets = 1;
+}
+
+// BucketInfo is a bucket the app declares, and what it holds locally.
+message BucketInfo {
+  // The Encore name of the bucket.
+  string name = 1;
+  bool versioned = 2;
+  bool public = 3;
+  // The number of objects stored locally.
+  uint64 object_count = 4;
+  // The total size in bytes of the objects stored locally.
+  uint64 total_size = 5;
+  // The bucket's doc comment; empty when it has none.
+  string doc = 6;
+  // The directory the bucket's objects are kept in on this machine: a file per
+  // object, with each object's metadata in a sidecar beside it. It may not
+  // exist yet, until something is written to the bucket.
+  string local_dir = 7;
+  // The class an upload gets when it names none: "standard", "infrequent",
+  // "cold" or "auto" (the provider moves objects by how often they are read;
+  // locally nothing moves).
+  string storage_class = 8;
+  // The bucket's lifecycle rules, in declaration order. Locally they are
+  // applied when the app's object storage starts and then hourly; not in
+  // `encore test`.
+  repeated BucketLifecycleRule lifecycle = 9;
+  // Every object is kept, and can't be deleted or overwritten, for at least
+  // this many days after it was written. Unset: no retention.
+  optional uint32 retention_days = 10;
+  // Whether an object may carry a retain-until time of its own.
+  bool object_retention = 11;
+}
+
+// BucketLifecycleRule is what a bucket does to objects as they age: an
+// optional prefix and at least one action. Days count from when an object was
+// written, or for the noncurrent fields, from when it was replaced or removed.
+message BucketLifecycleRule {
+  // Only objects whose keys start with it. Unset: every object.
+  optional string prefix = 1;
+  optional uint32 move_to_infrequent_after_days = 2;
+  optional uint32 move_to_cold_after_days = 3;
+  optional uint32 delete_after_days = 4;
+  // Versioned buckets only.
+  optional uint32 delete_noncurrent_after_days = 5;
+  optional uint32 keep_noncurrent_versions = 6;
+}
+
+// ObjectAttrs is an object's metadata.
+message ObjectAttrs {
+  string key = 1;
+  uint64 size = 2;
+  // Empty when unknown.
+  string content_type = 3;
+  string etag = 4;
+  int64 generation = 5;
+  // RFC 3339.
+  string time_created = 6;
+  // RFC 3339.
+  string updated = 7;
+  // Where the app's own code would hand the object out: the URL the app's
+  // emulator serves it at. Only for an object in a public bucket, and only
+  // while the app is running, since the emulator is the session's.
+  string public_url = 8;
+  // Empty when unset.
+  string cache_control = 9;
+  // Empty when unset.
+  string content_disposition = 10;
+  // The object's custom metadata.
+  map<string, string> metadata = 11;
+  // "standard", "infrequent" or "cold"; "auto" for every object of an auto
+  // bucket. Empty for a class Encore doesn't model.
+  string storage_class = 12;
+  // RFC 3339: the object can't be deleted or overwritten before it. Empty
+  // when no retention keeps it: neither its own nor the bucket's.
+  string retain_until = 13;
+}
+
+message ListObjectsRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the bucket.
+  string bucket = 2;
+  // Only keys starting with this. A folder's prefix ends with "/".
+  string prefix = 3;
+  // List every key under the prefix instead of rolling keys up under the next
+  // "/" into prefixes (a folder view).
+  bool recursive = 4;
+  // Items per page, objects and prefixes together. 0 means the most there
+  // may be, 1000.
+  uint32 page_size = 5;
+  // `next_page_token` from the page before; empty for the first.
+  string page_token = 6;
+}
+
+message ListObjectsResponse {
+  // Sorted by key.
+  repeated ObjectAttrs objects = 1;
+  // The common prefixes ("folders") of a folder view, sorted. Always empty
+  // when recursive.
+  repeated string prefixes = 2;
+  // Empty on the last page.
+  string next_page_token = 3;
+}
+
+// SearchMode is how SearchObjectsRequest.query is matched against keys.
+enum SearchMode {
+  SEARCH_MODE_UNSPECIFIED = 0;
+  // Keys in the folder that start with the query, relative to the folder.
+  SEARCH_MODE_PREFIX = 1;
+  // Keys in the folder that match the query, relative to the folder, as a
+  // Cloud Storage `matchGlob` pattern: `?` is one character and `*` any run of
+  // them within a path segment, `**` any run across segments, `[abc]` and
+  // `[!a-z]` a class, `{a,b}` alternatives, and `\x` the character `x`. The
+  // pattern says its own depth: `recursive` does not apply.
+  SEARCH_MODE_GLOB = 2;
+}
+
+message SearchObjectsRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the bucket.
+  string bucket = 2;
+  // The folder to search in; empty for the bucket's root.
+  string prefix = 3;
+  // Matched against the key relative to `prefix`.
+  string query = 4;
+  // UNSPECIFIED means PREFIX.
+  SearchMode mode = 5;
+  // Search subfolders too, not only the folder's own objects. For PREFIX.
+  bool recursive = 6;
+  // Objects per page. 0 means the most there may be, 1000.
+  uint32 page_size = 7;
+  // `next_page_token` from the page before; empty for the first.
+  string page_token = 8;
+}
+
+message SearchObjectsResponse {
+  // Sorted by key. Folder placeholders are never found.
+  repeated ObjectAttrs objects = 1;
+  // Empty on the last page.
+  string next_page_token = 2;
+}
+
+message StatObjectRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the bucket.
+  string bucket = 2;
+  string key = 3;
+}
+
+message StatObjectResponse {
+  ObjectAttrs attrs = 1;
+}
+
+message DeleteObjectsRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the bucket.
+  string bucket = 2;
+  // The objects to delete, each by its key; at most 1000. A key that is not
+  // there is passed over. A folder is deleted by its placeholder key (the
+  // prefix, trailing "/" included), and only when it is empty — or will be,
+  // once the other keys named are deleted.
+  repeated string keys = 3;
+  // With `recursive`: delete every object whose key starts with this, or
+  // every object in the bucket when it is empty.
+  string prefix = 4;
+  // Delete by `prefix` rather than by `keys`. Explicit, so that a request
+  // that names nothing deletes nothing.
+  bool recursive = 5;
+}
+
+message DeleteObjectsResponse {
+  // The number of objects deleted.
+  uint64 deleted = 1;
+}
+
+message CreateFolderRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the bucket.
+  string bucket = 2;
+  // The folder's key prefix; must end with "/".
+  string prefix = 3;
+}
+
+message CreateFolderResponse {}
+
+message DownloadUrlRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the bucket.
+  string bucket = 2;
+  string key = 3;
+  // How long the URL stays valid. 0 means the default (15 minutes); at most
+  // an hour.
+  uint32 ttl_seconds = 4;
+  // Serve the object as a file to save, rather than to show.
+  bool attachment = 5;
+}
+
+message UploadUrlRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the bucket.
+  string bucket = 2;
+  string key = 3;
+  // How long the URL stays valid. 0 means the default (15 minutes); at most
+  // an hour. The PUT's Content-Type is stored as the object's.
+  uint32 ttl_seconds = 4;
+}
+
+// ObjectUrl is a URL an object's bytes can be read from or written to by
+// whoever has it, until it expires.
+message ObjectUrl {
+  string url = 1;
+  // RFC 3339.
+  string expires_at = 2;
+}
+
+message ObjectUsageRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the bucket.
+  string bucket = 2;
+  // Only keys starting with this.
+  string prefix = 3;
+}
+
+message ObjectUsageResponse {
+  // The number of matching objects.
+  uint64 object_count = 1;
+  // The total size in bytes of the matching objects.
+  uint64 total_size = 2;
+}
+
+message OpenObjectRequest {
+  WorkspaceRef workspace = 1;
+  string bucket = 2;
+  // An object's key, a folder's prefix (ending in "/"), or empty for the
+  // bucket.
+  string key = 3;
+}
+
+message OpenObjectResponse {}
+
+message RevealObjectRequest {
+  WorkspaceRef workspace = 1;
+  string bucket = 2;
+  // An object's key, a folder's prefix (ending in "/"), or empty for the
+  // bucket.
+  string key = 3;
+}
+
+message RevealObjectResponse {}

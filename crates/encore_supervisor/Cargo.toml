@@ -1,0 +1,94 @@
+[package]
+name = "encore-supervisor"
+version = "0.1.0"
+edition = "2024"
+
+# PID 1 in every image `encore build` produces, and the container's edge (build
+# ADR 0007). Linked statically against musl, with no dynamic dependencies (TLS
+# is rustls with `aws-lc-rs`, not OpenSSL), so it runs on any base image.
+
+[lib]
+name = "encore_supervisor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "encore-supervisor"
+path = "src/main.rs"
+
+[dependencies]
+# The process-wide rustls provider, `aws-lc-rs`, installed at the start of
+# `main`: it has the post-quantum key exchange `ring` lacks, and naming one
+# keeps rustls from having to pick between the two. See DEVELOPING.md.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+# Collects the processes' output and the supervisor's own records.
+encore-log-collector = { path = "../encore_log_collector" }
+encore-procmgr = { path = "../encore_procmgr" }
+encore-runtimecfg = { path = "../encore_runtimecfg" }
+# Process metrics, exported to the metrics destination; OTLP resource
+# attributes. And the console writer, which writes the supervisor's own logs:
+# to the log collector while it runs, else to stderr off the runtime,
+# dropping them while stderr is not read.
+encore-telemetry = { path = "../encore_telemetry", features = ["pipeline", "console-tracing"] }
+prost = "0.14"
+prost-types = "0.14"
+# The container's edge: the gateway core, serving the external port, egress,
+# Pub/Sub pushes and healthz, in process (build ADR 0007).
+encore-gateway = { path = "../encore_gateway" }
+# The signing service gateway programs sign and verify calls through, as they
+# hold no keys (encore_gateway ADR 0002); its gRPC server's error type.
+encore-call-signing = { path = "../encore_call_signing" }
+tonic = "0.14"
+# Registering each gateway program's process with the signing service as
+# procmgr spawns it: a `UnitExecutor` wrapping procmgr's own.
+async-trait = "0.1"
+# The process log directory, when none is given, and the directories of the
+# push and edge sockets.
+tempfile = "3"
+thiserror = "1.0"
+# Signalling a gateway program that owns the external port to drain, ahead
+# of stopping it, and `prctl`.
+libc = "0.2"
+tokio = { version = "1.38", features = [
+    "macros",
+    "net",
+    "rt-multi-thread",
+    "signal",
+    "sync",
+    "time",
+] }
+tracing = "0.1"
+# Fetching the app secrets held in an external vault, GCP Secret Manager
+# (`secrets`): an access token from the default credential chain, and the
+# Secret Manager REST API. The same versions encore-telemetry's OTLP export
+# links, so the image's binary carries them once.
+base64 = "0.21.5"
+gcloud-auth = { version = "=1.5.0", default-features = false, features = ["jwt-aws-lc-rs", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+serde_json = "1.0"
+# The client trusts the webpki roots and the system's: an image without a CA
+# bundle still works, and a network that re-signs TLS with a root it installs
+# (`SSL_CERT_FILE`, a corporate proxy) does too.
+rustls-native-certs = "0.8"
+webpki-roots = "1"
+tracing-subscriber = { version = "0.3", default-features = false, features = [
+    "env-filter",
+    "registry",
+    "std",
+    "tracing-log",
+] }
+
+# The allocator in images, which run a static musl build: musl's own malloc is
+# slow when many threads allocate, as the edge's workers do on every request,
+# as the gateway's did when it was a process of its own.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+encore-telemetry = { path = "../encore_telemetry", features = ["console-testing"] }
+# The headers a fixture gateway program asks the signing service to verify.
+http = "1.0"
+# Signing a call from another container to a gateway program on the
+# external port, as that container's edge would, for the signing service to
+# verify.
+encore-reqauth = { path = "../encore_reqauth" }
+tokio = { version = "1.38", features = ["io-util", "test-util"] }

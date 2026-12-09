@@ -1,0 +1,386 @@
+---
+title: "encore::storage::redis::hash"
+toc: true
+---
+
+Commands on hashes: a key holding fields, each with a value.
+
+## Structs
+
+### Commands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L420" />
+
+```rust
+pub struct Commands<'a> { /* private fields */ }
+```
+
+The group's commands, run as they are called.
+
+Implements `Clone`, `Copy`.
+
+#### Commands::hget
+
+```rust
+pub async fn hget<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    field: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The value of a field.
+
+#### Commands::hmget
+
+```rust
+pub async fn hmget<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    fields: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The values of the fields, in order, each missing one as `None`.
+
+#### Commands::hgetall
+
+```rust
+pub async fn hgetall<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+Every field and its value: read as a map, or a `Vec` of pairs.
+
+#### Commands::hexists
+
+```rust
+pub async fn hexists(&self, key: impl ToRedisArgs, field: impl ToRedisArgs) -> Result<bool, Error>
+```
+
+Whether the field exists.
+
+#### Commands::hlen
+
+```rust
+pub async fn hlen(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+How many fields the hash has.
+
+#### Commands::hkeys
+
+```rust
+pub async fn hkeys<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The names of the fields.
+
+#### Commands::hvals
+
+```rust
+pub async fn hvals<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The values of the fields.
+
+#### Commands::hrandfield
+
+```rust
+pub async fn hrandfield<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The name of a field chosen at random.
+
+#### Commands::hset
+
+```rust
+pub async fn hset(
+    &self,
+    key: impl ToRedisArgs,
+    field: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Sets a field, returning 1 if it is new and 0 if it was replaced.
+
+#### Commands::hset_multiple
+
+```rust
+pub async fn hset_multiple(
+    &self,
+    key: impl ToRedisArgs,
+    items: &[(impl ToRedisArgs, impl ToRedisArgs)],
+) -> Result<u64, Error>
+```
+
+Sets several fields, returning how many are new.
+
+#### Commands::hset_nx
+
+```rust
+pub async fn hset_nx(
+    &self,
+    key: impl ToRedisArgs,
+    field: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+) -> Result<bool, Error>
+```
+
+Sets a field unless it exists. `false` if it does.
+
+#### Commands::hdel
+
+```rust
+pub async fn hdel(&self, key: impl ToRedisArgs, fields: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+Deletes the fields, returning how many existed.
+
+#### Commands::hincr
+
+```rust
+pub async fn hincr<D: Increment>(
+    &self,
+    key: impl ToRedisArgs,
+    field: impl ToRedisArgs,
+    delta: D,
+) -> Result<D::Reply, Error>
+```
+
+Adds `delta` to the number in a field, returning the result. An
+integer `delta` is `HINCRBY`, replying an `i64`; a float is
+`HINCRBYFLOAT`, replying an `f64`.
+
+#### Commands::hscan
+
+```rust
+pub fn hscan<T: FromRedisValue>(&self, key: impl ToRedisArgs, options: ScanOptions) -> Scan<'a, T>
+```
+
+Iterates over the hash's fields, each a `(field, value)` pair.
+
+### ReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L420" />
+
+```rust
+pub struct ReadCommands<'a> { /* private fields */ }
+```
+
+The group's commands that only read.
+
+Implements `Clone`, `Copy`.
+
+#### ReadCommands::hget
+
+```rust
+pub async fn hget<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    field: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The value of a field.
+
+#### ReadCommands::hmget
+
+```rust
+pub async fn hmget<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    fields: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The values of the fields, in order, each missing one as `None`.
+
+#### ReadCommands::hgetall
+
+```rust
+pub async fn hgetall<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+Every field and its value: read as a map, or a `Vec` of pairs.
+
+#### ReadCommands::hexists
+
+```rust
+pub async fn hexists(&self, key: impl ToRedisArgs, field: impl ToRedisArgs) -> Result<bool, Error>
+```
+
+Whether the field exists.
+
+#### ReadCommands::hlen
+
+```rust
+pub async fn hlen(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+How many fields the hash has.
+
+#### ReadCommands::hkeys
+
+```rust
+pub async fn hkeys<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The names of the fields.
+
+#### ReadCommands::hvals
+
+```rust
+pub async fn hvals<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The values of the fields.
+
+#### ReadCommands::hrandfield
+
+```rust
+pub async fn hrandfield<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The name of a field chosen at random.
+
+#### ReadCommands::hscan
+
+```rust
+pub fn hscan<T: FromRedisValue>(&self, key: impl ToRedisArgs, options: ScanOptions) -> Scan<'a, T>
+```
+
+Iterates over the hash's fields, each a `(field, value)` pair.
+
+### Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L420" />
+
+```rust
+pub struct Queue<'a> { /* private fields */ }
+```
+
+The group's commands, queued on a pipeline or a transaction.
+What each replies is read from `exec`, in the order queued.
+
+#### Queue::hget
+
+```rust
+pub fn hget(&mut self, key: impl ToRedisArgs, field: impl ToRedisArgs) -> &mut Self
+```
+
+The value of a field.
+
+#### Queue::hmget
+
+```rust
+pub fn hmget(&mut self, key: impl ToRedisArgs, fields: impl ToRedisArgs) -> &mut Self
+```
+
+The values of the fields, in order, each missing one as `None`.
+
+#### Queue::hgetall
+
+```rust
+pub fn hgetall(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+Every field and its value: read as a map, or a `Vec` of pairs.
+
+#### Queue::hexists
+
+```rust
+pub fn hexists(&mut self, key: impl ToRedisArgs, field: impl ToRedisArgs) -> &mut Self
+```
+
+Whether the field exists.
+
+#### Queue::hlen
+
+```rust
+pub fn hlen(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+How many fields the hash has.
+
+#### Queue::hkeys
+
+```rust
+pub fn hkeys(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+The names of the fields.
+
+#### Queue::hvals
+
+```rust
+pub fn hvals(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+The values of the fields.
+
+#### Queue::hrandfield
+
+```rust
+pub fn hrandfield(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+The name of a field chosen at random.
+
+#### Queue::hset
+
+```rust
+pub fn hset(
+    &mut self,
+    key: impl ToRedisArgs,
+    field: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+) -> &mut Self
+```
+
+Sets a field, returning 1 if it is new and 0 if it was replaced.
+
+#### Queue::hset_multiple
+
+```rust
+pub fn hset_multiple(
+    &mut self,
+    key: impl ToRedisArgs,
+    items: &[(impl ToRedisArgs, impl ToRedisArgs)],
+) -> &mut Self
+```
+
+Sets several fields, returning how many are new.
+
+#### Queue::hset_nx
+
+```rust
+pub fn hset_nx(
+    &mut self,
+    key: impl ToRedisArgs,
+    field: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+) -> &mut Self
+```
+
+Sets a field unless it exists. `false` if it does.
+
+#### Queue::hdel
+
+```rust
+pub fn hdel(&mut self, key: impl ToRedisArgs, fields: impl ToRedisArgs) -> &mut Self
+```
+
+Deletes the fields, returning how many existed.
+
+#### Queue::hincr
+
+```rust
+pub fn hincr<D: Increment>(
+    &mut self,
+    key: impl ToRedisArgs,
+    field: impl ToRedisArgs,
+    delta: D,
+) -> &mut Self
+```
+
+Adds `delta` to the number in a field, returning the result. An
+integer `delta` is `HINCRBY`, replying an `i64`; a float is
+`HINCRBYFLOAT`, replying an `f64`.

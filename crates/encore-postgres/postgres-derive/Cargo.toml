@@ -1,0 +1,19 @@
+[package]
+publish = false
+name = "postgres-derive"
+version = "0.4.6"
+authors = ["Steven Fackler <sfackler@palantir.com>"]
+license = "MIT OR Apache-2.0"
+edition = "2024"
+description = "An internal crate used by postgres-types"
+repository = "https://github.com/sfackler/rust-postgres"
+
+[lib]
+proc-macro = true
+test = false
+
+[dependencies]
+syn = "2.0"
+proc-macro2 = "1.0"
+quote = "1.0"
+heck = "0.5"

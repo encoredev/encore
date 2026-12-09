@@ -1,0 +1,6 @@
+#!/bin/sh
+# The Rust driver: builds and runs it, which prints the transcript of
+# $CONFORMANCE_TARGET on stdout; cargo's own output goes to stderr.
+set -e
+cd "$(dirname "$0")"
+exec cargo run -q -p encore-grpc-conformance-driver

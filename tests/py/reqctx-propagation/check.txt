@@ -1,0 +1,14 @@
+# The fixture's check spec: `encore check < check.txt` from this directory.
+# Each endpoint answers 500 when orders saw other Request Context than the
+# frontend set, or a span in another trace. Response IDs come from child spans
+# created with tracing.span in the handlers.
+
+curl /checkout/alice -f -s
+curl '/checkout/root?tenant_id=globex' -f -s
+# A Flask service, which calls orders on.
+curl /billing/carol -f -s
+curl /unset -f -s
+# A client cannot set a field: the edge strips the header.
+curl /forged -f -s -H 'x-encore-meta-ctx-user: eyJpZCI6Im1hbGxvcnkifQ'
+# A plain client sends no fields; the propagation check reports the call.
+curl /plain -f -s

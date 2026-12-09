@@ -1,0 +1,22 @@
+file_format: definition/2
+spans:
+  - type: encore.service.start
+    kind: internal
+    requirement_level: recommended
+    stability: development
+    brief: >
+      A request held while the service it is for starts, from when the
+      request asked for the service until the service accepts connections,
+      or fails to start or to be ready in time: then an error, its status
+      message saying why. A child of the span the request was sent in, under
+      the resource of the run proxy.
+    name:
+      note: "encore.service.start"
+    annotations:
+      encore.scope.name: encore.runtime
+    attributes:
+      - ref: encore.target.service.name
+      - ref: error.type
+        brief: "`start_failed` or `timeout`."
+        requirement_level:
+          conditionally_required: If the service did not start.

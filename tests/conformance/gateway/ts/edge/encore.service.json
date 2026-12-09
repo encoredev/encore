@@ -1,0 +1,6 @@
+{
+  "name": "edge",
+  "lang": "typescript",
+  "dev": { "cmd": ["node", "main.ts"] },
+  "gateway": {}
+}

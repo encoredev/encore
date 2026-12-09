@@ -1,0 +1,71 @@
+---
+title: "encore::telemetry::http"
+toc: true
+---
+
+Server spans for HTTP handlers.
+
+## Structs
+
+### TraceLayer
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry/http.rs#L127" />
+
+```rust
+pub struct TraceLayer;
+```
+
+Tower layer returned by [`layer`](#layer).
+
+Implements `Clone`, `Copy`, `Debug`, `Default`, `Layer<S>`.
+
+### TraceService
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry/http.rs#L139" />
+
+```rust
+pub struct TraceService<S> { /* private fields */ }
+```
+
+Tower service produced by [`TraceLayer`](#tracelayer).
+
+Implements `Clone`, `Debug`, `Service<Request<ReqBody>>`.
+
+## Functions
+
+### start_span
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry/http.rs#L32" />
+
+```rust
+pub fn start_span<B>(request: &http::Request<B>) -> crate::opentelemetry::Context
+```
+
+Start a server span and return the context to use for the handler.
+
+Run the handler future with `FutureExt::with_context`
+and end the span when the request finishes. Only deployed policy can
+supply URL and header attributes. Without a policy route, the span is
+named by method alone (`HTTP` for an unrecognized method).
+
+```rust
+use encore::opentelemetry::trace::{FutureExt, TraceContextExt};
+use encore::telemetry::http::start_span;
+
+async fn handle(request: http::Request<()>) {
+    let ctx = start_span(&request);
+    async { /* handle the original request */ }.with_context(ctx.clone()).await;
+    ctx.span().end();
+}
+```
+
+### layer
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry/http.rs#L121" />
+
+```rust
+pub fn layer() -> TraceLayer
+```
+
+Returns a `tower_layer::Layer` that wraps incoming HTTP requests in an
+Encore `SERVER` span and extracts W3C trace context and Encore Request
+Context headers.
+
+[`crate::run`](/rs/runtime/encore-dev#run) applies this layer automatically unless tracing is disabled
+via [`crate::Builder::without_tracing`](/rs/runtime/encore-dev#builderwithout_tracing).

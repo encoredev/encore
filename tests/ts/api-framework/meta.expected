@@ -1,0 +1,1008 @@
+{
+  "resources": {
+    "gateways": {
+      "api": {
+        "cors": {
+          "staticAllowedHeaders": ["accept-language", "x-token"],
+          "staticExposedHeaders": ["content-language"]
+        },
+        "name": "api",
+        "routes": [
+          {
+            "path": "/orders",
+            "service": "orders"
+          },
+          {
+            "path": "/orders/customers",
+            "service": "orders"
+          },
+          {
+            "path": "/orders/streams",
+            "service": "orders"
+          },
+          {
+            "path": "/chat/{room}",
+            "service": "users"
+          },
+          {
+            "path": "/countdown",
+            "service": "users"
+          },
+          {
+            "path": "/files/{*path}",
+            "service": "users"
+          },
+          {
+            "path": "/hook",
+            "service": "users"
+          },
+          {
+            "path": "/login",
+            "service": "users"
+          },
+          {
+            "path": "/recall",
+            "service": "users"
+          },
+          {
+            "path": "/remember",
+            "service": "users"
+          },
+          {
+            "path": "/sum",
+            "service": "users"
+          },
+          {
+            "path": "/tags",
+            "service": "users"
+          },
+          {
+            "path": "/users",
+            "service": "users"
+          },
+          {
+            "path": "/users/{id}",
+            "service": "users"
+          }
+        ]
+      }
+    },
+    "services": {
+      "orders": {
+        "apiSpecs": [
+          {
+            "encore": {
+              "endpoints": [
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Place takes an order.",
+                    "handler": "orders.ts#place"
+                  },
+                  "name": "place",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "orders"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["POST"],
+                        "request": {
+                          "json": {
+                            "struct": {
+                              "fields": [
+                                {
+                                  "name": "item",
+                                  "schema": {
+                                    "string": {}
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {}
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Customers says how many users there are to take orders from, asking the\nusers service's private count endpoint with its generated client.",
+                    "handler": "orders.ts#customers"
+                  },
+                  "name": "customers",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "orders"
+                        },
+                        {
+                          "value": "customers"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "customers",
+                                "schema": {
+                                  "float": {}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "List lists the orders.",
+                    "handler": "orders.ts#list"
+                  },
+                  "name": "list",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "orders"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "orders",
+                                "schema": {
+                                  "array": {
+                                    "items": {
+                                      "ref": {}
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Streams calls each of the users service's streams with its client.",
+                    "handler": "orders.ts#streams"
+                  },
+                  "name": "streams",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "orders"
+                        },
+                        {
+                          "value": "streams"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {
+                            "typeId": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {
+            "services": [
+              {
+                "records": [
+                  {
+                    "operations": [
+                      {
+                        "serviceClient": {}
+                      }
+                    ]
+                  }
+                ],
+                "service": "users"
+              }
+            ]
+          }
+        },
+        "name": "orders"
+      },
+      "users": {
+        "apiSpecs": [
+          {
+            "encore": {
+              "endpoints": [
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "1024",
+                    "doc": "Create adds a user. Its request body holds at most 1 KiB.",
+                    "handler": "users.ts#create"
+                  },
+                  "name": "create",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "users"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["POST"],
+                        "request": {
+                          "json": {
+                            "ref": {
+                              "typeId": 4
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "response": {
+                      "httpStatus": {
+                        "name": "status"
+                      },
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "id",
+                                "schema": {
+                                  "float": {}
+                                }
+                              },
+                              {
+                                "name": "name",
+                                "schema": {
+                                  "string": {}
+                                }
+                              },
+                              {
+                                "name": "email",
+                                "schema": {
+                                  "string": {}
+                                }
+                              },
+                              {
+                                "name": "created",
+                                "schema": {
+                                  "string": {
+                                    "format": "DATE_TIME"
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Login sets a session cookie, which traces leave out.",
+                    "handler": "users.ts#login",
+                    "sensitive": true
+                  },
+                  "name": "login",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "login"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["POST"]
+                      }
+                    ],
+                    "response": {
+                      "cookie": {
+                        "fields": [
+                          {
+                            "name": "session",
+                            "optional": true,
+                            "schema": {
+                              "any": {}
+                            }
+                          }
+                        ]
+                      },
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "name",
+                                "schema": {
+                                  "string": {}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "File echoes the rest of its path.",
+                    "handler": "users.ts#file"
+                  },
+                  "name": "file",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "files"
+                        },
+                        {
+                          "type": "WILDCARD",
+                          "value": "path",
+                          "valueSchema": {
+                            "string": {}
+                          }
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "path",
+                                "schema": {
+                                  "string": {}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Get returns a user, greeted in the caller's language.",
+                    "handler": "users.ts#get"
+                  },
+                  "name": "get",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "users"
+                        },
+                        {
+                          "type": "PARAM",
+                          "value": "id",
+                          "valueSchema": {
+                            "float": {}
+                          }
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "header": {
+                          "fields": [
+                            {
+                              "name": "Accept-Language",
+                              "optional": true,
+                              "schema": {
+                                "string": {}
+                              },
+                              "srcName": "locale"
+                            }
+                          ]
+                        },
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {
+                      "header": {
+                        "fields": [
+                          {
+                            "name": "Content-Language",
+                            "optional": true,
+                            "schema": {
+                              "string": {}
+                            },
+                            "srcName": "language"
+                          }
+                        ]
+                      },
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "user",
+                                "schema": {
+                                  "ref": {
+                                    "typeId": 6
+                                  }
+                                }
+                              },
+                              {
+                                "name": "greeting",
+                                "schema": {
+                                  "string": {}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Search finds users by name.",
+                    "handler": "users.ts#search"
+                  },
+                  "name": "search",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "users"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"],
+                        "query": {
+                          "fields": [
+                            {
+                              "name": "q",
+                              "optional": true,
+                              "schema": {
+                                "string": {}
+                              }
+                            },
+                            {
+                              "name": "limit",
+                              "optional": true,
+                              "schema": {
+                                "float": {}
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "users",
+                                "schema": {
+                                  "array": {
+                                    "items": {
+                                      "ref": {
+                                        "typeId": 6
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Hook takes a webhook as it comes.",
+                    "handler": "users.ts#hook"
+                  },
+                  "name": "hook",
+                  "rawHttp": {
+                    "httpMethods": ["POST"],
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "hook"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Count counts the users. It is private, for the app's other services, at\nthe path and methods an endpoint gets by default: /users.count, GET and\nPOST.",
+                    "handler": "users.ts#count"
+                  },
+                  "name": "count",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "users.count"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET", "POST"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "users",
+                                "schema": {
+                                  "description": "Count counts the users. It is private, for the app's other services, at\nthe path and methods an endpoint gets by default: /users.count, GET and\nPOST.",
+                                  "float": {}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Purge removes every user; not exposed.",
+                    "handler": "users.ts#purge"
+                  },
+                  "name": "purge",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "users.purge"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET", "POST"]
+                      }
+                    ],
+                    "response": {}
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Tag says what a body's object holds: its own keys, and whether it has an\n`admin` member, its own or its prototype's. A member named `__proto__` is\na member, as `JSON.parse` makes it, not the object's prototype.",
+                    "handler": "users.ts#tag"
+                  },
+                  "name": "tag",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "tags"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["POST"],
+                        "request": {
+                          "json": {
+                            "ref": {
+                              "typeId": 5
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "admin",
+                                "schema": {
+                                  "bool": {}
+                                }
+                              },
+                              {
+                                "name": "keys",
+                                "schema": {
+                                  "array": {
+                                    "items": {
+                                      "string": {}
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Remember sets cookies: one whose value holds `+`, `/` and `=`, a date,\nand one whose value a cookie can't hold as it is.",
+                    "handler": "users.ts#remember"
+                  },
+                  "name": "remember",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "remember"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["POST"]
+                      }
+                    ],
+                    "response": {
+                      "cookie": {
+                        "fields": [
+                          {
+                            "name": "token",
+                            "optional": true,
+                            "schema": {
+                              "string": {}
+                            }
+                          },
+                          {
+                            "name": "seen",
+                            "optional": true,
+                            "schema": {
+                              "string": {
+                                "format": "DATE_TIME"
+                              }
+                            }
+                          },
+                          {
+                            "name": "note",
+                            "optional": true,
+                            "schema": {
+                              "string": {}
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Recall reads back the cookies remember set: its token and note, and\nwhether its date is the one set.",
+                    "handler": "users.ts#recall"
+                  },
+                  "name": "recall",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "recall"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "cookie": {
+                          "fields": [
+                            {
+                              "name": "token",
+                              "schema": {
+                                "string": {}
+                              }
+                            },
+                            {
+                              "name": "seen",
+                              "schema": {
+                                "string": {
+                                  "format": "DATE_TIME"
+                                }
+                              }
+                            },
+                            {
+                              "name": "note",
+                              "schema": {
+                                "string": {}
+                              }
+                            }
+                          ]
+                        },
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "token",
+                                "schema": {
+                                  "string": {}
+                                }
+                              },
+                              {
+                                "name": "seen_as_set",
+                                "schema": {
+                                  "bool": {}
+                                }
+                              },
+                              {
+                                "name": "note",
+                                "schema": {
+                                  "string": {}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "doc": "Chat answers each message with one.",
+                    "handler": "users.ts#chat"
+                  },
+                  "name": "chat",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "chat"
+                        },
+                        {
+                          "type": "PARAM",
+                          "value": "room",
+                          "valueSchema": {
+                            "string": {}
+                          }
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "header": {
+                          "fields": [
+                            {
+                              "name": "X-Token",
+                              "optional": true,
+                              "schema": {
+                                "description": "A header, which a page passes as a WebSocket subprotocol.",
+                                "string": {}
+                              },
+                              "srcName": "token"
+                            }
+                          ]
+                        },
+                        "methods": ["GET"],
+                        "query": {
+                          "fields": [
+                            {
+                              "name": "name",
+                              "optional": true,
+                              "schema": {
+                                "string": {}
+                              }
+                            }
+                          ]
+                        },
+                        "request": {
+                          "stream": {
+                            "ref": {
+                              "typeId": 3
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "stream": {
+                          "ref": {
+                            "typeId": 2
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "doc": "Sum adds up the numbers it is sent, until it is sent a zero.",
+                    "handler": "users.ts#sum"
+                  },
+                  "name": "sum",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "sum"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"],
+                        "request": {
+                          "stream": {
+                            "float": {}
+                          }
+                        }
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "total",
+                                "schema": {
+                                  "description": "Sum adds up the numbers it is sent, until it is sent a zero.",
+                                  "float": {}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "doc": "Countdown counts down to one.",
+                    "handler": "users.ts#countdown"
+                  },
+                  "name": "countdown",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "countdown"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"],
+                        "query": {
+                          "fields": [
+                            {
+                              "name": "from",
+                              "schema": {
+                                "description": "Countdown counts down to one.",
+                                "float": {}
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "stream": {
+                          "float": {}
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {}
+        },
+        "name": "users"
+      }
+    }
+  }
+}

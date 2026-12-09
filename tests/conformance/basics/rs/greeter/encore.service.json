@@ -1,0 +1,7 @@
+{
+  "name": "greeter",
+  "lang": "rust",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "greeter" }]
+  }
+}

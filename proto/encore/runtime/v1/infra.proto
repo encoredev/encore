@@ -1,7 +1,9 @@
 syntax = "proto3";
 package encore.runtime.v1;
 
+import "encore/runtime/v1/redaction.proto";
 import "encore/runtime/v1/secretdata.proto";
+import "google/protobuf/duration.proto";
 
 option go_package = "encr.dev/proto/encore/runtime/v1;runtimev1";
 
@@ -13,6 +15,7 @@ message Infrastructure {
     repeated ClientCert client_certs = 1;
     repeated SQLRole sql_roles = 2;
     repeated RedisRole redis_roles = 3;
+    repeated ClickHouseUser clickhouse_users = 4;
   }
 
   message Resources {
@@ -23,6 +26,15 @@ message Infrastructure {
     repeated AppSecret app_secrets = 5;
     repeated BucketCluster bucket_clusters = 6;
     repeated SecretProvider secret_providers = 7;
+    reserved 8;
+    reserved "trace_collectors";
+    repeated AppConfig app_configs = 9;
+    // Where new values of the app configs come from while the process runs.
+    // Absent: the values above are all it ever gets.
+    optional ConfigSource config_source = 10;
+    repeated Frontend frontends = 11;
+    repeated EnvVar env_vars = 12;
+    repeated ClickHouseCluster clickhouse_clusters = 13;
   }
 }
 
@@ -80,6 +92,12 @@ message TLSConfig {
   // If true, skips CA cert validation when connecting.
   // This introduces significant vulnerabilities, and should only be used as a last resort.
   bool disable_ca_validation = 3;
+
+  // If true, a SQL server must take TLS even without a server_ca_cert: one
+  // that doesn't is refused, rather than connected to in plaintext, as
+  // libpq's sslmode=require does. Without it, and without a server_ca_cert,
+  // TLS is used when the server offers it (sslmode=prefer).
+  bool require_tls = 4;
 }
 
 message SQLServer {
@@ -152,6 +170,80 @@ message SQLConnectionPool {
   // The minimum and maximum number of connections to use.
   int32 min_connections = 3;
   int32 max_connections = 4;
+
+  // The SQL role each service's sessions on this pool act as, for
+  // attribution, keyed by the service's name. A process that hosts that one
+  // service starts the pool's connections with the role set (`-c role=...`),
+  // as if by `SET ROLE`, and its sessions go back to it when reset; the role
+  // the pool logs in as stays `session_user`. The pool's role must be a member
+  // of each, and each must exist, or every connection fails. A service
+  // without one, and a process hosting several, act as the pool's role.
+  map<string, string> service_roles = 5;
+}
+
+// A ClickHouse deployment, reached over its HTTP interface.
+message ClickHouseCluster {
+  // The unique resource id for this cluster.
+  string rid = 1;
+
+  repeated ClickHouseServer servers = 2;
+  repeated ClickHouseDatabase databases = 3;
+}
+
+message ClickHouseServer {
+  // The unique resource id for this server.
+  string rid = 1;
+
+  // The base URL of the server's HTTP interface, scheme and port included:
+  // "http://host:8123" or "https://host:8443". TLS is used for "https".
+  string url = 2;
+  ServerKind kind = 3;
+
+  // TLS configuration to use when connecting over "https".
+  optional TLSConfig tls_config = 4;
+}
+
+message ClickHouseUser {
+  // The unique resource id for this user.
+  string rid = 1;
+
+  string username = 2;
+  SecretData password = 3;
+
+  // The client cert to use to authenticate, if any.
+  optional string client_cert_rid = 4;
+}
+
+message ClickHouseDatabase {
+  // The unique resource id for this database.
+  string rid = 1;
+
+  string encore_name = 2;
+
+  // The physical name of the database on the server.
+  string cloud_name = 3;
+
+  // The user each access level authenticates as, by rid. A level without one
+  // uses the next level up that has one (read, then write, then admin), and
+  // reads on a write or admin user are made with `readonly = 2`. A service
+  // is only given the users of the access its code was found to need.
+  string read_user_rid = 4;
+  string write_user_rid = 5;
+  string admin_user_rid = 6;
+
+  // The most requests a process has in flight to the database at once.
+  // 0: the runtime's default.
+  int32 max_connections = 7;
+
+  // The ClickHouse role each service's requests act as, for attribution,
+  // keyed by the service's name. A process that hosts that one service sends
+  // it with every request (the HTTP interface's `role` parameter, as if by
+  // `SET ROLE`): the request has that role's grants instead of the user's
+  // default roles. The users must have been granted each. A user's own
+  // grants (not its roles') apply whatever role it acts as. A service
+  // without one, and a process hosting several, act as the user's default
+  // roles.
+  map<string, string> service_roles = 8;
 }
 
 message RedisCluster {
@@ -242,6 +334,121 @@ message AppSecret {
 
   // The secret data.
   SecretData data = 3;
+
+  // The services this value is given to, or ["*"] for every service. A
+  // service-scoped secret names its own service; a shared one, the services
+  // that read it. A secret given to no service is given to none.
+  //
+  // A secret name has one scope across the app, so a service is given at most
+  // one value per name. Service-scoped secrets of the same name are separate
+  // entries, each naming the service whose value it is.
+  repeated string services = 4;
+}
+
+// A config's value, resolved from its layers and validated against its schema
+// before it is given here. The runtime validates it again, and refuses to start
+// on a value that does not satisfy the schema.
+message AppConfig {
+  // The unique resource id for this config.
+  string rid = 1;
+
+  // The encore name of the config.
+  string encore_name = 2;
+
+  // The services this value is given to, or ["*"] for every service, as for
+  // an app secret: a service's own config names its service, a shared one the
+  // services whose code reads it, a global one "*". A service's process is
+  // given only the configs given to it.
+  //
+  // A config name has one scope across the app, so a service is given at most
+  // one value per name. Service-scoped configs of the same name are separate
+  // entries, each naming the service whose value it is. (Field 3 was the
+  // optional `service` the config belonged to; one of those reads as the
+  // single service its config is given to.)
+  //
+  // Empty when the deployer doesn't say, as an infra config's shared values
+  // are: the supervisor then gives the value to the services the image's
+  // ContainerSpec declares the config for, as it gives it the spec's schema.
+  repeated string services = 3;
+
+  // The JSON Schema the value satisfies, as the app metadata gives it. Every
+  // later value from the config source is validated against it too.
+  //
+  // Empty in a config made from an infra config, which holds values only: the
+  // supervisor gives each value the schema its image's ContainerSpec declares.
+  string json_schema = 4;
+
+  // The value: a JSON document.
+  bytes value = 5;
+}
+
+// An environment variable of some services' processes: each service's main
+// process, its gateway program and its Workers. The value is the one these
+// services end up with: the deployer resolves where it comes from (the app's
+// .env files, its own settings) and in what order before it is given here.
+//
+// The supervisor resolves the value and sets it in the environment of those
+// processes, over a variable of the same name the container's environment
+// has. No process's slice of the runtime config holds env vars: a process
+// reads them from its environment. A supervisor from before this field
+// ignores it, as an unknown field, so a deployer relies on it only for images
+// whose Encore version has it.
+message EnvVar {
+  // The variable's name: ASCII letters, digits, '_' and '.', not starting
+  // with a digit or '.', as an .env file's names are. Names starting with
+  // ENCORE_, and PORT, are the runtime's own, and refused.
+  string name = 1;
+
+  // The services whose processes get it, by encore name, or ["*"] for every
+  // service. A service named by an entry gets that entry's value over a "*"
+  // entry's of the same name, as a service's own .env file is over the app
+  // root's. Otherwise a service is given at most one value per name: "*" is
+  // the only entry naming it, alone, at most once per name, and an entry
+  // naming services names each of them in no other entry of that name. A
+  // variable given to no service is given to none.
+  repeated string services = 2;
+
+  // The value, resolved as an app secret's is. A plain one is embedded; one
+  // that must not be read back, such as an encrypted one, is read as the
+  // deployer's other secrets are, e.g. from a JSON key of a variable of the
+  // container's environment. It must resolve to UTF-8 text without NUL.
+  // Exactly one of it and `template` is set.
+  SecretData value = 3;
+
+  // The value as text with the values of app secrets in it: what an .env
+  // file or a deployer's settings write as `${secret:<name>}`. Each secret is
+  // the app secret of that encore name given to the service the value is
+  // resolved for (`AppSecret.services`), so one entry given to several
+  // services resolves to each one's own value of a service-scoped secret. A
+  // secret not given to a service fails the start of its processes. The
+  // whole must resolve to UTF-8 text without NUL.
+  //
+  // A supervisor from before this field finds an entry with no value and
+  // refuses to start, rather than start a process without it.
+  Template template = 4;
+
+  message Template {
+    repeated Part parts = 1;
+
+    message Part {
+      oneof part {
+        // Text, as it is.
+        string text = 1;
+        // The encore name of an app secret, whose value goes here.
+        string secret = 2;
+      }
+    }
+  }
+}
+
+// Where a running process gets new config values from.
+message ConfigSource {
+  oneof source {
+    // A JSON file the runtime watches, in encore_appconfig's live format:
+    // `{"revision": "...", "configs": [{"name", "service", "value"}]}`.
+    // Rewritten whole, by rename, whenever a value changes.
+    string file = 1;
+  }
 }
 
 message PubSubCluster {
@@ -286,9 +493,17 @@ message PubSubTopic {
   // The delivery guarantee.
   DeliveryGuarantee delivery_guarantee = 4;
 
-  // Optional ordering attribute. Specifies the attribute name
-  // to use for message ordering.
-  optional string ordering_attr = 5;
+  // Whether the topic is ordered: each message is published with an
+  // ordering key, and the messages sharing a key are delivered in the order
+  // they were published.
+  bool ordered = 6;
+  // The attribute an ordered topic took its ordering key from.
+  reserved 5;
+  reserved "ordering_attr";
+
+  // The rules for redacting the message body on sampled publish spans.
+  // Unset or omit: the body is not captured.
+  RedactionRules payload_redaction = 7;
 
   // Provider-specific configuration.
   // Not all providers require this, but it must always be set
@@ -329,6 +544,42 @@ message PubSubSubscription {
   // If true the application will not actively subscribe but wait
   // for incoming messages to be pushed to it.
   bool push_only = 6;
+
+  // The name of the service that handles messages from this subscription.
+  string service_name = 7;
+
+  // How long a consumer has to process and ack a message before it is
+  // redelivered. Unset means a provider-specific default.
+  google.protobuf.Duration ack_deadline = 8;
+
+  // How message delivery is retried when the handler fails.
+  // Unset means provider-specific defaults.
+  RetryPolicy retry_policy = 9;
+
+  // How many messages each instance can process concurrently.
+  // If not set, the runtime handles 100. A push subscription's concurrency is
+  // the provider's to set.
+  optional int32 max_concurrency = 11;
+
+  // The Worker of the service that consumes the subscription. Unset: the
+  // service's main process does. Only that process subscribes.
+  optional string worker = 12;
+
+  // The rules for redacting the message body on sampled delivery spans.
+  // Unset or omit: the body is not captured.
+  RedactionRules payload_redaction = 13;
+
+  message RetryPolicy {
+    // The minimum backoff between retries.
+    google.protobuf.Duration min_backoff = 1;
+    // The maximum backoff between retries.
+    google.protobuf.Duration max_backoff = 2;
+    // How many times a message is delivered, the first time included, before
+    // it is forwarded to the dead-letter queue. The provider enforces it, within
+    // what it supports (GCP's minimum is 5): a runtime handles every message it
+    // is delivered.
+    int64 max_attempts = 3;
+  }
 
   // Subscription-specific provider configuration.
   // Not all providers require this, but it must always be set
@@ -374,6 +625,17 @@ message BucketCluster {
     // as opposed to resolving using AWS's default credential chain.
     optional string access_key_id = 3;
     optional SecretData secret_access_key = 4;
+
+    // The access key id as SecretData, which the process resolves itself:
+    // from its own environment, say, which access_key_id can't come from.
+    // Used instead of access_key_id when set.
+    optional SecretData access_key_id_data = 5;
+
+    // Address buckets by path (https://<endpoint>/<bucket>/<key>) rather than
+    // by host name (https://<bucket>.<endpoint>/<key>). S3-compatible servers
+    // such as MinIO need it when the endpoint is a host name, such as a
+    // Docker Compose service's.
+    bool force_path_style = 6;
   }
 
   message GCS {
@@ -417,7 +679,26 @@ message Bucket {
 
   // Public base URL for accessing objects in this bucket.
   // Must be set for public buckets.
+  //
+  // It addresses the objects under key_prefix: the runtime appends only
+  // an object's key to it, never the prefix.
   optional string public_base_url = 5;
+
+  // Whether the bucket keeps versions. Listing versions of an unversioned bucket lists
+  // its objects. Unset, as from a platform that predates the field: the provider is
+  // asked for versions, as for a versioned bucket.
+  optional bool versioned = 6;
+
+  // The class the runtime gives an upload that names none.
+  StorageClass default_storage_class = 7;
+
+  enum StorageClass {
+    STORAGE_CLASS_UNSPECIFIED = 0; // the provider's standard class
+    STORAGE_CLASS_STANDARD = 1;
+    STORAGE_CLASS_INFREQUENT = 2;
+    STORAGE_CLASS_COLD = 3;
+    STORAGE_CLASS_AUTO = 4;
+  }
 }
 
 message Gateway {
@@ -427,15 +708,99 @@ message Gateway {
   //  The encore name of the gateway.
   string encore_name = 2;
 
+  // Deprecated: use origins, whose first is the gateway's URL.
+  //
   // The base url for reaching this gateway, for returning to the application
-  // via e.g. the metadata APIs.
-  string base_url = 3;
+  // via e.g. the metadata APIs. What v1's runtimes read, and what a config
+  // written before origins says: v2 reads it, as the first origin, only
+  // when origins is empty. Written for as long as v1 apps are.
+  string base_url = 3 [deprecated = true];
 
-  // The hostnames this gateway accepts requests for.
-  repeated string hostnames = 4;
+  // Deprecated: use origins.
+  //
+  // The hostnames this gateway accepts requests for. What v1's runtimes read;
+  // v2 reads them only when origins is empty, as `https://<hostname>` each,
+  // and none as the catch-all. Written for as long as v1 apps are.
+  repeated string hostnames = 4 [deprecated = true];
 
   // CORS is the CORS configuration for this gateway.
   CORS cors = 5;
+
+  // The routes this gateway serves, mapping requests to the services that
+  // handle them.
+  repeated Route routes = 6;
+
+  // Where the gateway is reached (gateway ADR 0005). Each is an origin,
+  // "scheme://host[:port]", or after the first a pattern of one,
+  // "https://*.example.com"; "*", after the first, makes the gateway the
+  // catch-all, which serves the public requests no gateway's origins match.
+  // The first is its URL, what the metadata APIs give, and is never a
+  // pattern. The edge routes by their hosts: exactly, then the most specific
+  // pattern, then the catch-all. No host is another gateway's; a frontend's
+  // may be (gateway ADR 0008).
+  repeated string origins = 7;
+
+  // How the gateway handles non-canonical public request paths (gateway ADR
+  // 0009). Absent means the defaults (reject for both).
+  Paths paths = 8;
+
+  // How the gateway refuses unsafe requests a page of another origin sends
+  // (gateway ADR 0010). Absent means the check is on, trusting only the
+  // origins its CORS policy allows and exempting no path.
+  Csrf csrf = 9;
+
+  // Csrf is a gateway's check of where a browser's unsafe request comes
+  // from (gateway ADR 0010).
+  message Csrf {
+    // Turns the check off.
+    bool disabled = 1;
+
+    // Origins trusted to send unsafe requests besides those the gateway's
+    // CORS policy allows, each exactly as a browser sends Origin.
+    repeated string trusted_origins = 2;
+
+    // Paths exempt from the check, written decoded: an exact path, or every
+    // path under one ending in "/".
+    repeated string insecure_bypass_patterns = 3;
+  }
+
+  // Paths describes how a gateway handles public request paths that services
+  // behind it could split or resolve differently (gateway ADR 0009).
+  message Paths {
+    enum Action {
+      // Defaults to reject.
+      ACTION_UNSPECIFIED = 0;
+      // Refuse the request with 400 invalid_argument.
+      ACTION_REJECT = 1;
+      // Rewrite to the canonical form before routing, Middleware, and forwarding.
+      ACTION_NORMALIZE = 2;
+    }
+
+    // How `%2F` / `%2f` is handled. Defaults to reject.
+    Action encoded_slashes = 1;
+
+    // How consecutive slashes (`//`) are handled. Defaults to reject.
+    Action duplicate_slashes = 2;
+  }
+
+  // Route is one entry of a gateway's route table: which service serves the
+  // requests matching a path and method.
+  message Route {
+    // The path template, in matchit syntax: "/users/{id}", or "/assets/{*rest}"
+    // for a catch-all. gRPC routes use the literal "/pkg.Service/Method".
+    string path = 1;
+
+    // The uppercase HTTP methods this route answers. Empty means all methods.
+    repeated string methods = 2;
+
+    // The encore name of the service that serves this route.
+    string service = 3;
+
+    // Where on the service a request matching `path` is sent: a template in
+    // the same syntax, filled from the parameters `path` binds, the values
+    // copied as they arrived. Empty to send it at its own path.
+    string service_path = 4;
+  }
 
   // CORS describes the CORS configuration for a gateway.
   message CORS {
@@ -445,21 +810,34 @@ message Gateway {
     // without setting Access-Control-Allow-Credentials: true.
     bool disable_credentials = 2;
 
-    // Specifies the allowed origins for requests that include credentials.
-    // If a request is made from an Origin in this list
-    // Encore responds with Access-Control-Allow-Origin: <Origin>.
+    // The origins allowed to make requests that include credentials, each
+    // answered with Access-Control-Allow-Origin: <Origin> and
+    // Access-Control-Allow-Credentials: true. An origin listed here is
+    // allowed without credentials too.
+    //
+    // Entries may include a wildcard ("https://*.example.com"), but may not
+    // be "*": there is no allowing every origin with credentials. The
+    // origins of the frontends a gateway allows are listed here, by whoever
+    // writes the runtime config.
     //
     // If disable_credentials is true this field is not used.
     oneof allowed_origins_with_credentials {
       CORSAllowedOrigins allowed_origins = 3;
-      bool unsafe_allow_all_origins_with_credentials = 4;
+      // Deprecated: list the origins in allowed_origins.
+      //
+      // Every origin, with credentials. Read by v1 runtimes only: v2
+      // refuses it (gateway ADR 0006), allowing no origin with credentials
+      // and warning. Kept because this message is shared with v1's runtimes.
+      bool unsafe_allow_all_origins_with_credentials = 4 [deprecated = true];
     }
 
     // Specifies the allowed origins for requests
-    // that don't include credentials.
+    // that don't include credentials. Unset allows every origin.
     //
     // The URLs in this list may include wildcards (e.g. "https://*.example.com"
-    // or "https://*-myapp.example.com").
+    // or "https://*-myapp.example.com"). "*" allows every origin, answered
+    // with Access-Control-Allow-Origin: *; a wildcard within an origin is
+    // answered with the origin it matched.
     CORSAllowedOrigins allowed_origins_without_credentials = 5;
 
     // Specifies extra headers to allow, beyond
@@ -476,6 +854,12 @@ message Gateway {
     // on private networks from websites.
     // See: https://wicg.github.io/private-network-access/
     bool allow_private_network_access = 8;
+
+    // The gateway's CORS handling is off: it answers no preflight, routing
+    // each to the service serving its path, Middleware included, and adds
+    // no CORS header to a response, which keeps the service's (gateway ADR
+    // 0006). Every other field is then ignored.
+    bool disabled = 9;
   }
 
   message CORSAllowedOrigins {
@@ -483,8 +867,89 @@ message Gateway {
     // The URLs in this list may include wildcards (e.g. "https://*.example.com"
     // or "https://*-myapp.example.com").
     //
-    // The string "*" allows all origins, except for requests with credentials;
-    // use CORS.unsafe_allow_unsafe_all_origins_with_credentials for that.
+    // The string "*" allows all origins.
     repeated string allowed_origins = 1;
   }
 }
+
+// Frontend is a web surface the app declares — an encore.frontend.json
+// frontend, or a service hosting one — and where it is reached.
+message Frontend {
+  // The unique id for this resource.
+  string rid = 1;
+
+  // The encore name of the frontend: for one a service hosts, the service's.
+  string encore_name = 2;
+
+  // Where the frontend is reached, written as a gateway's origins are
+  // (gateway ADR 0005): the first its URL, the rest possibly patterns of
+  // one. Never "*": a frontend is not where requests matching no origin go.
+  // They are data alone (gateway ADR 0008): its URL, which
+  // `env::frontend(..).url` gives, and the origins the gateways it calls allow with
+  // credentials. The edge routes by no frontend's origins, so a host may be
+  // a gateway's or another frontend's.
+  //
+  // For a frontend a service hosts, the deployer lists the origins of the
+  // gateways whose routes reach its service, which is where it is reached.
+  repeated string origins = 3;
+
+  // The service serving it, for a frontend a service hosts. The service is
+  // reached as any service is: through the gateways whose routes reach it,
+  // with their routes, CORS, Middleware and auth, and by the app's other
+  // services; the edge serves no frontend by its host. Empty for a static
+  // frontend, whose files are served from elsewhere.
+  string service = 4;
+}
+
+// An OTLP endpoint receiving one signal: spans and payload events, log
+// records, or metrics, as the field naming it says.
+message TelemetryDestination {
+  // The unique id for this resource.
+  string rid = 1;
+
+  oneof kind {
+    OtlpGrpc otlp_grpc = 10;
+    OtlpHttp otlp_http = 11;
+  }
+}
+
+message OtlpGrpc {
+  string endpoint = 1;
+  map<string, SecretData> headers = 2 [deprecated = true];
+  RequestAuth auth = 3;
+  // Visible non-secret values, never resolved as secrets.
+  map<string, string> public_headers = 4;
+}
+
+message OtlpHttp {
+  // A missing path uses the signal's OTLP path.
+  string endpoint = 1;
+  map<string, SecretData> headers = 2 [deprecated = true];
+  RequestAuth auth = 3;
+  // Visible non-secret values, never resolved as secrets.
+  map<string, string> public_headers = 4;
+}
+
+// Explicit auth requires TLS. An unset method is invalid.
+message RequestAuth {
+  oneof method {
+    HeaderAuth header = 1;
+    AwsSigV4Auth aws_sigv4 = 2;
+    GoogleAccessTokenAuth google_access_token = 3;
+  }
+}
+
+message HeaderAuth {
+  string name = 1 [deprecated = true];
+  SecretData value = 2 [deprecated = true];
+  map<string, SecretData> headers = 3;
+}
+
+// Workload/default credentials, refreshed at request time. HTTP only.
+message AwsSigV4Auth {
+  string region = 1;
+  string service = 2;
+}
+
+// ADC/workload credentials with the cloud-platform scope.
+message GoogleAccessTokenAuth {}

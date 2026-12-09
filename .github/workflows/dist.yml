@@ -1,0 +1,803 @@
+name: Build distribution
+
+on:
+  workflow_call:
+    secrets:
+      source_token:
+        description: Token with read access to encoredev/encore
+        required: true
+    inputs:
+      source_sha:
+        description: Exact commit in encoredev/encore to build
+        required: true
+        type: string
+      version:
+        description: Release tag, including the v prefix
+        required: true
+        type: string
+      channel:
+        description: dev, alpha, beta, nightly, or stable
+        required: true
+        type: string
+      build_id:
+        description: Prerelease number, or the nightly UTC date (YYYYMMDD); empty for a stable release
+        required: false
+        default: ""
+        type: string
+      # Ignored: the distribution bundles no Go toolchain. Kept while
+      # releaser's release-v2.yml still passes it; remove it after that.
+      encore_go_version:
+        description: Unused
+        required: false
+        default: ""
+        type: string
+      # Ignored: Postgres is a component, pinned in components.toml, which
+      # the CLI downloads. Kept while releaser's release-v2.yml still passes
+      # it; remove it after that.
+      encore_postgres_version:
+        description: Unused
+        required: false
+        default: ""
+        type: string
+      # The Encore v1 release the CLI runs Encore v1 apps on (encore-v1 in
+      # components.toml): v1.<minor>.<patch>, or latest. Empty: the latest
+      # for a release, and the pin committed for a dev build.
+      encore_v1_version:
+        description: Encore v1 release to pin, latest, or empty
+        required: false
+        default: ""
+        type: string
+      # The SHA-256 of each of that release's archives, as the releaser read
+      # them from S3 (its cmd/encore-v1-checksums): JSON, {"version": …,
+      # "sha256": {"<os>-<arch>": …}}. Empty: they are checked against the
+      # Homebrew formula's instead, which has none for Windows.
+      encore_v1_checksums:
+        description: Encore v1 archive checksums from the releaser, or empty
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  # github.sha belongs to the releaser caller, not the source repository.
+  RELEASE_SHA: ${{ inputs.source_sha }}
+  RELEASE_VERSION: ${{ inputs.version }}
+  RELEASE_CHANNEL: ${{ inputs.channel }}
+  BUILD_ID: ${{ inputs.build_id }}
+
+# Artifacts only carry build outputs between the calling run's jobs; callers
+# publish what they keep elsewhere. Two days leaves time to re-run a failed job.
+jobs:
+  python:
+    name: Build Python package
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: python-packages-${{ hashFiles('Cargo.toml') }}
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          version: "0.12.10"
+      - name: Install Protoc
+        uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Validate release metadata
+        run: bash .github/scripts/release.sh prepare-build
+      - name: Build Python package
+        run: cargo xtask pack-python --version "$RELEASE_VERSION"
+      - name: Upload Python package
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-packages
+          path: |
+            dist/python/*.whl
+            dist/python/*.tar.gz
+            dist/python/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  npm:
+    name: Build npm packages
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: npm-packages-${{ hashFiles('Cargo.toml') }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Protoc
+        uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Validate release metadata
+        run: bash .github/scripts/release.sh prepare-build
+      - name: Build and check installation of npm packages
+        run: cargo xtask pack-npm --version "$RELEASE_VERSION" --release
+      - name: Upload npm packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages
+          path: |
+            dist/npm/*.tgz
+            dist/npm/*.tgz.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  # The Rust SDK's crates at this build's version, as a release publishes
+  # them: what a dev distribution bundles in sdk/crates/, beside the npm and
+  # Python packages, for a CLI that is no release to depend apps on. Releases
+  # bundle none: their CLIs depend apps on the registries' packages, which
+  # releaser publishes.
+  rust-sdk:
+    name: Build Rust SDK crates
+    if: inputs.channel == 'dev'
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-sdk-${{ hashFiles('Cargo.toml') }}
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev cmake pkg-config libssl-dev
+      - name: Install Protoc
+        uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          version: "36.0"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Validate release metadata
+        run: bash .github/scripts/release.sh prepare-build
+      - name: Package and check the Rust SDK crates
+        run: cargo xtask rust-release validate --version "$RELEASE_VERSION"
+      - name: Upload Rust SDK crates
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-sdk
+          path: |
+            target/rust-release/rust-sdk.tar.gz
+            target/rust-release/rust-sdk.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  # The binaries `encore build` adds to images. Callers publish the artifacts'
+  # image-bin/<os>-<arch>/<name> (+ .sha256) tree beside this build's CLI.
+  image-bins:
+    name: Build image binaries for ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: blacksmith-8vcpu-ubuntu-2404
+            platform: linux/amd64
+            dir: linux-amd64
+            target: x86_64-unknown-linux-musl
+          - runner: blacksmith-8vcpu-ubuntu-2404-arm
+            platform: linux/arm64
+            dir: linux-arm64
+            target: aarch64-unknown-linux-musl
+    env:
+      # cc-rs looks for <arch>-linux-musl-gcc when cross-compiling; Ubuntu's
+      # musl-tools provides the host's as musl-gcc.
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
+      # On arm64, GCC calls libgcc helpers for atomics, and libgcc needs
+      # __getauxval, which musl's libc.so does not export. jemalloc's configure
+      # links its atomics checks dynamically, so it finds no atomics and fails.
+      # Inline atomics need no helpers.
+      CFLAGS_aarch64_unknown_linux_musl: -mno-outline-atomics
+      # Rust links with the host's cc, whose default search path resolves a
+      # build script's `-lm` (PgDog's pg_internals emits one) to glibc's libm.a,
+      # which cannot link against musl. musl keeps its math in libc.a and ships
+      # an empty libm.a. Link args come after Rust's own musl on the search
+      # path, so this directory only supplies what that lacks.
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -Clink-arg=-L/usr/lib/x86_64-linux-musl
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -Clink-arg=-L/usr/lib/aarch64-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          # The compiler the CLI distributions are built with.
+          toolchain: nightly-2026-09-14
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: image-bins-${{ matrix.target }}-${{ hashFiles('Cargo.toml') }}
+      - name: Install musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Install Protoc
+        uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Validate release metadata
+        run: bash .github/scripts/release.sh prepare-build
+      - name: Build image binaries
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: cargo xtask build-image-bins --platform "$PLATFORM"
+      - name: Verify image binaries
+        env:
+          DIR: ${{ matrix.dir }}
+        run: |
+          # The artifact is target/image-bin, so it must hold only this platform.
+          test "$(ls target/image-bin)" = "$DIR"
+          cd "target/image-bin/$DIR"
+          for bin in encore-supervisor encore-gateway encore-infra-proxy \
+            encore-tail-sampler; do
+            test -s "$bin"
+            printf '%s  %s\n' "$(cat "$bin.sha256")" "$bin" | sha256sum --check --strict
+            # Images run them on any base, distroless/static included. Read the
+            # headers first: a failing readelf must fail the step, not pass it.
+            headers=$(readelf --program-headers --dynamic "$bin")
+            if grep -E 'INTERP|NEEDED' <<<"$headers"; then
+              echo "$bin is not statically linked" >&2
+              exit 1
+            fi
+          done
+      - name: Upload image binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-bin-${{ matrix.dir }}
+          # Holds <os>-<arch>/<name>, so callers merge the platforms into one tree.
+          path: target/image-bin/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      # The image-bins component: what a CLI building an image for this
+      # platform downloads (see encore_lib::components).
+      - name: Pack the image-bins component
+        env:
+          DIR: ${{ matrix.dir }}
+        run: >-
+          cargo xtask pack-component image-bins --platform "$DIR"
+          --dir "target/image-bin/$DIR" --exclude runtimes --exclude '*.sha256'
+          --exclude encore-tail-sampler
+          --output dist
+      - name: Upload the image-bins component
+        uses: actions/upload-artifact@v4
+        with:
+          name: components-image-bins-${{ matrix.dir }}
+          # Holds image-bins/<os>-<arch>.tar.gz and its manifest fragment.
+          path: dist/components/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  # The dev dashboard build the CLI embeds (crates/encore_devdash/devdash.pin),
+  # downloaded once: it's the same for every target.
+  devdash:
+    name: Download dev dashboard
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      # Records which build this release embeds: the script names the download
+      # after its webapp commit, which the pin may give only as `latest`.
+      - name: Download
+        run: |
+          tarball=$(bash .github/scripts/devdash.sh fetch)
+          cp "$tarball" "$RUNNER_TEMP/devdash.tar.gz"
+          echo "Dev dashboard: webapp commit $(basename "$tarball" .tar.gz)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devdash
+          path: ${{ runner.temp }}/devdash.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  # components.toml with Encore v1 pinned, for the CLI to compile in: the
+  # latest Encore v1 release (or inputs.encore_v1_version) for a release, so
+  # that it runs Encore v1 apps on the last Encore v1, and the pin committed
+  # for a dev build, which is no release.
+  encore-v1:
+    name: Pin Encore v1
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      - name: Pin
+        if: inputs.channel != 'dev' || inputs.encore_v1_version != ''
+        env:
+          ENCORE_V1_VERSION: ${{ inputs.encore_v1_version || 'latest' }}
+          ENCORE_V1_CHECKSUMS: ${{ inputs.encore_v1_checksums }}
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 -I .github/scripts/pin-encore-v1.py --write "$ENCORE_V1_VERSION"
+          ${ENCORE_V1_CHECKSUMS:+--checksums "$ENCORE_V1_CHECKSUMS"}
+      - name: Summary
+        run: |
+          version=$(sed -n '/^\[encore-v1\]$/,$ s/^version = "\(.*\)"$/\1/p' components.toml)
+          echo "Encore v1: $version" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: encore-v1-pin
+          path: components.toml
+          if-no-files-found: error
+          retention-days: 2
+
+  # A dev distribution also bundles the SDK packages (sdk/), which the
+  # sdk-packages job adds: the build doesn't wait for them.
+  dist:
+    name: Build ${{ matrix.target }}
+    needs: [devdash, encore-v1]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Compare contents across fresh checkouts; inherited by xtask's Cargo builds.
+      # https://github.com/rust-lang/cargo/issues/14136
+      # Stabilizing soon: https://github.com/rust-lang/cargo/issues/14136#issuecomment-5519248462
+      # TODO: once stable remove
+      CARGO_UNSTABLE_CHECKSUM_FRESHNESS: "true"
+      CARGO_BUILD_FINGERPRINT: content
+      # The compiler the distributions are built with, which their cache is of.
+      RUST_TOOLCHAIN: nightly-2026-09-14
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: blacksmith-8vcpu-ubuntu-2404
+            target: x86_64-unknown-linux-gnu
+            go_platform: linux-amd64
+          - runner: blacksmith-16vcpu-ubuntu-2404-arm
+            target: aarch64-unknown-linux-gnu
+            go_platform: linux-arm64
+          - runner: blacksmith-6vcpu-macos-15 # Apple Silicon; cross-compile for Intel.
+            target: x86_64-apple-darwin
+            go_platform: darwin-amd64
+          - runner: blacksmith-6vcpu-macos-15
+            target: aarch64-apple-darwin
+            go_platform: darwin-arm64
+          - runner: blacksmith-16vcpu-windows-2025
+            target: x86_64-pc-windows-msvc
+            go_platform: windows-amd64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          # Pin both runs to the same compiler while testing content fingerprints.
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.target }}
+      - name: Set up Windows
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/setup-windows
+      # The previous build's target/, which "Save the Rust build cache" saves
+      # under a key of its own each run: Cargo rebuilds only what changed since
+      # then (content fingerprints, above), not since Cargo.lock last did, as an
+      # exact key would. The path list must be the save step's.
+      - name: Restore the Rust build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry/index/
+            ${{ env.CARGO_HOME }}/registry/cache/
+            ${{ env.CARGO_HOME }}/git/db/
+            target/
+            !target/cargo-timings/
+          key: dist-v2-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            dist-v2-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-
+            dist-v2-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-
+      - name: Validate inputs
+        shell: bash
+        run: |
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "source_sha must be a full commit SHA" >&2
+            exit 1
+          }
+      - name: Prepare build version
+        run: bash .github/scripts/release.sh prepare-build
+      - name: Set release channel
+        run: echo "$RELEASE_CHANNEL" > crates/encore_cli/RELEASE_CHANNEL
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install Protoc
+        uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fingerprint build-script inputs
+        shell: bash
+        run: |
+          # These inputs are unmodified after checkout. Git object IDs include
+          # contents and tree entries, so additions/deletions/renames invalidate.
+          proto_hash=$(git rev-parse HEAD:proto)
+          ffi_hash=$(git rev-parse HEAD:crates/encore_sdk_core/src/ffi)
+          cbindgen_hash=$(git rev-parse HEAD:crates/encore_sdk_core/cbindgen.toml)
+          echo "ENCORE_PROTO_HASH=$proto_hash" >> "$GITHUB_ENV"
+          echo "ENCORE_SDK_FFI_HASH=$ffi_hash:$cbindgen_hash" >> "$GITHUB_ENV"
+          gateway_ffi_hash=$(git rev-parse HEAD:crates/encore_sdk_core_gateway/src/ffi.rs)
+          gateway_cbindgen_hash=$(git rev-parse HEAD:crates/encore_sdk_core_gateway/cbindgen.toml)
+          echo "ENCORE_SDK_GATEWAY_FFI_HASH=$gateway_ffi_hash:$gateway_cbindgen_hash" >> "$GITHUB_ENV"
+      - name: Download dev dashboard
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: devdash
+          path: ${{ runner.temp }}/devdash
+      # Over the checkout's: the CLI compiles in the Encore v1 the encore-v1
+      # job pinned.
+      - name: Download Encore v1 pin
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: encore-v1-pin
+          path: .
+      # xtask dist bundles abi3, cp314t and cp315t using target ABI configs; no
+      # host Python interpreter is needed, including for the Intel Mac cross-build.
+      - name: Build distribution with Python runtimes
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          CARGO_LOG: cargo::compiler::fingerprint=info
+        run: >-
+          cargo xtask dist --target "$TARGET" --version "$RELEASE_VERSION"
+          --devdash-tarball "$RUNNER_TEMP/devdash/devdash.tar.gz"
+      - name: Build Windows distribution with Python runtimes
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          CARGO_LOG: cargo::compiler::fingerprint=info
+        run: |
+          cargo xtask dist --target "$env:TARGET" --version "$env:RELEASE_VERSION" `
+            --devdash-tarball "$env:RUNNER_TEMP/devdash/devdash.tar.gz"
+          if ($LASTEXITCODE -ne 0) { throw 'xtask dist failed' }
+      - name: Upload Rust build timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-build-timings-${{ matrix.target }}
+          path: target/cargo-timings/*.html
+          if-no-files-found: warn
+          retention-days: 2
+      - name: Verify packaged version
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.go_platform }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist-check"
+          tar -xzf "dist/encore-$TARGET.tar.gz" -C "$RUNNER_TEMP/dist-check"
+          actual=$("$RUNNER_TEMP/dist-check/bin/encore" --version)
+          echo "$actual"
+          test "$actual" = "encore $EXPECTED_VERSION"
+          # `git push` to an encore:// remote needs the helper beside the CLI.
+          test -x "$RUNNER_TEMP/dist-check/bin/git-remote-encore"
+          # The runtimes and Postgres are components, not in the archive.
+          test ! -e "$RUNNER_TEMP/dist-check/runtimes"
+          test ! -e "$RUNNER_TEMP/dist-check/postgres"
+          test ! -e "$RUNNER_TEMP/dist-check/sdk/go/appruntime/infrasdk/sdkcore/lib"
+          for component in runtime/go runtime/ts runtime/ts-gateway runtime/python runtime/python-gateway; do
+            test -s "dist/components/$component/$PLATFORM.tar.gz"
+          done
+          test -s "dist/components/fragment-$PLATFORM.json"
+          # What a release lays its Go modules out from; and, but in a
+          # development build, which bundles its components, the Go component
+          # without the static archives that go in them.
+          test -s "dist/go-module/runtime/go/$PLATFORM.tar.gz"
+          if [ "$(cat crates/encore_cli/RELEASE_CHANNEL)" != dev ]; then
+            tar -tzf "dist/components/runtime/go/$PLATFORM.tar.gz" > "$RUNNER_TEMP/go-component.txt"
+            if grep '\.a$' "$RUNNER_TEMP/go-component.txt"; then
+              echo "::error::The runtime/go component holds static archives"
+              exit 1
+            fi
+          fi
+      - name: Verify Windows packaged executables
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'dist-check'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          tar -xzf dist/encore-x86_64-pc-windows-msvc.tar.gz -C $root
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract distribution' }
+          $actual = & "$root\bin\encore.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged CLI failed' }
+          Write-Host $actual
+          if ($actual -ne "encore $env:EXPECTED_VERSION") { throw "Unexpected packaged version: $actual" }
+          if (-not (Test-Path "$root\bin\git-remote-encore.exe")) { throw 'Packaged git-remote-encore missing' }
+          # The runtimes are components: load each from its archive, the
+          # gateway variant included, which is new on Windows.
+          foreach ($component in @('ts', 'ts-gateway')) {
+            $dir = Join-Path $env:RUNNER_TEMP "component-$component"
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            tar -xzf "dist/components/runtime/$component/windows-amd64.tar.gz" -C $dir
+            if ($LASTEXITCODE -ne 0) { throw "Could not extract runtime/$component" }
+          }
+          $ts = Join-Path $env:RUNNER_TEMP 'component-ts'
+          $gateway = Join-Path $env:RUNNER_TEMP 'component-ts-gateway'
+          node -e "require(process.argv[1]); console.log('Packaged native runtime loaded')" "$ts\encore-runtime.node"
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged native runtime failed' }
+          node -e "require(process.argv[1]); console.log('Packaged API Framework module loaded')" "$ts\encore-api.node"
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged API Framework module failed' }
+          node -e "require(process.argv[1]); console.log('Packaged gateway runtime loaded')" "$gateway\encore-runtime-gateway.node"
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged gateway runtime failed' }
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: encore-${{ matrix.target }}
+          path: |
+            dist/encore-${{ matrix.target }}.tar.gz
+            dist/encore-${{ matrix.target }}.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      # The runtimes, as components the CLI downloads: components/<name>/
+      # <os>-<arch>.tar.gz and their manifest fragment, which the components
+      # job merges.
+      - name: Upload components
+        uses: actions/upload-artifact@v4
+        with:
+          name: components-${{ matrix.go_platform }}
+          path: dist/components/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      # What a release lays its Go modules out from (the releaser runs
+      # tools/gomodproxy -components on it): the SDK core's static archive,
+      # which its platform's runtime module holds, and the C headers, as
+      # runtime/go/<os>-<arch>.tar.gz.
+      - name: Upload Go module inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-module-${{ matrix.go_platform }}
+          path: dist/go-module/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      # A Linux distribution's SDK runtimes are what an image for its platform
+      # needs when another host builds it: xtask dist stages them under
+      # target/image-bin/<os>-<arch>/runtimes/, and callers publish them with
+      # the image binaries.
+      - name: Upload image runtimes
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-bin-runtimes-${{ matrix.go_platform }}
+          # Holds <os>-<arch>/runtimes/, merged into the image binaries' tree.
+          path: target/image-bin/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      # After a failed build too, as what it did compile is of use to the next.
+      - name: Save the Rust build cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry/index/
+            ${{ env.CARGO_HOME }}/registry/cache/
+            ${{ env.CARGO_HOME }}/git/db/
+            target/
+            !target/cargo-timings/
+          key: dist-v2-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # Adds the SDK packages of this build's version to a dev distribution's
+  # archive, replacing the dist job's artifact: the build need not wait for
+  # them, as only this needs them.
+  sdk-packages:
+    name: Bundle SDK packages into ${{ matrix.target }}
+    if: inputs.channel == 'dev'
+    needs: [dist, python, npm, rust-sdk]
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+          - x86_64-apple-darwin
+          - aarch64-apple-darwin
+          - x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: xtask-${{ hashFiles('Cargo.toml') }}
+      - name: Download archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: encore-${{ matrix.target }}
+          path: dist
+      # Side by side, as xtask takes them.
+      - name: Download Python package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-packages
+          path: ${{ runner.temp }}/sdk-packages
+      - name: Download npm packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-packages
+          path: ${{ runner.temp }}/sdk-packages
+      - name: Download Rust SDK crates
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-sdk
+          path: ${{ runner.temp }}/sdk-packages
+      - name: Bundle SDK packages
+        env:
+          TARGET: ${{ matrix.target }}
+        run: >-
+          cargo xtask bundle-sdk-packages --archive "dist/encore-$TARGET.tar.gz"
+          --sdk-packages "$RUNNER_TEMP/sdk-packages"
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: encore-${{ matrix.target }}
+          path: |
+            dist/encore-${{ matrix.target }}.tar.gz
+            dist/encore-${{ matrix.target }}.tar.gz.sha256
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 2
+
+  # The protoc plugins' archives (protoc-gen/*), built from their pinned
+  # upstream releases and checked against the pins. A job of their own,
+  # without the components job's id-token: write: building protoc-gen-es runs
+  # npm and Node.js, and none of that may reach a cloud credential.
+  protoc-plugins:
+    name: Build the protoc plugins
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      # protoc-gen/es is bundled with npm and Node.js (its lockfile is in
+      # .github/components/protoc-gen-es).
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Build
+        run: >-
+          python3 .github/scripts/components.py build
+          protoc-gen/go protoc-gen/es protoc-gen/py --to "$RUNNER_TEMP/protoc-plugins"
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: protoc-plugins
+          # Holds components/protoc-gen/…, as the components job lays it out.
+          path: ${{ runner.temp }}/protoc-plugins/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  # Lays out what the CLI downloads, for callers to upload as is to
+  # gs://encore-optional/v2/ (see .github/RELEASES.md): each release
+  # component's archives at components/<name>/<tag>/<os>-<arch>.tar.gz, the
+  # release's component manifest at components/release/<tag>.json, and the
+  # archives components.toml pins that Encore serves itself, at
+  # components/<name>/<version>/<os>-<arch>.<tar.gz|zip>: Postgres's copied
+  # from where they are built, and the protoc plugins' from the
+  # protoc-plugins job, each checked against the pins.
+  components:
+    name: Lay out components
+    needs: [dist, image-bins, protoc-plugins]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: components-*
+          path: ${{ runner.temp }}/components-in
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: protoc-plugins
+          path: ${{ runner.temp }}/components-out
+      - name: Merge the release's component manifest
+        run: >-
+          python3 .github/scripts/components.py release --tag "$RELEASE_VERSION"
+          --from "$RUNNER_TEMP/components-in" --to "$RUNNER_TEMP/components-out"
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      # Postgres is built by encoredev/releaser's postgres workflow from
+      # encoredev/postgres, into the private encore-releases2; the protoc
+      # plugins' archives, from the protoc-plugins job, are checked again.
+      - name: Copy the pinned archives
+        run: python3 .github/scripts/components.py pinned --to "$RUNNER_TEMP/components-out"
+      - name: Upload components
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: components
+          # Holds components/, to upload to gs://encore-optional/v2/.
+          path: ${{ runner.temp }}/components-out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2

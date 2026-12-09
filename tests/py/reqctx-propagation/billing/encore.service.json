@@ -1,0 +1,7 @@
+{
+  "name": "billing",
+  "lang": "python",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "billing" }]
+  }
+}

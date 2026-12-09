@@ -1,0 +1,9 @@
+{
+  "name": "catalog",
+  "lang": "typescript",
+  "dev": { "cmd": ["bun", "run", "server.ts"] },
+  "api": {
+    "specs": [{ "type": "graphql", "schema": "schema.graphql" }],
+    "expose": [{ "gateway": "api", "path": "/graphql" }]
+  }
+}

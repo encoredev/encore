@@ -1,0 +1,510 @@
+syntax = "proto3";
+
+package encore.daemon.v2;
+
+option go_package = "encr.dev/proto/encore/daemon/v2";
+
+import "encore/parser/meta/v2/resource.proto";
+import "encore/runtime/v1/runtime.proto";
+
+// Daemon is the older of the daemon's two APIs; `encore.daemon.v3` is the one
+// clients use. It is served for the SDK core alone: the TestOrchestration and
+// ExecOrchestration streams the runtime inside `encore test` and `encore exec`
+// opens. The daemon's own messages, which share the package, are in
+// `internal.proto`.
+service Daemon {
+  // TestOrchestration backs `encore test` "test mode". The test runtime (the
+  // SDK core, embedded in a `go test`/`vitest`/`pytest` process) opens this
+  // stream, sends an Init carrying the app ref, then lazily requests
+  // infrastructure resource *instances* as tests touch them. The daemon
+  // provisions each instance (a cloned database, a bucket key-prefix, a topic
+  // name-suffix) and returns how to reach it (a RuntimeConfig delta). Instances
+  // are torn down individually when released and collectively when the stream
+  // ends (the test process exits or disconnects).
+  rpc TestOrchestration(stream TestOrchestrationRequest) returns (stream TestOrchestrationResponse);
+
+  // ExecOrchestration backs `encore exec`. Same lazy-provisioning shape as
+  // TestOrchestration — the runtime opens the stream, sends an Init carrying
+  // the app ref, and requests infrastructure resources just-in-time as the
+  // exec'd command touches them — but, as a system test's process is to the
+  // test session, the process is a client of the checkout's run (`encore
+  // run`'s session, opened if it is not) for as long as the stream lasts: it
+  // calls the run's services, which start on its first call to each, and
+  // reaches the run's own databases, buckets, broker and Redis, always under
+  // the shared "default" instance id. Releases and the stream's end never
+  // destroy the run's data.
+  rpc ExecOrchestration(stream ExecOrchestrationRequest) returns (stream ExecOrchestrationResponse);
+}
+
+// TestOrchestrationRequest is a message from the test runtime to the daemon.
+message TestOrchestrationRequest {
+  oneof msg {
+    // init must be the first message on the stream.
+    TestInit init = 1;
+    // create_instance requests provisioning of one resource instance.
+    CreateInstanceRequest create_instance = 2;
+    // release_instance tears down a previously-created instance.
+    ReleaseInstanceRequest release_instance = 3;
+    // acquire_fixture asks for a fixture, to fork instances from.
+    AcquireFixtureRequest acquire_fixture = 4;
+    // save_fixture saves the instances the runtime built a fixture in.
+    SaveFixtureRequest save_fixture = 5;
+    // fail_fixture gives up building a fixture.
+    FailFixtureRequest fail_fixture = 6;
+    // system asks something of the test session: on a system test's stream
+    // only (see Initialized.system_test).
+    SystemRequest system = 7;
+  }
+}
+
+// TestInit is the first message of a TestOrchestration stream.
+message TestInit {
+  // app_ref is the ENCORE_TEST value: "<app-id>" or "<app-id>#<workspace-id>".
+  // Empty for a test process its test runner started, not `encore test`: the
+  // app is then the one working_dir is in.
+  string app_ref = 1;
+  // working_dir is the test process's cwd, used to locate the app root when
+  // app_ref is empty or not resolvable via the management database.
+  string working_dir = 2;
+  // pid is the test process's pid, for diagnostics/logging only.
+  int32 pid = 3;
+  // redact is whether its traces redact Sensitive Values, as deployed
+  // environments' do: `encore test --redact`, which sets ENCORE_REDACT.
+  // Unset, they are recorded as sent, as in `encore run`.
+  bool redact = 4;
+  // environ is the test process's environment, as KEY=VALUE entries. A
+  // system test's services are started in it, if the process is what starts
+  // them: the daemon's own environment is whatever shell started the daemon.
+  // The daemon leaves out what is the test process's alone to have, such as
+  // the variables its test runner sets.
+  repeated string environ = 5;
+  // service is set by a process that is no test's: a service of the app's
+  // test session, the one named, which the session started. It asks for the
+  // instances of the data of the tests it does work for, each under the
+  // test's id, and for nothing else: it has its runtime config already.
+  string service = 6;
+}
+
+// ResourceKind identifies the kind of infrastructure resource an instance is of.
+enum ResourceKind {
+  RESOURCE_KIND_UNSPECIFIED = 0;
+  SQL_DATABASE = 1;
+  BUCKET = 2;
+  PUBSUB_TOPIC = 3;
+  PUBSUB_SUBSCRIPTION = 4;
+  CACHE_CLUSTER = 5;
+  CLICKHOUSE_DATABASE = 6;
+}
+
+// CreateInstanceRequest asks the daemon to provision one isolated instance of a
+// logical resource. The daemon replies with an InstanceReady (or a TestError).
+message CreateInstanceRequest {
+  ResourceKind kind = 1;
+  // encore_name is the logical resource's Encore name.
+  string encore_name = 2;
+  // subscription_name is set only when kind == PUBSUB_SUBSCRIPTION.
+  string subscription_name = 3;
+  // instance_id is allocated by the runtime to distinguish instances of the
+  // same logical resource. Exec mode always sends the well-known id "default"
+  // (the run's own instance).
+  string instance_id = 4;
+  // fixture names the fixture the instance starts from: what the fixture saved
+  // for this resource, if it saved anything. Empty, or a fixture that did not
+  // touch the resource, starts the instance from the resource's initial state
+  // (a database: migrated). The fixture must have been acquired and be ready.
+  string fixture = 5;
+}
+
+// AcquireFixtureRequest asks for the fixture `name`: a saved state of the
+// resources a setup touched, built once per test run, that instances can start
+// from (CreateInstanceRequest.fixture). The daemon replies with a FixtureStatus:
+// READY if it is built; BUILD if this runtime is to build it, by running its
+// setup against instances it creates under `instance_id` and then sending a
+// SaveFixtureRequest (or a FailFixtureRequest). While another runtime is
+// building it the reply waits for the outcome.
+message AcquireFixtureRequest {
+  string name = 1;
+  // instance_id is the id the runtime will build the fixture's instances
+  // under, if it is asked to.
+  string instance_id = 2;
+}
+
+// SaveFixtureRequest saves every instance this stream created under
+// `instance_id` as the fixture `name`. The instances become the fixture's: they
+// are no longer the stream's to use or release. The daemon replies with a
+// FixtureStatus, READY or FAILED.
+message SaveFixtureRequest {
+  string name = 1;
+  string instance_id = 2;
+  // parent names the fixture this one was built on, if any: what its setup's
+  // instances started from. A resource the setup did not touch starts, in an
+  // instance created from this fixture, from what the parent saved for it.
+  string parent = 3;
+}
+
+// FailFixtureRequest reports that the fixture's setup failed. Runtimes waiting
+// for the fixture are told so (FixtureStatus FAILED); a later
+// AcquireFixtureRequest starts over.
+message FailFixtureRequest {
+  string name = 1;
+  // message is rendered and ready to show to the user.
+  string message = 2;
+}
+
+// FixtureStatus reports a fixture's state, in reply to an AcquireFixtureRequest
+// or a SaveFixtureRequest.
+message FixtureStatus {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // The fixture is built: instances can start from it.
+    READY = 1;
+    // The receiving runtime is to build it.
+    BUILD = 2;
+    // Building it failed; `message` says why.
+    FAILED = 3;
+  }
+  string name = 1;
+  State state = 2;
+  string message = 3;
+}
+
+// ReleaseInstanceRequest tears down a single instance (e.g. at the end of a
+// test). Instances not explicitly released are torn down when the stream ends.
+// In exec mode releases never destroy the run's data.
+message ReleaseInstanceRequest {
+  ResourceKind kind = 1;
+  string encore_name = 2;
+  string instance_id = 3;
+}
+
+// TestOrchestrationResponse is a message from the daemon to the test runtime.
+message TestOrchestrationResponse {
+  oneof msg {
+    // initialized is sent once, in response to TestInit.
+    Initialized initialized = 1;
+    // instance_ready is sent in response to a CreateInstanceRequest.
+    InstanceReady instance_ready = 2;
+    // error reports a failure.
+    OrchestrationError error = 3;
+    // fixture_status is sent in response to an AcquireFixtureRequest or a
+    // SaveFixtureRequest.
+    FixtureStatus fixture_status = 4;
+    // system answers a SystemRequest that asked for an answer.
+    SystemResponse system = 5;
+  }
+}
+
+// Initialized carries the base runtime config (environment + deployment hosting
+// all services + graceful shutdown, with NO infrastructure resources, which are
+// provisioned lazily).
+message Initialized {
+  encore.runtime.v1.RuntimeConfig base_runtime_config = 1;
+  reserved 2; // was app_meta; the runtime no longer consumes app metadata.
+  // test_run_id and stream_id are opaque identifiers for diagnostics/logging.
+  string test_run_id = 3;
+  string stream_id = 4;
+  // The filters of the app's subscriptions, for a test to hand a subscription
+  // only the messages it would receive. A subscription with no filter is not
+  // listed. Empty on the exec stream, where messages are delivered for real.
+  repeated SubscriptionFilter subscription_filters = 5;
+  // What a person running the tests should be told, such as why the app's
+  // shared secret values could not be fetched. `encore test` has said so
+  // already; a test process its test runner started says it itself.
+  repeated string warnings = 6;
+  // What the app's .env files set for the service the test process tests
+  // (the one working_dir is in), for a process `encore test` did not start
+  // with them. One the process already has is its own.
+  map<string, string> env = 7;
+  // Set when the process is a system test's: its working_dir is in a system
+  // test suite (an `encore.systest.json`). Its tests run as no service,
+  // against the app's test session, which the daemon has opened: the base
+  // config then finds each service at the session's proxy and exports
+  // traces to its collector, and each resource instance the process asks
+  // for is the session's own of that resource, whichever instance it names.
+  SystemTest system_test = 8;
+}
+
+// SystemTest is the test session a system test process runs against.
+message SystemTest {
+  // The suite the process's tests are of.
+  string suite = 1;
+  // The test session's id ("s-4f2a9c"), as `encore run list` lists it.
+  string session = 2;
+  // The session's service proxy ("http://127.0.0.1:4000"): `/<service>/<path>`
+  // there reaches `<path>` on the service, started if it is not running.
+  string proxy_url = 3;
+  // The session's gateways, by name, each as a URL.
+  map<string, string> gateway_urls = 4;
+  // The app's only gateway, when it has exactly one: what a request naming
+  // no gateway goes to. Empty otherwise: an app has no default gateway
+  // (parser ADR 0020).
+  string default_gateway = 5;
+  // The session's frontends, by name, each as the URL a browser reaches it
+  // at. A frontend starts when something first connects.
+  map<string, string> frontend_urls = 6;
+}
+
+// SystemRequest asks something of the test session a system test runs
+// against.
+message SystemRequest {
+  // Echoed by the SystemResponse that answers the request. 0 asks for no
+  // answer: test_begin and test_end are told, not asked.
+  uint64 id = 1;
+  oneof req {
+    TestBegin test_begin = 2;
+    TestEnd test_end = 3;
+    SettledRequest settled = 4;
+    TestTelemetryRequest telemetry = 5;
+    TestFixture fixture = 6;
+    BrowserRequest browser = 7;
+  }
+}
+
+// BrowserRequest asks for the browser of a test: a headless Chromium the
+// session runs for it and records, which the test's own tool (Puppeteer,
+// Playwright, chromedp) connects to. Started at the first request, and the
+// same browser is answered to each one after it. It ends with the test.
+message BrowserRequest {
+  string test_id = 1;
+  // The headers that make a request the test's, as the test's own HTTP
+  // clients send them: the test's id as the Request Context field Encore
+  // carries it in, and a `traceparent` of the test's span. Added to each
+  // request a page makes to the app, whose spans are the test's span's.
+  map<string, string> headers = 2;
+  // When what the browser recorded is kept: "failed", for a test that
+  // failed or whose runner does not say how it ended, "all", or "off".
+  // Empty is "failed".
+  string record = 3;
+  // More arguments for the browser, after the session's own.
+  repeated string args = 4;
+  // The size of its window, in CSS pixels. 0 is the session's default.
+  uint32 width = 5;
+  uint32 height = 6;
+}
+
+message BrowserResponse {
+  // What a DevTools Protocol client connects to
+  // ("ws://127.0.0.1:53211/devtools/browser/<token>"): the browser's
+  // protocol, passed through by the session.
+  string ws_endpoint = 1;
+  // The address a page reaches each of the app's gateways and frontends at,
+  // by name, and its service proxy as "proxy": the one `encore run` has it
+  // at, which a frontend is written against, where the app has one. The
+  // browser's requests there are sent to the test session.
+  map<string, string> urls = 2;
+  // The file the recording is written to when the test ends, if it is
+  // kept: one HTML file that plays the pages back beside what the test and
+  // the app did. Empty when nothing is recorded.
+  string recording = 3;
+}
+
+// TestFixture says what a test's data starts from: the fixture named, which
+// has been acquired and is ready. Asked before the test's data is first
+// used, by the test or by a service it called: the first instance of a
+// resource made for the test settles what its data starts from. A test that
+// does not say starts from each resource's initial state.
+message TestFixture {
+  string test_id = 1;
+  string fixture = 2;
+}
+
+message TestFixtureResponse {}
+
+// SystemResponse answers the SystemRequest of its id.
+message SystemResponse {
+  uint64 id = 1;
+  // Why the request failed, ready to show; empty when it did not.
+  string error = 2;
+  oneof resp {
+    SettledResponse settled = 4;
+    TestTelemetryResponse telemetry = 5;
+    TestFixtureResponse fixture = 6;
+    BrowserResponse browser = 7;
+  }
+}
+
+// TestBegin says a test began. Its id is on every call and message the test
+// causes, as the Request Context field `encore-test`, and on every span of
+// them, as `encore.test.id`.
+message TestBegin {
+  // Unique to this run of the test: 16 hex digits.
+  string test_id = 1;
+  // The test's name, as its test runner names it.
+  string name = 2;
+  // The trace of the test's own span, which its calls are children of: 32
+  // hex digits. Empty when the process records none.
+  string trace_id = 3;
+}
+
+// TestEnd says a test ended.
+message TestEnd {
+  string test_id = 1;
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    PASSED = 1;
+    FAILED = 2;
+    SKIPPED = 3;
+  }
+  // How it ended, when the test runner says.
+  Outcome outcome = 2;
+}
+
+// SettledRequest waits until nothing the test set in motion is still running
+// or queued in the test session: no request in flight through its proxy or a
+// gateway, and no message waiting, in flight or due a retry on a
+// subscription, for a short while. What carries the test's id is the test's,
+// and nothing else is: not what carries another test's, or none. The tests
+// of a suite that shares the session's data wait for everything in the
+// session instead, whichever test asks.
+message SettledRequest {
+  // The test that asks. Empty waits for everything in the session.
+  string test_id = 1;
+  // How long to wait, at most; 0 for the default (30s).
+  uint64 timeout_ms = 2;
+}
+
+message SettledResponse {
+  // Whether the session settled. When it did not, within the timeout,
+  // `pending` says what was still under way, a line each.
+  bool settled = 1;
+  repeated string pending = 2;
+}
+
+// SubscriptionFilter is a subscription's filter, as the app declares it.
+message SubscriptionFilter {
+  string topic = 1;
+  string subscription = 2;
+  // The source the parser checked. A core that has `filter` reads that; one
+  // from before it parses this, in the syntax it knows, which filters are no
+  // longer written in.
+  string source = 3;
+  // The filter as the metadata holds it: the tree the parser made of
+  // `source`, which a core evaluates without parsing (crates/
+  // encore_pubsub_filter).
+  encore.parser.meta.v2.PubSubFilter filter = 4;
+}
+
+// InstanceReady reports a provisioned resource instance. runtime_config_delta is
+// a RuntimeConfig carrying only the cluster(s) + resource for this instance; the
+// runtime merges it into the managers serving that logical resource.
+message InstanceReady {
+  ResourceKind kind = 1;
+  string encore_name = 2;
+  string instance_id = 3;
+  encore.runtime.v1.RuntimeConfig runtime_config_delta = 4;
+}
+
+// OrchestrationError reports a test/exec-orchestration failure.
+message OrchestrationError {
+  // message is rendered and ready to show to the user.
+  string message = 1;
+  // fatal reports whether the stream is about to end.
+  bool fatal = 2;
+  // instance names the CreateInstance request the error answers, when it is
+  // that one request's failure. Unset, the error is the stream's: every
+  // outstanding request fails with it.
+  optional FailedInstance instance = 3;
+}
+
+// FailedInstance identifies a CreateInstance request that failed, by the
+// fields InstanceReady would have answered it with.
+message FailedInstance {
+  ResourceKind kind = 1;
+  string encore_name = 2;
+  string instance_id = 3;
+}
+
+// ExecOrchestrationRequest is a message from an exec'd process's runtime to the
+// daemon.
+message ExecOrchestrationRequest {
+  oneof msg {
+    // init must be the first message on the stream.
+    ExecInit init = 1;
+    // create_instance asks for one resource, as `encore run`'s services
+    // reach it: the instance of the checkout's run. The instance id is always
+    // "default".
+    CreateInstanceRequest create_instance = 2;
+    // release_instance releases the stream's use of a resource; the run's
+    // data is never destroyed.
+    ReleaseInstanceRequest release_instance = 3;
+  }
+}
+
+// ExecInit is the first message of an ExecOrchestration stream.
+message ExecInit {
+  // app_ref is the ENCORE_EXEC value: "<app-id>" or "<app-id>#<workspace-id>".
+  string app_ref = 1;
+  // working_dir is the exec'd process's cwd, used as a fallback to locate the
+  // app root when app_ref is not resolvable via the management database.
+  string working_dir = 2;
+  // pid is the exec'd process's pid, for diagnostics/logging only.
+  int32 pid = 3;
+  // redact is whether its traces redact Sensitive Values, as deployed
+  // environments' do: `encore exec --redact`, which sets ENCORE_REDACT.
+  // Unset, they are recorded as sent, as in `encore run`.
+  bool redact = 4;
+  // environ is the exec'd process's environment, as KEY=VALUE entries. The
+  // services of the checkout's run are started in it, if the process is what
+  // starts them, as a system test's are (see TestInit.environ). Empty from a
+  // runtime that predates it: they start in the daemon's then.
+  repeated string environ = 5;
+}
+
+// ExecOrchestrationResponse is a message from the daemon to an exec'd process's
+// runtime.
+message ExecOrchestrationResponse {
+  oneof msg {
+    // initialized is sent once, in response to ExecInit.
+    ExecInitialized initialized = 1;
+    // instance_ready is sent in response to a CreateInstanceRequest.
+    InstanceReady instance_ready = 2;
+    // error reports a failure.
+    OrchestrationError error = 3;
+  }
+}
+
+// ExecInitialized carries the base runtime config: the environment, a
+// deployment hosting all services, whose service discovery finds each at the
+// checkout's run (`encore run`'s session, which the stream attached the
+// process to, opening it if it was not), and the run's trace collector. It has
+// NO infrastructure resources: each is asked for as the process uses it, and
+// is the run's own.
+message ExecInitialized {
+  encore.runtime.v1.RuntimeConfig base_runtime_config = 1;
+  // exec_session_id and stream_id are opaque identifiers for
+  // diagnostics/logging.
+  string exec_session_id = 2;
+  string stream_id = 3;
+  // warnings are for the runtime to print before the command goes on: that
+  // the run serves a build from before the latest change, say.
+  repeated string warnings = 4;
+}
+
+// TestTelemetryRequest asks for what the session recorded for a test: every
+// span of every trace that has a span of the test's id (`encore.test.id`) —
+// the test's own trace, and that of each delivery of a message published for
+// it — and the lines the services logged in them.
+//
+// Spans arrive a moment after they end, so the answer waits until none has
+// for a short while. A test that wants all of what it caused waits for the
+// session to settle first.
+message TestTelemetryRequest {
+  string test_id = 1;
+}
+
+message TestTelemetryResponse {
+  // The spans: an opentelemetry.proto.collector.trace.v1
+  // ExportTraceServiceRequest, encoded.
+  bytes spans = 1;
+  // The lines and payload events: an opentelemetry.proto.collector.logs.v1
+  // ExportLogsServiceRequest, encoded.
+  bytes logs = 2;
+  // The calls between services made while the test was under way that
+  // carried no test at all, with no trace of their request's to place them
+  // by: an ExportTraceServiceRequest of their spans, encoded. Any of them may
+  // be the test's, or another's running beside it.
+  bytes strays = 3;
+  // The file the recording of the test's browser is written to when the
+  // test ends, if it has a browser whose recording is kept. Empty otherwise.
+  string recording = 4;
+}

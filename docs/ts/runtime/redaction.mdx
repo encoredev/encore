@@ -1,0 +1,425 @@
+---
+title: "@encore.dev/sdk/redaction"
+toc: true
+---
+
+## Classes
+
+<!-- symbol-start: Redactor -->
+### Redactor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L121" />
+
+Applies the service's deployed policy to copies, without emitting telemetry.
+
+#### Constructors
+
+##### Constructor
+
+`new Redactor(): Redactor`
+
+###### Returns
+
+[`Redactor`](#redactor)
+
+#### Methods
+
+##### grpc()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L157" />
+
+```ts
+grpc(descriptor): {
+  request: (original) => SafeGrpcRequest;
+  response: (original) => SafeGrpcResponse;
+};
+```
+
+###### Parameters
+
+###### descriptor
+
+`DescMethod`
+
+###### Returns
+
+```ts
+{
+  request: (original) => SafeGrpcRequest;
+  response: (original) => SafeGrpcResponse;
+}
+```
+
+###### request
+
+`request: (original) => SafeGrpcRequest`
+
+###### Parameters
+
+###### original
+
+[`GrpcRequest`](#grpcrequest)
+
+###### Returns
+
+[`SafeGrpcRequest`](#safegrpcrequest)
+
+###### response
+
+`response: (original) => SafeGrpcResponse`
+
+###### Parameters
+
+###### original
+
+[`GrpcResponse`](#grpcresponse)
+
+###### Returns
+
+[`SafeGrpcResponse`](#safegrpcresponse)
+
+##### http()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L122" />
+
+```ts
+http(method, pathAndQuery): {
+  request: (original) => SafeHttpExchange;
+  requestUrl: () => RequestUrl;
+  response: (original) => SafeHttpExchange;
+};
+```
+
+###### Parameters
+
+###### method
+
+`string`
+
+###### pathAndQuery
+
+`string`
+
+###### Returns
+
+```ts
+{
+  request: (original) => SafeHttpExchange;
+  requestUrl: () => RequestUrl;
+  response: (original) => SafeHttpExchange;
+}
+```
+
+###### request
+
+`request: (original) => SafeHttpExchange`
+
+###### Parameters
+
+###### original
+
+[`HttpExchange`](#httpexchange)
+
+###### Returns
+
+[`SafeHttpExchange`](#safehttpexchange)
+
+###### requestUrl
+
+`requestUrl: () => RequestUrl`
+
+###### Returns
+
+[`RequestUrl`](#requesturl)
+
+###### response
+
+`response: (original) => SafeHttpExchange`
+
+###### Parameters
+
+###### original
+
+[`HttpExchange`](#httpexchange)
+
+###### Returns
+
+[`SafeHttpExchange`](#safehttpexchange)
+
+##### topic()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L199" />
+
+```ts
+topic(name): {
+  delivery: (subscription, original) => Payload;
+  publish: (original) => Payload;
+};
+```
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+###### delivery
+
+`delivery: (subscription, original) => Payload`
+
+Redact a delivery payload using the subscription's deployed policy.
+
+###### Parameters
+
+###### subscription
+
+`string`
+
+###### original
+
+`Uint8Array`
+
+###### Returns
+
+[`Payload`](#payload)
+
+###### publish
+
+`publish: (original) => Payload`
+
+Redact a publish payload using the topic's deployed policy.
+
+###### Parameters
+
+###### original
+
+`Uint8Array`
+
+###### Returns
+
+[`Payload`](#payload)
+
+<!-- symbol-end -->
+
+## Interfaces
+
+<!-- symbol-start: GrpcRequest -->
+### GrpcRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L35" />
+
+#### Extended by
+
+- [`GrpcResponse`](#grpcresponse)
+
+#### Properties
+
+##### message?
+
+`readonly optional message?: Uint8Array`
+
+##### metadata
+
+`readonly metadata: Headers`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: GrpcResponse -->
+### GrpcResponse
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L40" />
+
+#### Extends
+
+- [`GrpcRequest`](#grpcrequest)
+
+#### Properties
+
+##### message?
+
+`readonly optional message?: Uint8Array`
+
+###### Inherited from
+
+[`GrpcRequest`](#grpcrequest).[`message`](#message)
+
+##### metadata
+
+`readonly metadata: Headers`
+
+###### Inherited from
+
+[`GrpcRequest`](#grpcrequest).[`metadata`](#metadata)
+
+##### trailers?
+
+`readonly optional trailers?: Headers`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: HttpExchange -->
+### HttpExchange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L25" />
+
+#### Properties
+
+##### body?
+
+`readonly optional body?: Uint8Array`
+
+##### headers
+
+`readonly headers: Headers`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: RequestUrl -->
+### RequestUrl
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L8" />
+
+#### Properties
+
+##### path
+
+`readonly path: string | null`
+
+Safe path; never substitute the original if null.
+
+##### query
+
+`readonly query: string | null`
+
+Safe query without the leading question mark.
+
+##### route
+
+`readonly route: string | null`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: SafeGrpcRequest -->
+### SafeGrpcRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L44" />
+
+#### Extended by
+
+- [`SafeGrpcResponse`](#safegrpcresponse)
+
+#### Properties
+
+##### message?
+
+`readonly optional message?: Payload`
+
+##### metadata
+
+`readonly metadata: [string, string][]`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: SafeGrpcResponse -->
+### SafeGrpcResponse
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L49" />
+
+#### Extends
+
+- [`SafeGrpcRequest`](#safegrpcrequest)
+
+#### Properties
+
+##### message?
+
+`readonly optional message?: Payload`
+
+###### Inherited from
+
+[`SafeGrpcRequest`](#safegrpcrequest).[`message`](#message-2)
+
+##### metadata
+
+`readonly metadata: [string, string][]`
+
+###### Inherited from
+
+[`SafeGrpcRequest`](#safegrpcrequest).[`metadata`](#metadata-2)
+
+##### trailers?
+
+`readonly optional trailers?: [string, string][]`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: SafeHttpExchange -->
+### SafeHttpExchange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L30" />
+
+#### Properties
+
+##### body?
+
+`readonly optional body?: Payload`
+
+##### headers
+
+`readonly headers: [string, string][]`
+
+<!-- symbol-end -->
+
+## Type Aliases
+
+<!-- symbol-start: Headers -->
+### Headers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L6" />
+
+`type Headers = Iterable<readonly [string, string]>`
+
+HTTP headers or gRPC metadata in wire form. gRPC binary values use base64.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Payload -->
+### Payload
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L16" />
+
+```ts
+type Payload = 
+  | {
+  kind: "omit";
+}
+  | {
+  body: Uint8Array;
+  kind: "recorded";
+  truncated: boolean;
+}
+  | {
+  kind: "withheld";
+  reason: string;
+};
+```
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: redactor() -->
+### redactor()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L224" />
+
+`function redactor(): Redactor`
+
+#### Returns
+
+[`Redactor`](#redactor)
+
+
+<!-- symbol-end -->

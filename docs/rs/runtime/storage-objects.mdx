@@ -1,0 +1,2508 @@
+---
+title: "encore::objects"
+toc: true
+---
+
+Object storage buckets, declared at module scope and resolved from the
+runtime on use.
+
+```rust
+use encore::objects::Bucket;
+
+static UPLOADS: Bucket = Bucket::new("uploads");
+static AVATARS: Bucket = Bucket::new("avatars").public().versioned();
+```
+
+Bucket operations (`upload`, `download`, `list`, `attrs`, `remove`, and so
+on) are methods directly on [`Bucket`](#bucket), matching Encore's TypeScript and Go
+SDKs. Because each operation is called directly on the bucket, Encore can
+statically analyze your code and grant each service only the permissions it
+uses.
+
+Operations that accept options return a request builder. Configure options
+with chained methods and `.await` the request to execute it.
+
+```rust
+use encore::objects::{Bucket, StorageClass};
+
+static UPLOADS: Bucket = Bucket::named("uploads");
+
+async fn save(data: Vec<u8>) -> Result<(), encore::objects::Error> {
+    UPLOADS.upload("a.pdf", data.clone()).await?;
+    UPLOADS
+        .upload("b.pdf", data)
+        .content_type("application/pdf")
+        .metadata([("owner", "42")])
+        .storage_class(StorageClass::Cold)
+        .await?;
+    let head = UPLOADS.download("b.pdf").range(0..1024).await?.bytes().await?;
+    Ok(())
+}
+```
+
+## References
+
+Because Encore tracks bucket permissions statically, a [`Bucket`](#bucket) cannot be
+passed around as a value. To pass a bucket to helper functions or libraries,
+create a [`BucketRef`](#bucketref) that grants only the permissions specified in its
+type argument:
+
+```rust
+use encore::objects::{self, perms, Bucket, Uploader};
+
+static UPLOADS: Bucket = Bucket::named("uploads");
+
+// Library code asks for the permissions it needs, as traits.
+async fn save(bucket: &impl Uploader, key: &str) -> Result<(), objects::Error> {
+    bucket.upload(key, b"hello".to_vec()).await?;
+    Ok(())
+}
+
+async fn greet() -> Result<(), objects::Error> {
+    save(&UPLOADS.reference::<perms::Uploader>(), "greeting.txt").await
+}
+```
+
+Permissions can be a single type from [`perms`](/rs/runtime/storage-objects-perms) or a tuple of them (such as
+`(perms::Uploader, perms::Lister)`). Each permission has a matching trait in
+this module exposing the methods it grants. Library code should accept those
+traits (`&impl Uploader`, `&(impl Uploader + Lister)`) so it works with any
+compatible [`BucketRef`](#bucketref) and can easily be tested with fakes.
+
+## Declaring a bucket
+
+Chain `const` configuration methods after [`Bucket::new`](#bucketnew). Encore parses
+these statically from the declaration and provisions the bucket accordingly:
+
+```rust
+use encore::objects::{Bucket, LifecycleRule, Retention, StorageClass};
+
+static UPLOADS: Bucket = Bucket::new("uploads")
+    .versioned()
+    .storage_class(StorageClass::Infrequent)
+    .lifecycle(&[
+        LifecycleRule::new().prefix("tmp/").delete_after_days(1),
+        LifecycleRule::new()
+            .move_to_infrequent_after_days(30)
+            .move_to_cold_after_days(90),
+        LifecycleRule::new()
+            .delete_noncurrent_after_days(30)
+            .keep_noncurrent_versions(5),
+    ])
+    .retention(Retention::days(2555))
+    .object_retention();
+```
+
+## Errors
+
+All bucket operations return this module's [`Error`](#error):
+
+- [`Error::NotFound`](#errornotfound): the object or requested version does not exist.
+- [`Error::PreconditionFailed`](#errorpreconditionfailed): a precondition (`not_exists`,
+  `upload_if_match`, `remove_if_match`, or `if_match`) was not met.
+- [`Error::Retained`](#errorretained): a retention policy prevents deleting or overwriting
+  the object.
+- [`Error::InvalidArgument`](#errorinvalidargument): invalid input was passed to the operation.
+- [`Error::Other`](#errorother): another failure occurred, such as being unable to reach
+  the storage provider.
+
+[`Error`](#error) does not automatically convert into
+[`encore::Error`](/rs/runtime/encore-dev#error). Match on it when you need to handle
+specific failure cases:
+
+```rust
+use encore::objects::{self, Bucket};
+
+static UPLOADS: Bucket = Bucket::named("uploads");
+
+// Writes `state.json` only if no one else has since it was read.
+async fn save(next: Vec<u8>) -> Result<bool, objects::Error> {
+    let seen = UPLOADS.attrs("state.json").await?;
+    match UPLOADS.upload_if_match("state.json", next, seen.revision()).await {
+        Ok(_) => Ok(true),
+        Err(objects::Error::PreconditionFailed) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+```
+
+When a function returns [`encore::Error`](/rs/runtime/encore-dev#error) (such as a Pub/Sub
+handler), map the error explicitly with an appropriate error code:
+
+```rust
+async fn on_upload(key: &str) -> Result<(), encore::Error> {
+    let attrs = UPLOADS
+        .attrs(key)
+        .await
+        .map_err(|e| encore::Error::internal(e.to_string()))?;
+    println!("{} is {} bytes", attrs.name, attrs.size);
+    Ok(())
+}
+```
+
+## Modules
+
+- [`encore::objects::perms`](/rs/runtime/storage-objects-perms): Permission marker types for [`BucketRef`](#bucketref).
+
+## Structs
+
+### ListEntry
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/objects/mod.rs#L698" />
+
+```rust
+pub struct ListEntry {
+    pub name: String,
+    pub size: u64,
+    pub etag: String,
+    pub last_modified: Option<std::time::SystemTime>,
+    pub is_prefix: bool,
+}
+```
+
+Re-exported types used by bucket operations.
+
+Implements `Clone`, `Debug`.
+
+#### ListEntry.name
+
+The object's name, or for a common prefix, the prefix, ending in the
+delimiter.
+
+#### ListEntry.last_modified
+
+When the object was written; `None` for a prefix, or if the provider
+didn't say.
+
+#### ListEntry.is_prefix
+
+Whether the entry is a common prefix of a delimited listing rather
+than an object. A prefix has no size and an empty etag.
+
+### ObjectAttrs
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/objects/mod.rs#L668" />
+
+```rust
+pub struct ObjectAttrs {
+    pub name: String,
+    pub version: Option<String>,
+    pub size: u64,
+    pub content_type: Option<String>,
+    pub etag: String,
+    pub cache_control: Option<String>,
+    pub content_disposition: Option<String>,
+    pub metadata: std::collections::BTreeMap<String, String>,
+    pub last_modified: Option<std::time::SystemTime>,
+    pub storage_class: Option<StorageClass>,
+    pub retain_until: Option<std::time::SystemTime>,
+}
+```
+
+Re-exported types used by bucket operations.
+
+Implements `Clone`, `Debug`.
+
+#### ObjectAttrs.metadata
+
+Custom metadata. Empty when the object has none.
+
+#### ObjectAttrs.last_modified
+
+When this version of the object was written; `None` if the provider
+didn't say.
+
+#### ObjectAttrs.storage_class
+
+`None` for a class Encore doesn't model, set outside Encore.
+
+#### ObjectAttrs.retain_until
+
+The object's own retain-until time, if it has one.
+
+#### ObjectAttrs::revision
+
+```rust
+pub fn revision(&self) -> Revision
+```
+
+This revision of the object, for an `if_match` precondition.
+
+### ObjectVersion
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/objects/mod.rs#L727" />
+
+```rust
+pub struct ObjectVersion {
+    pub name: String,
+    pub version: Option<String>,
+    pub size: u64,
+    pub etag: String,
+    pub latest: bool,
+    pub last_modified: Option<std::time::SystemTime>,
+}
+```
+
+Re-exported types used by bucket operations.
+
+One stored version of an object, as `Bucket::list_versions` lists it.
+
+Implements `Clone`, `Debug`.
+
+#### ObjectVersion.version
+
+`None` for an object in an unversioned S3 bucket.
+
+#### ObjectVersion.latest
+
+Whether this is the live version. A removed object has no latest
+version.
+
+### Revision
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/objects/mod.rs#L628" />
+
+```rust
+pub struct Revision { /* private fields */ }
+```
+
+Re-exported types used by bucket operations.
+
+One revision of an object: what an `if_match` precondition compares. An
+object's attributes give it ([`ObjectAttrs::revision`](#objectattrsrevision)), and so does a
+download, of the bytes it reads (`DownloadInfo::revision`).
+
+Opaque: what identifies a revision differs by provider (a generation on
+GCS, an ETag or a version id on S3). Two are equal when they name the same
+revision, wherever each came from.
+
+Implements `Clone`, `Debug`, `Eq`, `PartialEq`.
+
+### Download
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L266" />
+
+```rust
+pub struct Download { /* private fields */ }
+```
+
+An active object download returned by [`Bucket::download`](#bucketdownload) once the storage
+provider responds.
+
+Object metadata — [`revision`](#downloadrevision),
+[`size`](#downloadsize), [`content_type`](#downloadcontent_type), and
+[`last_modified`](#downloadlast_modified) — is available immediately. Read
+the body all at once with [`Download::bytes`](#downloadbytes), as a stream of chunks with
+[`Download::bytes_stream`](#downloadbytes_stream), or as an `AsyncRead` with
+[`Download::into_async_read`](#downloadinto_async_read).
+
+```rust
+// In one piece.
+let bytes = UPLOADS.download("a.pdf").await?.bytes().await?;
+
+// Or as it arrives, straight into a file.
+let mut reader = UPLOADS.download("big.bin").await?.into_async_read();
+tokio::io::copy(&mut reader, &mut file).await?;
+```
+
+[`Download::revision`](#downloadrevision) identifies the exact revision being read, so you can
+perform an optimistic read-modify-write:
+
+```rust
+async fn step() -> Result<bool, objects::Error> {
+    let read = STATE.download("head").await?;
+    let revision = read.revision();
+    let next = advance(&read.bytes().await?);
+    match STATE.upload_if_match("head", next, revision).await {
+        Ok(_) => Ok(true),
+        Err(objects::Error::PreconditionFailed) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+```
+
+A download holds its underlying connection until it is read to completion or
+dropped (which cancels the remaining transfer).
+
+Implements `Debug`.
+
+#### Download::of
+
+```rust
+pub fn of(attrs: &ObjectAttrs, data: impl Into<Bytes>) -> Self
+```
+
+Constructs an in-memory [`Download`](#download) from `attrs` and `data`, useful
+when implementing a fake [`Downloader`](#downloader) in tests.
+
+#### Download::revision
+
+```rust
+pub fn revision(&self) -> Revision
+```
+
+Returns the revision of the downloaded object, matching
+[`ObjectAttrs::revision`](#objectattrsrevision). Pass this to
+[`upload_if_match`](#bucketupload_if_match),
+[`remove_if_match`](#bucketremove_if_match), or `if_match`.
+
+#### Download::size
+
+```rust
+pub fn size(&self) -> u64
+```
+
+Returns the total size of the object in bytes, even when downloading a
+byte range.
+
+#### Download::content_type
+
+```rust
+pub fn content_type(&self) -> Option<&str>
+```
+
+Returns the object's content type, if set.
+
+#### Download::last_modified
+
+```rust
+pub fn last_modified(&self) -> Option<SystemTime>
+```
+
+Returns when the object was last modified, or `None` if the provider did
+not report it.
+
+#### Download::bytes
+
+```rust
+pub async fn bytes(self) -> Result<Vec<u8>, Error>
+```
+
+Reads the entire download body into memory.
+
+#### Download::bytes_stream
+
+```rust
+pub fn bytes_stream(self) -> impl Stream<Item = Result<Bytes, Error>> + Send + Unpin + 'static
+```
+
+Returns the download body as a stream of byte chunks as they arrive.
+
+#### Download::into_async_read
+
+```rust
+pub fn into_async_read(self) -> impl AsyncRead + Unpin + Send + 'static
+```
+
+Converts the download body into an `AsyncRead`, suitable for parsers,
+decompressors, or `tokio::io::copy`.
+
+### ListIterator
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L380" />
+
+```rust
+pub struct ListIterator { /* private fields */ }
+```
+
+An async iterator over objects in a bucket, returned by [`Bucket::list`](#bucketlist).
+
+Consume entries with [`ListIterator::next`](#listiteratornext) or via its `Stream`
+implementation.
+
+Implements `Stream`.
+
+#### ListIterator::next
+
+```rust
+pub async fn next(&mut self) -> Option<Result<ListEntry, Error>>
+```
+
+Returns the next object entry, or `None` when the listing is complete.
+
+### VersionIterator
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L406" />
+
+```rust
+pub struct VersionIterator { /* private fields */ }
+```
+
+An async iterator over stored object versions in a bucket, returned by
+[`Bucket::list_versions`](#bucketlist_versions).
+
+Consume versions with [`VersionIterator::next`](#versioniteratornext) or via its `Stream`
+implementation.
+
+Implements `Stream`.
+
+#### VersionIterator::next
+
+```rust
+pub async fn next(&mut self) -> Option<Result<ObjectVersion, Error>>
+```
+
+Returns the next object version, or `None` when the listing is complete.
+
+### UploadBody
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L458" />
+
+```rust
+pub struct UploadBody(/* private field */);
+```
+
+Data to upload to an object.
+
+Accepts in-memory buffers (`Vec<u8>`, `Bytes`, `&'static [u8]`, or `String`)
+as well as streamed content via [`UploadBody::reader`](#uploadbodyreader) or
+[`UploadBody::chunks`](#uploadbodychunks).
+
+Implements `From<&'static [u8]>`, `From<Bytes>`, `From<String>`, `From<Vec<u8>>`.
+
+#### UploadBody::reader
+
+```rust
+pub fn reader(reader: impl AsyncRead + Unpin + Send + Sync + 'static) -> Self
+```
+
+Streams upload data directly from `reader` without buffering it in
+memory.
+
+#### UploadBody::chunks
+
+```rust
+pub fn chunks<S, B, E>(chunks: S) -> Self
+where
+    S: Stream<Item = Result<B, E>> + Send + 'static,
+    B: Into<Bytes> + 'static,
+    E: Into<Box<dyn std::error::Error + Send + Sync>> + 'static,
+```
+
+Streams upload data from a stream of byte chunks (such as a forwarded
+request body).
+
+Each chunk can be any type convertible to `Bytes` (`Bytes`, `Vec<u8>`,
+`String`, or `&'static [u8]`). If the stream yields an error, the upload
+fails and nothing is stored.
+
+```rust
+let chunks = futures::stream::iter([Ok::<_, std::io::Error>(Bytes::from("hello"))]);
+UPLOADS.upload("greeting.txt", UploadBody::chunks(chunks)).await?;
+```
+
+#### UploadBody::into_async_read
+
+```rust
+pub fn into_async_read(self) -> impl AsyncRead + Unpin + Send + Sync + 'static
+```
+
+Converts the upload body into an `AsyncRead`, useful when implementing
+a fake [`Uploader`](#uploader) in tests.
+
+### SignedUploadUrl
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L535" />
+
+```rust
+pub struct SignedUploadUrl {
+    pub url: String,
+}
+```
+
+A pre-signed URL granting temporary permission to upload an object, returned
+by [`Bucket::signed_upload_url`](#bucketsigned_upload_url).
+
+Implements `Clone`, `Debug`, `Eq`, `PartialEq`.
+
+### SignedDownloadUrl
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L542" />
+
+```rust
+pub struct SignedDownloadUrl {
+    pub url: String,
+}
+```
+
+A pre-signed URL granting temporary permission to download an object,
+returned by [`Bucket::signed_download_url`](#bucketsigned_download_url).
+
+Implements `Clone`, `Debug`, `Eq`, `PartialEq`.
+
+### LifecycleRule
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L568" />
+
+```rust
+pub struct LifecycleRule { /* private fields */ }
+```
+
+A lifecycle rule for a bucket (see [`Bucket::lifecycle`](#bucketlifecycle)).
+
+Each rule has an optional [`prefix`](#lifecycleruleprefix) and at least one action.
+The storage provider applies rules asynchronously — typically within a day
+after an object becomes eligible, and never earlier.
+
+Day counts are measured from when an object was written (or, for noncurrent
+actions, from when a version was replaced or deleted). Specify them as
+integer literals between 1 and 36500 so Encore can parse them statically.
+
+```rust
+use encore::objects::{Bucket, LifecycleRule};
+
+static LOGS: Bucket = Bucket::new("logs").lifecycle(&[LifecycleRule::new()
+    .prefix("app/")
+    .move_to_infrequent_after_days(30)
+    .move_to_cold_after_days(90)
+    .delete_after_days(365)]);
+```
+
+Implements `Clone`, `Copy`, `Debug`, `Default`.
+
+#### LifecycleRule::new
+
+```rust
+pub const fn new() -> Self
+```
+
+Creates a rule matching all objects in the bucket. Add at least one
+action before attaching it to a bucket.
+
+#### LifecycleRule::prefix
+
+```rust
+pub const fn prefix(self, prefix: &'static str) -> Self
+```
+
+Applies the rule only to objects whose names start with `prefix`.
+
+#### LifecycleRule::move_to_infrequent_after_days
+
+```rust
+pub const fn move_to_infrequent_after_days(self, days: u32) -> Self
+```
+
+Transitions matching objects to [`StorageClass::Infrequent`](#storageclassinfrequent) after
+`days` days (must be at least 30).
+
+#### LifecycleRule::move_to_cold_after_days
+
+```rust
+pub const fn move_to_cold_after_days(self, days: u32) -> Self
+```
+
+Transitions matching objects to [`StorageClass::Cold`](#storageclasscold) after `days`
+days.
+
+When combined with
+[`move_to_infrequent_after_days`](#lifecyclerulemove_to_infrequent_after_days),
+this must be at least 30 days after the infrequent transition.
+
+#### LifecycleRule::delete_after_days
+
+```rust
+pub const fn delete_after_days(self, days: u32) -> Self
+```
+
+Deletes matching objects `days` days after they are written (must be
+later than any storage-class transition in the same rule).
+
+In a versioned bucket, deletion turns the object into a noncurrent
+version, matching [`Bucket::remove`](#bucketremove).
+
+#### LifecycleRule::delete_noncurrent_after_days
+
+```rust
+pub const fn delete_noncurrent_after_days(self, days: u32) -> Self
+```
+
+For versioned buckets: deletes noncurrent versions `days` days after
+they are replaced or removed.
+
+#### LifecycleRule::keep_noncurrent_versions
+
+```rust
+pub const fn keep_noncurrent_versions(self, count: u32) -> Self
+```
+
+For versioned buckets: retains at least the `count` newest noncurrent
+versions of each object, deleting older noncurrent versions.
+
+### Retention
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L649" />
+
+```rust
+pub struct Retention { /* private fields */ }
+```
+
+Minimum retention period for objects written to a bucket (see
+[`Bucket::retention`](#bucketretention)).
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`.
+
+#### Retention::days
+
+```rust
+pub const fn days(days: u32) -> Self
+```
+
+Retains each object for `days` days after it is written.
+
+`days` must be an integer literal between 1 and 36500.
+
+### Bucket
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L665" />
+
+```rust
+pub struct Bucket { /* private fields */ }
+```
+
+An object-storage bucket.
+
+#### Bucket::new
+
+```rust
+pub const fn new(name: &'static str) -> Self
+```
+
+Declares a new object storage bucket.
+
+This function is `const` so it can initialize a module-level `static`.
+Chain configuration methods after `new`:
+
+```rust
+use encore::objects::Bucket;
+
+static AVATARS: Bucket = Bucket::new("avatars").public().versioned();
+```
+
+#### Bucket::public
+
+```rust
+pub const fn public(self) -> Self
+```
+
+Makes the bucket publicly readable at the URL returned by
+[`Bucket::public_url`](#bucketpublic_url).
+
+This method takes `self` by value so it can only be called as part of
+the `static` declaration.
+
+#### Bucket::versioned
+
+```rust
+pub const fn versioned(self) -> Self
+```
+
+Enables object versioning so earlier versions of an object are kept and
+can be targeted with a request's `.version(...)` option.
+
+Must be called as part of the `static` declaration.
+
+#### Bucket::storage_class
+
+```rust
+pub const fn storage_class(self, class: StorageClass) -> Self
+```
+
+Sets the default storage class for objects uploaded to this bucket
+(defaults to standard storage).
+
+[`StorageClass::Auto`](#storageclassauto) lets the provider tier objects automatically
+based on access frequency; it can only be set at the bucket level and
+cannot be combined with lifecycle storage-class transitions.
+
+Must be called as part of the `static` declaration.
+
+#### Bucket::lifecycle
+
+```rust
+pub const fn lifecycle(self, rules: &'static [LifecycleRule]) -> Self
+```
+
+Configures lifecycle rules for transitioning objects to colder storage
+classes or deleting them after a given age.
+
+Rules also apply to objects already in the bucket. A bucket may have at
+most 100 rules. Must be called as part of the `static` declaration.
+
+```rust
+use encore::objects::{Bucket, LifecycleRule};
+
+static UPLOADS: Bucket = Bucket::new("uploads").versioned().lifecycle(&[
+    LifecycleRule::new().prefix("tmp/").delete_after_days(1),
+    LifecycleRule::new().delete_noncurrent_after_days(30).keep_noncurrent_versions(5),
+]);
+```
+
+#### Bucket::retention
+
+```rust
+pub const fn retention(self, retention: Retention) -> Self
+```
+
+Sets a minimum retention period for every object written to the bucket.
+
+Until the retention period expires, deleting or overwriting an object
+fails with [`Error::Retained`](#errorretained) (on AWS S3, the request creates a new
+version or delete marker while the retained version remains protected
+until expiry). Must be called as part of the `static` declaration.
+
+```rust
+use encore::objects::{Bucket, Retention};
+
+static INVOICES: Bucket = Bucket::new("invoices").retention(Retention::days(2555));
+```
+
+#### Bucket::object_retention
+
+```rust
+pub const fn object_retention(self) -> Self
+```
+
+Enables per-object retention timestamps, configured on upload via
+[`UploadRequest::retain_until`](#uploadrequestretain_until) and extended via
+[`Bucket::extend_retention`](#bucketextend_retention).
+
+Not supported on Cloudflare R2. Must be called as part of the `static`
+declaration.
+
+#### Bucket::tag
+
+```rust
+pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self
+```
+
+Attaches a key/value classification tag (such as `.tag("data", "pci")`)
+for policy evaluation.
+
+Call `.tag` once per tag with unique keys. Both arguments must be string
+literals so Encore can parse them statically. Keys must start with a
+lowercase letter, contain only lowercase letters, digits, `_`, and `-`,
+and must not start with `encore` (reserved for Encore's own tags).
+Values use the same character set or may be empty. Each key and value
+may be at most 63 characters, and a bucket may have at most 32 tags.
+
+Must be called as part of the `static` declaration.
+
+```rust
+use encore::objects::Bucket;
+
+static RECEIPTS: Bucket = Bucket::new("receipts").tag("data", "pci");
+```
+
+#### Bucket::named
+
+```rust
+pub const fn named(name: &'static str) -> Self
+```
+
+References an existing bucket by name. To declare a new bucket, use
+[`Bucket::new`](#bucketnew) instead.
+
+`name` must be a string literal so Encore can resolve it statically.
+Because the bucket is configured where it is declared, do not chain
+declaration options on `named`.
+
+```rust
+static UPLOADS: encore::objects::Bucket = encore::objects::Bucket::named("uploads");
+```
+
+#### Bucket::reference
+
+```rust
+pub const fn reference<P: BucketPerms>(&'static self) -> BucketRef<P::Id>
+```
+
+Creates a [`BucketRef`](#bucketref) granting only the permissions `P` (a single type
+from [`perms`](/rs/runtime/storage-objects-perms) or a tuple of them).
+
+Unlike [`Bucket`](#bucket), a [`BucketRef`](#bucketref) can be passed to helper functions and
+libraries, and Encore grants the service the permissions named in `P`.
+Because permissions must be explicit in source code, `P` cannot be
+inferred by the compiler. This function is `const` so it can initialize
+a module-level `static`.
+
+```rust
+use encore::objects::{perms, Bucket, BucketRef};
+
+static UPLOADS: Bucket = Bucket::named("uploads");
+static AVATARS: BucketRef<(perms::Uploader, perms::Lister)> =
+    UPLOADS.reference::<(perms::Uploader, perms::Lister)>();
+```
+
+```rust
+// Not even from the type it is assigned to.
+static AVATARS: BucketRef<perms::Uploader> = UPLOADS.reference();
+```
+
+#### Bucket::list
+
+```rust
+pub fn list(&self) -> ListRequest<'_>
+```
+
+Lists objects in the bucket, returning a [`ListRequest`](#listrequest) that resolves
+to a [`ListIterator`](#listiterator).
+
+When [`delimiter`](#listrequestdelimiter) is set, object names are
+grouped up to the first occurrence of the delimiter (like a directory
+listing). Each group is returned as a single [`ListEntry`](#listentry) with
+`ListEntry::is_prefix` set and a name ending with the delimiter.
+Groups and objects are returned in order, and
+[`limit`](#listrequestlimit) counts both.
+
+```rust
+let mut entries = UPLOADS.list().prefix("users/42/").delimiter("/").await?;
+while let Some(entry) = entries.next().await {
+    let entry = entry?;
+    if entry.is_prefix {
+        println!("{}  (folder)", entry.name); // users/42/photos/
+    } else {
+        println!("{}", entry.name);
+    }
+}
+```
+
+#### Bucket::list_versions
+
+```rust
+pub fn list_versions(&self) -> ListVersionsRequest<'_>
+```
+
+Lists stored versions of objects in the bucket, ordered by name and then
+newest first.
+
+A removed object has no version with `ObjectVersion::latest` set. For
+an unversioned bucket, each object appears as a single version.
+
+```rust
+let mut versions = UPLOADS.list_versions().prefix("invoices/").await?;
+while let Some(v) = versions.next().await {
+    let v = v?;
+    println!("{} {:?} latest={}", v.name, v.version, v.latest);
+}
+```
+
+#### Bucket::exists
+
+```rust
+pub fn exists(&self, key: &str) -> ExistsRequest<'_>
+```
+
+Checks whether an object with `key` exists.
+
+#### Bucket::attrs
+
+```rust
+pub fn attrs(&self, key: &str) -> AttrsRequest<'_>
+```
+
+Fetches the attributes of the object `key` (size, content type, version,
+ETag, custom metadata, and so on).
+
+#### Bucket::upload
+
+```rust
+pub fn upload(&self, key: &str, data: impl Into<UploadBody>) -> UploadRequest<'_>
+```
+
+Uploads `data` to `key` and returns the stored [`ObjectAttrs`](#objectattrs).
+
+Pass an in-memory buffer directly, or use [`UploadBody::reader`](#uploadbodyreader) /
+[`UploadBody::chunks`](#uploadbodychunks) to stream large payloads.
+
+```rust
+UPLOADS
+    .upload("a.pdf", data)
+    .content_type("application/pdf")
+    .cache_control("public, max-age=3600")
+    .metadata([("owner", "42")])
+    .storage_class(StorageClass::Cold)
+    .await?;
+
+// Streamed, and only if there is no such object yet.
+UPLOADS
+    .upload("b.pdf", UploadBody::reader(file))
+    .not_exists()
+    .await?;
+```
+
+#### Bucket::upload_if_match
+
+```rust
+pub fn upload_if_match(
+    &self,
+    key: &str,
+    data: impl Into<UploadBody>,
+    revision: Revision,
+) -> UploadIfMatchRequest<'_>
+```
+
+Uploads `data` to `key` only if the object still matches `revision`
+(from [`ObjectAttrs::revision`](#objectattrsrevision) or [`Download::revision`](#downloadrevision)).
+
+If another write occurred first or the object no longer exists, the
+upload fails with [`Error::PreconditionFailed`](#errorpreconditionfailed). Supports all
+[`upload`](#bucketupload) options except `not_exists`.
+
+The revision check compares object contents rather than attributes, so
+[`update_attrs`](#bucketupdate_attrs) does not invalidate it. On AWS,
+this operation also requires read permission, which Encore grants
+automatically.
+
+```rust
+let seen = UPLOADS.attrs("state.json").await?;
+UPLOADS
+    .upload_if_match("state.json", next, seen.revision())
+    .content_type("application/json")
+    .await?;
+```
+
+#### Bucket::update_attrs
+
+```rust
+pub fn update_attrs(&self, key: &str) -> UpdateAttrsRequest<'_>
+```
+
+Updates attributes on `key` (content type, cache control, content
+disposition, or custom metadata) and returns the updated
+[`ObjectAttrs`](#objectattrs).
+
+Unspecified attributes remain unchanged. On S3, updating attributes
+rewrites the object, which creates a new version in versioned buckets.
+
+```rust
+let attrs = UPLOADS.attrs("a.pdf").await?;
+UPLOADS
+    .update_attrs("a.pdf")
+    .cache_control("no-store")
+    .if_match(attrs.revision())
+    .await?;
+```
+
+#### Bucket::extend_retention
+
+```rust
+pub fn extend_retention(&self, key: &str, until: SystemTime) -> ExtendRetentionRequest<'_>
+```
+
+Extends the retention timestamp of `key` to at least `until` in a bucket
+declared with [`Bucket::object_retention`](#bucketobject_retention), returning the updated
+[`ObjectAttrs`](#objectattrs).
+
+Retention can only be extended; passing a timestamp earlier than the
+object's current retain-until time returns [`Error::InvalidArgument`](#errorinvalidargument).
+
+#### Bucket::download
+
+```rust
+pub fn download(&self, key: &str) -> DownloadRequest<'_>
+```
+
+Downloads `key` (optionally a specific version or byte range).
+
+Awaiting the returned [`DownloadRequest`](#downloadrequest) resolves to a [`Download`](#download) as
+soon as the provider responds with headers (or fails with
+[`Error::NotFound`](#errornotfound) if the object does not exist). Read the body from
+the [`Download`](#download) all at once or as a stream.
+
+```rust
+let whole = UPLOADS.download("a.pdf").await?.bytes().await?;
+
+// The 256 bytes starting at offset 1024.
+let part = UPLOADS.download("big.bin").range(1024..1280).await?;
+let (size, bytes) = (part.size(), part.bytes().await?);
+
+// The last 64 bytes, however large the object is.
+let tail = UPLOADS.download("big.bin").last(64).await?.bytes().await?;
+```
+
+#### Bucket::remove
+
+```rust
+pub fn remove(&self, key: &str) -> RemoveRequest<'_>
+```
+
+Removes `key`, or a specific version of it.
+
+#### Bucket::remove_if_match
+
+```rust
+pub async fn remove_if_match(&self, key: &str, revision: Revision) -> Result<(), Error>
+```
+
+Removes `key` only if the object still matches `revision` (from
+[`ObjectAttrs::revision`](#objectattrsrevision) or [`Download::revision`](#downloadrevision)).
+
+If another write occurred first or the object no longer exists, this
+fails with [`Error::PreconditionFailed`](#errorpreconditionfailed). The check compares object
+contents rather than attributes. On AWS, this operation also requires
+read permission, which Encore grants automatically. Conditional removal
+is not supported on Cloudflare R2 and returns [`Error::InvalidArgument`](#errorinvalidargument).
+
+```rust
+let attrs = UPLOADS.attrs("lock.json").await?;
+UPLOADS.remove_if_match("lock.json", attrs.revision()).await?;
+```
+
+#### Bucket::signed_upload_url
+
+```rust
+pub fn signed_upload_url(&self, key: &str) -> SignedUploadUrlRequest<'_>
+```
+
+Generates a pre-signed URL for uploading `key`, valid for one hour by
+default (override with [`SignedUploadUrlRequest::ttl`](#signeduploadurlrequestttl)).
+
+#### Bucket::signed_download_url
+
+```rust
+pub fn signed_download_url(&self, key: &str) -> SignedDownloadUrlRequest<'_>
+```
+
+Generates a pre-signed URL for downloading `key`, valid for one hour by
+default (override with [`SignedDownloadUrlRequest::ttl`](#signeddownloadurlrequestttl)).
+
+#### Bucket::public_url
+
+```rust
+pub fn public_url(&self, key: &str) -> Result<String, Error>
+```
+
+Returns the public URL for `key`.
+
+Only available for buckets declared with [`Bucket::public`](#bucketpublic); returns
+[`Error::InvalidArgument`](#errorinvalidargument) for private buckets.
+
+### UploadRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1246" />
+
+```rust
+pub struct UploadRequest<'a, T: ?Sized = Bucket> {
+    pub key: String,
+    pub data: UploadBody,
+    pub content_type: Option<String>,
+    pub cache_control: Option<String>,
+    pub content_disposition: Option<String>,
+    pub metadata: std::collections::BTreeMap<String, String>,
+    pub storage_class: Option<StorageClass>,
+    pub retain_until: Option<std::time::SystemTime>,
+    pub not_exists: bool,
+    /* private fields */
+}
+```
+
+Request builder returned by [`Bucket::upload`](#bucketupload).
+
+Configure upload options with builder methods and `.await` to execute and
+receive the stored [`ObjectAttrs`](#objectattrs). Fields are public for inspecting
+requests in fake [`Uploader`](#uploader) implementations.
+
+Implements `IntoFuture`.
+
+#### UploadRequest::content_type
+
+```rust
+impl<'a, T: ?Sized> UploadRequest<'a, T> {
+    pub fn content_type(self, content_type: impl Into<String>) -> Self;
+}
+```
+
+Sets the object's `Content-Type` header (for example,
+`application/pdf`).
+
+#### UploadRequest::cache_control
+
+```rust
+impl<'a, T: ?Sized> UploadRequest<'a, T> {
+    pub fn cache_control(self, cache_control: impl Into<String>) -> Self;
+}
+```
+
+Sets the `Cache-Control` header the object is served with (for
+example, `public, max-age=3600`).
+
+#### UploadRequest::content_disposition
+
+```rust
+impl<'a, T: ?Sized> UploadRequest<'a, T> {
+    pub fn content_disposition(self, content_disposition: impl Into<String>) -> Self;
+}
+```
+
+Sets the `Content-Disposition` header the object is served with (for
+example, `attachment; filename="a.pdf"`).
+
+#### UploadRequest::metadata
+
+```rust
+impl<'a, T: ?Sized> UploadRequest<'a, T> {
+    pub fn metadata<K, V>(self, metadata: impl IntoIterator<Item = (K, V)>) -> Self
+    where
+        K: Into<String>,
+        V: Into<String>,;
+}
+```
+
+Adds custom metadata key/value pairs (such as `[("owner", "42")]`),
+replacing any existing entries with the same keys.
+
+Keys must contain only lowercase letters, digits, `-`, and `_`, and
+cannot start with `-` or `_`. Values must be printable ASCII.
+
+#### UploadRequest::storage_class
+
+```rust
+impl<'a, T: ?Sized> UploadRequest<'a, T> {
+    pub fn storage_class(self, class: StorageClass) -> Self;
+}
+```
+
+Overrides the bucket's default storage class for this object.
+
+[`StorageClass::Auto`](#storageclassauto) is only valid at the bucket level and is
+rejected here.
+
+#### UploadRequest::retain_until
+
+```rust
+impl<'a, T: ?Sized> UploadRequest<'a, T> {
+    pub fn retain_until(self, until: SystemTime) -> Self;
+}
+```
+
+Retains the object until at least `until` in a bucket declared with
+[`Bucket::object_retention`](#bucketobject_retention).
+
+#### UploadRequest::not_exists
+
+```rust
+impl<'a, T: ?Sized> UploadRequest<'a, T> {
+    pub fn not_exists(self) -> Self;
+}
+```
+
+Fails with [`Error::PreconditionFailed`](#errorpreconditionfailed) if an object with this key
+already exists.
+
+### UploadIfMatchRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1318" />
+
+```rust
+pub struct UploadIfMatchRequest<'a, T: ?Sized = Bucket> {
+    pub key: String,
+    pub data: UploadBody,
+    pub revision: Revision,
+    pub content_type: Option<String>,
+    pub cache_control: Option<String>,
+    pub content_disposition: Option<String>,
+    pub metadata: std::collections::BTreeMap<String, String>,
+    pub storage_class: Option<StorageClass>,
+    pub retain_until: Option<std::time::SystemTime>,
+    /* private fields */
+}
+```
+
+Request builder returned by [`Bucket::upload_if_match`](#bucketupload_if_match).
+
+Supports all upload options except `not_exists`:
+
+```rust
+async fn upload(seen: Revision) {
+    let _ = UPLOADS.upload_if_match("a", vec![], seen).not_exists().await;
+}
+```
+
+Fields are public for inspecting requests in fake [`IfMatchUploader`](#ifmatchuploader)
+implementations.
+
+Implements `IntoFuture`.
+
+#### UploadIfMatchRequest::content_type
+
+```rust
+impl<'a, T: ?Sized> UploadIfMatchRequest<'a, T> {
+    pub fn content_type(self, content_type: impl Into<String>) -> Self;
+}
+```
+
+Sets the object's `Content-Type` header (for example,
+`application/pdf`).
+
+#### UploadIfMatchRequest::cache_control
+
+```rust
+impl<'a, T: ?Sized> UploadIfMatchRequest<'a, T> {
+    pub fn cache_control(self, cache_control: impl Into<String>) -> Self;
+}
+```
+
+Sets the `Cache-Control` header the object is served with (for
+example, `public, max-age=3600`).
+
+#### UploadIfMatchRequest::content_disposition
+
+```rust
+impl<'a, T: ?Sized> UploadIfMatchRequest<'a, T> {
+    pub fn content_disposition(self, content_disposition: impl Into<String>) -> Self;
+}
+```
+
+Sets the `Content-Disposition` header the object is served with (for
+example, `attachment; filename="a.pdf"`).
+
+#### UploadIfMatchRequest::metadata
+
+```rust
+impl<'a, T: ?Sized> UploadIfMatchRequest<'a, T> {
+    pub fn metadata<K, V>(self, metadata: impl IntoIterator<Item = (K, V)>) -> Self
+    where
+        K: Into<String>,
+        V: Into<String>,;
+}
+```
+
+Adds custom metadata key/value pairs (such as `[("owner", "42")]`),
+replacing any existing entries with the same keys.
+
+Keys must contain only lowercase letters, digits, `-`, and `_`, and
+cannot start with `-` or `_`. Values must be printable ASCII.
+
+#### UploadIfMatchRequest::storage_class
+
+```rust
+impl<'a, T: ?Sized> UploadIfMatchRequest<'a, T> {
+    pub fn storage_class(self, class: StorageClass) -> Self;
+}
+```
+
+Overrides the bucket's default storage class for this object.
+
+[`StorageClass::Auto`](#storageclassauto) is only valid at the bucket level and is
+rejected here.
+
+#### UploadIfMatchRequest::retain_until
+
+```rust
+impl<'a, T: ?Sized> UploadIfMatchRequest<'a, T> {
+    pub fn retain_until(self, until: SystemTime) -> Self;
+}
+```
+
+Retains the object until at least `until` in a bucket declared with
+[`Bucket::object_retention`](#bucketobject_retention).
+
+### UpdateAttrsRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1391" />
+
+```rust
+pub struct UpdateAttrsRequest<'a, T: ?Sized = Bucket> {
+    pub key: String,
+    pub content_type: Option<String>,
+    pub cache_control: Option<String>,
+    pub content_disposition: Option<String>,
+    pub metadata: Option<std::collections::BTreeMap<String, String>>,
+    pub version: Option<String>,
+    pub if_match: Option<Revision>,
+    /* private fields */
+}
+```
+
+Request builder returned by [`Bucket::update_attrs`](#bucketupdate_attrs).
+
+Unspecified attributes remain unchanged; passing an empty string clears an
+attribute (clearing content type resets it to `application/octet-stream`,
+since S3 requires every object to have one). Awaiting returns the updated
+[`ObjectAttrs`](#objectattrs). Fields are public for inspecting requests in fake
+[`AttrsUpdater`](#attrsupdater) implementations.
+
+Implements `IntoFuture`.
+
+#### UpdateAttrsRequest::content_type
+
+```rust
+impl<'a, T: ?Sized> UpdateAttrsRequest<'a, T> {
+    pub fn content_type(self, content_type: impl Into<String>) -> Self;
+}
+```
+
+The object's content type, such as `application/pdf`.
+
+#### UpdateAttrsRequest::cache_control
+
+```rust
+impl<'a, T: ?Sized> UpdateAttrsRequest<'a, T> {
+    pub fn cache_control(self, cache_control: impl Into<String>) -> Self;
+}
+```
+
+The `Cache-Control` the object is served with.
+
+#### UpdateAttrsRequest::content_disposition
+
+```rust
+impl<'a, T: ?Sized> UpdateAttrsRequest<'a, T> {
+    pub fn content_disposition(self, content_disposition: impl Into<String>) -> Self;
+}
+```
+
+The `Content-Disposition` the object is served with.
+
+#### UpdateAttrsRequest::metadata
+
+```rust
+impl<'a, T: ?Sized> UpdateAttrsRequest<'a, T> {
+    pub fn metadata<K, V>(self, metadata: impl IntoIterator<Item = (K, V)>) -> Self
+    where
+        K: Into<String>,
+        V: Into<String>,;
+}
+```
+
+Replaces the object's custom metadata with `metadata`. Pass an empty
+iterator (`[]`) to clear all metadata.
+
+#### UpdateAttrsRequest::version
+
+```rust
+impl<'a, T: ?Sized> UpdateAttrsRequest<'a, T> {
+    pub fn version(self, version: impl Into<String>) -> Self;
+}
+```
+
+Targets a specific `version` of the object in a versioned bucket
+instead of the current version.
+
+#### UpdateAttrsRequest::if_match
+
+```rust
+impl<'a, T: ?Sized> UpdateAttrsRequest<'a, T> {
+    pub fn if_match(self, revision: Revision) -> Self;
+}
+```
+
+Updates attributes only if the object still matches `revision`, failing
+with [`Error::PreconditionFailed`](#errorpreconditionfailed) otherwise.
+
+### ExtendRetentionRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1480" />
+
+```rust
+pub struct ExtendRetentionRequest<'a, T: ?Sized = Bucket> {
+    pub key: String,
+    pub until: std::time::SystemTime,
+    pub version: Option<String>,
+    /* private fields */
+}
+```
+
+Request builder returned by [`Bucket::extend_retention`](#bucketextend_retention). Await it to
+extend retention and receive the updated [`ObjectAttrs`](#objectattrs).
+
+Implements `IntoFuture`.
+
+#### ExtendRetentionRequest::version
+
+```rust
+impl<'a, T: ?Sized> ExtendRetentionRequest<'a, T> {
+    pub fn version(self, version: impl Into<String>) -> Self;
+}
+```
+
+Targets a specific `version` of the object in a versioned bucket
+instead of the current version.
+
+### DownloadRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1518" />
+
+```rust
+pub struct DownloadRequest<'a, T: ?Sized = Bucket> {
+    pub key: String,
+    pub version: Option<String>,
+    pub range: Option<ByteRange>,
+    /* private fields */
+}
+```
+
+Request builder returned by [`Bucket::download`](#bucketdownload). Await it to start the
+[`Download`](#download).
+
+Implements `IntoFuture`.
+
+#### DownloadRequest::version
+
+```rust
+impl<'a, T: ?Sized> DownloadRequest<'a, T> {
+    pub fn version(self, version: impl Into<String>) -> Self;
+}
+```
+
+Targets a specific `version` of the object in a versioned bucket
+instead of the current version.
+
+#### DownloadRequest::range
+
+```rust
+impl<'a, T: ?Sized> DownloadRequest<'a, T> {
+    pub fn range(self, range: impl RangeBounds<u64>) -> Self;
+}
+```
+
+Downloads only the specified byte range (such as `1024..1280`, `1024..`,
+or `..=99`).
+
+Returns [`Error::InvalidArgument`](#errorinvalidargument) if the range is empty or starts past
+the end of the object.
+
+#### DownloadRequest::last
+
+```rust
+impl<'a, T: ?Sized> DownloadRequest<'a, T> {
+    pub fn last(self, length: u64) -> Self;
+}
+```
+
+Downloads only the last `length` bytes of the object (or the whole
+object if it is shorter).
+
+Passing `0` returns [`Error::InvalidArgument`](#errorinvalidargument). Use [`Download::size`](#downloadsize)
+to determine the total size of the object.
+
+### AttrsRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1578" />
+
+```rust
+pub struct AttrsRequest<'a, T: ?Sized = Bucket> {
+    pub key: String,
+    pub version: Option<String>,
+    /* private fields */
+}
+```
+
+Request builder returned by [`Bucket::attrs`](#bucketattrs). Await it to fetch
+[`ObjectAttrs`](#objectattrs).
+
+Implements `IntoFuture`.
+
+#### AttrsRequest::version
+
+```rust
+impl<'a, T: ?Sized> AttrsRequest<'a, T> {
+    pub fn version(self, version: impl Into<String>) -> Self;
+}
+```
+
+Targets a specific `version` of the object in a versioned bucket
+instead of the current version.
+
+### ExistsRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1608" />
+
+```rust
+pub struct ExistsRequest<'a, T: ?Sized = Bucket> {
+    pub key: String,
+    pub version: Option<String>,
+    /* private fields */
+}
+```
+
+Request builder returned by [`Bucket::exists`](#bucketexists). Await it to check whether
+the object exists.
+
+Implements `IntoFuture`.
+
+#### ExistsRequest::version
+
+```rust
+impl<'a, T: ?Sized> ExistsRequest<'a, T> {
+    pub fn version(self, version: impl Into<String>) -> Self;
+}
+```
+
+Targets a specific `version` of the object in a versioned bucket
+instead of the current version.
+
+### RemoveRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1638" />
+
+```rust
+pub struct RemoveRequest<'a, T: ?Sized = Bucket> {
+    pub key: String,
+    pub version: Option<String>,
+    /* private fields */
+}
+```
+
+Request builder returned by [`Bucket::remove`](#bucketremove). Await it to delete the
+object.
+
+Implements `IntoFuture`.
+
+#### RemoveRequest::version
+
+```rust
+impl<'a, T: ?Sized> RemoveRequest<'a, T> {
+    pub fn version(self, version: impl Into<String>) -> Self;
+}
+```
+
+Targets a specific `version` of the object in a versioned bucket
+instead of the current version.
+
+### ListRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1669" />
+
+```rust
+pub struct ListRequest<'a, T: ?Sized = Bucket> {
+    pub prefix: Option<String>,
+    pub limit: Option<u64>,
+    pub delimiter: Option<String>,
+    /* private fields */
+}
+```
+
+Request builder returned by [`Bucket::list`](#bucketlist). Await it to obtain a
+[`ListIterator`](#listiterator).
+
+Implements `IntoFuture`.
+
+#### ListRequest::prefix
+
+```rust
+impl<'a, T: ?Sized> ListRequest<'a, T> {
+    pub fn prefix(self, prefix: impl Into<String>) -> Self;
+}
+```
+
+Lists only objects whose names start with `prefix`.
+
+#### ListRequest::limit
+
+```rust
+impl<'a, T: ?Sized> ListRequest<'a, T> {
+    pub fn limit(self, limit: u64) -> Self;
+}
+```
+
+Caps the listing at `limit` entries (including prefix groups).
+
+#### ListRequest::delimiter
+
+```rust
+impl<'a, T: ?Sized> ListRequest<'a, T> {
+    pub fn delimiter(self, delimiter: impl Into<String>) -> Self;
+}
+```
+
+Groups object names after the prefix up to the first occurrence of
+`delimiter`, like a directory listing. See [`Bucket::list`](#bucketlist).
+
+### ListVersionsRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1726" />
+
+```rust
+pub struct ListVersionsRequest<'a, T: ?Sized = Bucket> {
+    pub prefix: Option<String>,
+    pub limit: Option<u64>,
+    /* private fields */
+}
+```
+
+Request builder returned by [`Bucket::list_versions`](#bucketlist_versions). Await it to obtain
+a [`VersionIterator`](#versioniterator).
+
+Implements `IntoFuture`.
+
+#### ListVersionsRequest::prefix
+
+```rust
+impl<'a, T: ?Sized> ListVersionsRequest<'a, T> {
+    pub fn prefix(self, prefix: impl Into<String>) -> Self;
+}
+```
+
+Only the versions of the objects whose names start with `prefix`.
+
+#### ListVersionsRequest::limit
+
+```rust
+impl<'a, T: ?Sized> ListVersionsRequest<'a, T> {
+    pub fn limit(self, limit: u64) -> Self;
+}
+```
+
+At most `limit` versions.
+
+### SignedUploadUrlRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1774" />
+
+```rust
+pub struct SignedUploadUrlRequest<'a, T: ?Sized = Bucket> {
+    pub key: String,
+    pub ttl: Option<std::time::Duration>,
+    /* private fields */
+}
+```
+
+Request builder returned by [`Bucket::signed_upload_url`](#bucketsigned_upload_url). Await it to
+generate the [`SignedUploadUrl`](#signeduploadurl).
+
+Implements `IntoFuture`.
+
+#### SignedUploadUrlRequest::ttl
+
+```rust
+impl<'a, T: ?Sized> SignedUploadUrlRequest<'a, T> {
+    pub fn ttl(self, ttl: Duration) -> Self;
+}
+```
+
+Sets how long the signed URL remains valid (defaults to 1 hour; maximum
+7 days).
+
+### SignedDownloadUrlRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1816" />
+
+```rust
+pub struct SignedDownloadUrlRequest<'a, T: ?Sized = Bucket> {
+    pub key: String,
+    pub ttl: Option<std::time::Duration>,
+    /* private fields */
+}
+```
+
+Request builder returned by [`Bucket::signed_download_url`](#bucketsigned_download_url). Await it to
+generate the [`SignedDownloadUrl`](#signeddownloadurl).
+
+Implements `IntoFuture`.
+
+#### SignedDownloadUrlRequest::ttl
+
+```rust
+impl<'a, T: ?Sized> SignedDownloadUrlRequest<'a, T> {
+    pub fn ttl(self, ttl: Duration) -> Self;
+}
+```
+
+Sets how long the signed URL remains valid (defaults to 1 hour; maximum
+7 days).
+
+### BucketRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2073" />
+
+```rust
+pub struct BucketRef<P> { /* private fields */ }
+```
+
+A `Copy` reference to a [`Bucket`](#bucket) that grants only the permissions `P`,
+created with [`Bucket::reference`](#bucketreference).
+
+Only operations allowed by `P` can be called on a `BucketRef` (for example,
+`BucketRef<perms::Uploader>` can `upload` but cannot `download`). Library
+code should accept the corresponding permission traits (such as
+`&impl Uploader`) rather than `BucketRef` directly.
+
+```rust
+async fn upload() {
+    // A `Lister` reference cannot upload.
+    let _ = UPLOADS.reference::<perms::Lister>().upload("a", vec![]).await;
+}
+```
+
+```rust
+async fn update() {
+    // Uploading is not changing attributes: that is `AttrsUpdater`.
+    let r = UPLOADS.reference::<perms::Uploader>();
+    let _ = r.update_attrs("a").cache_control("no-store").await;
+}
+```
+
+```rust
+async fn replace(seen: Revision) {
+    // Uploading over a revision is `IfMatchUploader`.
+    let r = UPLOADS.reference::<perms::Uploader>();
+    let _ = r.upload_if_match("a", vec![], seen).await;
+}
+```
+
+Implements `AttrsUpdater`, `Attrser`, `Clone`, `Copy`, `Downloader`, `IfMatchRemover`, `IfMatchUploader`, `Lister`, `PublicUrler`, `Remover`, `SignedDownloader`, `SignedUploader`, `Uploader`.
+
+#### BucketRef::list
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn list(&self) -> ListRequest<'static>
+    where
+        P::List: Granted<perms::Lister>,;
+}
+```
+
+See [`Bucket::list`](#bucketlist).
+
+#### BucketRef::list_versions
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn list_versions(&self) -> ListVersionsRequest<'static>
+    where
+        P::List: Granted<perms::Lister>,;
+}
+```
+
+See [`Bucket::list_versions`](#bucketlist_versions).
+
+#### BucketRef::exists
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn exists(&self, key: &str) -> ExistsRequest<'static>
+    where
+        P::Attrs: Granted<perms::Attrser>,;
+}
+```
+
+See [`Bucket::exists`](#bucketexists).
+
+#### BucketRef::attrs
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn attrs(&self, key: &str) -> AttrsRequest<'static>
+    where
+        P::Attrs: Granted<perms::Attrser>,;
+}
+```
+
+See [`Bucket::attrs`](#bucketattrs).
+
+#### BucketRef::upload
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn upload(&self, key: &str, data: impl Into<UploadBody>) -> UploadRequest<'static>
+    where
+        P::Upload: Granted<perms::Uploader>,;
+}
+```
+
+See [`Bucket::upload`](#bucketupload).
+
+#### BucketRef::upload_if_match
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn upload_if_match(
+        &self,
+        key: &str,
+        data: impl Into<UploadBody>,
+        revision: Revision,
+    ) -> UploadIfMatchRequest<'static>
+    where
+        P::IfMatchUpload: Granted<perms::IfMatchUploader>,;
+}
+```
+
+See [`Bucket::upload_if_match`](#bucketupload_if_match).
+
+#### BucketRef::update_attrs
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn update_attrs(&self, key: &str) -> UpdateAttrsRequest<'static>
+    where
+        P::UpdateAttrs: Granted<perms::AttrsUpdater>,;
+}
+```
+
+See [`Bucket::update_attrs`](#bucketupdate_attrs).
+
+#### BucketRef::extend_retention
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn extend_retention(&self, key: &str, until: SystemTime) -> ExtendRetentionRequest<'static>
+    where
+        P::UpdateAttrs: Granted<perms::AttrsUpdater>,;
+}
+```
+
+See [`Bucket::extend_retention`](#bucketextend_retention).
+
+#### BucketRef::download
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn download(&self, key: &str) -> DownloadRequest<'static>
+    where
+        P::Download: Granted<perms::Downloader>,;
+}
+```
+
+See [`Bucket::download`](#bucketdownload).
+
+#### BucketRef::remove
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn remove(&self, key: &str) -> RemoveRequest<'static>
+    where
+        P::Remove: Granted<perms::Remover>,;
+}
+```
+
+See [`Bucket::remove`](#bucketremove).
+
+#### BucketRef::remove_if_match
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub async fn remove_if_match(&self, key: &str, revision: Revision) -> Result<(), Error>
+    where
+        P::IfMatchRemove: Granted<perms::IfMatchRemover>,;
+}
+```
+
+See [`Bucket::remove_if_match`](#bucketremove_if_match).
+
+#### BucketRef::signed_upload_url
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn signed_upload_url(&self, key: &str) -> SignedUploadUrlRequest<'static>
+    where
+        P::SignedUpload: Granted<perms::SignedUploader>,;
+}
+```
+
+See [`Bucket::signed_upload_url`](#bucketsigned_upload_url).
+
+#### BucketRef::signed_download_url
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn signed_download_url(&self, key: &str) -> SignedDownloadUrlRequest<'static>
+    where
+        P::SignedDownload: Granted<perms::SignedDownloader>,;
+}
+```
+
+See [`Bucket::signed_download_url`](#bucketsigned_download_url).
+
+#### BucketRef::public_url
+
+```rust
+impl<P: BucketPerms> BucketRef<P> {
+    pub fn public_url(&self, key: &str) -> Result<String, Error>
+    where
+        P::PublicUrl: Granted<perms::PublicUrler>,;
+}
+```
+
+See [`Bucket::public_url`](#bucketpublic_url).
+
+## Enums
+
+### ByteRange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/objects/mod.rs#L795" />
+
+```rust
+pub enum ByteRange {
+    From { offset: u64, length: Option<u64> },
+    Last { length: u64 },
+}
+```
+
+Re-exported types used by bucket operations.
+
+A contiguous byte range within an object.
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`.
+
+#### ByteRange::From
+
+`length` bytes from the zero-based `offset`, or for `None`, from
+there to the end of the object.
+
+#### ByteRange::Last
+
+The last `length` bytes of the object; all of it, if it is shorter.
+
+#### ByteRange::from
+
+```rust
+pub fn from(offset: u64, length: Option<u64>) -> Self
+```
+
+`length` bytes from `offset`; to the end of the object for `None`.
+
+#### ByteRange::last
+
+```rust
+pub fn last(length: u64) -> Self
+```
+
+The last `length` bytes.
+
+#### ByteRange::end_inclusive
+
+```rust
+pub fn end_inclusive(&self) -> Option<u64>
+```
+
+The inclusive index of the last byte in the range, if it starts at an
+offset and is bounded.
+
+#### ByteRange::header_value
+
+```rust
+pub fn header_value(&self) -> String
+```
+
+The RFC 9110 `Range` header value describing this range.
+
+### StorageClass
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/objects/mod.rs#L593" />
+
+```rust
+pub enum StorageClass {
+    Standard,
+    Infrequent,
+    Cold,
+    Auto,
+}
+```
+
+Re-exported types used by bucket operations.
+
+How often an object is expected to be read, which the provider prices its
+storage by.
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `Hash`, `PartialEq`.
+
+#### StorageClass::Infrequent
+
+Read about once a month or less (GCS Nearline, S3 Standard-IA).
+
+#### StorageClass::Cold
+
+Read about once a quarter or less (GCS Coldline, S3 Glacier Instant
+Retrieval). On R2, which has no colder class, `Infrequent`.
+
+#### StorageClass::Auto
+
+The provider moves objects between classes by how often they are read
+(GCS Autoclass, S3 Intelligent-Tiering). A bucket's class only.
+
+### Error
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L171" />
+
+```rust
+#[non_exhaustive]
+pub enum Error {
+    NotFound,
+    PreconditionFailed,
+    Retained,
+    InvalidArgument(String),
+    Other(Box<dyn std::error::Error + Send + Sync>),
+}
+```
+
+Error returned by object storage bucket operations. See
+[Errors](/rs/runtime/storage-objects).
+
+This type does not automatically convert into
+[`encore::Error`](/rs/runtime/encore-dev#error); map it explicitly with the appropriate
+error code for your caller.
+
+Implements `Debug`, `Display`, `Error`.
+
+#### Error::NotFound
+
+The object or requested version does not exist.
+
+#### Error::PreconditionFailed
+
+A precondition was not met: the object already exists (`not_exists`), or
+its current revision no longer matches the expected revision
+(`upload_if_match`, `remove_if_match`, or `if_match`).
+
+#### Error::Retained
+
+The object cannot be deleted or overwritten because of the bucket's
+retention period or the object's own retain-until timestamp.
+
+#### Error::InvalidArgument
+
+The call passed invalid input (such as a malformed version, unsupported
+metadata, or a retain-until time earlier than the object's current
+retention).
+
+#### Error::Other
+
+Any other failure, such as being unable to reach the storage provider.
+
+## Traits
+
+### BucketPerms
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1959" />
+
+```rust
+pub trait BucketPerms: sealed::Sealed {}
+```
+
+A set of bucket permissions: either a single type from [`perms`](/rs/runtime/storage-objects-perms) or a tuple
+of them granting the union of their permissions.
+
+This trait is sealed.
+
+### Uploader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2212" />
+
+```rust
+pub trait Uploader: Send + Sync {
+    fn upload(&self, key: &str, data: impl Into<UploadBody>) -> UploadRequest<'_, Self> { ... }
+    fn run_upload(
+        &self,
+        request: UploadRequest<'_, Self>,
+    ) -> impl Future<Output = Result<ObjectAttrs, Error>> + Send;
+}
+```
+
+Upload objects. Implemented by a [`BucketRef`](#bucketref) granting
+[`perms::Uploader`](/rs/runtime/storage-objects-perms#uploader).
+
+#### Uploader::upload
+
+```rust
+fn upload(&self, key: &str, data: impl Into<UploadBody>) -> UploadRequest<'_, Self> { ... }
+```
+
+See [`Bucket::upload`](#bucketupload).
+
+#### Uploader::run_upload
+
+```rust
+fn run_upload(
+    &self,
+    request: UploadRequest<'_, Self>,
+) -> impl Future<Output = Result<ObjectAttrs, Error>> + Send;
+```
+
+Runs the upload [`upload`](#uploaderupload) made, when it is awaited.
+
+### IfMatchUploader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2227" />
+
+```rust
+pub trait IfMatchUploader: Send + Sync {
+    fn upload_if_match(
+        &self,
+        key: &str,
+        data: impl Into<UploadBody>,
+        revision: Revision,
+    ) -> UploadIfMatchRequest<'_, Self> { ... }
+    fn run_upload_if_match(
+        &self,
+        request: UploadIfMatchRequest<'_, Self>,
+    ) -> impl Future<Output = Result<ObjectAttrs, Error>> + Send;
+}
+```
+
+Upload objects only over the revision named. Implemented by a
+[`BucketRef`](#bucketref) granting [`perms::IfMatchUploader`](/rs/runtime/storage-objects-perms#ifmatchuploader).
+
+#### IfMatchUploader::upload_if_match
+
+```rust
+fn upload_if_match(
+    &self,
+    key: &str,
+    data: impl Into<UploadBody>,
+    revision: Revision,
+) -> UploadIfMatchRequest<'_, Self> { ... }
+```
+
+See [`Bucket::upload_if_match`](#bucketupload_if_match).
+
+#### IfMatchUploader::run_upload_if_match
+
+```rust
+fn run_upload_if_match(
+    &self,
+    request: UploadIfMatchRequest<'_, Self>,
+) -> impl Future<Output = Result<ObjectAttrs, Error>> + Send;
+```
+
+Runs the upload [`upload_if_match`](#ifmatchuploaderupload_if_match) made, when
+it is awaited.
+
+### SignedUploader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2248" />
+
+```rust
+pub trait SignedUploader: Send + Sync {
+    fn signed_upload_url(&self, key: &str) -> SignedUploadUrlRequest<'_, Self> { ... }
+    fn run_signed_upload_url(
+        &self,
+        request: SignedUploadUrlRequest<'_, Self>,
+    ) -> impl Future<Output = Result<SignedUploadUrl, Error>> + Send;
+}
+```
+
+Make signed upload URLs. Implemented by a [`BucketRef`](#bucketref) granting
+[`perms::SignedUploader`](/rs/runtime/storage-objects-perms#signeduploader).
+
+#### SignedUploader::signed_upload_url
+
+```rust
+fn signed_upload_url(&self, key: &str) -> SignedUploadUrlRequest<'_, Self> { ... }
+```
+
+See [`Bucket::signed_upload_url`](#bucketsigned_upload_url).
+
+#### SignedUploader::run_signed_upload_url
+
+```rust
+fn run_signed_upload_url(
+    &self,
+    request: SignedUploadUrlRequest<'_, Self>,
+) -> impl Future<Output = Result<SignedUploadUrl, Error>> + Send;
+```
+
+Runs the request [`signed_upload_url`](#signeduploadersigned_upload_url) made,
+when it is awaited.
+
+### Downloader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2264" />
+
+```rust
+pub trait Downloader: Send + Sync {
+    fn download(&self, key: &str) -> DownloadRequest<'_, Self> { ... }
+    fn run_download(
+        &self,
+        request: DownloadRequest<'_, Self>,
+    ) -> impl Future<Output = Result<Download, Error>> + Send;
+}
+```
+
+Download objects. Implemented by a [`BucketRef`](#bucketref) granting
+[`perms::Downloader`](/rs/runtime/storage-objects-perms#downloader).
+
+#### Downloader::download
+
+```rust
+fn download(&self, key: &str) -> DownloadRequest<'_, Self> { ... }
+```
+
+See [`Bucket::download`](#bucketdownload).
+
+#### Downloader::run_download
+
+```rust
+fn run_download(
+    &self,
+    request: DownloadRequest<'_, Self>,
+) -> impl Future<Output = Result<Download, Error>> + Send;
+```
+
+Runs the download [`download`](#downloaderdownload) made, when it is
+awaited. A fake answers with [`Download::of`](#downloadof).
+
+### SignedDownloader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2280" />
+
+```rust
+pub trait SignedDownloader: Send + Sync {
+    fn signed_download_url(&self, key: &str) -> SignedDownloadUrlRequest<'_, Self> { ... }
+    fn run_signed_download_url(
+        &self,
+        request: SignedDownloadUrlRequest<'_, Self>,
+    ) -> impl Future<Output = Result<SignedDownloadUrl, Error>> + Send;
+}
+```
+
+Make signed download URLs. Implemented by a [`BucketRef`](#bucketref) granting
+[`perms::SignedDownloader`](/rs/runtime/storage-objects-perms#signeddownloader).
+
+#### SignedDownloader::signed_download_url
+
+```rust
+fn signed_download_url(&self, key: &str) -> SignedDownloadUrlRequest<'_, Self> { ... }
+```
+
+See [`Bucket::signed_download_url`](#bucketsigned_download_url).
+
+#### SignedDownloader::run_signed_download_url
+
+```rust
+fn run_signed_download_url(
+    &self,
+    request: SignedDownloadUrlRequest<'_, Self>,
+) -> impl Future<Output = Result<SignedDownloadUrl, Error>> + Send;
+```
+
+Runs the request [`signed_download_url`](#signeddownloadersigned_download_url)
+made, when it is awaited.
+
+### Attrser
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2296" />
+
+```rust
+pub trait Attrser: Send + Sync {
+    fn exists(&self, key: &str) -> ExistsRequest<'_, Self> { ... }
+    fn attrs(&self, key: &str) -> AttrsRequest<'_, Self> { ... }
+    fn run_exists(
+        &self,
+        request: ExistsRequest<'_, Self>,
+    ) -> impl Future<Output = Result<bool, Error>> + Send;
+    fn run_attrs(
+        &self,
+        request: AttrsRequest<'_, Self>,
+    ) -> impl Future<Output = Result<ObjectAttrs, Error>> + Send;
+}
+```
+
+Read objects' attributes, and whether they exist. Implemented by a
+[`BucketRef`](#bucketref) granting [`perms::Attrser`](/rs/runtime/storage-objects-perms#attrser).
+
+#### Attrser::exists
+
+```rust
+fn exists(&self, key: &str) -> ExistsRequest<'_, Self> { ... }
+```
+
+See [`Bucket::exists`](#bucketexists).
+
+#### Attrser::attrs
+
+```rust
+fn attrs(&self, key: &str) -> AttrsRequest<'_, Self> { ... }
+```
+
+See [`Bucket::attrs`](#bucketattrs).
+
+#### Attrser::run_exists
+
+```rust
+fn run_exists(
+    &self,
+    request: ExistsRequest<'_, Self>,
+) -> impl Future<Output = Result<bool, Error>> + Send;
+```
+
+Runs the request [`exists`](#attrserexists) made, when it is awaited.
+
+#### Attrser::run_attrs
+
+```rust
+fn run_attrs(
+    &self,
+    request: AttrsRequest<'_, Self>,
+) -> impl Future<Output = Result<ObjectAttrs, Error>> + Send;
+```
+
+Runs the request [`attrs`](#attrserattrs) made, when it is awaited.
+
+### Lister
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2322" />
+
+```rust
+pub trait Lister: Send + Sync {
+    fn list(&self) -> ListRequest<'_, Self> { ... }
+    fn list_versions(&self) -> ListVersionsRequest<'_, Self> { ... }
+    fn run_list(
+        &self,
+        request: ListRequest<'_, Self>,
+    ) -> impl Future<Output = Result<ListIterator, Error>> + Send;
+    fn run_list_versions(
+        &self,
+        request: ListVersionsRequest<'_, Self>,
+    ) -> impl Future<Output = Result<VersionIterator, Error>> + Send;
+}
+```
+
+List objects and their versions. Implemented by a [`BucketRef`](#bucketref) granting
+[`perms::Lister`](/rs/runtime/storage-objects-perms#lister).
+
+#### Lister::list
+
+```rust
+fn list(&self) -> ListRequest<'_, Self> { ... }
+```
+
+See [`Bucket::list`](#bucketlist).
+
+#### Lister::list_versions
+
+```rust
+fn list_versions(&self) -> ListVersionsRequest<'_, Self> { ... }
+```
+
+See [`Bucket::list_versions`](#bucketlist_versions).
+
+#### Lister::run_list
+
+```rust
+fn run_list(
+    &self,
+    request: ListRequest<'_, Self>,
+) -> impl Future<Output = Result<ListIterator, Error>> + Send;
+```
+
+Runs the listing [`list`](#listerlist) made, when it is awaited.
+
+#### Lister::run_list_versions
+
+```rust
+fn run_list_versions(
+    &self,
+    request: ListVersionsRequest<'_, Self>,
+) -> impl Future<Output = Result<VersionIterator, Error>> + Send;
+```
+
+Runs the listing [`list_versions`](#listerlist_versions) made, when it
+is awaited.
+
+### Remover
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2348" />
+
+```rust
+pub trait Remover: Send + Sync {
+    fn remove(&self, key: &str) -> RemoveRequest<'_, Self> { ... }
+    fn run_remove(
+        &self,
+        request: RemoveRequest<'_, Self>,
+    ) -> impl Future<Output = Result<(), Error>> + Send;
+}
+```
+
+Remove objects. Implemented by a [`BucketRef`](#bucketref) granting [`perms::Remover`](/rs/runtime/storage-objects-perms#remover).
+
+#### Remover::remove
+
+```rust
+fn remove(&self, key: &str) -> RemoveRequest<'_, Self> { ... }
+```
+
+See [`Bucket::remove`](#bucketremove).
+
+#### Remover::run_remove
+
+```rust
+fn run_remove(
+    &self,
+    request: RemoveRequest<'_, Self>,
+) -> impl Future<Output = Result<(), Error>> + Send;
+```
+
+Runs the removal [`remove`](#removerremove) made, when it is awaited.
+
+### IfMatchRemover
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2363" />
+
+```rust
+pub trait IfMatchRemover: Send + Sync {
+    fn remove_if_match(
+        &self,
+        key: &str,
+        revision: Revision,
+    ) -> impl Future<Output = Result<(), Error>> + Send;
+}
+```
+
+Remove objects only if they are the revision named. Implemented by a
+[`BucketRef`](#bucketref) granting [`perms::IfMatchRemover`](/rs/runtime/storage-objects-perms#ifmatchremover).
+
+#### IfMatchRemover::remove_if_match
+
+```rust
+fn remove_if_match(
+    &self,
+    key: &str,
+    revision: Revision,
+) -> impl Future<Output = Result<(), Error>> + Send;
+```
+
+See [`Bucket::remove_if_match`](#bucketremove_if_match).
+
+### PublicUrler
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2374" />
+
+```rust
+pub trait PublicUrler: Send + Sync {
+    fn public_url(&self, key: &str) -> Result<String, Error>;
+}
+```
+
+Resolve objects' public URLs. Implemented by a [`BucketRef`](#bucketref) granting
+[`perms::PublicUrler`](/rs/runtime/storage-objects-perms#publicurler).
+
+#### PublicUrler::public_url
+
+```rust
+fn public_url(&self, key: &str) -> Result<String, Error>;
+```
+
+See [`Bucket::public_url`](#bucketpublic_url).
+
+### AttrsUpdater
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2381" />
+
+```rust
+pub trait AttrsUpdater: Send + Sync {
+    fn update_attrs(&self, key: &str) -> UpdateAttrsRequest<'_, Self> { ... }
+    fn extend_retention(&self, key: &str, until: SystemTime) -> ExtendRetentionRequest<'_, Self> { ... }
+    fn run_update_attrs(
+        &self,
+        request: UpdateAttrsRequest<'_, Self>,
+    ) -> impl Future<Output = Result<ObjectAttrs, Error>> + Send;
+    fn run_extend_retention(
+        &self,
+        request: ExtendRetentionRequest<'_, Self>,
+    ) -> impl Future<Output = Result<ObjectAttrs, Error>> + Send;
+}
+```
+
+Change objects' attributes and extend their retention. Implemented by a
+[`BucketRef`](#bucketref) granting [`perms::AttrsUpdater`](/rs/runtime/storage-objects-perms#attrsupdater).
+
+#### AttrsUpdater::update_attrs
+
+```rust
+fn update_attrs(&self, key: &str) -> UpdateAttrsRequest<'_, Self> { ... }
+```
+
+See [`Bucket::update_attrs`](#bucketupdate_attrs).
+
+#### AttrsUpdater::extend_retention
+
+```rust
+fn extend_retention(&self, key: &str, until: SystemTime) -> ExtendRetentionRequest<'_, Self> { ... }
+```
+
+See [`Bucket::extend_retention`](#bucketextend_retention).
+
+#### AttrsUpdater::run_update_attrs
+
+```rust
+fn run_update_attrs(
+    &self,
+    request: UpdateAttrsRequest<'_, Self>,
+) -> impl Future<Output = Result<ObjectAttrs, Error>> + Send;
+```
+
+Runs the change [`update_attrs`](#attrsupdaterupdate_attrs) made, when it is
+awaited.
+
+#### AttrsUpdater::run_extend_retention
+
+```rust
+fn run_extend_retention(
+    &self,
+    request: ExtendRetentionRequest<'_, Self>,
+) -> impl Future<Output = Result<ObjectAttrs, Error>> + Send;
+```
+
+Runs the extension [`extend_retention`](#attrsupdaterextend_retention) made,
+when it is awaited.
+
+### ReadWriter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2409" />
+
+```rust
+pub trait ReadWriter: Uploader + IfMatchUploader + SignedUploader + Downloader + SignedDownloader + Attrser + Lister + Remover + IfMatchRemover + AttrsUpdater {}
+```
+
+Every permission but [`PublicUrler`](#publicurler). Implemented by whatever implements
+them all, such as a [`BucketRef`](#bucketref) granting [`perms::ReadWriter`](/rs/runtime/storage-objects-perms#readwriter).

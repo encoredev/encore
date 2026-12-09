@@ -1,470 +1,398 @@
 ---
-title: encore.dev
-lang: ts
+title: "@encore.dev/sdk"
 toc: true
 ---
 
 ## Interfaces
 
-<!-- symbol-start: APICallMeta -->
-### APICallMeta <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/req_meta.ts#L33" />
+<!-- symbol-start: MeterProvider -->
+### MeterProvider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/otel/meter.ts#L43" />
 
-Describes an API call being processed.
+One meter per instrumentation scope; one collector for every
+observable instrument of the thread.
 
-#### Properties
+#### Implements
 
-##### api
+- `MeterProvider`
 
-`api: APIDesc`
+#### Methods
 
-Describes the API Endpoint being called.
+##### getMeter()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/otel/meter.ts#L51" />
 
-##### headers
+```ts
+getMeter(
+   name, 
+   version?, 
+   options?): Meter;
+```
 
-`headers: Record<string, string | string[]>`
+Returns a Meter, creating one if one with the given name, version, and
+schemaUrl pair is not already created.
 
-The request headers from the HTTP request.
-The values are arrays if the header contains multiple values,
-either separated by ";" or when the header key appears more than once.
+###### Parameters
 
-##### method
+###### name
 
-`method: Method`
+`string`
 
-The HTTP method used in the API call.
+The name of the meter or instrumentation library.
 
-##### middlewareData?
+###### version?
 
-`optional middlewareData?: Record<string, any>`
+`string`
 
-Contains values set in middlewares via `MiddlewareRequest.data`.
+The version of the meter or instrumentation library.
 
-##### parsedPayload?
+###### options?
 
-`optional parsedPayload?: Record<string, any>`
+`MeterOptions`
 
-The parsed request payload, as expected by the application code.
-Not provided for raw endpoints or when the API endpoint expects no
-request data.
+The options of the meter or instrumentation library.
 
-##### path
+###### Returns
 
-`path: string`
+`Meter`
 
-The request URL path used in the API call,
-excluding any query string parameters.
-For example "/path/to/endpoint".
+Meter A Meter with the given name and version
 
-##### pathAndQuery
+###### Implementation of
 
-`pathAndQuery: string`
-
-The request URL path used in the API call,
-including any query string parameters.
-For example "/path/to/endpoint?with=querystring".
-
-##### pathParams
-
-`pathParams: Record<string, any>`
-
-The parsed path parameters for the API endpoint.
-The keys are the names of the path parameters,
-from the API definition.
-
-For example {id: 5}.
-
-##### type
-
-`type: "api-call"`
-
-Specifies that the request is an API call.
+`ApiMeterProvider.getMeter`
 
 ***
 
 <!-- symbol-end -->
 
-<!-- symbol-start: APIDesc -->
-### APIDesc <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/req_meta.ts#L4" />
+<!-- symbol-start: RunOptions -->
+### RunOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L78" />
 
-Describes an API endpoint.
+Options for [run](#run).
 
 #### Properties
 
-##### auth
+##### signals?
 
-`auth: boolean`
+`optional signals?: boolean`
 
-Whether the endpoint requires auth.
+Whether to install SIGTERM/SIGINT (and Windows stop-request) shutdown handlers. Defaults to `true`.
 
-##### endpoint
+##### subscriptions?
 
-`endpoint: string`
+`optional subscriptions?: boolean`
 
-The name of the endpoint itself.
+Whether to start registered Pub/Sub subscriptions. Defaults to `true`.
 
-##### raw
+##### tracing?
 
-`raw: boolean`
+`optional tracing?: boolean`
 
-Whether the endpoint is a raw endpoint.
-
-##### service
-
-`service: string`
-
-The name of the service that the endpoint belongs to.
-
-##### tags
-
-`tags: string[]`
-
-Tags specified on the endpoint.
+Whether to wrap the served HTTP handler with Encore's server span
+instrumentation, and to register Encore's OpenTelemetry globals as
+[start](#start) does. Defaults to `true`.
 
 ***
 
 <!-- symbol-end -->
 
-<!-- symbol-start: AppMeta -->
-### AppMeta <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/app_meta.ts#L4" />
+<!-- symbol-start: StartOptions -->
+### StartOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L66" />
 
-Describes the running Encore application.
+Options for [start](#start).
 
 #### Properties
 
-##### apiBaseUrl
+##### subscriptions?
 
-`apiBaseUrl: string`
+`optional subscriptions?: boolean`
 
-The base URL which can be used to call the API of this running application.
+Whether to start registered Pub/Sub subscriptions. Defaults to `true`.
 
-For local development it is "http://localhost:<port>", typically "http://localhost:4000".
+##### tracing?
 
-If a custom domain is used for this environment it is returned here, but note that
-changes only take effect at the time of deployment while custom domains can be updated at any time.
+`optional tracing?: boolean`
 
-##### appId
-
-`appId: string`
-
-The Encore application ID. If the application is not linked to the Encore platform this will be an empty string.
-To link to the Encore platform run `encore app link` from your terminal in the root directory of the Encore app.
-
-##### build
-
-`build: BuildMeta`
-
-Information about the build.
-
-##### deploy
-
-`deploy: DeployMeta`
-
-Information about the deployment.
-
-##### environment
-
-`environment: EnvironmentMeta`
-
-Information about the environment the app is running in.
+Whether to register Encore's tracer provider, propagator and context
+manager as the OpenTelemetry API's globals, each where the app has
+registered none. Defaults to `true`.
 
 ***
 
 <!-- symbol-end -->
 
-<!-- symbol-start: BaseRequestMeta -->
-### BaseRequestMeta <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/req_meta.ts#L145" />
+<!-- symbol-start: TracerProvider -->
+### TracerProvider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/otel/provider.ts#L9" />
 
-Common fields shared by all request meta types.
+One tracer per instrumentation scope.
 
-#### Properties
+#### Implements
 
-##### trace?
+- `TracerProvider`
 
-`optional trace?: TraceData`
+#### Methods
 
-Information about the trace, if the request is being traced
+##### getTracer()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/otel/provider.ts#L17" />
 
-***
+`getTracer(name, version?): Tracer`
 
-<!-- symbol-end -->
+The tracer of the instrumentation scope `name` (at `version`), the same
+one each time it is asked for.
 
-<!-- symbol-start: BuildMeta -->
-### BuildMeta <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/app_meta.ts#L72" />
+###### Parameters
 
-Information about the build that formed the running application.
+###### name
 
-#### Properties
+`string`
 
-##### revision
+###### version?
 
-`revision: string`
+`string`
 
-The git commit that formed the base of this build.
+###### Returns
 
-##### uncommittedChanges
+`Tracer`
 
-`uncommittedChanges: boolean`
+###### Implementation of
 
-Whether there were uncommitted changes on top of the commit.
-
-***
-
-<!-- symbol-end -->
-
-<!-- symbol-start: DeployMeta -->
-### DeployMeta <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/app_meta.ts#L81" />
-
-Information about the deployment of the running application.
-
-#### Properties
-
-##### hostedServices
-
-`hostedServices: Record<string, HostedService>`
-
-The services hosted by this deployment, keyed by the service name.
-
-##### id
-
-`id: string`
-
-The unique id of the deployment. Generated by the Encore Platform.
-
-***
-
-<!-- symbol-end -->
-
-<!-- symbol-start: EnvironmentMeta -->
-### EnvironmentMeta <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/app_meta.ts#L32" />
-
-Describes the environment the Encore application is running in.
-
-#### Properties
-
-##### cloud
-
-`cloud: CloudProvider`
-
-The cloud this is running in.
-For local development it is "local".
-
-##### name
-
-`name: string`
-
-The name of environment that this application.
-For local development it is "local".
-
-##### type
-
-`type: EnvironmentType`
-
-The type of environment is this application running in.
-For local development it is "development".
-
-***
-
-<!-- symbol-end -->
-
-<!-- symbol-start: HostedService -->
-### HostedService <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/app_meta.ts#L89" />
-
-#### Properties
-
-##### name
-
-`name: string`
-
-The name of the service
-
-***
-
-<!-- symbol-end -->
-
-<!-- symbol-start: PubSubMessageMeta -->
-### PubSubMessageMeta <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/req_meta.ts#L87" />
-
-Describes a Pub/Sub message being processed.
-
-#### Properties
-
-##### deliveryAttempt
-
-`deliveryAttempt: number`
-
-The delivery attempt. The first attempt starts at 1,
-and increases by 1 for each retry.
-
-##### messageId
-
-`messageId: string`
-
-The unique id of the Pub/Sub message.
-It is the same id returned by `topic.publish()`.
-The message id stays the same across delivery attempts.
-
-##### parsedPayload?
-
-`optional parsedPayload?: Record<string, any>`
-
-The parsed request payload, as expected by the application code.
-
-##### service
-
-`service: string`
-
-The service processing the message.
-
-##### subscription
-
-`subscription: string`
-
-The name of the Pub/Sub subscription.
-
-##### topic
-
-`topic: string`
-
-The name of the Pub/Sub topic.
-
-##### type
-
-`type: "pubsub-message"`
-
-Specifies that the request is a Pub/Sub message.
-
-***
-
-<!-- symbol-end -->
-
-<!-- symbol-start: TraceData -->
-### TraceData <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/req_meta.ts#L120" />
-
-Provides information about the active trace.
-
-#### Properties
-
-##### extCorrelationId?
-
-`optional extCorrelationId?: string`
-
-The external correlation id provided when the trace
-was created, if any.
-For example via the `Request-Id` or `X-Correlation-Id` headers.
-
-##### parentSpanId?
-
-`optional parentSpanId?: string`
-
-The span that initiated this span, if any.
-
-##### parentTraceId?
-
-`optional parentTraceId?: string`
-
-The trace id that initiated this trace, if any.
-
-##### spanId
-
-`spanId: string`
-
-The current span id.
-
-##### traceId
-
-`traceId: string`
-
-The trace id.
+`ApiTracerProvider.getTracer`
 
 <!-- symbol-end -->
 
 ## Type Aliases
 
-<!-- symbol-start: CloudProvider -->
-### CloudProvider <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/app_meta.ts#L64" />
-
-`type CloudProvider = "aws" | "gcp" | "azure" | "encore" | "local"`
-
-Describes what cloud provider the application is running in.
-
-***
-
-<!-- symbol-end -->
-
-<!-- symbol-start: EnvironmentType -->
-### EnvironmentType <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/app_meta.ts#L53" />
-
-`type EnvironmentType = "production" | "development" | "ephemeral" | "test"`
-
-Describes what type of environment the application is running in.
-
-***
-
-<!-- symbol-end -->
-
-<!-- symbol-start: Method -->
-### Method <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/req_meta.ts#L21" />
+<!-- symbol-start: App -->
+### App
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L63" />
 
 ```ts
-type Method = 
-  | "GET"
-  | "POST"
-  | "PUT"
-  | "PATCH"
-  | "DELETE"
-  | "HEAD"
-  | "OPTIONS"
-  | "CONNECT"
-  | "TRACE";
+type App = 
+  | RequestListener
+  | NodeHandler
+  | {
+  fetch: FetchHandler;
+};
 ```
+
+An HTTP/h2c application served by [run](#run): a Node `http.RequestListener`
+(such as an Express app or a raw `node:http` handler), a dual HTTP/1.1 +
+HTTP/2 [NodeHandler](#nodehandler) (such as `@connectrpc/connect-node`'s
+`connectNodeAdapter`), or an object whose `fetch` is a Web Fetch handler
+(such as a Hono or Elysia app).
+
+A function is always served as a Node listener. Pass a Fetch handler that is
+a function of its own as `{fetch: handler}`.
 
 ***
 
 <!-- symbol-end -->
 
-<!-- symbol-start: RequestMeta -->
-### RequestMeta <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/req_meta.ts#L151" />
+<!-- symbol-start: FetchHandler -->
+### FetchHandler
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L34" />
 
-`type RequestMeta = APICallMeta | PubSubMessageMeta & BaseRequestMeta`
+`type FetchHandler = (request) => Response | PromiseLike<Response>`
 
-Describes an API call or Pub/Sub message being processed.
+Standard Web Fetch request handler (e.g. Hono, Elysia, or Web Request/Response).
+
+#### Parameters
+
+##### request
+
+`Request`
+
+#### Returns
+
+`Response` \| `PromiseLike`\<`Response`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: NodeHandler -->
+### NodeHandler
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L48" />
+
+`type NodeHandler = (request, response) => void`
+
+A Node HTTP/1.1 and HTTP/2 (h2c) request handler, such as one returned by
+`@connectrpc/connect-node`'s `connectNodeAdapter`.
+
+#### Parameters
+
+##### request
+
+[`NodeRequest`](#noderequest)
+
+##### response
+
+[`NodeResponse`](#noderesponse)
+
+#### Returns
+
+`void`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: NodeRequest -->
+### NodeRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L39" />
+
+`type NodeRequest = IncomingMessage | Http2ServerRequest`
+
+An incoming Node HTTP/1.1 or HTTP/2 request.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: NodeResponse -->
+### NodeResponse
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L42" />
+
+`type NodeResponse = ServerResponse | Http2ServerResponse`
+
+A Node HTTP/1.1 or HTTP/2 response.
 
 <!-- symbol-end -->
 
 ## Functions
 
-<!-- symbol-start: appMeta() -->
-### appMeta() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/app_meta.ts#L100" />
+<!-- symbol-start: listenAddr() -->
+### listenAddr()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/listen_addr.ts#L7" />
 
-`function appMeta(): AppMeta`
+`function listenAddr(): string`
 
-Returns metadata about the running Encore application.
+Returns the `host:port` address the service should listen on.
 
-The metadata is cached and is the same object each call,
-and therefore must not be modified by the caller.
+Reads `ENCORE_LISTEN_ADDR` when set by Encore, otherwise `0.0.0.0:PORT`
+(defaulting `PORT` to `8080`).
 
 #### Returns
 
-[`AppMeta`](#appmeta)
+`string`
 
 ***
 
 <!-- symbol-end -->
 
-<!-- symbol-start: currentRequest() -->
-### currentRequest() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/req_meta.ts#L160" />
+<!-- symbol-start: meterProvider() -->
+### meterProvider()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/meter.ts#L12" />
 
-`function currentRequest(): RequestMeta | undefined`
+`function meterProvider(): MeterProvider`
 
-Returns information about the running Encore request,
-such as API calls and Pub/Sub messages being processed.
-
-Returns undefined only if no request is being processed,
-such as during system initialization.
+Encore's meter provider, over the runtime. Encore metrics record
+through it; pass it to an instrumentation, or register it with
+`metrics.setGlobalMeterProvider`.
 
 #### Returns
 
-[`RequestMeta`](#requestmeta) \| `undefined`
+[`MeterProvider`](#meterprovider)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: run() -->
+### run()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L137" />
+
+`function run(app?, opts?): Promise<void>`
+
+Runs the service until Encore completes graceful shutdown.
+
+When given an HTTP `app` (a Node `RequestListener`, a dual HTTP/1.1 + HTTP/2
+[NodeHandler](#nodehandler) such as `@connectrpc/connect-node`'s
+`connectNodeAdapter`, or an object with a Web Fetch handler as its `fetch`),
+listens on [listenAddr](#listenaddr) over HTTP/1.1 and unencrypted HTTP/2 (h2c),
+wraps requests with server spans and Request Context extraction and registers
+Encore's OpenTelemetry globals as [start](#start) does (unless `tracing:
+false`), starts Pub/Sub subscriptions (unless `subscriptions: false`), and
+drains in-flight HTTP/1.1 requests and HTTP/2 streams on shutdown before
+Encore closes infrastructure.
+
+When `app` is omitted or `null`, runs as a worker-only service (starting
+subscriptions and waiting for shutdown without opening an HTTP port).
+
+Installs `SIGTERM`/`SIGINT` (and Windows stop-request) handlers unless
+`signals: false`, in which case call `begin()` from `@encore.dev/sdk/shutdown`
+to stop the service.
+
+#### Parameters
+
+##### app?
+
+[`App`](#app) \| `null`
+
+##### opts?
+
+[`RunOptions`](#runoptions)
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: start() -->
+### start()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L106" />
+
+`function start(opts?): Promise<void>`
+
+Initializes the Encore runtime, registers Encore's OpenTelemetry globals,
+and starts registered Pub/Sub subscriptions without owning an HTTP server
+or OS signal handlers.
+
+Unless `tracing: false`, Encore's tracer provider, propagator and context
+manager become the OpenTelemetry API's globals, so instrumentation that
+reads them records through Encore. Each is registered only where the app
+has registered none: set up your own OpenTelemetry before this call to keep
+it. The API accepts one registration of each, so one made after this call
+is refused. Nothing is registered under tests.
+
+Idempotent per subsystem: calling `start({ subscriptions: false })` early
+and calling `start()` again later starts subscriptions on the second call.
+
+#### Parameters
+
+##### opts?
+
+[`StartOptions`](#startoptions)
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: tracerProvider() -->
+### tracerProvider()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/otel.ts#L18" />
+
+`function tracerProvider(): TracerProvider`
+
+Returns Encore's OpenTelemetry `TracerProvider`, which records spans into the
+runtime's telemetry pipeline. Encore records its own spans automatically,
+and `run` and `start` register this provider as OpenTelemetry's global one
+when the app has registered none. An app with a global provider of its own
+passes this one to third-party instrumentations.
+
+#### Returns
+
+[`TracerProvider`](#tracerprovider)
 
 
 <!-- symbol-end -->

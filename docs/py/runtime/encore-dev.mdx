@@ -1,0 +1,257 @@
+---
+title: "encore"
+toc: true
+---
+
+Encore SDK for Python — infrastructure resources.
+
+Declare infrastructure (SQL databases, Pub/Sub, object storage, Redis, cron
+jobs, metrics, secrets, and config) as module-level variables. Encore's parser
+discovers these declarations for provisioning and wiring, and this package's
+runtime binding (`encore_sdk_core` over PyO3) connects them to the
+provisioned infrastructure at runtime.
+
+Services are declared in language-agnostic `encore.service.json` files, not
+in Python — this SDK provides infrastructure resources only.
+
+Run your service with `encore.run(app)` to serve an ASGI app on the address
+Encore assigns, start Pub/Sub subscriptions, and handle graceful shutdown with
+Encore. Services without an HTTP API can call [`encore.run()`](/py/runtime/encore-dev#run) with no
+arguments:
+
+```python
+import encore
+from encore import pubsub, secrets
+from encore.storage import postgres
+from fastapi import FastAPI
+
+db = postgres.Database("orders", migrations="./migrations")
+events = pubsub.Topic("order-events")
+api_key = secrets.Secret("ApiKey")
+
+app = FastAPI()
+
+if __name__ == "__main__":
+    encore.run(app)
+```
+
+If you run your app with your own HTTP server instead, call
+`await encore.start()` once from your startup hook to start Pub/Sub
+subscriptions.
+
+## Classes
+
+### Sensitive
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/_schema.py#L4" />
+
+```python
+class Sensitive
+```
+
+Mark a value for redaction with `Annotated[T, Sensitive()]`.
+
+## Exceptions
+
+### EncoreError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/internal/runtime.py#L25" />
+
+```python
+class EncoreError(RuntimeError)
+```
+
+## Functions
+
+### listen_addr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/_run.py#L25" />
+
+```python
+def listen_addr() -> str
+```
+
+Return the `host:port` address the service should listen on.
+
+Reads `ENCORE_LISTEN_ADDR` when set by Encore, otherwise `0.0.0.0:PORT`
+(defaulting `PORT` to `8000`).
+
+### run
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/_run.py#L37" />
+
+```python
+def run(
+    app: Optional[Callable[..., Awaitable[None]]] = None,
+    *,
+    host: Optional[str] = None,
+    port: Optional[int] = None,
+    threads: int = 1,
+    logging: bool = True,
+    tracing: bool = True,
+    server_spans: bool = True,
+    signals: bool = True,
+    subscriptions: bool = True,
+    max_concurrency: Optional[int] = None,
+    read_timeout: float = 30.0,
+) -> None
+```
+
+Run the service until Encore shuts it down.
+
+When given an ASGI `app` (such as FastAPI or Starlette), serves it with
+Encore's HTTP server over HTTP/1.1 and HTTP/2 (`h2c`) on the address
+Encore assigns. Each request receives its Request Context and, when
+[`tracing`](/py/runtime/tracing) is enabled, a `SERVER` span continuing the incoming trace,
+recorded from arrival to response and named using the deployed route when
+available. When `app` is omitted (for example, in a service that only
+consumes Pub/Sub messages), runs the lifecycle and subscriptions without
+starting an HTTP server.
+
+On startup, runs the app's lifespan startup, begins listening for requests,
+and starts Encore's Pub/Sub subscriptions (via [`encore.start()`](/py/runtime/encore-dev#start)). On
+SIGTERM or SIGINT, initiates graceful shutdown with Encore: stops accepting
+new connections and Pub/Sub messages, waits for in-flight requests to
+finish, runs the app's lifespan shutdown, and lets Encore clean up
+resources within its shutdown deadline. A second SIGINT (Ctrl-C) stops
+waiting for the app. On Windows, Ctrl-Break acts like Ctrl-C.
+
+FastAPI can record its own server, dependency, endpoint, and serialization
+spans when configured with a tracer provider. By default, [`encore.run`](/py/runtime/encore-dev#run)
+disables those spans so each request has a single server span. Pass
+`server_spans=False` to leave span recording to your framework, which
+records through Encore's tracer provider once it is OpenTelemetry's
+global one.
+
+With [`tracing`](/py/runtime/tracing) enabled, [`encore.run`](/py/runtime/encore-dev#run) registers Encore's tracer
+provider as OpenTelemetry's global tracer provider and adds Request
+Context extraction to the global propagator, as [`encore.start()`](/py/runtime/encore-dev#start) does,
+once the app's lifespan startup has run: a provider or propagator the app
+registered by then is kept. Encore leaves the global meter and logger
+providers unchanged.
+
+**Args**
+
+- `app` (`Optional[Callable[..., Awaitable[None]]]`): The ASGI application (such as a FastAPI or Starlette `app`).
+- `host` (`Optional[str]`): Host address to bind. Defaults to `ENCORE_LISTEN_ADDR` (set by
+  Encore), or `0.0.0.0`.
+- `port` (`Optional[int]`): Port to listen on. Defaults to the port in
+  `ENCORE_LISTEN_ADDR`, `PORT`, or `8000`.
+- `threads` (`int`): Number of event loops handling requests, each running on its
+  own thread with its own lifespan `state`. Values greater than 1
+  require free-threaded Python with the GIL disabled.
+- `logging` (`bool`): Whether to attach Encore's `StructuredLogHandler` to the
+  root `logging` logger if it has no handlers yet.
+- `tracing` (`bool`): Whether to record a span for each request using Encore's
+  tracer provider, to register that provider as OpenTelemetry's
+  global tracer provider if the app has registered none, and to add
+  Request Context extraction to the global propagator.
+- `server_spans` (`bool`): Whether Encore's server records each request's span and
+  suppresses FastAPI's built-in spans. Set to `False` to delegate
+  span recording to a framework configured with a tracer provider.
+- `signals` (`bool`): Whether to install `SIGTERM`/`SIGINT` (and Windows
+  `SIGBREAK`/stop-request) handlers to drive graceful shutdown.
+  When `False`, call [`encore.shutdown.begin()`](/py/runtime/shutdown#begin) to stop the
+  service.
+- `subscriptions` (`bool`): Whether to start registered Pub/Sub subscriptions.
+- `max_concurrency` (`Optional[int]`): Maximum number of concurrent requests to handle;
+  additional requests wait until a slot is free. `None` imposes no
+  limit.
+- `read_timeout` (`float`): Maximum time, in seconds, a client may take to send
+  request headers, a small body up to 64 KiB (buffered before calling
+  the app, returning 408 on timeout), or each chunk of a larger body
+  (signaling client disconnect on timeout).
+
+**Raises**
+
+- `SystemExit`: If the app's lifespan startup fails, or if Encore's
+  shutdown does not complete in time.
+- `ValueError`: If `threads > 1` on a Python build with the GIL enabled.
+- `OSError`: If the listen address cannot be bound.
+
+### start
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/internal/startup.py#L13" />
+
+```python
+async def start(
+    *,
+    logging: bool = True,
+    tracing: bool = True,
+    subscriptions: bool = True,
+) -> None
+```
+
+Initialize Encore and start registered Pub/Sub subscriptions.
+
+Sets up structured logging on the root `logging` logger (unless
+`logging=False`), ensures the Encore runtime is initialized, registers
+Encore's tracer provider and Request Context propagator as OpenTelemetry's
+global ones (unless `tracing=False`), and starts all registered Pub/Sub
+subscriptions on the current asyncio event loop (unless
+`subscriptions=False`). Does not own the event loop or install OS signal
+handlers.
+
+With the tracer provider registered, instrumentation that reads
+OpenTelemetry's global provider records through Encore. A provider the app
+registered before this call is kept, so set up your own OpenTelemetry
+first, or pass `tracing=False`. OpenTelemetry accepts one registration
+per process: one made after this call is refused. The tracer provider is
+not registered during tests, where Encore records no spans.
+
+The propagator adds Request Context extraction to the global propagator
+the app has by then, W3C Trace Context and Baggage by default, so a server
+instrumented through OpenTelemetry reads the fields a request carries. It
+injects nothing. A propagator the app sets after this call replaces it.
+
+Import all resource declarations before calling this from your async
+entrypoint or framework startup hook. Idempotent per subsystem: calling
+`start(subscriptions=False)` early and calling [`start()`](/py/runtime/encore-dev#start) again later
+initializes logging first and starts subscriptions on the second call.
+Repeated calls on the same loop reuse existing consumers and start any
+newly imported subscriptions. If the original loop has closed (for example,
+between test client lifespans), calling [`start`](/py/runtime/encore-dev#start) on a new loop moves
+consumers there.
+
+Shortly after subscriptions start, the runtime warns about any subscription
+hosted by this service that has no registered handler (for example, one
+declared in a module that was never imported).
+
+During tests, subscription startup is a no-op: published messages are not
+dispatched to handlers until explicitly delivered with
+[`encore.testing.deliver`](/py/runtime/testing#deliver).
+
+**Args**
+
+- `logging` (`bool`): Whether to attach Encore's `StructuredLogHandler` to the
+  root `logging` logger if it has no handlers yet.
+- `tracing` (`bool`): Whether to register Encore's tracer provider as
+  OpenTelemetry's global tracer provider, if the app has registered
+  none, and to add Request Context extraction to the global
+  propagator.
+- `subscriptions` (`bool`): Whether to start registered Pub/Sub subscriptions.
+
+### version
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/internal/runtime.py#L209" />
+
+```python
+def version() -> str
+```
+
+Return the version of the Encore runtime in use.
+
+## Modules
+
+- [`encore.clients`](/py/runtime/clients): Clients for calling the app's services, and generated client error types.
+- [`encore.config`](/py/runtime/config): Application config: typed configuration values read by a service.
+- [`encore.cron`](/py/runtime/cron): Cron jobs.
+- [`encore.django`](/py/runtime/django): Django database backend for Encore PostgreSQL databases.
+- [`encore.env`](/py/runtime/env): Metadata for the running application and the components it looks up.
+- [`encore.errs`](/py/runtime/errs): Encore error codes and structured API errors.
+- [`encore.gateway`](/py/runtime/gateway): Gateway middleware for public requests served by an Encore application.
+- [`encore.logs`](/py/runtime/log): Structured application logs.
+- [`encore.metrics`](/py/runtime/metrics): Metrics: counters, gauges, and histograms for application telemetry.
+- [`encore.pubsub`](/py/runtime/pubsub): Pub/Sub topics and subscriptions.
+- [`encore.redaction`](/py/runtime/redaction): Redact telemetry copies using this service's deployed policy.
+- [`encore.reqctx`](/py/runtime/reqctx): Request Context: typed fields that travel with a request across services.
+- [`encore.secrets`](/py/runtime/secrets): Typed application secrets declared at module scope.
+- [`encore.server`](/py/runtime/server): Request Context and distributed tracing for HTTP servers.
+- [`encore.shutdown`](/py/runtime/shutdown): Start Encore shutdown and observe its progress.
+- [`encore.storage`](/py/runtime/storage): Infrastructure storage APIs.
+- [`encore.testing`](/py/runtime/testing): Isolated test infrastructure for Encore apps.
+- [`encore.tracing`](/py/runtime/tracing): Distributed tracing for application work.

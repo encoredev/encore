@@ -1,0 +1,212 @@
+---
+title: "sdk.encore.dev/v2/config"
+toc: true
+---
+
+Package config provides typed application configuration defined in TOML or JSON files alongside your code, with support for live updates while the application is running.
+
+Declare a config as a package-level variable parameterized by its Go struct type. Encore's parser recognizes the declaration and derives a validation schema from the type, so the config name must be a string literal:
+
+```go
+import "sdk.encore.dev/v2/config"
+
+type Checkout struct {
+	// Maximum number of items allowed in a single order.
+	MaxItems   int             `json:"max_items" config:"min=1,max=500"`
+	Currencies []string        `json:"currencies,omitempty"`
+	Timeout    config.Duration `json:"timeout"`
+}
+
+var checkout = config.New[Checkout]("checkout")
+
+func limit() int {
+	return checkout.Get().MaxItems
+}
+```
+
+## Scope
+
+A config's scope determines which services own and can read it. Set it via the Scope field in [Options](#options); if omitted, it defaults to [Service](#scope-1):
+
+  - [Service](#scope-1) (default): the config belongs to the declaring service. Two services can declare configs with the same name and distinct values. Must be declared inside a service.
+  - [Shared](#scope-1): a single app-wide value that any service may read; each reading service is recorded as a consumer.
+  - [Global](#scope-1): a single app-wide value readable by every service without being recorded as a per-service dependency.
+
+A config name has one scope across the application: a name declared as [Shared](#scope-1) or [Global](#scope-1) cannot also be declared as a [Service](#scope-1) config.
+
+Encore parses the scope statically, so pass it as a literal constant in [Options](#options) rather than via a variable:
+
+```go
+var flags = config.New[Flags]("flags", config.Options{Scope: config.Shared})
+```
+
+## Values
+
+Define config values in a TOML or JSON file named after the config alongside the declaring service's encore.service.json (or alongside encore.app.json for [Shared](#scope-1) and [Global](#scope-1) configs), such as checkout.config.toml or checkout.config.json. Environment-specific override files are merged field by field on top of the base file:
+
+```go
+checkout.config.toml              all environments
+checkout.production.config.toml   production-type environments
+checkout.@prod-eu.config.toml     the environment named "prod-eu"
+checkout.user.config.toml         local personal overrides (your own `encore run` only)
+```
+
+User override files are gitignored and never apply in tests or deployed environments.
+
+Encore validates config values against the derived schema before starting a service, refusing to start if a value is invalid. Fields are required unless they are pointers, carry `omitempty` in their json tag, or are tagged `config:"optional"`. Field keys match the json tag name (or the Go field name if untagged) case-sensitively, following encoding/json/v2. Validation constraints go in the `config` tag: `min=`, `max=`, `min_len=`, `max_len=`, `min_items=`, `max_items=`, and `pattern=` (which must appear last). Use [Duration](#duration) for durations written as strings like "30s" or "1h30m".
+
+## Secrets
+
+A config struct field can reference a secret instead of holding a plain value. Give the field type \*secrets.Secret\[string] and tag it with `config:"secret=<Name>"` (config files cannot override secret fields):
+
+```go
+type Stripe struct {
+	Endpoint string                  `json:"endpoint"`
+	APIKey   *secrets.Secret[string] `json:"api_key" config:"secret=StripeKey"`
+}
+```
+
+The referenced secret must share the config's scope (a service secret for a service config, or a shared/global secret for a shared/global config) and be declared in code with secrets.New. Encore reports an error if the referenced secret is not declared.
+
+## Live updates
+
+Config values can change while the application is running without a restart, either by editing config files under `encore run` or by deploying updated values. [Config.Get](#configget) returns the current value, and [Config.OnChange](#configonchange) invokes a callback whenever a new value arrives. Treat the value returned by [Config.Get](#configget) as read-only, because cached snapshots share slices and maps.
+
+## Types
+
+### Config
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L124" />
+
+```go
+type Config[T any] struct {
+	// contains filtered or unexported fields
+}
+```
+
+Config is a typed handle to an application config value.
+
+#### New
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L163" />
+
+```go
+func New[T any](name string, opts ...Options) *Config[T]
+```
+
+New declares a typed config with the given name and optional [Options](#options). If opts is omitted, the config defaults to [Service](#scope-1) scope.
+
+New is statically recognized by Encore's parser: calls must appear at package scope assigned to a variable, with name as a string literal, the config struct type as the type argument, and at most one literal [Options](#options) value. [Service](#scope-1)-scoped configs must be declared inside a service.
+
+#### Config.Get
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L182" />
+
+```go
+func (c *Config[T]) Get() T
+```
+
+Get returns the current config value.
+
+Get cannot fail under normal operation because the runtime validates each config value against its schema before starting the service and before applying updates. Each revision is decoded once and cached until the config changes. Treat the returned value as read-only.
+
+#### Config.Name
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L172" />
+
+```go
+func (c *Config[T]) Name() string
+```
+
+Name returns the name the config was declared with.
+
+#### Config.OnChange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L244" />
+
+```go
+func (c *Config[T]) OnChange(f func(T))
+```
+
+OnChange registers f to be called whenever the config value changes while the process is running. Rapid updates are coalesced so f receives the latest value once. Callbacks run sequentially on a dedicated goroutine.
+
+### Duration
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/duration.go#L16" />
+
+```go
+type Duration struct {
+	time.Duration
+}
+```
+
+Duration represents a non-negative duration in a config file, written as a string such as "30s", "250ms", or "1h30m". Values consist of one or more unsigned numbers each followed by a unit (ns, us, µs, ms, s, m, or h).
+
+Duration embeds time.Duration and adds JSON string marshaling, because encoding/json/v2 does not define a default format for time.Duration.
+
+#### ParseDuration
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/duration.go#L26" />
+
+```go
+func ParseDuration(s string) (Duration, error)
+```
+
+ParseDuration parses a config duration string such as "30s" or "1h30m".
+
+#### Duration.MarshalJSON
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/duration.go#L52" />
+
+```go
+func (d Duration) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON encodes d as a JSON string using time.Duration.String.
+
+#### Duration.UnmarshalJSON
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/duration.go#L38" />
+
+```go
+func (d *Duration) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON decodes a [Duration](#duration) from a JSON string.
+
+### Options
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L141" />
+
+```go
+type Options struct {
+	// Scope controls which services own and can read the config: [Service]
+	// (the default), [Shared], or [Global]. Because Encore parses this
+	// statically, pass a constant literal rather than a variable.
+	Scope Scope
+
+	// Tags attach key-value metadata to this config for policy evaluation
+	// (for example, {"data": "pci"}). Keys and values must contain only
+	// lowercase letters, digits, "_", and "-", up to 63 characters, and keys
+	// must start with a letter. Keys starting with "encore" are reserved. Up
+	// to 32 tags are allowed. Tags are parsed statically, so the map must be a
+	// literal of string literals; they are not visible at runtime.
+	Tags map[string]string
+}
+```
+
+Options configures a config declaration. All fields are optional and parsed statically by Encore, so they must be constant literals.
+
+### Scope
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L108" />
+
+```go
+type Scope int
+```
+
+Scope specifies which services own and can access a config, configured via [Options.Scope](#options).
+
+```go
+const (
+	// Service scopes a config to the declaring service (the default). It must
+	// be declared inside a service.
+	Service Scope = iota
+	// Shared scopes a config to a single app-wide value. Each service that
+	// reads it is recorded as a consumer. May be declared outside a service.
+	Shared
+	// Global scopes a config to a single app-wide value available to every
+	// service without being recorded as a per-service dependency. May be
+	// declared outside a service.
+	Global
+)
+```

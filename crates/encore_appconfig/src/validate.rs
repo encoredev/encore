@@ -1,0 +1,960 @@
+//! Whether a value satisfies its schema.
+//!
+//! Understands the subset of JSON Schema [`crate::schema`] renders:
+//! `type`, `const`, `enum`, `minimum`/`maximum` (and their exclusive forms),
+//! `minLength`/`maxLength`/`pattern`, `items`/`minItems`/`maxItems`/
+//! `uniqueItems`, `properties`/`required`/`additionalProperties`, `anyOf`,
+//! `oneOf`, `$ref` into `$defs`, and Encore's `x-encore-secret`. Other keywords
+//! are ignored.
+//!
+//! One deliberate difference from JSON Schema: `"type": "integer"` accepts
+//! only numbers written as integers. JSON Schema accepts `1.0`; serde does not
+//! deserialize it into an integer type, and the decoder is what a value has to
+//! satisfy.
+//!
+//! Every reason a value fails is reported, each at the JSON pointer it is
+//! about, so a file can point at the line.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use regex::Regex;
+use serde_json::{Map, Value};
+
+use crate::pointer;
+use crate::schema::{FORMAT_KEYWORD, SECRET_KEYWORD};
+
+/// How much of the schema a value must satisfy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The whole value of a config: everything the schema says.
+    Full,
+    /// One layer of a config's value, which later layers are merged onto
+    /// (RFC 7396). It may leave out required properties, and `null` deletes
+    /// what is below it rather than being a value. Inside an array — which a
+    /// layer replaces whole — the elements are checked in full.
+    Layer,
+}
+
+/// One reason a value does not satisfy its schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidationError {
+    /// Where in the value: a JSON pointer, empty for the value itself.
+    pub pointer: String,
+    pub message: String,
+}
+
+impl fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.pointer.is_empty() {
+            f.write_str(&self.message)
+        } else {
+            write!(f, "{}: {}", pointer::display(&self.pointer), self.message)
+        }
+    }
+}
+
+/// Every reason `value` does not satisfy `schema`, which is a JSON Schema as
+/// [`crate::schema::Document::to_json`] renders one. Empty when it does.
+pub fn validate(schema: &Value, value: &Value, mode: Mode) -> Vec<ValidationError> {
+    let mut v = Validator {
+        root: schema,
+        errors: Vec::new(),
+        patterns: HashMap::new(),
+        depth: 0,
+    };
+    v.check(schema, value, "", mode == Mode::Layer);
+    v.errors
+}
+
+/// How deep `$ref`s may nest before a schema is taken to refer to itself
+/// without end. A value that deep is not a config anyone writes.
+const MAX_DEPTH: u32 = 128;
+
+struct Validator<'a> {
+    root: &'a Value,
+    errors: Vec<ValidationError>,
+    patterns: HashMap<String, Option<Regex>>,
+    depth: u32,
+}
+
+impl<'a> Validator<'a> {
+    fn error(&mut self, pointer: &str, message: impl Into<String>) {
+        self.errors.push(ValidationError {
+            pointer: pointer.to_string(),
+            message: message.into(),
+        });
+    }
+
+    /// The errors `check` would report, without reporting them.
+    fn trial(
+        &mut self,
+        schema: &Value,
+        value: &Value,
+        at: &str,
+        partial: bool,
+    ) -> Vec<ValidationError> {
+        let saved = std::mem::take(&mut self.errors);
+        self.check(schema, value, at, partial);
+        std::mem::replace(&mut self.errors, saved)
+    }
+
+    fn resolve(&self, reference: &str) -> Option<&'a Value> {
+        let path = reference.strip_prefix('#')?;
+        let mut node = self.root;
+        for token in pointer::tokens(path) {
+            node = node.get(token.as_str())?;
+        }
+        Some(node)
+    }
+
+    fn check(&mut self, schema: &Value, value: &Value, at: &str, partial: bool) {
+        let schema = match schema {
+            Value::Bool(true) => return,
+            Value::Bool(false) => {
+                self.error(at, "is not allowed here");
+                return;
+            }
+            Value::Object(schema) => schema,
+            // Not a schema; the parser never renders one.
+            _ => return,
+        };
+
+        if let Some(secret) = schema.get(SECRET_KEYWORD) {
+            let name = secret.as_str().unwrap_or("?");
+            self.error(
+                at,
+                format!(
+                    "comes from secret `{name}` and cannot be set in config; run `encore secret set {name}` instead"
+                ),
+            );
+            return;
+        }
+
+        // In a layer, `null` deletes whatever the layers below set.
+        if partial && value.is_null() {
+            return;
+        }
+
+        if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+            if self.depth >= MAX_DEPTH {
+                self.error(at, "is nested too deeply");
+                return;
+            }
+            match self.resolve(reference) {
+                Some(target) => {
+                    self.depth += 1;
+                    self.check(target, value, at, partial);
+                    self.depth -= 1;
+                }
+                None => self.error(at, format!("schema references undefined `{reference}`")),
+            }
+        }
+
+        if let Some(Value::Array(branches)) = schema.get("anyOf") {
+            self.any_of(branches, value, at, partial);
+        }
+        if let Some(Value::Array(branches)) = schema.get("oneOf") {
+            self.one_of(branches, value, at, partial);
+        }
+
+        if let Some(ty) = schema.get("type")
+            && !type_matches(ty, value)
+        {
+            self.error(
+                at,
+                format!("expected {}, found {}", expected(ty), found(value)),
+            );
+            return;
+        }
+
+        if let Some(c) = schema.get("const")
+            && c != value
+        {
+            self.error(at, format!("must be {}", show(c)));
+            return;
+        }
+        if let Some(Value::Array(options)) = schema.get("enum")
+            && !options.contains(value)
+        {
+            self.error(at, format!("must be one of {}", list(options)));
+            return;
+        }
+
+        match value {
+            Value::Number(_) => self.number(schema, value, at),
+            Value::String(s) => self.string(schema, s, at),
+            Value::Array(items) => self.array(schema, items, at),
+            Value::Object(members) => self.object(schema, members, at, partial),
+            _ => {}
+        }
+    }
+
+    fn any_of(&mut self, branches: &[Value], value: &Value, at: &str, partial: bool) {
+        let mut failures = Vec::new();
+        for branch in branches {
+            let errors = self.trial(branch, value, at, partial);
+            if errors.is_empty() {
+                return;
+            }
+            failures.push((branch, errors));
+        }
+        // `T | null` (an optional value) explains itself through `T`.
+        let not_null: Vec<_> = failures
+            .into_iter()
+            .filter(|(b, _)| b.get("type").and_then(Value::as_str) != Some("null"))
+            .collect();
+        match not_null.as_slice() {
+            [(_, errors)] => self.errors.extend(errors.iter().cloned()),
+            _ => self.error(at, "does not match any allowed type"),
+        }
+    }
+
+    fn one_of(&mut self, branches: &[Value], value: &Value, at: &str, partial: bool) {
+        let resolved: Vec<&Value> = branches
+            .iter()
+            .map(|b| match b.get("$ref").and_then(Value::as_str) {
+                Some(r) => self.resolve(r).unwrap_or(b),
+                None => b,
+            })
+            .collect();
+
+        // An internally or adjacently tagged enum: every branch is an object
+        // whose tag property is a constant. The tag picks the branch.
+        if let Some(tag) = discriminator(&resolved)
+            && let Value::Object(members) = value
+        {
+            match members.get(&tag) {
+                Some(t) => {
+                    let branch = resolved.iter().zip(branches).find(|(r, _)| {
+                        r.pointer(&format!("/properties/{}/const", escape(&tag))) == Some(t)
+                    });
+                    match branch {
+                        Some((_, b)) => self.check(b, value, at, partial),
+                        None => {
+                            let tags: Vec<Value> = resolved
+                                .iter()
+                                .filter_map(|r| {
+                                    r.pointer(&format!("/properties/{}/const", escape(&tag)))
+                                        .cloned()
+                                })
+                                .collect();
+                            self.error(
+                                &pointer::push(at, &tag),
+                                format!("must be one of {}", list(&tags)),
+                            );
+                        }
+                    }
+                    return;
+                }
+                None if !partial => {
+                    self.error(
+                        &pointer::push(at, &tag),
+                        "is required to identify the variant",
+                    );
+                    return;
+                }
+                None => {}
+            }
+        }
+
+        let mut passing = 0;
+        let mut failures = Vec::new();
+        for branch in branches {
+            let errors = self.trial(branch, value, at, partial);
+            if errors.is_empty() {
+                passing += 1;
+            } else {
+                failures.push((branch, errors));
+            }
+        }
+        match passing {
+            1 => {}
+            0 => self.explain_one_of(&resolved, failures, value, at),
+            _ if partial => {}
+            _ => self.error(at, "matches more than one variant"),
+        }
+    }
+
+    /// Why a value matches no branch of an externally tagged enum: as a
+    /// string, which unit variants there are; as a one-key object, what is
+    /// wrong with that variant.
+    fn explain_one_of(
+        &mut self,
+        resolved: &[&Value],
+        failures: Vec<(&Value, Vec<ValidationError>)>,
+        value: &Value,
+        at: &str,
+    ) {
+        if let Value::Object(members) = value
+            && members.len() == 1
+        {
+            let key = members.keys().next().expect("one member");
+            let branch = resolved
+                .iter()
+                .zip(&failures)
+                .find(|(r, _)| r.get("properties").and_then(|p| p.get(key)).is_some());
+            if let Some((_, (_, errors))) = branch {
+                self.errors.extend(errors.iter().cloned());
+                return;
+            }
+        }
+        let names: Vec<Value> = resolved
+            .iter()
+            .flat_map(|r| {
+                let mut names = Vec::new();
+                if let Some(c) = r.get("const") {
+                    names.push(c.clone());
+                }
+                if let Some(Value::Array(e)) = r.get("enum") {
+                    names.extend(e.iter().cloned());
+                }
+                if let Some(Value::Object(p)) = r.get("properties")
+                    && p.len() == 1
+                    && r.get("required").is_some()
+                {
+                    names.extend(p.keys().map(|k| Value::String(k.clone())));
+                }
+                names
+            })
+            .collect();
+        if names.is_empty() {
+            self.error(at, "does not match any variant");
+        } else {
+            self.error(at, format!("must be one of {}", list(&names)));
+        }
+    }
+
+    fn number(&mut self, schema: &Map<String, Value>, value: &Value, at: &str) {
+        let bound = |key: &str| schema.get(key).filter(|b| b.is_number());
+        if let Some(min) = bound("minimum")
+            && compare(value, min) == Some(std::cmp::Ordering::Less)
+        {
+            self.error(at, format!("must be at least {min}"));
+        }
+        if let Some(max) = bound("maximum")
+            && compare(value, max) == Some(std::cmp::Ordering::Greater)
+        {
+            self.error(at, format!("must be at most {max}"));
+        }
+        if let Some(min) = bound("exclusiveMinimum")
+            && compare(value, min) != Some(std::cmp::Ordering::Greater)
+        {
+            self.error(at, format!("must be greater than {min}"));
+        }
+        if let Some(max) = bound("exclusiveMaximum")
+            && compare(value, max) != Some(std::cmp::Ordering::Less)
+        {
+            self.error(at, format!("must be less than {max}"));
+        }
+    }
+
+    fn string(&mut self, schema: &Map<String, Value>, s: &str, at: &str) {
+        let len = s.chars().count() as u64;
+        if let Some(min) = schema.get("minLength").and_then(Value::as_u64)
+            && len < min
+        {
+            self.error(
+                at,
+                format!("must be at least {min} {} long", plural(min, "character")),
+            );
+        }
+        if let Some(max) = schema.get("maxLength").and_then(Value::as_u64)
+            && len > max
+        {
+            self.error(
+                at,
+                format!("must be at most {max} {} long", plural(max, "character")),
+            );
+        }
+        if let Some(pattern) = schema.get("pattern").and_then(Value::as_str) {
+            let compiled = self
+                .patterns
+                .entry(pattern.to_string())
+                .or_insert_with(|| Regex::new(pattern).ok());
+            match compiled {
+                Some(re) if re.is_match(s) => {}
+                Some(_) => {
+                    let message = match schema.get(FORMAT_KEYWORD).and_then(Value::as_str) {
+                        Some("duration") => {
+                            "must be a duration such as \"30s\", \"250ms\", or \"1h30m\""
+                                .to_string()
+                        }
+                        _ => format!("must match the pattern `{pattern}`"),
+                    };
+                    self.error(at, message);
+                }
+                None => self.error(
+                    at,
+                    format!("schema pattern `{pattern}` is not a valid regular expression"),
+                ),
+            }
+        }
+        if schema.get(FORMAT_KEYWORD).and_then(Value::as_str) == Some("duration") {
+            // A duration no SDK can hold would pass here and fail where the
+            // service reads it.
+            if duration_nanos(s).is_some_and(|n| n > MAX_DURATION_NANOS) {
+                self.error(
+                    at,
+                    format!(
+                        "must be at most {MAX_DURATION} (about 292 years), the maximum duration \
+                         supported across Encore SDKs"
+                    ),
+                );
+            }
+        }
+    }
+
+    fn array(&mut self, schema: &Map<String, Value>, items: &[Value], at: &str) {
+        let len = items.len() as u64;
+        if let Some(min) = schema.get("minItems").and_then(Value::as_u64)
+            && len < min
+        {
+            self.error(
+                at,
+                format!("must have at least {min} {}", plural(min, "item")),
+            );
+        }
+        if let Some(max) = schema.get("maxItems").and_then(Value::as_u64)
+            && len > max
+        {
+            self.error(
+                at,
+                format!("must have at most {max} {}", plural(max, "item")),
+            );
+        }
+        if schema.get("uniqueItems") == Some(&Value::Bool(true)) {
+            for (i, item) in items.iter().enumerate() {
+                if items[..i].contains(item) {
+                    self.error(&pointer::push_index(at, i), "duplicates an earlier item");
+                }
+            }
+        }
+        if let Some(item_schema) = schema.get("items") {
+            // A layer replaces an array whole, so its items are complete.
+            for (i, item) in items.iter().enumerate() {
+                self.check(item_schema, item, &pointer::push_index(at, i), false);
+            }
+        }
+    }
+
+    fn object(
+        &mut self,
+        schema: &Map<String, Value>,
+        members: &Map<String, Value>,
+        at: &str,
+        partial: bool,
+    ) {
+        let properties = schema.get("properties").and_then(Value::as_object);
+        let additional = schema.get("additionalProperties");
+        for (key, member) in members {
+            let here = pointer::push(at, key);
+            if let Some(prop) = properties.and_then(|p| p.get(key)) {
+                self.check(prop, member, &here, partial);
+                continue;
+            }
+            match additional {
+                Some(Value::Bool(false)) => {
+                    let known: Vec<&str> = properties
+                        .map(|p| p.keys().map(String::as_str).collect())
+                        .unwrap_or_default();
+                    self.error(&here, unknown_field(key, &known));
+                }
+                Some(extra @ Value::Object(_)) => self.check(extra, member, &here, partial),
+                _ => {}
+            }
+        }
+        if !partial && let Some(Value::Array(required)) = schema.get("required") {
+            for name in required.iter().filter_map(Value::as_str) {
+                if !members.contains_key(name) {
+                    self.error(&pointer::push(at, name), "is required");
+                }
+            }
+        }
+    }
+}
+
+/// The property every branch of a `oneOf` holds a constant in, if there is one.
+fn discriminator(branches: &[&Value]) -> Option<String> {
+    let first = branches.first()?.get("properties")?.as_object()?;
+    first
+        .iter()
+        .filter(|(_, s)| s.get("const").is_some())
+        .map(|(name, _)| name)
+        .find(|name| {
+            branches.iter().all(|b| {
+                b.get("properties")
+                    .and_then(|p| p.get(name.as_str()))
+                    .and_then(|s| s.get("const"))
+                    .is_some()
+            })
+        })
+        .cloned()
+}
+
+fn escape(token: &str) -> String {
+    token.replace('~', "~0").replace('/', "~1")
+}
+
+fn type_matches(ty: &Value, value: &Value) -> bool {
+    match ty {
+        Value::String(t) => type_is(t, value),
+        Value::Array(ts) => ts
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|t| type_is(t, value)),
+        _ => true,
+    }
+}
+
+fn type_is(ty: &str, value: &Value) -> bool {
+    match ty {
+        "null" => value.is_null(),
+        "boolean" => value.is_boolean(),
+        "integer" => value.is_i64() || value.is_u64(),
+        "number" => value.is_number(),
+        "string" => value.is_string(),
+        "array" => value.is_array(),
+        "object" => value.is_object(),
+        _ => false,
+    }
+}
+
+fn expected(ty: &Value) -> String {
+    let one = |t: &str| match t {
+        "null" => "null",
+        "boolean" => "a boolean",
+        "integer" => "an integer",
+        "number" => "a number",
+        "string" => "a string",
+        "array" => "an array",
+        "object" => "a table of fields",
+        _ => "a value of another type",
+    };
+    match ty {
+        Value::String(t) => one(t).to_string(),
+        Value::Array(ts) => ts
+            .iter()
+            .filter_map(Value::as_str)
+            .map(one)
+            .collect::<Vec<_>>()
+            .join(" or "),
+        _ => "a value of another type".to_string(),
+    }
+}
+
+fn found(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::String(_) => "a string".to_string(),
+        Value::Array(_) => "an array".to_string(),
+        Value::Object(_) => "a table of fields".to_string(),
+    }
+}
+
+fn show(value: &Value) -> String {
+    serde_json::to_string(value).unwrap_or_default()
+}
+
+fn list(values: &[Value]) -> String {
+    values.iter().map(show).collect::<Vec<_>>().join(", ")
+}
+
+fn plural(n: u64, word: &str) -> String {
+    if n == 1 {
+        word.to_string()
+    } else {
+        format!("{word}s")
+    }
+}
+
+/// The longest duration every SDK holds: Go's `time.Duration` is int64
+/// nanoseconds, the smallest range of them.
+const MAX_DURATION_NANOS: u128 = i64::MAX as u128;
+
+/// [`MAX_DURATION_NANOS`] as a config writes it.
+const MAX_DURATION: &str = "2562047h47m16.854775807s";
+
+/// The nanoseconds a duration string holds, if it is one: as the SDKs read it,
+/// dropping precision past the nanosecond in each term. A duration too long for
+/// a `u128` saturates; anything past [`MAX_DURATION_NANOS`] is too long anyway.
+fn duration_nanos(s: &str) -> Option<u128> {
+    const UNITS: [(&str, u128); 7] = [
+        ("ns", 1),
+        ("us", 1_000),
+        ("µs", 1_000),
+        ("ms", 1_000_000),
+        ("s", 1_000_000_000),
+        ("m", 60_000_000_000),
+        ("h", 3_600_000_000_000),
+    ];
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    let mut rest = s;
+    let mut nanos: u128 = 0;
+    while !rest.is_empty() {
+        let len = digits(rest);
+        if len == 0 {
+            return None;
+        }
+        // Only digits, so a failure is an overflow.
+        let whole: u128 = rest[..len].parse().unwrap_or(u128::MAX);
+        rest = &rest[len..];
+        let mut fraction = "";
+        if let Some(after) = rest.strip_prefix('.') {
+            let len = digits(after);
+            if len == 0 {
+                return None;
+            }
+            fraction = &after[..len];
+            rest = &after[len..];
+        }
+        // The longest unit that matches: `ms` before `m`.
+        let (unit, scale) = UNITS
+            .iter()
+            .filter(|(u, _)| rest.starts_with(u))
+            .max_by_key(|(u, _)| u.len())?;
+        rest = &rest[unit.len()..];
+        let mut part = whole.saturating_mul(*scale);
+        if !fraction.is_empty() {
+            // 24 digits are past the nanosecond of an hour, and keep the
+            // product within a u128.
+            let fraction = &fraction[..fraction.len().min(24)];
+            let numerator: u128 = fraction.parse().ok()?;
+            let denominator = 10u128.pow(fraction.len() as u32);
+            part = part.saturating_add(numerator * scale / denominator);
+        }
+        nanos = nanos.saturating_add(part);
+    }
+    Some(nanos)
+}
+
+/// Orders two JSON numbers: exactly when both are integers, as floats
+/// otherwise.
+fn compare(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
+    let int = |v: &Value| {
+        v.as_i64()
+            .map(i128::from)
+            .or_else(|| v.as_u64().map(i128::from))
+    };
+    match (int(a), int(b)) {
+        (Some(a), Some(b)) => Some(a.cmp(&b)),
+        _ => a.as_f64()?.partial_cmp(&b.as_f64()?),
+    }
+}
+
+/// What to say about a key the schema doesn't have: the closest one it does,
+/// when a typo is the likely story.
+fn unknown_field(key: &str, known: &[&str]) -> String {
+    let closest = known
+        .iter()
+        .map(|k| (edit_distance(&key.to_lowercase(), &k.to_lowercase()), *k))
+        .filter(|(d, k)| *d <= 2.max(k.len() / 3))
+        .min();
+    match (closest, known) {
+        (Some((_, k)), _) => format!("is not a field here; did you mean `{k}`?"),
+        (None, []) => "is not a field here; this takes no fields".to_string(),
+        (None, known) => format!(
+            "is not a field here; the fields are {}",
+            known
+                .iter()
+                .map(|k| format!("`{k}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != cb)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::schema::{Document, Property, Schema};
+
+    fn checkout() -> Value {
+        Document {
+            root: Schema::Object(vec![
+                Property::new(
+                    "max_items",
+                    Schema::Integer {
+                        min: Some(1),
+                        max: Some(500),
+                    },
+                    true,
+                ),
+                Property::new("currencies", Schema::array(Schema::string()), false),
+                Property::new(
+                    "promo",
+                    Schema::Nullable(Box::new(Schema::Ref("Promo".into()))),
+                    false,
+                ),
+                Property::new(
+                    "timeout",
+                    Schema::String {
+                        min_len: None,
+                        max_len: None,
+                        pattern: None,
+                        format: Some(crate::schema::StringFormat::Duration),
+                    },
+                    false,
+                ),
+                Property::new(
+                    "api_key",
+                    Schema::Secret {
+                        name: "StripeKey".into(),
+                    },
+                    false,
+                ),
+            ]),
+            defs: [(
+                "Promo".to_string(),
+                Schema::Object(vec![
+                    Property::new("code", Schema::string(), true),
+                    Property::new("discount", Schema::integer(), true),
+                ]),
+            )]
+            .into(),
+            description: None,
+        }
+        .to_json()
+    }
+
+    fn messages(errors: &[ValidationError]) -> Vec<String> {
+        errors.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn a_complete_value_passes() {
+        let value = json!({
+            "max_items": 50,
+            "currencies": ["USD", "EUR"],
+            "promo": {"code": "FALL26", "discount": 10},
+            "timeout": "1m30s",
+        });
+        assert_eq!(validate(&checkout(), &value, Mode::Full), vec![]);
+    }
+
+    #[test]
+    fn every_failure_is_reported_where_it_is() {
+        let value = json!({
+            "max_items": 0,
+            "currencies": ["USD", 3],
+            "promo": {"code": "FALL26"},
+            "timeout": "soon",
+            "max_item": 1,
+        });
+        let mut got = messages(&validate(&checkout(), &value, Mode::Full));
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                "`currencies[1]`: expected a string, found 3",
+                "`max_item`: is not a field here; did you mean `max_items`?",
+                "`max_items`: must be at least 1",
+                "`promo.discount`: is required",
+                "`timeout`: must be a duration such as \"30s\", \"250ms\", or \"1h30m\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_duration_must_fit_every_sdk() {
+        let errors =
+            |timeout: &str| validate(&checkout(), &json!({ "timeout": timeout }), Mode::Layer);
+        // Go's time.Duration is the smallest: int64 nanoseconds.
+        let fits = [
+            "2562047h47m16.854775807s",
+            "9223372036854775807ns",
+            "2562047.7880152155h",
+            "2562047h47m16.8547758079999s",
+            "0.0000000000000000000000000000001s",
+        ];
+        for timeout in fits {
+            assert_eq!(errors(timeout), vec![], "{timeout}");
+        }
+        let too_long = [
+            "2562047h47m16.854775808s",
+            "9223372036854775808ns",
+            "2562047.7880152156h",
+            "2562047h2562047h",
+            "99999999999999999999h",
+            "999999999999999999999999999999999999999999999999.5h",
+        ];
+        for timeout in too_long {
+            assert_eq!(
+                messages(&errors(timeout)),
+                vec![
+                    "`timeout`: must be at most 2562047h47m16.854775807s (about 292 years), the \
+                     maximum duration supported across Encore SDKs"
+                ],
+                "{timeout}"
+            );
+        }
+    }
+
+    #[test]
+    fn integers_must_be_written_as_integers() {
+        let errors = validate(&checkout(), &json!({"max_items": 2.0}), Mode::Full);
+        assert_eq!(
+            messages(&errors),
+            vec!["`max_items`: expected an integer, found 2.0"]
+        );
+    }
+
+    #[test]
+    fn a_layer_may_be_partial_and_null_deletes() {
+        let schema = checkout();
+        assert_eq!(
+            validate(&schema, &json!({"promo": {"code": "X"}}), Mode::Layer),
+            vec![]
+        );
+        assert_eq!(
+            validate(&schema, &json!({"promo": null}), Mode::Layer),
+            vec![]
+        );
+        // Types are still checked, and unknown fields still caught.
+        let errors = validate(
+            &schema,
+            &json!({"max_items": "ten", "promos": {}}),
+            Mode::Layer,
+        );
+        assert_eq!(errors.len(), 2);
+        // An array is replaced whole, so its items are checked in full.
+        let schema = Document {
+            root: Schema::Object(vec![Property::new(
+                "rules",
+                Schema::array(Schema::Object(vec![Property::new(
+                    "id",
+                    Schema::string(),
+                    true,
+                )])),
+                false,
+            )]),
+            defs: Default::default(),
+            description: None,
+        }
+        .to_json();
+        let errors = validate(&schema, &json!({"rules": [{}]}), Mode::Layer);
+        assert_eq!(messages(&errors), vec!["`rules[0].id`: is required"]);
+    }
+
+    #[test]
+    fn a_secret_field_cannot_be_set() {
+        let errors = validate(
+            &checkout(),
+            &json!({"max_items": 1, "api_key": "sk_live"}),
+            Mode::Full,
+        );
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("encore secret set StripeKey"));
+        assert!(!errors[0].message.contains("sk_live"));
+    }
+
+    #[test]
+    fn a_tagged_enum_is_checked_against_the_variant_its_tag_names() {
+        let schema = Document {
+            root: Schema::OneOf(vec![
+                Schema::Object(vec![
+                    Property::new("kind", Schema::Const(json!("card")), true),
+                    Property::new("last4", Schema::string(), true),
+                ]),
+                Schema::Object(vec![
+                    Property::new("kind", Schema::Const(json!("invoice")), true),
+                    Property::new("days", Schema::integer(), true),
+                ]),
+            ]),
+            defs: Default::default(),
+            description: None,
+        }
+        .to_json();
+        assert_eq!(
+            validate(
+                &schema,
+                &json!({"kind": "card", "last4": "4242"}),
+                Mode::Full
+            ),
+            vec![]
+        );
+        assert_eq!(
+            messages(&validate(&schema, &json!({"kind": "invoice"}), Mode::Full)),
+            vec!["`days`: is required"]
+        );
+        assert_eq!(
+            messages(&validate(&schema, &json!({"kind": "cash"}), Mode::Full)),
+            vec!["`kind`: must be one of \"card\", \"invoice\""]
+        );
+    }
+
+    #[test]
+    fn an_externally_tagged_enum_explains_itself() {
+        let schema = Document {
+            root: Schema::OneOf(vec![
+                Schema::Enum(vec![json!("Off"), json!("Everyone")]),
+                Schema::Object(vec![Property::new(
+                    "Percent",
+                    Schema::Integer {
+                        min: Some(0),
+                        max: Some(100),
+                    },
+                    true,
+                )]),
+            ]),
+            defs: Default::default(),
+            description: None,
+        }
+        .to_json();
+        assert_eq!(validate(&schema, &json!("Off"), Mode::Full), vec![]);
+        assert_eq!(
+            validate(&schema, &json!({"Percent": 10}), Mode::Full),
+            vec![]
+        );
+        assert_eq!(
+            messages(&validate(&schema, &json!({"Percent": 101}), Mode::Full)),
+            vec!["`Percent`: must be at most 100"]
+        );
+        assert_eq!(
+            messages(&validate(&schema, &json!("Some"), Mode::Full)),
+            vec!["must be one of \"Off\", \"Everyone\", \"Percent\""]
+        );
+    }
+
+    #[test]
+    fn recursive_definitions_validate() {
+        let schema = Document {
+            root: Schema::Ref("Node".into()),
+            defs: [(
+                "Node".to_string(),
+                Schema::Object(vec![
+                    Property::new("name", Schema::string(), true),
+                    Property::new("children", Schema::array(Schema::Ref("Node".into())), false),
+                ]),
+            )]
+            .into(),
+            description: None,
+        }
+        .to_json();
+        let value = json!({"name": "a", "children": [{"name": "b", "children": [{"name": 1}]}]});
+        assert_eq!(
+            messages(&validate(&schema, &value, Mode::Full)),
+            vec!["`children[0].children[0].name`: expected a string, found 1"]
+        );
+    }
+}

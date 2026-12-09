@@ -1,0 +1,192 @@
+---
+title: "encore.clients.httpx"
+toc: true
+---
+
+[`encore.clients`](/py/runtime/clients) adapter for `httpx`.
+
+Re-exports [`encore.clients`](/py/runtime/clients) so it can be used as a drop-in import:
+
+```python
+from encore.clients import httpx as clients
+
+billing = clients.service_client("billing")
+
+async def invoices():
+    response = await billing.get("/invoices")
+    return response.json()
+```
+
+Clients automatically propagate Request Context to the app's services (and
+never to external hosts). To add the same behavior to your own `httpx`
+client, pass Encore's transport:
+
+```python
+client = httpx.AsyncClient(transport=clients.AsyncTransport())
+```
+
+Encore-created clients keep HTTP Digest authentication replays within one
+client span. Standalone transports do not see the surrounding authentication
+flow and trace each send separately.
+
+Requires `httpx`: `pip install 'encore-dev[httpx]'`.
+
+## Classes
+
+### AsyncTransport
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/httpx.py#L210" />
+
+```python
+class AsyncTransport(httpx.AsyncBaseTransport):
+    def __init__(self, base: Optional[httpx.AsyncBaseTransport] = None) -> None: ...
+```
+
+Async `httpx` transport that propagates Request Context to app services.
+
+When no `base` transport is supplied, maintains a separate default
+`httpx.AsyncHTTPTransport` per event loop so module-level clients can be
+safely reused across multiple event loops (such as in tests and fixtures).
+Each per-loop transport closes automatically when its event loop shuts down.
+
+#### AsyncTransport.__init__
+
+Wrap `base`, or a per-loop `httpx.AsyncHTTPTransport` if `None`.
+
+#### AsyncTransport.handle_async_request
+
+```python
+async def handle_async_request(self, request: httpx.Request) -> httpx.Response
+```
+
+Send `request` through the wrapped transport with Request Context headers.
+
+#### AsyncTransport.aclose
+
+```python
+async def aclose(self) -> None
+```
+
+Close the wrapped transport (or the current event loop's default transport).
+
+### ClientDefault
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L110" />
+
+Re-exported from [`encore.clients.ClientDefault`](/py/runtime/clients#clientdefault).
+
+### Headers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L122" />
+
+Re-exported from [`encore.clients.Headers`](/py/runtime/clients#headers).
+
+### ResponseInfo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L171" />
+
+Re-exported from [`encore.clients.ResponseInfo`](/py/runtime/clients#responseinfo).
+
+### Transport
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/httpx.py#L177" />
+
+```python
+class Transport(httpx.BaseTransport):
+    def __init__(self, base: Optional[httpx.BaseTransport] = None) -> None: ...
+```
+
+Synchronous `httpx` transport that propagates Request Context to app services.
+
+#### Transport.__init__
+
+Wrap `base`, or a default `httpx.HTTPTransport` if `None`.
+
+#### Transport.handle_request
+
+```python
+def handle_request(self, request: httpx.Request) -> httpx.Response
+```
+
+Send `request` through the wrapped transport with Request Context headers.
+
+#### Transport.close
+
+```python
+def close(self) -> None
+```
+
+Close the wrapped transport.
+
+## Exceptions
+
+### CallError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L210" />
+
+Re-exported from [`encore.clients.CallError`](/py/runtime/clients#callerror).
+
+### GraphQLRequestError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L254" />
+
+Re-exported from [`encore.clients.GraphQLRequestError`](/py/runtime/clients#graphqlrequesterror).
+
+## Functions
+
+### service_client
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/httpx.py#L326" />
+
+```python
+def service_client(name: str, **kwargs: Any) -> httpx.AsyncClient
+```
+
+Return an `httpx.AsyncClient` configured for calling the service `name`.
+
+Relative URLs resolve against the service's URL (for example,
+`await service_client("billing").get("/invoices")`). Use [`sync_service_client`](/py/runtime/clients-httpx#sync_service_client) for a
+synchronous `httpx.Client`. Like [`encore.env.service`](/py/runtime/env#service), `name` must be a
+string literal called directly inside a service so Encore's static analyzer
+can detect the service dependency.
+
+**Args**
+
+- `name` (`str`): The name of the target service.
+- `**kwargs` (`Any`): Forwarded to `httpx.AsyncClient`. Any caller-supplied
+  `transport` is wrapped rather than replaced. In system tests,
+  `timeout` defaults to `None` when omitted so calls waiting on
+  service startup do not hit httpx's 5-second default.
+
+**Raises**
+
+- `RuntimeError`: If this process has no URL for the service `name`.
+
+### sync_service_client
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/httpx.py#L303" />
+
+```python
+def sync_service_client(name: str, **kwargs: Any) -> httpx.Client
+```
+
+Return a synchronous `httpx.Client` configured for calling the service `name`.
+
+Relative URLs resolve against the service's URL (for example,
+`sync_service_client("billing").get("/invoices")`). Like [`encore.env.service`](/py/runtime/env#service),
+`name` must be a string literal called directly inside a service so
+Encore's static analyzer can detect the service dependency.
+
+**Args**
+
+- `name` (`str`): The name of the target service.
+- `**kwargs` (`Any`): Forwarded to `httpx.Client`. Any caller-supplied
+  `transport` is wrapped rather than replaced. In system tests,
+  `timeout` defaults to `None` when omitted.
+
+**Raises**
+
+- `RuntimeError`: If this process has no URL for the service `name`.
+
+### unless_not_found
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L285" />
+
+Re-exported from [`encore.clients.unless_not_found`](/py/runtime/clients#unless_not_found).
+
+## Attributes
+
+### CLIENT_DEFAULT
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L119" />
+
+Re-exported from [`encore.clients.CLIENT_DEFAULT`](/py/runtime/clients#client_default).

@@ -1,0 +1,7 @@
+# An app laid out as developers lay theirs out, the same in every language:
+# each of go/, ts/, py/ and rs/ is one app, which answers this spec with
+# check.expected (see README.md for what the app holds).
+
+# The service answers in the words of the app's shared code, which is outside
+# its directory, in a directory whose name has a space.
+curl /hello/grace -f -s

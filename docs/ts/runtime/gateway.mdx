@@ -1,0 +1,1507 @@
+---
+title: "@encore.dev/sdk/gateway"
+toc: true
+---
+
+Gateway middleware for authenticating, authorizing, rate-limiting, logging,
+or metering public requests before they reach a service and after responses
+return.
+
+A gateway with custom middleware is hosted by a service that includes a
+`gateway` section in its `encore.service.json`. The section accepts the same
+options as `encore.gateway.json` except `name`, since the gateway takes the
+name of its hosting service:
+
+```json
+{
+  "name": "edge",
+  "lang": "typescript",
+  "entry": "main.ts",
+  "gateway": {}
+}
+```
+
+Services route requests through the gateway with `api.expose` rules that
+name it, such as `{"gateway": "edge", "path": "/users/{id}"}`. The gateway
+section's own `expose` accepts the same rules, each naming a `service`
+instead.
+
+The service's entry point serves the gateway with its middleware and nothing
+else. Like any Encore service, it can declare its own secrets, caches,
+databases, Pub/Sub topics, and configs, and call other services.
+
+```typescript
+import * as gateway from "@encore.dev/sdk/gateway";
+import { ErrCode, match } from "@encore.dev/sdk/gateway";
+
+class Auth implements gateway.Middleware {
+  match = match.pathPrefix("/api");
+
+  async onRequest(req: gateway.Request) {
+    const user = await verify(req.header("authorization"), req.signal);
+    if (user === undefined) {
+      return gateway.reject(ErrCode.Unauthenticated, "invalid token");
+    }
+    req.setHeader("x-user-id", user.id);
+    req.state = user;
+  }
+}
+
+await gateway.serve(new Auth());
+```
+
+## Hooks
+
+A [Middleware](#middleware) is invoked only for the hooks it defines:
+
+- `onRequest`: runs before the request is forwarded; can allow it through
+  (optionally modified) or answer it directly.
+- `onRequestBody` and `onResponseBody`: observe each chunk of the request or
+  response body as it streams.
+- `onResponse`: runs before the response is sent to the client; can edit
+  response headers.
+- `onComplete`: runs asynchronously after the request finishes; ideal for
+  logging, metrics, or billing.
+
+Encore evaluates each middleware's `match` condition before dispatching to
+JavaScript, so unmatched requests incur no JS overhead, and a middleware
+that only defines `onComplete` adds no latency to the request path. Headers,
+query parameters, and cookies are passed into JavaScript lazily when read.
+
+Middleware only sees public requests routed by the gateway. Service-to-service
+calls, Pub/Sub pushes, and unexposed paths are handled internally by Encore,
+as are CORS preflight requests (unless CORS is disabled via `"cors": false`,
+in which case preflights are routed like any other request).
+
+## Answering a request
+
+`onRequest` returns nothing (`void` / `undefined`) to allow the request
+through, or returns or throws a [Rejection](#rejection) to answer it immediately.
+Use [reject](#reject) to respond with a standard Encore error, or [respond](#respond)
+for any custom HTTP response (such as a redirect). Any other thrown error or
+timeout fails the hook, and the middleware's `onError` policy decides what
+happens next: `"failClosed"` rejects the request, while `"failOpen"` lets it
+through.
+
+## Request Context
+
+`onRequest` can populate Request Context fields (`@encore.dev/sdk/reqctx`)
+with [Request.set](#set). Subsequent middleware, the target service, and
+downstream services called with that request context can read them via
+`field.get()`. Clients cannot forge Request Context fields. Every hook runs
+inside its request's context and can read fields with either `field.get()`
+or [Request.get](#get) (in `onComplete`, reflecting the forwarded state).
+
+## Concurrency
+
+Hooks run on the JavaScript event loop. For a single request, a middleware's
+hooks execute sequentially in lifecycle order; hooks for different requests
+run concurrently. Avoid blocking the event loop, as doing so stalls other
+requests. `onRequest` and `onResponse` enforce `timeoutMs` and abort
+[Request.signal](#signal) on expiry so awaited work can cancel cleanly.
+
+If JavaScript falls too far behind incoming traffic, the gateway rejects
+hooks it cannot queue (handled according to `onError`) rather than buffering
+requests unboundedly.
+
+While a hook executes, the request's trace context and Request Context are
+active: newly created spans attach to the trace, `field.get()` reads the
+request's fields, and outgoing service calls propagate both (including any
+fields set so far in `onRequest`).
+
+## Namespaces
+
+- [match](/ts/runtime/gateway-match)
+
+## Enumerations
+
+<!-- symbol-start: ErrCode -->
+### ErrCode
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L5" />
+
+Standard Encore error codes used with [reject](#reject), matching the error
+codes returned by Encore services and their corresponding HTTP status codes.
+
+#### Enumeration Members
+
+##### Aborted
+
+`Aborted: "aborted"`
+
+409.
+
+##### AlreadyExists
+
+`AlreadyExists: "already_exists"`
+
+409.
+
+##### Canceled
+
+`Canceled: "canceled"`
+
+499.
+
+##### DataLoss
+
+`DataLoss: "data_loss"`
+
+500.
+
+##### DeadlineExceeded
+
+`DeadlineExceeded: "deadline_exceeded"`
+
+504.
+
+##### FailedPrecondition
+
+`FailedPrecondition: "failed_precondition"`
+
+400.
+
+##### Internal
+
+`Internal: "internal"`
+
+500.
+
+##### InvalidArgument
+
+`InvalidArgument: "invalid_argument"`
+
+400.
+
+##### NotFound
+
+`NotFound: "not_found"`
+
+404.
+
+##### OutOfRange
+
+`OutOfRange: "out_of_range"`
+
+400.
+
+##### PermissionDenied
+
+`PermissionDenied: "permission_denied"`
+
+403.
+
+##### ResourceExhausted
+
+`ResourceExhausted: "resource_exhausted"`
+
+429.
+
+##### Unauthenticated
+
+`Unauthenticated: "unauthenticated"`
+
+401.
+
+##### Unavailable
+
+`Unavailable: "unavailable"`
+
+503.
+
+##### Unimplemented
+
+`Unimplemented: "unimplemented"`
+
+501.
+
+##### Unknown
+
+`Unknown: "unknown"`
+
+500.
+
+<!-- symbol-end -->
+
+## Classes
+
+<!-- symbol-start: GatewayError -->
+### GatewayError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L168" />
+
+Thrown when the gateway cannot be started — for example, when a middleware
+definition is invalid, the process is not running as an Encore gateway, or
+`serve` has already been called.
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+
+`new GatewayError(message?): GatewayError`
+
+###### Parameters
+
+###### message?
+
+`string`
+
+###### Returns
+
+[`GatewayError`](#gatewayerror)
+
+###### Inherited from
+
+`Error.constructor`
+
+##### Constructor
+
+`new GatewayError(message?, options?): GatewayError`
+
+###### Parameters
+
+###### message?
+
+`string`
+
+###### options?
+
+`ErrorOptions`
+
+###### Returns
+
+[`GatewayError`](#gatewayerror)
+
+###### Inherited from
+
+`Error.constructor`
+
+##### Constructor
+
+`new GatewayError(message?, options?): GatewayError`
+
+###### Parameters
+
+###### message?
+
+`string`
+
+###### options?
+
+`ErrorOptions`
+
+###### Returns
+
+[`GatewayError`](#gatewayerror)
+
+###### Inherited from
+
+`Error.constructor`
+
+#### Properties
+
+##### name
+
+`name: string = 'GatewayError'`
+
+###### Overrides
+
+`Error.name`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Rejection -->
+### Rejection
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L78" />
+
+A middleware response that short-circuits a request in `onRequest`. Return
+or throw a `Rejection` to have the gateway respond directly to the client
+(including the gateway's CORS headers) without forwarding the request.
+
+Create one with [reject](#reject) for a standard Encore error response, or
+[respond](#respond) for a custom HTTP response such as a redirect.
+
+#### Extends
+
+- `Error`
+
+#### Properties
+
+##### body
+
+`readonly body: Uint8Array | undefined`
+
+The raw response body (set for [respond](#respond)).
+
+##### code
+
+`readonly code: ErrCode | undefined`
+
+The Encore error code (set for [reject](#reject), undefined for [respond](#respond)).
+
+##### errorMessage
+
+`readonly errorMessage: string`
+
+The error message (set for [reject](#reject), empty for [respond](#respond)).
+
+##### headers
+
+`readonly headers: [string, string][]`
+
+The response headers as `[name, value]` pairs.
+
+##### name
+
+`name: string = 'Rejection'`
+
+###### Overrides
+
+`Error.name`
+
+##### status
+
+`readonly status: number`
+
+The HTTP status code sent to the client.
+
+#### Methods
+
+##### withHeader()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L112" />
+
+`withHeader(name, value): this`
+
+Appends a header (such as `Retry-After` on a 429) and returns `this`.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### value
+
+`string`
+
+###### Returns
+
+`this`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Request -->
+### Request
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L156" />
+
+Represents an incoming public request passed to a middleware's hooks. The
+same instance is reused across all hooks of a single middleware for a given
+request.
+
+Headers, query parameters, and cookies are read lazily and reflect edits
+made by earlier middleware as well as this middleware. Internal `x-encore-*`
+headers are never exposed. Mutating methods are only permitted inside
+`onRequest` and throw if called elsewhere.
+
+#### Properties
+
+##### id
+
+`readonly id: number`
+
+Identifier unique among currently in-flight requests.
+
+#### Accessors
+
+##### clientIp
+
+###### Get Signature
+
+`get clientIp(): string | undefined`
+
+Client IP address observed by the gateway, if known.
+
+###### Returns
+
+`string` \| `undefined`
+
+##### host
+
+###### Get Signature
+
+`get host(): string | undefined`
+
+Value of the client's `Host` header, if present.
+
+###### Returns
+
+`string` \| `undefined`
+
+##### method
+
+###### Get Signature
+
+`get method(): string`
+
+Uppercase HTTP method (e.g. `"GET"`).
+
+###### Returns
+
+`string`
+
+##### path
+
+###### Get Signature
+
+`get path(): string`
+
+Raw request path as sent by the client (not percent-decoded, without query string).
+
+###### Returns
+
+`string`
+
+##### route
+
+###### Get Signature
+
+`get route(): string`
+
+Matched route template (e.g. `/users/{id}`).
+
+###### Returns
+
+`string`
+
+##### service
+
+###### Get Signature
+
+`get service(): string`
+
+Target service name that the gateway routes this request to.
+
+###### Returns
+
+`string`
+
+##### signal
+
+###### Get Signature
+
+`get signal(): AbortSignal`
+
+Aborts when the current hook exceeds its timeout (`onRequest` and
+`onResponse` only). Pass this signal to async operations such as `fetch`
+so they cancel cleanly if the gateway moves on. Never aborts in other hooks.
+
+###### Returns
+
+`AbortSignal`
+
+##### spanContext
+
+###### Get Signature
+
+`get spanContext(): SpanContext | undefined`
+
+Span context for this request at the gateway (parent of spans started by
+hooks), or `undefined` if the request is not traced.
+
+###### Returns
+
+`SpanContext` \| `undefined`
+
+##### state
+
+###### Get Signature
+
+`get state(): unknown`
+
+Per-request state private to this middleware, shared across its hooks
+(for example, saving an authenticated user in `onRequest` for `onComplete`
+to record). Starts as `undefined` and is dropped when the request finishes.
+
+If `onRequest` or `onResponse` fails or times out, `state` reverts to its
+reference before the hook ran. Because Encore does not deep-copy `state`,
+assign a new object (e.g. `req.state = {...req.state, billed: true}`)
+rather than mutating in place if the hook might fail later. Setting `state`
+after a hook has timed out throws an error.
+
+###### Returns
+
+`unknown`
+
+###### Set Signature
+
+`set state(value): void`
+
+###### Parameters
+
+###### value
+
+`unknown`
+
+###### Returns
+
+`void`
+
+#### Methods
+
+##### addHeader()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L324" />
+
+`addHeader(name, value): void`
+
+Appends `value` to request header `name` without removing existing values.
+Only valid in `onRequest`; see [Request.setHeader](#setheader).
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### value
+
+`string`
+
+###### Returns
+
+`void`
+
+##### cookie()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L270" />
+
+`cookie(name): string | undefined`
+
+Returns the value of cookie `name` from the current `Cookie` headers, or
+`undefined` if absent.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`string` \| `undefined`
+
+##### delHeader()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L332" />
+
+`delHeader(name): void`
+
+Removes request header `name`. Only valid in `onRequest`; see
+[Request.setHeader](#setheader).
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`void`
+
+##### get()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L385" />
+
+`get<T>(field): T | undefined`
+
+Returns the current value of Request Context `field` for this request, or
+`undefined` if unset. Hooks can equivalently call `field.get()`. In
+`onComplete`, reflects the value as forwarded. Invalid JSON values are
+treated as unset.
+
+###### Type Parameters
+
+###### T
+
+`T`
+
+###### Parameters
+
+###### field
+
+[`Field`](/ts/runtime/reqctx#field)\<`T`\>
+
+###### Returns
+
+`T` \| `undefined`
+
+##### header()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L241" />
+
+`header(name): string | undefined`
+
+Returns the first value of request header `name` (case-insensitive), or
+`undefined` if absent. Reflects edits by earlier middleware and this hook.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`string` \| `undefined`
+
+##### headerValues()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L246" />
+
+`headerValues(name): string[]`
+
+Returns all values of request header `name` (case-insensitive) in order.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`string`[]
+
+##### pathParam()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L233" />
+
+`pathParam(name): string | undefined`
+
+Returns the raw (non-percent-decoded) value of path parameter `name`, or
+`undefined` if the matched route has no parameter with that name.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`string` \| `undefined`
+
+##### query()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L257" />
+
+`query(name): string | undefined`
+
+Returns the first percent-decoded value of query parameter `name`, or
+`undefined` if absent.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`string` \| `undefined`
+
+##### queryValues()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L262" />
+
+`queryValues(name): string[]`
+
+Returns all percent-decoded values of query parameter `name` in order.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`string`[]
+
+##### set()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L419" />
+
+`set<T>(field, value): void`
+
+Sets Request Context `field` to `value` for this request. Subsequent
+middleware, the target service, downstream services called with the
+request's context, and calls made by this hook afterward will read it via
+`field.get()`.
+
+```ts
+export const currentUser = new Field<User>('user');
+
+class Auth implements gateway.Middleware {
+  async onRequest(req: gateway.Request) {
+    const user = await verify(req.header('authorization'), req.signal);
+    if (user === undefined) {
+      return gateway.reject(ErrCode.Unauthenticated, 'invalid token');
+    }
+    req.set(currentUser, user);
+  }
+}
+```
+
+Only valid in `onRequest`. Changes are applied only if `onRequest` lets
+the request through; they are discarded if the hook fails or rejects.
+
+###### Type Parameters
+
+###### T
+
+`T`
+
+###### Parameters
+
+###### field
+
+[`Field`](/ts/runtime/reqctx#field)\<`T`\>
+
+###### value
+
+`T`
+
+###### Returns
+
+`void`
+
+###### Throws
+
+TypeError If `value` cannot be serialized to JSON or `field` is
+not a [Field](/ts/runtime/reqctx#field).
+
+###### Throws
+
+RangeError If the encoded value exceeds the per-field limit (4 KiB,
+or 1 KiB for fields with `pubsub` enabled) or pushes total request fields
+past 8 KiB.
+
+##### setAttributes()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L341" />
+
+`setAttributes(attributes): void`
+
+Attaches attributes to the gateway's request span (for example, a user or
+tenant ID for trace search — never secrets). Only valid in `onRequest`.
+Safe integers are recorded as integers; other numbers are recorded as floats.
+
+###### Parameters
+
+###### attributes
+
+`Record`\<`string`, [`AttributeValue`](#attributevalue)\>
+
+###### Returns
+
+`void`
+
+##### setHeader()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L316" />
+
+`setHeader(name, value): void`
+
+Sets request header `name` to `value`, replacing any existing values, for
+downstream middleware and the target service. Only valid in `onRequest`.
+Throws if `name` is reserved by Encore (`x-encore-*`, trace context,
+HTTP framing, or CORS headers).
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### value
+
+`string`
+
+###### Returns
+
+`void`
+
+##### skip()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L369" />
+
+`skip(hooks): void`
+
+Skips the specified later `hooks` of this middleware for this request
+(e.g. `req.skip(Hook.Response | Hook.Complete)`). Only valid in `onRequest`.
+
+###### Parameters
+
+###### hooks
+
+`number`
+
+###### Returns
+
+`void`
+
+##### unset()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L435" />
+
+`unset(field): void`
+
+Clears Request Context `field` for this request (including values set by
+earlier middleware). Only valid in `onRequest`.
+
+###### Parameters
+
+###### field
+
+[`Field`](/ts/runtime/reqctx#field)\<`unknown`\>
+
+###### Returns
+
+`void`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Response -->
+### Response
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L485" />
+
+Represents the HTTP response passed to `onResponse`. Headers are read lazily
+and reflect edits made by downstream middleware as well as this middleware.
+
+#### Properties
+
+##### status
+
+`readonly status: number`
+
+The HTTP status code.
+
+#### Methods
+
+##### addHeader()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L547" />
+
+`addHeader(name, value): void`
+
+Appends `value` to response header `name`.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### value
+
+`string`
+
+###### Returns
+
+`void`
+
+##### delHeader()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L552" />
+
+`delHeader(name): void`
+
+Removes response header `name`.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`void`
+
+##### header()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L507" />
+
+`header(name): string | undefined`
+
+Returns the first value of response header `name` (case-insensitive), or `undefined` if absent.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`string` \| `undefined`
+
+##### headerValues()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L512" />
+
+`headerValues(name): string[]`
+
+Returns all values of response header `name` (case-insensitive) in order.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`string`[]
+
+##### setHeader()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L542" />
+
+`setHeader(name, value): void`
+
+Sets response header `name` to `value`, replacing any existing values,
+before the response is sent to the client. Rejects the same reserved
+headers as [Request.setHeader](#setheader).
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### value
+
+`string`
+
+###### Returns
+
+`void`
+
+<!-- symbol-end -->
+
+## Interfaces
+
+<!-- symbol-start: Completed -->
+### Completed
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L558" />
+
+Summary of a completed request passed to `onComplete`.
+
+#### Properties
+
+##### durationMs
+
+`readonly durationMs: number`
+
+Total time spent by the gateway handling the request, in milliseconds.
+
+##### error
+
+`readonly error: string | undefined`
+
+Error message if the request failed due to a hook error or unreachable service.
+
+##### received
+
+`readonly received: Date`
+
+Timestamp when the gateway received the request.
+
+##### rejectedBy
+
+`readonly rejectedBy: string | undefined`
+
+Name of the middleware that rejected the request, `"gateway"` if the
+gateway rejected it (e.g. unexposed route), or `undefined` if the service
+handled it.
+
+##### request
+
+`readonly request: Request`
+
+The request with its forwarded headers and the `state` stored by earlier hooks.
+
+##### requestBodySize
+
+`readonly requestBodySize: number`
+
+Size of the request body in bytes.
+
+##### responseBodySize
+
+`readonly responseBodySize: number`
+
+Size of the response body in bytes.
+
+##### status
+
+`readonly status: number | undefined`
+
+HTTP status code sent to the client, or `undefined` if no response was sent (e.g. client disconnected).
+
+##### upstreamDurationMs
+
+`readonly upstreamDurationMs: number | undefined`
+
+Time spent waiting for the upstream service, in milliseconds (if forwarded).
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Middleware -->
+### Middleware
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/middleware.ts#L47" />
+
+Middleware executed by the gateway on public requests before they reach a
+service, as responses return, and after requests finish.
+
+Provide a plain object or class instance implementing only the hooks you
+need; unimplemented hooks incur no overhead. A middleware runs only on
+requests matching `match`. Middleware execute in the order passed to `serve`:
+each `onRequest` sees headers written by earlier middleware, and `onResponse`
+hooks run in reverse order only for middleware that let the request through.
+
+```typescript
+class RateLimit implements gateway.Middleware {
+  constructor(readonly name: string, readonly match: gateway.Matcher) {}
+  async onRequest(req: gateway.Request) { ... }
+}
+```
+
+Before starting, `serve` validates every middleware: it must define at least
+one hook, have unique kebab-case names, use valid settings, and not define
+unrecognized `on[A-Z]*` properties (catching misspelled hook names).
+
+#### Properties
+
+##### match?
+
+`readonly optional match?: Matcher`
+
+Requests that trigger this middleware. Matches all requests when unset.
+
+##### name?
+
+`readonly optional name?: string`
+
+Unique kebab-case identifier for this middleware, used in logs, traces,
+and [Completed.rejectedBy](#rejectedby). Defaults to the class name in kebab-case
+(e.g. `RateLimit` becomes `rate-limit`); required for plain objects.
+
+##### onError?
+
+`readonly optional onError?: ErrorPolicy`
+
+How `onRequest` failures affect the request. Defaults to `"failClosed"`.
+
+##### timeoutMs?
+
+`readonly optional timeoutMs?: number`
+
+Maximum time in milliseconds allowed for `onRequest` and `onResponse`,
+measured from when the gateway enqueues the hook. Defaults to 5000 ms.
+
+On expiry, [Request.signal](#signal) aborts, the gateway moves on without
+waiting, and `onError` decides the outcome (`"failClosed"` responds with
+503). Hooks that expire before starting are skipped. When a hook fails or
+times out, its header edits and Request Context changes are discarded, and
+`state` reverts to its previous reference (see [Request.state](#state)).
+
+#### Methods
+
+##### onComplete()?
+
+`optional onComplete(done): void | Promise<void>`
+
+Runs asynchronously after the request completes (once the client has
+received the response or disconnected). Invoked for every matched request,
+even those rejected by another middleware, making it ideal for logging,
+metrics, or billing. Under heavy load, excess events may be dropped and
+logged.
+
+###### Parameters
+
+###### done
+
+[`Completed`](#completed)
+
+###### Returns
+
+`void` \| `Promise`\<`void`\>
+
+##### onRequest()?
+
+`optional onRequest(req): Decision | Promise<Decision>`
+
+Runs before the request is forwarded. May modify headers
+([Request.setHeader](#setheader)), set Request Context fields
+([Request.set](#set)) or span attributes ([Request.setAttributes](#setattributes)),
+and skip later hooks ([Request.skip](#skip)).
+
+Return nothing to let the request through, or return/throw a
+[Rejection](#rejection) ([reject](#reject) or [respond](#respond)) to answer the client
+immediately without calling later middleware or forwarding the request. Any
+other error fails the hook and is handled according to `onError`.
+
+###### Parameters
+
+###### req
+
+[`Request`](#request)
+
+###### Returns
+
+[`Decision`](#decision) \| `Promise`\<[`Decision`](#decision)\>
+
+##### onRequestBody()?
+
+```ts
+optional onRequestBody(
+   req, 
+   chunk, 
+end): void | Promise<void>;
+```
+
+Observes each chunk of the request body as it is forwarded (`end` is `true`
+on the final chunk). Forwarding does not wait on this hook; under heavy
+load, excess chunks may be dropped and logged.
+
+###### Parameters
+
+###### req
+
+[`Request`](#request)
+
+###### chunk
+
+`Uint8Array`
+
+###### end
+
+`boolean`
+
+###### Returns
+
+`void` \| `Promise`\<`void`\>
+
+##### onResponse()?
+
+`optional onResponse(req, resp): void | Promise<void>`
+
+Runs with the response status and headers before they are sent to the
+client. May modify response headers ([Response.setHeader](#setheader-1)).
+
+###### Parameters
+
+###### req
+
+[`Request`](#request)
+
+###### resp
+
+[`Response`](#response)
+
+###### Returns
+
+`void` \| `Promise`\<`void`\>
+
+##### onResponseBody()?
+
+```ts
+optional onResponseBody(
+   req, 
+   chunk, 
+end): void | Promise<void>;
+```
+
+Observes each chunk of the response body, behaving like `onRequestBody`.
+
+###### Parameters
+
+###### req
+
+[`Request`](#request)
+
+###### chunk
+
+`Uint8Array`
+
+###### end
+
+`boolean`
+
+###### Returns
+
+`void` \| `Promise`\<`void`\>
+
+<!-- symbol-end -->
+
+## Type Aliases
+
+<!-- symbol-start: AttributeValue -->
+### AttributeValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L57" />
+
+`type AttributeValue = string | boolean | number`
+
+Allowed value type for request span attributes.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Decision -->
+### Decision
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/middleware.ts#L24" />
+
+`type Decision = void | undefined | Rejection`
+
+Return value of `onRequest`: return nothing to allow the request through, or
+a [Rejection](#rejection) to answer it directly.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ErrorPolicy -->
+### ErrorPolicy
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/middleware.ts#L18" />
+
+`type ErrorPolicy = "failClosed" | "failOpen"`
+
+Determines how the gateway handles an `onRequest` failure (an uncaught error
+that is not a [Rejection](#rejection), or a timeout).
+
+- `"failClosed"` (default): rejects the request — returning 503 Service
+  Unavailable if the hook timed out or could not be dispatched to JavaScript
+  (allowing clients to retry), and 500 Internal Server Error otherwise. Use
+  this for authentication or authorization middleware so failures never grant
+  access.
+- `"failOpen"`: lets the request through unmodified, as if the hook had
+  succeeded. Use this for non-critical middleware such as a rate limiter
+  backed by an unavailable store.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Headers -->
+### Headers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L68" />
+
+```ts
+type Headers = 
+  | Record<string, string>
+| ReadonlyArray<[string, string]>;
+```
+
+Response headers, either as a record or as name-value pairs for repeated headers.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Hooks -->
+### Hooks
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L54" />
+
+`type Hooks = number`
+
+A [Hook](#hook) flag or bitwise-OR combination of flags.
+
+<!-- symbol-end -->
+
+## Variables
+
+<!-- symbol-start: Hook -->
+### Hook
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L42" />
+
+```ts
+const Hook: {
+  Complete: number;
+  RequestBody: number;
+  Response: number;
+  ResponseBody: number;
+};
+```
+
+Bitmask flags identifying later middleware hooks that can be skipped with
+[Request.skip](#skip), combined with `|` (e.g.
+`Hook.Response | Hook.Complete`). `onRequest` is omitted because it is the
+hook that calls `skip`.
+
+#### Type Declaration
+
+##### Complete
+
+`readonly Complete: number`
+
+`onComplete`.
+
+##### RequestBody
+
+`readonly RequestBody: number`
+
+`onRequestBody`.
+
+##### Response
+
+`readonly Response: number`
+
+`onResponse`.
+
+##### ResponseBody
+
+`readonly ResponseBody: number`
+
+`onResponseBody`.
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: httpStatus() -->
+### httpStatus()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L63" />
+
+`function httpStatus(code): number`
+
+Returns the HTTP status code corresponding to `code` (e.g. 401 for
+[ErrCode.Unauthenticated](#unauthenticated), 404 for [ErrCode.NotFound](#notfound)).
+
+#### Parameters
+
+##### code
+
+[`ErrCode`](#errcode)
+
+#### Returns
+
+`number`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: reject() -->
+### reject()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L128" />
+
+`function reject(code, message): Rejection`
+
+Creates a [Rejection](#rejection) that responds with a standard Encore error
+containing `code` and `message`, using the HTTP status mapped from `code`
+(e.g. 401 for [ErrCode.Unauthenticated](#unauthenticated), 403 for
+[ErrCode.PermissionDenied](#permissiondenied), 429 for [ErrCode.ResourceExhausted](#resourceexhausted)).
+
+`return gateway.reject(ErrCode.Unauthenticated, "missing token")`
+
+#### Parameters
+
+##### code
+
+[`ErrCode`](#errcode)
+
+##### message
+
+`string`
+
+#### Returns
+
+[`Rejection`](#rejection)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: respond() -->
+### respond()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L147" />
+
+```ts
+function respond(
+   status, 
+   headers?, 
+   body?): Rejection;
+```
+
+Creates a [Rejection](#rejection) that responds directly with `status`, `headers`,
+and `body`, for example to issue a redirect:
+
+`return gateway.respond(302, { location: "/login" })`
+
+#### Parameters
+
+##### status
+
+`number`
+
+##### headers?
+
+[`Headers`](#headers-1) = `[]`
+
+##### body?
+
+`string` \| `Uint8Array`
+
+#### Returns
+
+[`Rejection`](#rejection)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: serve() -->
+### serve()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/mod.ts#L174" />
+
+`function serve(...middleware): Promise<void>`
+
+Starts serving the gateway hosted by this service with the given `middleware`
+in order, running until Encore shuts the process down. Call this once at the
+end of the service's entry point.
+
+On the first `SIGTERM`, the gateway stops accepting new connections while
+draining in-flight hooks; a second `SIGTERM` accelerates shutdown. The
+returned promise resolves after the gateway stops and all queued hooks have
+finished, at which point Encore exits the process.
+
+Rejects with [GatewayError](#gatewayerror) if the process is not running as an Encore
+gateway, if any middleware definition or matcher is invalid (such as a
+duplicate name or invalid regex), or if `serve` has already been called.
+
+#### Parameters
+
+##### middleware
+
+...[`Middleware`](#middleware)[]
+
+#### Returns
+
+`Promise`\<`void`\>
+
+<!-- symbol-end -->
+
+## References
+
+<!-- symbol-start: Cond -->
+### Cond
+
+Re-exports [Cond](/ts/runtime/gateway-match#cond)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Matcher -->
+### Matcher
+
+Re-exports [Matcher](/ts/runtime/gateway-match#matcher)
+
+
+<!-- symbol-end -->

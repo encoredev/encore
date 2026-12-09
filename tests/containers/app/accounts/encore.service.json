@@ -1,0 +1,16 @@
+{
+  "name": "accounts",
+  "lang": "go",
+  "build": {
+    "cmd": ["sh", "-c", "CGO_ENABLED=0 GOOS=linux go build -o \"$ENCORE_OUTPUT_DIR/accounts\" ."],
+    "docker": { "base_image": "docker.io/library/busybox:glibc" }
+  },
+  "start": ["/app/accounts"],
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/accounts" }],
+    "expose": [
+      { "gateway": "api", "path": "/accounts" },
+      { "gateway": "api", "path": "/accounts/{*rest}" }
+    ]
+  }
+}

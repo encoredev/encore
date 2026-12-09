@@ -1,0 +1,1131 @@
+---
+title: "encore.testing.system"
+toc: true
+---
+
+System tests: end-to-end tests running against the whole Encore app.
+
+Unlike service tests—which run in isolation as a single service—tests in a
+system test suite (a directory with an `encore.systest.json`) run outside
+any service against the full app. Services start on demand when first called,
+just as under `encore run`, using test secrets, test configs, and
+session-scoped infrastructure:
+
+```python
+from encore.clients import httpx as clients
+from encore.storage import postgres
+from encore.testing import system
+
+orders = clients.service_client("orders")
+billing = postgres.Database.named("billing")
+
+async def test_placing_an_order_charges_the_card():
+    response = await orders.post("/orders", json={"sku": "tee", "qty": 2})
+    order = response.json()
+    # The order's event has been handled by billing's subscription.
+    await system.settled()
+
+    row = await billing.query(
+        "SELECT amount FROM charges WHERE order_id = $1", order["id"]
+    ).one()
+    assert row["amount"] == 4000
+```
+
+A system test can call any service and bind any app resource with `named()`.
+Because calls may wait for a service to cold-start, clients from
+[`encore.clients.httpx`](/py/runtime/clients-httpx) (like generated clients) disable timeouts by default
+unless explicitly configured; custom HTTP clients keep their library defaults
+(for example, 5 seconds in httpx).
+
+Each test gets isolated instances of every database, Redis database, and
+bucket—migrated and empty—just like a service test. All work services perform
+on behalf of the test runs against that test's isolated data, allowing tests to
+run concurrently without interfering with one another.
+
+A system test can also start from a [`testing.Fixture`](/py/runtime/testing#fixture). Its setup runs against
+the app, and once all triggered work settles, the resulting state across all
+databases, buckets, and Redis databases is snapshotted and copied for each test
+that loads the fixture.
+
+Background work that does not originate from a request (such as a worker loop
+or polling job) runs against the session's shared data, which isolated tests do
+not see. To test such workflows, set `"data": "shared"` in
+`encore.systest.json` so tests share that data with services and each other.
+
+Published messages are delivered to subscriptions running in their declaring
+services. Use [`settled()`](/py/runtime/testing-system#settled) to wait for delivery rather than
+[`testing.deliver()`](/py/runtime/testing#deliver).
+
+Each test receives an ID propagated across every call and message it triggers
+so Encore can attribute activity back to the test. Use [`telemetry()`](/py/runtime/testing-system#telemetry-1) to
+inspect recorded spans and logs; failing tests print their trace tree
+automatically.
+
+[`settled()`](/py/runtime/testing-system#settled) and [`telemetry()`](/py/runtime/testing-system#telemetry-1) are async coroutines; synchronous tests can
+call them via `asyncio.run()`, or use the blocking [`sync_settled()`](/py/runtime/testing-system#sync_settled),
+[`sync_telemetry()`](/py/runtime/testing-system#sync_telemetry), and [`sync_browser()`](/py/runtime/testing-system#sync_browser) helpers when another event loop is
+already active (such as under Playwright's sync API).
+
+For frontend testing, [`browser()`](/py/runtime/testing-system#browser-1) starts an Encore-managed headless Chromium
+that records page activity and propagates test context automatically. See
+[`encore.testing.playwright`](/py/runtime/testing-playwright) for Playwright integration.
+
+Run system tests with `encore test`, or with `pytest` from the suite
+directory.
+
+## Classes
+
+### Browser
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L310" />
+
+```python
+class Browser:
+    def __init__(
+        self,
+        ws_endpoint: str,
+        recording: Optional[str],
+        _urls: dict[str, str] = <factory>,
+        _steps_url: str = "",
+    ) -> None: ...
+```
+
+Handle to the current system test's browser; see [`browser`](/py/runtime/testing-system#browser-1).
+
+#### Browser.ws_endpoint
+
+```python
+ws_endpoint: str
+```
+
+WebSocket URL for Chrome DevTools Protocol clients (e.g. Playwright's
+`connect_over_cdp` or pyppeteer's `connect`).
+
+#### Browser.recording
+
+```python
+recording: Optional[str]
+```
+
+Path to the HTML recording written when the test ends (replaying pages
+alongside test and app telemetry), or `None` if recording is disabled.
+
+#### Browser.url
+
+```python
+def url(self, name: str) -> str
+```
+
+Return the `encore run` URL for gateway or frontend `name`.
+
+Browser requests to this URL are routed to the current test session.
+
+**Raises**
+
+- `ValueError`: If no gateway or frontend with `name` exists in the app.
+
+#### Browser.step
+
+```python
+def step(self, name: str) -> Step
+```
+
+Return a [`Step`](/py/runtime/testing-system#step) context manager for grouping browser actions.
+
+Browser actions and requests triggered inside the block are recorded
+under `name` with the calling source location:
+
+```python
+with browser.step("pay"):
+    page.click("#pay")
+```
+
+Use `async with` in async tests. Adapters like
+[`encore.testing.playwright`](/py/runtime/testing-playwright) report individual calls automatically;
+use `step()` for other browser tools or to label a group of calls.
+
+### Delivery
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L569" />
+
+```python
+class Delivery:
+    def __init__(
+        self,
+        topic: str,
+        subscription: str,
+        message_id: str,
+        attempt: int,
+        handled: bool,
+    ) -> None: ...
+```
+
+A single delivery attempt of a message to a Pub/Sub subscription.
+
+#### Delivery.topic
+
+```python
+topic: str
+```
+
+#### Delivery.subscription
+
+```python
+subscription: str
+```
+
+#### Delivery.message_id
+
+```python
+message_id: str
+```
+
+#### Delivery.attempt
+
+```python
+attempt: int
+```
+
+Delivery attempt number (1 for the first attempt).
+
+#### Delivery.handled
+
+```python
+handled: bool
+```
+
+Whether the subscription handler succeeded.
+
+### Event
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L618" />
+
+```python
+class Event:
+    def __init__(
+        self,
+        name: str,
+        time_unix_nanos: int,
+        attributes: dict[str, Any] = <factory>,
+    ) -> None: ...
+```
+
+An event recorded on a span.
+
+#### Event.name
+
+```python
+name: str
+```
+
+#### Event.time_unix_nanos
+
+```python
+time_unix_nanos: int
+```
+
+#### Event.attributes
+
+```python
+attributes: dict[str, Any] = field(default_factory=dict)
+```
+
+### Hop
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L582" />
+
+```python
+class Hop:
+    def __init__(self) -> None: ...
+```
+
+A proxy or gateway routing step (such as forwarding or cold-start wait).
+
+### Link
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L627" />
+
+```python
+class Link:
+    def __init__(self, trace_id: str, span_id: str) -> None: ...
+```
+
+A link from one span to another.
+
+#### Link.trace_id
+
+```python
+trace_id: str
+```
+
+#### Link.span_id
+
+```python
+span_id: str
+```
+
+### Log
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L677" />
+
+```python
+class Log:
+    def __init__(
+        self,
+        time_unix_nanos: int,
+        level: str,
+        body: str,
+        service: str,
+        trace_id: str = "",
+        span_id: str = "",
+        event_name: str = "",
+        attributes: dict[str, Any] = <factory>,
+    ) -> None: ...
+```
+
+A log line emitted by a service or a request event captured by Encore.
+
+#### Log.time_unix_nanos
+
+```python
+time_unix_nanos: int
+```
+
+#### Log.level
+
+```python
+level: str
+```
+
+`"error"`, `"warn"`, `"info"`, `"debug"`, or `"trace"` (empty if unknown).
+
+#### Log.body
+
+```python
+body: str
+```
+
+#### Log.service
+
+```python
+service: str
+```
+
+#### Log.trace_id
+
+```python
+trace_id: str = ""
+```
+
+#### Log.span_id
+
+```python
+span_id: str = ""
+```
+
+#### Log.event_name
+
+```python
+event_name: str = ""
+```
+
+Event name for structured capture events rather than plain log lines.
+
+#### Log.attributes
+
+```python
+attributes: dict[str, Any] = field(default_factory=dict)
+```
+
+### LostContext
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L693" />
+
+```python
+class LostContext:
+    def __init__(
+        self,
+        service: str,
+        method: str,
+        path: str,
+        verdict: str,
+        of_test: bool,
+        caller: Optional[str] = None,
+    ) -> None: ...
+```
+
+An inter-service call that failed to propagate request context.
+
+Because the test ID was lost, the target service ran against shared
+session data rather than the test's isolated data.
+
+#### LostContext.service
+
+```python
+service: str
+```
+
+Target service name.
+
+#### LostContext.method
+
+```python
+method: str
+```
+
+#### LostContext.path
+
+```python
+path: str
+```
+
+#### LostContext.verdict
+
+```python
+verdict: str
+```
+
+Reason context was lost: `"context_dropped"` (same trace without
+Request Context), `"detached"` (new trace), or `"untraced"`.
+
+#### LostContext.of_test
+
+```python
+of_test: bool
+```
+
+`True` if the call belonged to this test's trace; `False` if it was
+only observed concurrently and may belong to another test.
+
+#### LostContext.caller
+
+```python
+caller: Optional[str] = None
+```
+
+Calling service name, if known.
+
+### Other
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L587" />
+
+```python
+class Other:
+    def __init__(self) -> None: ...
+```
+
+Any other span (such as a custom app span, cache command, or connection).
+
+### Publish
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L561" />
+
+```python
+class Publish:
+    def __init__(self, topic: str, message_id: str) -> None: ...
+```
+
+A message published to a Pub/Sub topic.
+
+#### Publish.topic
+
+```python
+topic: str
+```
+
+#### Publish.message_id
+
+```python
+message_id: str
+```
+
+### Query
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L551" />
+
+```python
+class Query:
+    def __init__(self, database: str, summary: str, statement: str) -> None: ...
+```
+
+A database query executed by a service or the test.
+
+#### Query.database
+
+```python
+database: str
+```
+
+#### Query.summary
+
+```python
+summary: str
+```
+
+Short operation summary (for example, `INSERT charges`).
+
+#### Query.statement
+
+```python
+statement: str
+```
+
+### Request
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L525" />
+
+```python
+class Request:
+    def __init__(
+        self,
+        service: str,
+        method: str,
+        path: str,
+        status: int,
+        route: Optional[str] = None,
+        endpoint: Optional[str] = None,
+        caller: Optional[str] = None,
+        cold_start_nanos: Optional[int] = None,
+        propagation: Optional[str] = None,
+    ) -> None: ...
+```
+
+An HTTP or RPC request handled by a service or gateway.
+
+Recorded by Encore's proxy or gateway regardless of whether the service
+emits its own request spans.
+
+#### Request.service
+
+```python
+service: str
+```
+
+Target service or gateway name.
+
+#### Request.method
+
+```python
+method: str
+```
+
+#### Request.path
+
+```python
+path: str
+```
+
+#### Request.status
+
+```python
+status: int
+```
+
+HTTP status code, or 0 if no response was sent.
+
+#### Request.route
+
+```python
+route: Optional[str] = None
+```
+
+Matched route template from the service's API spec, if available.
+
+#### Request.endpoint
+
+```python
+endpoint: Optional[str] = None
+```
+
+Matched endpoint name, if known.
+
+#### Request.caller
+
+```python
+caller: Optional[str] = None
+```
+
+Calling service name, `"test"` for the test itself, or `None` if unknown.
+
+#### Request.cold_start_nanos
+
+```python
+cold_start_nanos: Optional[int] = None
+```
+
+Time spent waiting for the service to cold-start, in nanoseconds.
+
+#### Request.propagation
+
+```python
+propagation: Optional[str] = None
+```
+
+Context propagation status for inter-service calls (e.g. `"propagated"`).
+
+### Span
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L635" />
+
+```python
+class Span:
+    def __init__(
+        self,
+        trace_id: str,
+        span_id: str,
+        name: str,
+        kind: Literal["internal", "server", "client", "producer", "consumer"],
+        service: str,
+        scope: str,
+        start_unix_nanos: int,
+        end_unix_nanos: int,
+        status: Literal["unset", "ok", "error"],
+        what: What,
+        parent_span_id: Optional[str] = None,
+        status_message: str = "",
+        attributes: dict[str, Any] = <factory>,
+        events: list[Event] = <factory>,
+        links: list[Link] = <factory>,
+    ) -> None: ...
+```
+
+A recorded trace span.
+
+#### Span.trace_id
+
+```python
+trace_id: str
+```
+
+#### Span.span_id
+
+```python
+span_id: str
+```
+
+#### Span.name
+
+```python
+name: str
+```
+
+#### Span.kind
+
+```python
+kind: Literal["internal", "server", "client", "producer", "consumer"]
+```
+
+#### Span.service
+
+```python
+service: str
+```
+
+Service that recorded the span (or the app name for the test's own spans).
+
+#### Span.scope
+
+```python
+scope: str
+```
+
+Instrumentation scope that recorded the span.
+
+#### Span.start_unix_nanos
+
+```python
+start_unix_nanos: int
+```
+
+#### Span.end_unix_nanos
+
+```python
+end_unix_nanos: int
+```
+
+#### Span.status
+
+```python
+status: Literal["unset", "ok", "error"]
+```
+
+#### Span.what
+
+```python
+what: What
+```
+
+Structured classification of the span.
+
+#### Span.parent_span_id
+
+```python
+parent_span_id: Optional[str] = None
+```
+
+#### Span.status_message
+
+```python
+status_message: str = ""
+```
+
+#### Span.attributes
+
+```python
+attributes: dict[str, Any] = field(default_factory=dict)
+```
+
+#### Span.events
+
+```python
+events: list[Event] = field(default_factory=list)
+```
+
+#### Span.links
+
+```python
+links: list[Link] = field(default_factory=list)
+```
+
+Linked spans (for example, a delivery span linked to its publish span).
+
+#### Span.duration_nanos
+
+```python
+@property
+def duration_nanos(self) -> int
+```
+
+Span duration in nanoseconds.
+
+### Step
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L262" />
+
+```python
+class Step:
+    def __init__(self, reporter: _steps.Reporter, name: str, file: str, line: int) -> None: ...
+```
+
+Context manager marking a named browser step in a system test.
+
+Returned by [`Browser.step`](/py/runtime/testing-system#browserstep). Supports both `with` and
+`async with`. Any exception raised inside the block marks the step as
+failed and propagates.
+
+#### Step.__init__
+
+Create an unstarted step `name` at `file:line`.
+
+### Telemetry
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L715" />
+
+```python
+class Telemetry:
+    def __init__(
+        self,
+        test_id: str,
+        spans: list[Span],
+        logs: list[Log],
+        _rendered: str = "",
+        _shape: str = "",
+        _errors: list[str] = <factory>,
+        _lost: list[LostContext] = <factory>,
+    ) -> None: ...
+```
+
+Telemetry recorded by the test session for a single test.
+
+`str(telemetry)` formats the trace tree displayed on test failure.
+
+#### Telemetry.test_id
+
+```python
+test_id: str
+```
+
+Unique identifier of the test.
+
+#### Telemetry.spans
+
+```python
+spans: list[Span]
+```
+
+All spans across traces triggered by the test, ordered by start time.
+
+#### Telemetry.logs
+
+```python
+logs: list[Log]
+```
+
+Service log lines and captured request events from those traces, ordered by time.
+
+#### Telemetry.requests
+
+```python
+def requests(
+    self,
+    *,
+    service: Optional[str] = None,
+    endpoint: Optional[str] = None,
+    caller: Optional[str] = None,
+) -> list[Span]
+```
+
+Return request spans handled by services and gateways, in order.
+
+**Args**
+
+- `service` (`Optional[str]`): Filter to requests handled by this service or gateway.
+- `endpoint` (`Optional[str]`): Filter to requests matching this endpoint name.
+- `caller` (`Optional[str]`): Filter to requests made by this service (or `"test"` for
+  the test itself).
+
+#### Telemetry.queries
+
+```python
+def queries(self, *, database: Optional[str] = None) -> list[Span]
+```
+
+Return database query spans, in order.
+
+**Args**
+
+- `database` (`Optional[str]`): Filter to queries run on this database.
+
+#### Telemetry.publishes
+
+```python
+def publishes(self, *, topic: Optional[str] = None) -> list[Span]
+```
+
+Return Pub/Sub publish spans, in order.
+
+**Args**
+
+- `topic` (`Optional[str]`): Filter to messages published to this topic.
+
+#### Telemetry.deliveries
+
+```python
+def deliveries(
+    self,
+    *,
+    topic: Optional[str] = None,
+    subscription: Optional[str] = None,
+) -> list[Span]
+```
+
+Return Pub/Sub delivery spans (one per attempt), in order.
+
+**Args**
+
+- `topic` (`Optional[str]`): Filter to deliveries for this topic.
+- `subscription` (`Optional[str]`): Filter to deliveries for this subscription.
+
+#### Telemetry.errors
+
+```python
+def errors(self) -> list[str]
+```
+
+Return a summary line for each error observed during the test.
+
+Includes 5xx responses, failed spans, unhandled deliveries,
+inter-service calls that lost request context, and error-level logs.
+
+#### Telemetry.lost_context
+
+```python
+def lost_context(self) -> list[LostContext]
+```
+
+Return inter-service calls that failed to propagate the test context.
+
+Lists calls known to belong to the test's trace first, followed by
+concurrent calls that may belong to another test (deduplicated by
+call). These are also summarized below the trace tree in `str()`.
+
+#### Telemetry.shape
+
+```python
+def shape(self) -> str
+```
+
+Return a deterministic trace tree without IDs, timestamps, or durations.
+
+Useful for snapshot testing which services and resources a flow touches.
+
+### Test
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L515" />
+
+```python
+class Test:
+    def __init__(self, name: str) -> None: ...
+```
+
+The root span representing the test itself.
+
+#### Test.name
+
+```python
+name: str
+```
+
+## Functions
+
+### browser
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L399" />
+
+```python
+async def browser(
+    *,
+    record: Optional[Literal["failed", "all", "off"]] = None,
+    args: Optional[Sequence[str]] = None,
+    window: Optional[tuple[int, int]] = None,
+) -> Browser
+```
+
+Return the current test's browser, starting it on first call.
+
+Launches a headless Chromium managed by Encore for the duration of the
+test, ready to be driven by any Chrome DevTools Protocol client:
+
+- Reaches gateways and frontends at their `encore run` addresses (such as
+  `http://localhost:4000`), routing traffic to the test session.
+- Propagates the test context on every app request so backend work runs
+  against the test's isolated data and is awaited by [`settled`](/py/runtime/testing-system#settled).
+- Records browser actions, page requests, console errors, uncaught
+  exceptions, and failed requests into [`telemetry`](/py/runtime/testing-system#telemetry-1).
+- Captures a page recording written to [`Browser.recording`](/py/runtime/testing-system#browserrecording) when enabled.
+
+Use [`encore.testing.playwright`](/py/runtime/testing-playwright) for Playwright integration with automatic
+step reporting, or connect directly with any CDP client:
+
+```python
+b = await system.browser()
+browser = await pyppeteer.connect(browserWSEndpoint=b.ws_endpoint)
+page = await browser.newPage()
+await page.goto(b.url("web"))
+```
+
+Encore downloads the `browser/chromium` component automatically on first
+use.
+
+**Args**
+
+- `record` (`Optional[Literal["failed", "all", "off"]]`): When to save the HTML recording: `"failed"` (failed tests or
+  unknown test outcomes), `"all"`, or `"off"`. When `None`,
+  falls back to `ENCORE_TEST_RECORD` or `"failed"`. Only the
+  first call in a test takes effect.
+- `args` (`Optional[Sequence[str]]`): Extra command-line arguments passed to Chromium.
+- `window` (`Optional[tuple[int, int]]`): Window size as `(width, height)` in CSS pixels (defaults to
+  `(1280, 800)`).
+
+**Raises**
+
+- `RuntimeError`: If the process is not running system tests, no test is
+  active, or the browser could not be started.
+- `ValueError`: If `record` or `window` is invalid.
+
+### headers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L209" />
+
+```python
+def headers() -> dict[str, str]
+```
+
+Return HTTP headers that attach a request to the current system test.
+
+Includes the Request Context field carrying the test ID and the current
+trace context so custom HTTP clients participate in test isolation and
+tracing:
+
+```python
+async with httpx.AsyncClient(base_url=system.url("api")) as client:
+    response = await client.get("/health", headers=system.headers())
+```
+
+**Raises**
+
+- `RuntimeError`: If the process is not running system tests or no test is
+  currently active.
+
+### settled
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L127" />
+
+```python
+async def settled(timeout: Optional[float] = None) -> None
+```
+
+Wait until all app work triggered by the current test has finished.
+
+Blocks until no requests to services or gateways are in flight and no
+Pub/Sub messages are queued, in progress, or awaiting retry:
+
+```python
+await orders.post("/orders", json=order)  # publishes order-placed
+await system.settled()                    # billing has handled it
+```
+
+Only work carrying the current test's ID is waited on, so concurrent tests
+and unrelated background tasks do not block one another. If a service drops
+request context on an outgoing call, that call loses the test ID, runs
+against shared data, and is not awaited here; check [`telemetry()`](/py/runtime/testing-system#telemetry-1) to find
+calls that lost context.
+
+In suites with `"data": "shared"`, this waits for all in-flight app work
+across the session instead. Detached background tasks spawned by a service
+after answering a request are not tracked.
+
+**Args**
+
+- `timeout` (`Optional[float]`): Maximum time to wait in seconds (defaults to 30 when `None`).
+
+**Raises**
+
+- `TimeoutError`: If the app does not settle before `timeout`; the
+  message lists what was still in progress.
+- `RuntimeError`: If the process is not running system tests or no test is
+  currently active.
+
+### sync_browser
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L450" />
+
+```python
+def sync_browser(
+    *,
+    record: Optional[Literal["failed", "all", "off"]] = None,
+    args: Optional[Sequence[str]] = None,
+    window: Optional[tuple[int, int]] = None,
+) -> Browser
+```
+
+Blocking equivalent of [`browser`](/py/runtime/testing-system#browser-1) for synchronous tests.
+
+Useful when an external event loop is already running (for example, under
+Playwright's sync API):
+
+```python
+def test_pays_from_the_browser():
+    b = system.sync_browser()
+    ...
+```
+
+**Raises**
+
+- `RuntimeError`: If the process is not running system tests, no test is
+  active, or the browser could not be started.
+- `ValueError`: If `record` or `window` is invalid.
+
+### sync_settled
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L161" />
+
+```python
+def sync_settled(timeout: Optional[float] = None) -> None
+```
+
+Blocking equivalent of [`settled`](/py/runtime/testing-system#settled) for synchronous tests.
+
+Useful when an external event loop is already running (for example, under
+Playwright's sync API):
+
+```python
+def test_pays_from_the_browser(page):
+    page.get_by_role("button", name="Pay").click()
+    system.sync_settled()
+```
+
+**Args**
+
+- `timeout` (`Optional[float]`): Maximum time to wait in seconds (defaults to 30 when `None`).
+
+**Raises**
+
+- `TimeoutError`: If the app does not settle before `timeout`; the
+  message lists what was still in progress.
+- `RuntimeError`: If the process is not running system tests or no test is
+  currently active.
+
+### sync_telemetry
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L474" />
+
+```python
+def sync_telemetry(settle: bool = True, *, timeout: Optional[float] = None) -> Telemetry
+```
+
+Blocking equivalent of [`telemetry`](/py/runtime/testing-system#telemetry-1); see [`sync_settled`](/py/runtime/testing-system#sync_settled).
+
+**Args**
+
+- `settle` (`bool`): Whether to wait for the app to settle first.
+- `timeout` (`Optional[float]`): Maximum time in seconds to wait when `settle=True`
+  (defaults to 30 when `None`).
+
+**Raises**
+
+- `TimeoutError`: If the app does not settle before `timeout`; the
+  message lists what was still in progress.
+- `RuntimeError`: If the process is not running system tests or no test is
+  currently active.
+
+### telemetry
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L226" />
+
+```python
+async def telemetry(
+    settle: bool = True,
+    *,
+    timeout: Optional[float] = None,
+) -> Telemetry
+```
+
+Return telemetry recorded by the app for the current test.
+
+Captures all spans and logs produced by the test across services,
+service-to-service requests, queries, and Pub/Sub publishes and deliveries.
+Inspect [`Span.what`](/py/runtime/testing-system#spanwhat) to assert on structured activity:
+
+```python
+recorded = await system.telemetry()
+assert len(recorded.requests(service="catalog")) == 1
+assert all(d.what.handled for d in recorded.deliveries())
+assert recorded.errors() == []
+```
+
+`str(recorded)` formats the trace tree shown on test failure, and
+`recorded.shape()` returns a normalized tree (without IDs or timings)
+suitable for snapshot testing.
+
+**Args**
+
+- `settle` (`bool`): Whether to wait for the app to settle first (like
+  [`settled`](/py/runtime/testing-system#settled)). Pass `False` to read telemetry recorded so far.
+- `timeout` (`Optional[float]`): Maximum time in seconds to wait when `settle=True`
+  (defaults to 30 when `None`).
+
+**Raises**
+
+- `TimeoutError`: If the app does not settle before `timeout`; the
+  message lists what was still in progress.
+- `RuntimeError`: If the process is not running system tests or no test is
+  currently active.
+
+### url
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L183" />
+
+```python
+def url(name: str) -> str
+```
+
+Return the URL of gateway or frontend `name` in the test session.
+
+Intended for custom clients (such as a WebSocket client). Frontends start
+on demand on first connection. Requests made with [`encore.clients`](/py/runtime/clients) or
+generated clients propagate test context automatically; for other clients,
+pass [`headers`](/py/runtime/testing-system#headers).
+
+**Raises**
+
+- `ValueError`: If no gateway or frontend with `name` exists in the app.
+- `RuntimeError`: If the process is not running system tests.
+
+## Attributes
+
+### What
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L593" />
+
+```python
+What = Union[Test, Request, Query, Publish, Delivery, Hop, Other]
+```
+
+Union of typed span payloads attached to [`Span.what`](/py/runtime/testing-system#spanwhat).

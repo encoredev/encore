@@ -1,0 +1,198 @@
+//! Stage and version the pure Python SDK independently of its native runtime.
+
+use std::{fs, path::Path, process::Command};
+
+use clap::Args;
+use toml_edit::DocumentMut;
+
+use crate::{BuildError, BuildPyRuntimeArgs, compile_py_module, log, run};
+
+const SDK: &str = "sdk/py/infra";
+
+#[derive(Args)]
+pub struct PackPythonArgs {
+    /// Release version, with an optional v prefix (for example v2.0.0-alpha.1).
+    #[arg(long)]
+    version: String,
+    /// Directory for the SDK wheel, source distribution, and checksums.
+    #[arg(long, default_value = "dist/python")]
+    output: std::path::PathBuf,
+}
+
+pub(crate) fn pack(repo: &Path, args: &PackPythonArgs) -> Result<(), BuildError> {
+    let version = release_version(&args.version)?;
+    let staging = tempfile::tempdir()?;
+    // Match pack-npm: copy tracked sources without inheriting local build outputs.
+    let files = Command::new("git")
+        .current_dir(repo)
+        .args(["ls-files", "-z", "--", SDK])
+        .output()?;
+    if !files.status.success() {
+        return Err(BuildError::CommandFailed(
+            "git ls-files".into(),
+            files.status,
+        ));
+    }
+    for file in files.stdout.split(|b| *b == 0).filter(|b| !b.is_empty()) {
+        let name = std::str::from_utf8(file).map_err(|e| BuildError::Python(e.to_string()))?;
+        let dest = staging.path().join(name);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        fs::copy(repo.join(name), dest)?;
+    }
+
+    let sdk = staging.path().join(SDK);
+    // The gateway variant's: the plain runtime's functions and its gateway
+    // functions, which `encore.gateway` calls.
+    // TODO: If this is always true, why is it needed?
+    let gateway = true;
+    let cdylib = compile_py_module(
+        repo,
+        &BuildPyRuntimeArgs {
+            python_runtime: crate::dist::PythonRuntime::Abi3,
+            target: None,
+            release: false,
+            wheel: false,
+            version: args.version.clone(),
+            no_gateway: !gateway,
+        },
+        gateway,
+    )?;
+    generate_native_stub(&cdylib, &sdk)?;
+
+    let manifest = sdk.join("pyproject.toml");
+    let mut metadata = fs::read_to_string(&manifest)?
+        .parse::<DocumentMut>()
+        .map_err(|e| BuildError::Python(e.to_string()))?;
+    metadata["project"]["version"] = toml_edit::value(&version);
+    fs::write(manifest, metadata.to_string())?;
+
+    let packed = staging.path().join("packed");
+    run(Command::new("uv")
+        .current_dir(&sdk)
+        .args(["build", "--no-sources", "--out-dir"])
+        .arg(&packed))?;
+
+    fs::create_dir_all(&args.output)?;
+    for name in [
+        format!("encore_dev-{version}-py3-none-any.whl"),
+        format!("encore_dev-{version}.tar.gz"),
+    ] {
+        let dest = args.output.join(&name);
+        fs::copy(packed.join(name), &dest)?;
+        crate::checksum::write(&dest)?;
+        log(&format!("packed Python package: {}", dest.display()));
+    }
+    Ok(())
+}
+
+/// Extract types from the compiled extension without importing or rebuilding it.
+pub(crate) fn generate_native_stub(library: &Path, sdk: &Path) -> Result<(), BuildError> {
+    use pyo3_introspection::model::{Class, Expr};
+
+    let mut module = pyo3_introspection::introspect_cdylib(library, "_encore_runtime")
+        .map_err(|err| BuildError::Python(format!("native introspection failed: {err:#}")))?;
+    // PyO3 0.29 supports declarative exports of create_exception! types, but
+    // does not emit their class metadata for introspection. Supply it here.
+    for (name, base) in [
+        ("EncoreError", "RuntimeError"),
+        ("ObjectsError", "EncoreError"),
+        ("ObjectNotFound", "ObjectsError"),
+        ("PreconditionFailed", "ObjectsError"),
+        ("InvalidArgument", "ObjectsError"),
+        ("ObjectRetained", "ObjectsError"),
+    ] {
+        module.classes.push(Class {
+            name: name.into(),
+            bases: vec![if base == "RuntimeError" {
+                Expr::Name { id: base.into() }
+            } else {
+                Expr::Attribute {
+                    value: Box::new(Expr::Name {
+                        id: "_encore_runtime".into(),
+                    }),
+                    attr: base.into(),
+                }
+            }],
+            methods: Vec::new(),
+            attributes: Vec::new(),
+            decorators: Vec::new(),
+            inner_classes: Vec::new(),
+            docstring: None,
+        });
+    }
+    module.incomplete = false;
+    let files = pyo3_introspection::module_stub_files(&module);
+    let stub = files
+        .get(Path::new("__init__.pyi"))
+        .ok_or_else(|| BuildError::Python("native introspection produced no root stub".into()))?;
+    let destination = sdk.join("encore/internal/_native.pyi");
+    fs::create_dir_all(sdk.join("encore/internal"))?;
+    fs::write(
+        &destination,
+        format!(
+            "# Generated by cargo xtask build-py-runtime. Do not edit manually.\nimport typing\n\n{stub}"
+        ),
+    )?;
+    log(&format!("generated {}", destination.display()));
+    Ok(())
+}
+
+/// Translate the release channels to PEP 440 rather than publishing SemVer strings.
+fn release_version(input: &str) -> Result<String, BuildError> {
+    let version = semver::Version::parse(input.strip_prefix('v').unwrap_or(input))
+        .map_err(|e| BuildError::Python(e.to_string()))?;
+    if !version.build.is_empty() {
+        return Err(BuildError::Python(
+            "release versions must not contain build metadata".into(),
+        ));
+    }
+    let base = format!("{}.{}.{}", version.major, version.minor, version.patch);
+    if version.pre.is_empty() {
+        return Ok(base);
+    }
+    let invalid = || BuildError::Python(format!("unsupported release prerelease: {}", version.pre));
+    let (channel, number) = version.pre.as_str().split_once('.').ok_or_else(invalid)?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    let suffix = match channel {
+        "alpha" => "a",
+        "beta" => "b",
+        "dev" | "nightly" => ".dev",
+        _ => return Err(invalid()),
+    };
+    Ok(format!("{base}{suffix}{number}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::release_version;
+
+    #[test]
+    fn translates_release_channels_to_python_versions() {
+        for (input, expected) in [
+            ("v2.0.0-alpha.1", "2.0.0a1"),
+            ("2.0.0-beta.2", "2.0.0b2"),
+            ("v2.0.0-nightly.20260921", "2.0.0.dev20260921"),
+            ("v2.0.0-dev.42", "2.0.0.dev42"),
+            ("v2.0.0", "2.0.0"),
+        ] {
+            assert_eq!(release_version(input).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn rejects_versions_without_an_unambiguous_python_mapping() {
+        for input in [
+            "v2.0.0+commit",
+            "v2.0.0-alpha",
+            "v2.0.0-alpha.1.2",
+            "v2.0.0-alpha.one",
+            "v2.0.0-alpha.01",
+            "v2.0.0-preview.1",
+            "v2.0.0-rc.3",
+        ] {
+            assert!(release_version(input).is_err(), "accepted {input}");
+        }
+    }
+}

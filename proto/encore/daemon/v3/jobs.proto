@@ -1,0 +1,61 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+import "encore/daemon/v3/workspaces.proto";
+
+// Jobs is the work the daemon runs for a client and keeps track of after the
+// client has stopped waiting: a test run. A job's output is stored under the
+// job's own entry, and is read with Telemetry.Query or Telemetry.Follow.
+service Jobs {
+  // StartTest runs the app's tests, as `encore test` would, and returns the
+  // job, running.
+  rpc StartTest(StartTestRequest) returns (Job);
+
+  // Get returns a job as it stands, optionally waiting for it to finish.
+  rpc Get(GetJobRequest) returns (Job);
+
+  // List lists a workspace's recent jobs, oldest first.
+  rpc List(ListJobsRequest) returns (ListJobsResponse);
+
+  // Cancel stops a job that is running.
+  rpc Cancel(CancelJobRequest) returns (CancelJobResponse);
+}
+
+message StartTestRequest {
+  WorkspaceRef workspace = 1;
+  // A service-set expression selecting whose tests to run. Empty runs them
+  // all.
+  string services = 2;
+  // A test command to run instead of each service's own, and its arguments.
+  repeated string args = 3;
+  // The environment to run in, each entry "KEY=VALUE". Empty is the daemon's.
+  repeated string environ = 4;
+}
+
+message GetJobRequest {
+  // The job's id, as Job.id gave it.
+  string id = 1;
+  // Wait up to this long for the job to finish before answering. 0 answers
+  // at once.
+  uint32 wait_seconds = 2;
+}
+
+message ListJobsRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ListJobsResponse {
+  repeated Job jobs = 1;
+}
+
+message CancelJobRequest {
+  // The job's id, as Job.id gave it.
+  string id = 1;
+}
+
+message CancelJobResponse {
+  // Whether there was a running job to stop.
+  bool cancelled = 1;
+}

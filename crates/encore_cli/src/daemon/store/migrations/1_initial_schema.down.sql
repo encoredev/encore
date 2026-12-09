@@ -1,0 +1,3 @@
+DROP INDEX IF EXISTS active_namespace;
+DROP TABLE IF EXISTS namespace;
+DROP TABLE IF EXISTS app;

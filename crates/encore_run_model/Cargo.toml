@@ -1,0 +1,15 @@
+[package]
+name = "encore-run-model"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_run_model"
+
+[dependencies]
+# Formats record timestamps: RFC 3339 on the wire, local wall-clock time for
+# people. Already in the tree via the CLI.
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+# Records are the NDJSON wire format of `encore run --json` and the run log.
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

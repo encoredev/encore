@@ -1,0 +1,175 @@
+[package]
+name = "encore-dev"
+version = "0.1.0"
+description = "Rust SDK for Encore applications"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+[lib]
+name = "encore"
+path = "src/lib.rs"
+
+[features]
+# `local` by default, so a plain `cargo test` or `cargo run` reaches the
+# infrastructure Encore provides on a developer's machine.
+default = ["local"]
+# Pub/Sub topics carrying Protocol Buffers messages. prost is always built,
+# for the generated gRPC clients; the feature stays so apps that name it build.
+protobuf = []
+# The infrastructure providers the runtime is compiled with; most of the SDK's
+# build time is their clients'. `local` is what `encore run` and `encore test`
+# provide, and `encore build` adds the clouds it is asked for. An app that
+# turns off the default features still gets `local` from `encore run` and
+# `encore test`.
+aws = ["encore-sdk-core/aws"]
+gcp = ["encore-sdk-core/gcp"]
+local = ["encore-sdk-core/local"]
+# `gateway`: serving the gateway a service hosts, with Middleware that
+# implement the Gateway Core's trait.
+gateway = [
+    "dep:encore-gateway",
+    "dep:encore-sdk-core-gateway",
+    "dep:async-trait",
+    "dep:encore-os",
+]
+# `testing::chromiumoxide`: chromiumoxide connected to the browser Encore runs
+# for a system test. For a suite's tests: chromiumoxide is then the SDK's
+# own version of it, re-exported.
+chromiumoxide = ["dep:chromiumoxide"]
+
+[dependencies]
+prost-reflect = "0.16"
+# The native Rust runtime/infra core — linked directly (no FFI/cgo), the whole
+# point of a Rust SDK. Meta v2-aligned; provides secrets/SQL/pubsub/objects/cache.
+# Without its C ABI, and with only the providers this crate's features name.
+encore-sdk-core = { path = "../../../crates/encore_sdk_core", version = "0.1.0", default-features = false, features = [
+    "test-orchestration",
+] }
+# Prints log records in the Encore log format.
+encore-telemetry = { path = "../../../crates/encore_telemetry", version = "0.1.0", features = ["console-tracing"] }
+# `#[encore::test]`.
+encore-macros = { path = "../encore-macros", version = "=0.1.0" }
+# Collects the fixtures `fixture!` declares for a module, at link time: nothing
+# else can tell which exist before a test names one.
+linkme = "0.3"
+# The Gateway Core, and the SDK core's way of serving it, behind `gateway`.
+encore-gateway = { path = "../../../crates/encore_gateway", version = "0.1.0", optional = true }
+# Without its C ABI and providers: those this crate's features name.
+encore-sdk-core-gateway = { path = "../../../crates/encore_sdk_core_gateway", version = "0.1.0", default-features = false, optional = true }
+# The Gateway Core's Middleware trait is an `async_trait`; re-exported.
+async-trait = { version = "0.1", optional = true }
+# A second shutdown signal, which hurries the gateway's drain.
+encore-os = { path = "../../../crates/encore_os", version = "0.1.0", optional = true }
+# A DevTools Protocol client, behind `chromiumoxide`: what a system test
+# drives its browser with. Its types are in `testing::chromiumoxide`'s API,
+# so its version is part of this crate's.
+chromiumoxide = { version = "0.9", optional = true }
+
+tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+tracing-opentelemetry = { version = "0.34", default-features = false }
+tracing-log = { version = "0.2", default-features = false, features = ["std", "log-tracer"] }
+
+log = { version = "0.4.20", features = ["kv_serde"] }
+serde = { version = "1", features = ["derive"] }
+# The core's error type, in a subscription's handler.
+anyhow = "1"
+# `storage::postgres::Error`.
+thiserror = "2"
+# `pubsub::Protobuf`, and the generated gRPC clients' messages, which reach
+# prost and prost-types through `clients`: the core builds both already.
+prost = "0.14"
+prost-types = "0.14"
+# The generated gRPC clients' calls: the core's tonic, with TLS for an
+# `https://` base URL, as the core's rustls (`aws-lc-rs`, the system's roots,
+# which honour `SSL_CERT_FILE`), and so building nothing the core does not.
+tonic = { version = "0.14", features = ["tls-aws-lc", "tls-native-roots"] }
+tonic-prost = "0.14"
+# A gRPC call's answer: its body, watched for the status in its trailers, and
+# h2's errors, which tell a lost connection from a stream the service reset.
+# Both in the dependency graph through tonic already.
+http-body = "1"
+h2 = "0.4"
+serde_json = "1"
+# `storage::clickhouse`'s parameters and rows: timestamps, dates and UUIDs are
+# ClickHouse types an app passes and reads as these. The core builds both
+# already.
+chrono = { version = "0.4.31", default-features = false, features = ["std"] }
+uuid = "1.7.0"
+# The headers `reqctx::extract` and `inject` read and write: the ecosystem's
+# header type, in the dependency graph through the core already.
+http = "1"
+# What `clients::ServiceClient` calls with, re-exported: the core's reqwest, with
+# its features and `form`, for a client's form-encoded body.
+reqwest = { version = "0.13", default-features = false, features = [
+    "charset",
+    "form",
+    "http2",
+    "json",
+    "query",
+    "rustls",
+    "stream",
+    "system-proxy",
+] }
+# `clients::PropagateLayer`: the traits of tower's middleware, which the
+# core's tower already builds.
+tower-layer = "0.3"
+tower-service = "0.3"
+# HTTP/1.1 + h2c serving for `encore::run`, already in the workspace via tonic/reqwest.
+hyper = { version = "1", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "server-graceful", "service"] }
+# The app drives its own runtime (`#[tokio::main]`); SDK methods are plain
+# awaitable futures. `rt` is for the id of the runtime a call is made in, which
+# is how `testing` tells whose test a runtime's threads are part of, and the
+# SDK spawns its shutdown watcher on the core's; with `rt-multi-thread` for the
+# runtime `#[encore::test]` runs a test in; `time` for a gRPC call's deadline.
+tokio = { version = "1", features = ["net", "sync", "rt", "rt-multi-thread", "time"] }
+# What `storage::postgres` is implemented in terms of (the workspace’s local
+# tokio-postgres, so the types match the core's pool).
+tokio-postgres = { workspace = true }
+# `RowStream` is a `Stream`, as are a generated gRPC client's streams, and `ToSql`/`copy_in` name `BytesMut`/`Buf`, as
+# their tokio-postgres counterparts do.
+futures-core = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+bytes = "1"
+# GraphQL subscriptions over `graphql-transport-ws`, already in the workspace.
+tokio-tungstenite = { version = "0.29", default-features = false, features = [
+    "connect",
+    "handshake",
+    "rustls-tls-webpki-roots",
+] }
+# Turns a download into an `AsyncRead`, and a stream of chunks into an upload.
+tokio-util = { version = "0.7", features = ["io"] }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio"] }
+# `storage::clickhouse`'s tests read rows into `chrono` and `uuid` types, as
+# an app does with their `serde` features on.
+chrono = { version = "0.4.31", default-features = false, features = ["std", "serde"] }
+uuid = { version = "1.7.0", features = ["serde"] }
+# Checks `config::Duration` against the schema's pattern for durations.
+regex = "1"
+encore-telemetry = { path = "../../../crates/encore_telemetry", version = "0.1.0", features = ["otlp"] }
+encore-runtimecfg = { path = "../../../crates/encore_runtimecfg", version = "0.1.0" }
+libc = "0.2"
+# The server `storage::redis`'s tests run their commands against, with the Lua
+# its scripts need.
+encore-miniredis = { path = "../../../crates/encore_miniredis", version = "0.1.0", features = ["lua"] }
+# The tests that query a real PostgreSQL server drive their own runtime, as
+# the shutdown tests' apps do.
+tokio = { version = "1", features = ["full"] }
+# The bucket tests run their operations against the GCS emulator `encore run`
+# serves buckets from, through the core's GCS provider.
+encore-infra-emu = { path = "../../../crates/encore_infra_emu" }
+# The browser a test session runs for a system test, for the test that
+# drives one with `testing::chromiumoxide` as a test would.
+encore-browser = { path = "../../../crates/encore_browser" }
+encore-sdk-core = { path = "../../../crates/encore_sdk_core", version = "0.1.0", default-features = false, features = [
+    "gcs",
+] }
+
+[[example]]
+name = "hello"
+path = "examples/hello/main.rs"
+

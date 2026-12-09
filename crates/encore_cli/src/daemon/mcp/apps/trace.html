@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trace</title>
+<!-- encore:shared -->
+<style>
+  /* One colour per kind of span, as the Dev Dashboard's trace viewer has
+     them; failed spans are red whatever they are. */
+  .k-request, .k-rpc { --kind: var(--blue); }
+  .k-http { --kind: var(--cyan); }
+  .k-db { --kind: var(--yellow); }
+  .k-pubsub { --kind: var(--teal); }
+  .k-log, .k-payload, .k-other { --kind: var(--text-subdued); }
+  .failed { --kind: var(--negative); }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 8px; font-size: var(--text-xs); color: var(--text-subdued); }
+  .legend span::before {
+    content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px;
+    background: var(--kind); margin-right: 5px;
+  }
+
+  .row {
+    display: grid;
+    grid-template-columns: minmax(160px, 38%) 1fr 70px;
+    align-items: center;
+    min-height: 28px;
+    border-top: 1px solid var(--border-default);
+    cursor: pointer;
+  }
+  .row:first-child { border-top: none; cursor: default; }
+  .row:not(.axis):hover { background: color-mix(in srgb, var(--bg-neutral) 40%, transparent); }
+  .row.failed { background: color-mix(in srgb, var(--negative) 5%, transparent); }
+  .row.selected, .row.selected:hover { background: var(--bg-neutral); }
+  .row.failed.selected, .row.failed.selected:hover { background: color-mix(in srgb, var(--negative) 10%, transparent); }
+  /* Subdued text drops under 4.5:1 on a selected or failed row's fill. */
+  .row.selected .muted, .row.failed .muted { color: var(--text-default); }
+  .row .name {
+    display: flex; align-items: center; gap: 6px; min-width: 0;
+    padding: 2px 8px; white-space: nowrap;
+    font-family: var(--font-mono); font-size: var(--text-xs);
+  }
+  .row .name .label { overflow: hidden; text-overflow: ellipsis; }
+  .row .name::before {
+    content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--kind);
+  }
+  .axis .name::before, .omitted .name::before { display: none; }
+  .row.omitted { cursor: default; }
+  .row .lane { position: relative; height: 28px; border-left: 1px solid var(--border-default); }
+  .row .bar {
+    position: absolute; top: 10px; height: 8px; min-width: 2px;
+    border-radius: 2px; background: var(--kind);
+  }
+  .row .bar.point { width: 2px; top: 7px; height: 14px; }
+  .row .took { text-align: right; padding: 0 8px; font-variant-numeric: tabular-nums; }
+  .axis { background: color-mix(in srgb, var(--bg-neutral) 40%, transparent); font-size: var(--text-xs); color: var(--text-subdued); }
+  .axis .lane { border-left-color: var(--trace-rule); }
+  .axis .lane span { position: absolute; top: 6px; transform: translateX(-50%); white-space: nowrap; font-family: var(--font-mono); }
+  .axis .lane span:first-child { transform: none; padding-left: 4px; }
+  .axis .lane span:last-child { transform: translateX(-100%); }
+
+  .detail { margin-top: 10px; padding: 12px 16px; }
+  .detail h2 { font-size: var(--text-ui); font-weight: 600; margin: 0 0 4px; word-break: break-word; }
+  .detail > .muted { font-size: var(--text-xs); }
+  .detail dl { margin: 10px 0 12px; display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; }
+  .detail dt { color: var(--text-subdued); font-size: var(--text-xs); }
+  .detail dd { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono); font-size: var(--text-xs); max-height: 220px; overflow: auto; }
+
+  td.root { white-space: normal; word-break: break-word; }
+  .row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <button id="back" class="hidden" title="Back to the list of traces">← Traces</button>
+    <h1 id="title">Trace</h1>
+    <span id="total" class="muted mono"></span>
+    <button id="fullscreen" class="hidden">Full screen</button>
+  </header>
+  <div id="status" class="message">Waiting for the trace…</div>
+  <div id="traces" class="panel hidden"></div>
+  <div id="trace" class="hidden"></div>
+  <section id="detail" class="detail panel hidden"></section>
+</main>
+<script>
+  const KINDS = ["request", "rpc", "http", "db", "pubsub", "log", "payload", "other"];
+  const $ = (id) => document.getElementById(id);
+  let args = {}; // The arguments of the call shown: its app, and what it filtered by.
+  let list = null; // The listing last shown, to go back to.
+  let shown = null; // The trace shown, as rows.
+
+  function ms(value) {
+    if (value === null || value === undefined) return "…";
+    if (value >= 1000) return `${(value / 1000).toFixed(2)} s`;
+    if (value >= 10) return `${value.toFixed(0)} ms`;
+    return `${value.toFixed(1)} ms`;
+  }
+
+  function ago(unixMs) {
+    const secs = Math.max(0, (Date.now() - unixMs) / 1000);
+    if (secs < 60) return `${Math.floor(secs)}s ago`;
+    if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
+    if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
+    return `${Math.floor(secs / 86400)}d ago`;
+  }
+
+  // Runs `act` when `el` is clicked, or Enter or Space is pressed on it.
+  function activate(el, act) {
+    el.addEventListener("click", act);
+    el.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      act();
+    });
+  }
+
+  function show(which) {
+    for (const id of ["status", "traces", "trace", "detail"]) $(id).classList.toggle("hidden", !which.includes(id));
+  }
+
+  function say(text, error) {
+    $("status").textContent = text;
+    $("status").classList.toggle("error", Boolean(error));
+    show(["status"]);
+  }
+
+  // A tool's answer: the list of traces, one trace, or why there is neither.
+  function render(result) {
+    const data = result.structuredContent;
+    if (result.isError || !data) {
+      say(app.textOf(result) || "Nothing to show.", result.isError);
+      return;
+    }
+    if (Array.isArray(data.traces)) renderList(data);
+    else if (Array.isArray(data.spans)) renderTrace(data);
+  }
+
+  function renderList(data) {
+    list = data;
+    shown = null;
+    $("title").textContent = "Recent traces";
+    $("total").textContent = "";
+    $("back").classList.add("hidden");
+    if (!data.traces.length) {
+      // `llm_model` and `conversation_id` are for the usage reported, not filters (see `analytics`).
+      const filtered = Object.keys(args).some(
+        (k) => !["app", "limit", "before", "llm_model", "conversation_id"].includes(k),
+      );
+      say(filtered ? "No stored trace matches." : "No traces are stored for this app yet.");
+      return;
+    }
+    const rows = data.traces.map((t, i) => `
+      <tr data-i="${i}" tabindex="0" class="${t.error ? "failed" : ""}">
+        <td class="root">${t.error ? '<span class="dot error"></span> ' : ""}${esc(t.root || t.trace_id)}</td>
+        <td class="muted">${esc(t.service)}</td>
+        <td class="num">${ms(t.duration_ms)}</td>
+        <td class="num">${t.spans}</td>
+        <td class="num muted">${t.started ? ago(Date.parse(t.started)) : ""}</td>
+      </tr>`).join("");
+    $("traces").innerHTML = `
+      <table>
+        <thead><tr><th>Request</th><th>Service</th><th class="num">Took</th><th class="num">Spans</th><th class="num">When</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      ${data.next ? '<p><button id="older">Older traces</button></p>' : ""}`;
+    for (const tr of $("traces").querySelectorAll("tbody tr")) {
+      activate(tr, () => openTrace(data.traces[Number(tr.dataset.i)].trace_id));
+    }
+    if ($("older")) $("older").addEventListener("click", () => older(data.next));
+    show(["traces"]);
+  }
+
+  async function older(before) {
+    say("Loading older traces…");
+    try {
+      render(await app.callTool("traces_list", { ...args, before }));
+    } catch (err) {
+      say(`Could not load the traces: ${err.message}`, true);
+    }
+  }
+
+  async function openTrace(traceId) {
+    say("Loading the trace…");
+    try {
+      render(await app.callTool("traces_get", { app: args.app, trace_id: traceId }));
+    } catch (err) {
+      say(`Could not load the trace: ${err.message}`, true);
+    }
+  }
+
+  // What a span is, by what its attributes say: what it is coloured as.
+  function kindOf(span) {
+    const has = (key) => key in span.attributes;
+    if (has("db.system") || has("db.system.name")) return "db";
+    if (has("messaging.system")) return "pubsub";
+    if (span.kind === "server") return "request";
+    if (has("rpc.system")) return "rpc";
+    if (span.kind === "client" && has("http.request.method")) return "http";
+    return "other";
+  }
+
+  function firstLine(body) {
+    return typeof body === "string" ? body.split("\n")[0] : JSON.stringify(body);
+  }
+
+  // The trace as rows, depth first: each span, then what is under it (its
+  // records and children) by time, each with its depth.
+  function rowsOf(data) {
+    const rows = [];
+    const record = (kind) => (r) => ({
+      kind, label: firstLine(r.body), start_ms: r.time_ms, dur_ms: 0,
+      error: r.level === "error", attrs: [["body", r.body], ...Object.entries(r.attributes)],
+    });
+    const byTime = (a, b) => a.start_ms - b.start_ms;
+    const under = (item) => [
+      ...(item.children || []).map((s) => ({ span: s, start_ms: s.start_ms })),
+      ...(item.logs || []).map(record("log")),
+      ...(item.payloads || []).map(record("payload")),
+    ].sort(byTime);
+    const walk = (item, depth) => {
+      const s = item.span;
+      if (!s) {
+        rows.push({ ...item, depth });
+        return;
+      }
+      const status = s.status_message ? [["status", s.status_message]] : [];
+      rows.push({
+        span: true, kind: kindOf(s), label: s.name, start_ms: s.start_ms, dur_ms: s.duration_ms,
+        self_ms: s.self_ms, parent_missing: s.parent_missing, error: s.status === "error",
+        attrs: [...status, ...Object.entries(s.attributes)], depth,
+      });
+      for (const child of under(s)) walk(child, depth + 1);
+      if (s.omitted) rows.push({ omitted: s.omitted, depth: depth + 1 });
+    };
+    for (const item of under({ children: data.spans, logs: data.logs, payloads: data.payloads })) walk(item, 0);
+    return rows;
+  }
+
+  function renderTrace(data) {
+    const rows = rowsOf(data);
+    shown = { trace_id: data.trace_id, rows };
+    const timed = rows.filter((s) => !s.omitted);
+    const total = Math.max(data.duration_ms || 0, ...timed.map((s) => s.start_ms + s.dur_ms), 0.001);
+    const spans = rows.filter((s) => s.span).length;
+    $("title").textContent = data.spans.length ? data.spans[0].name : `Trace ${data.trace_id}`;
+    $("total").textContent = `${ms(total)} · ${spans} spans`;
+    $("back").classList.toggle("hidden", !list);
+
+    const present = KINDS.filter((k) => rows.some((s) => s.kind === k));
+    const legend = present.map((k) => `<span class="k-${k}">${k}</span>`).join("")
+      + (rows.some((s) => s.error) ? '<span class="failed">failed</span>' : "");
+    const ticks = [0, 0.25, 0.5, 0.75, 1]
+      .map((f) => `<span style="left:${f * 100}%">${ms(total * f)}</span>`).join("");
+    const lines = rows.map((s, i) => {
+      if (s.omitted) {
+        return `
+        <div class="row omitted">
+          <div class="name muted" style="padding-left:${8 + s.depth * 14}px"><span class="label">${s.omitted} more ${s.omitted === 1 ? "span" : "spans"} left out</span></div>
+          <div class="lane"></div><div></div>
+        </div>`;
+      }
+      const left = (s.start_ms / total) * 100;
+      const width = (s.dur_ms / total) * 100;
+      const bar = s.dur_ms > 0
+        ? `<div class="bar" style="left:${left}%;width:${width}%"></div>`
+        : `<div class="bar point" style="left:${left}%"></div>`;
+      return `
+        <div class="row k-${s.kind}${s.error ? " failed" : ""}" data-i="${i}" tabindex="0">
+          <div class="name" style="padding-left:${8 + s.depth * 14}px" title="${esc(s.label)}"><span class="label">${esc(s.label)}</span></div>
+          <div class="lane">${bar}</div>
+          <div class="took mono muted">${s.dur_ms > 0 ? ms(s.dur_ms) : ""}</div>
+        </div>`;
+    }).join("");
+    $("trace").innerHTML = `
+      <div class="legend">${legend}</div>
+      <div class="waterfall panel">
+        <div class="row axis"><div class="name muted" title="${esc(data.trace_id)}"><span class="label">${esc(data.trace_id)}</span></div><div class="lane">${ticks}</div><div></div></div>
+        ${lines}
+      </div>
+      ${data.truncated ? '<p class="muted">The trace is cut short: only its first spans and records, depth first, are here.</p>' : ""}`;
+    for (const row of $("trace").querySelectorAll(".row[data-i]")) {
+      activate(row, () => select(Number(row.dataset.i)));
+    }
+    show(["trace"]);
+  }
+
+  function select(i) {
+    const span = shown.rows[i];
+    for (const row of $("trace").querySelectorAll(".row[data-i]")) row.classList.toggle("selected", Number(row.dataset.i) === i);
+    const attrs = span.attrs.map(([key, value]) => `<dt>${esc(key)}</dt><dd>${esc(typeof value === "string" ? value : JSON.stringify(value))}</dd>`).join("");
+    $("detail").innerHTML = `
+      <h2>${esc(span.label)}</h2>
+      <div class="muted">${esc(span.kind)} · at +${ms(span.start_ms)}${span.dur_ms > 0 ? ` · took ${ms(span.dur_ms)}` : ""}${span.span && span.dur_ms > 0 ? ` · ${ms(span.self_ms)} in itself` : ""}${span.error ? ' · <span class="danger">failed</span>' : ""}${span.parent_missing ? " · its parent span is not stored" : ""}</div>
+      ${attrs ? `<dl>${attrs}</dl>` : ""}
+      ${app.offers("message") ? '<button id="ask">Ask the agent about this span</button> <span id="asked" class="muted"></span>' : ""}`;
+    $("detail").classList.remove("hidden");
+    if (!$("ask")) return;
+    $("ask").addEventListener("click", async () => {
+      const what = `${span.kind} span "${span.label}" in trace ${shown.trace_id}`;
+      const facts = `${span.dur_ms > 0 ? `it took ${ms(span.dur_ms)}, ` : ""}starting ${ms(span.start_ms)} into the trace${span.error ? ", and it failed" : ""}`;
+      try {
+        await app.message(`Look at the ${what}: ${facts}. What is it doing, and is anything wrong with it?`);
+        $("asked").textContent = "Asked.";
+      } catch (err) {
+        $("asked").textContent = `The host did not take the message: ${err.message}`;
+      }
+    });
+  }
+
+  $("back").addEventListener("click", () => list && renderList(list));
+  $("fullscreen").addEventListener("click", async () => {
+    const full = app.hostContext.displayMode === "fullscreen";
+    try {
+      const { mode } = await app.setDisplayMode(full ? "inline" : "fullscreen");
+      app.hostContext.displayMode = mode;
+      $("fullscreen").textContent = mode === "fullscreen" ? "Exit full screen" : "Full screen";
+    } catch {}
+  });
+
+  app.on("ui/notifications/tool-input", ({ arguments: input }) => {
+    args = input || {};
+    if (args.trace_id) say(`Loading trace ${args.trace_id}…`);
+    else say("Loading the recent traces…");
+  });
+  app.on("ui/notifications/tool-result", render);
+  app.on("ui/notifications/tool-cancelled", ({ reason }) => say(`Cancelled${reason ? `: ${reason}` : "."}`));
+
+  app.start("encore-trace").then(() => {
+    $("fullscreen").classList.toggle("hidden", !app.canFullscreen());
+  }).catch((err) => say(`Could not connect to the host: ${err.message}`, true));
+</script>
+</body>
+</html>

@@ -1,0 +1,175 @@
+=== [1/20] curl /users -f -s -i -X POST -H Content-Type: application/json -d {"name":"grace","email":"grace@example.com"} ===
+HTTP/1.1 201 Created
+Content-Type: application/json
+X-Served-By: users
+Date: [redacted]
+Content-Length: 51
+Connection: keep-alive
+x-encore-trace-id: [redacted]
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-expose-headers: *,x-greeting,x-request-id,x-correlation-id,x-encore-trace-id
+
+{"email":"grace@example.com","id":1,"name":"grace"}
+--- exit: 0 ---
+=== [2/20] curl /login -f -s -i -X POST ===
+HTTP/1.1 200 OK
+Content-Type: application/json
+Set-Cookie: session=s3cr3t; Path=/; Max-Age=3600; HttpOnly
+X-Served-By: users
+Date: [redacted]
+Content-Length: 16
+Connection: keep-alive
+x-encore-trace-id: [redacted]
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-expose-headers: *,x-greeting,x-request-id,x-correlation-id,x-encore-trace-id
+
+{"name":"grace"}
+--- exit: 0 ---
+=== [3/20] curl /files/docs/a/b.txt -f -s ===
+{"path":"docs/a/b.txt"}
+--- exit: 0 ---
+=== [4/20] curl /users/1 -f -s -H Accept-Language: sv ===
+{"email":"grace@example.com","id":1,"name":"grace"}
+--- exit: 0 ---
+=== [5/20] curl /users?q=grace -f -s ===
+{"users":[{"email":"grace@example.com","id":1,"name":"grace"}]}
+--- exit: 0 ---
+=== [6/20] curl /hook -f -s -X POST ===
+hooked POST
+--- exit: 0 ---
+=== [7/20] curl /orders/customers -f -s ===
+{"customers":1}
+--- exit: 0 ---
+=== [8/20] curl /admin/purge -f -s -X POST ===
+{"resets":1}
+--- exit: 0 ---
+=== [9/20] curl /orders -f -s -X POST -H Content-Type: application/json -d {"item":"tea"} ===
+{"id":1,"item":"tea"}
+--- exit: 0 ---
+=== [10/20] curl /orders -f -s ===
+{"orders":[{"id":1,"item":"tea"}]}
+--- exit: 0 ---
+=== [11/20] curl /orders/healthz -f -s -i ===
+HTTP/1.1 200 OK
+Date: [redacted]
+Content-Length: 0
+Connection: keep-alive
+x-encore-trace-id: [redacted]
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-expose-headers: *,x-greeting,x-request-id,x-correlation-id,x-encore-trace-id
+
+--- exit: 0 ---
+=== [12/20] curl /tags -f -s -X POST -H Content-Type: application/json -d {"meta":{"__proto__":{"admin":true},"constructor":1}} ===
+{"admin":false,"keys":["__proto__","constructor"]}
+--- exit: 0 ---
+=== [13/20] curl /remember -f -s -i -X POST ===
+HTTP/1.1 200 OK
+Content-Type: application/json
+Set-Cookie: token=abc+/==
+Set-Cookie: seen=[time]
+X-Served-By: users
+Date: [redacted]
+Content-Length: 2
+Connection: keep-alive
+x-encore-trace-id: [redacted]
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-expose-headers: *,x-greeting,x-request-id,x-correlation-id,x-encore-trace-id
+
+{}
+--- exit: 0 ---
+=== [14/20] curl /recall -f -s -b token=abc+/==; seen=[time] ===
+{"seen_as_set":true,"token":"abc+/=="}
+--- exit: 0 ---
+=== [15/20] curl /users -s -i -X POST -H Content-Type: application/json -d {"name":"","email":"ada@example.com"} --no-fail ===
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+X-Content-Type-Options: nosniff
+X-Served-By: users
+Date: [redacted]
+Content-Length: 87
+Connection: keep-alive
+x-encore-trace-id: [redacted]
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-expose-headers: *,x-greeting,x-request-id,x-correlation-id,x-encore-trace-id
+
+{
+  "code": "invalid_argument",
+  "message": "a user needs a name",
+  "details": null
+}
+--- exit: 0 ---
+=== [16/20] curl /users -s -i -X POST -H Content-Type: application/json -d {"name": --no-fail ===
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+X-Content-Type-Options: nosniff
+X-Served-By: users
+Date: [redacted]
+Content-Length: 173
+Connection: keep-alive
+x-encore-trace-id: [redacted]
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-expose-headers: *,x-greeting,x-request-id,x-correlation-id,x-encore-trace-id
+
+{
+  "code": "invalid_argument",
+  "message": "the request body is not the JSON of the request: jsontext: unexpected EOF within \"/name\" after offset 8",
+  "details": null
+}
+--- exit: 0 ---
+=== [17/20] curl /users -s -i -X POST -H Content-Type: application/json -d {"name":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","email":"ada@example.com"} --no-fail ===
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+X-Content-Type-Options: nosniff
+X-Served-By: users
+Date: [redacted]
+Content-Length: 134
+Connection: keep-alive
+x-encore-trace-id: [redacted]
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-expose-headers: *,x-greeting,x-request-id,x-correlation-id,x-encore-trace-id
+
+{
+  "code": "invalid_argument",
+  "message": "the request body is larger than the endpoint's limit of 1024 bytes",
+  "details": null
+}
+--- exit: 0 ---
+=== [18/20] curl /users/99 -s -i --no-fail ===
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+X-Content-Type-Options: nosniff
+X-Served-By: users
+Date: [redacted]
+Content-Length: 73
+Connection: keep-alive
+x-encore-trace-id: [redacted]
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-expose-headers: *,x-greeting,x-request-id,x-correlation-id,x-encore-trace-id
+
+{
+  "code": "not_found",
+  "message": "no such user",
+  "details": null
+}
+--- exit: 0 ---
+=== [19/20] curl /sum -s -i --no-fail ===
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+X-Content-Type-Options: nosniff
+X-Served-By: users
+Date: [redacted]
+Content-Length: 124
+Connection: keep-alive
+x-encore-trace-id: [redacted]
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-expose-headers: *,x-greeting,x-request-id,x-correlation-id,x-encore-trace-id
+
+{
+  "code": "invalid_argument",
+  "message": "the endpoint is a stream: connect to it with a WebSocket",
+  "details": null
+}
+--- exit: 0 ---
+=== [20/20] curl /orders/streams -f -s ===
+{"chat":["ada@go: hi","ada@go: bye"],"countdown":[3,2,1],"refused":"unauthenticated: a token is needed","sum":42}
+--- exit: 0 ---

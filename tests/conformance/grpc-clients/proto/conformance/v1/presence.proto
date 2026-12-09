@@ -1,0 +1,10 @@
+// Fields with explicit presence that proto3 cannot declare: proto2 defaults.
+syntax = "proto2";
+
+package conformance.v1;
+
+message Defaults {
+  optional int32 n = 1 [default = 5];
+  optional string s = 2 [default = "x"];
+  optional int32 z = 3;
+}

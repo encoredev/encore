@@ -1,0 +1,90 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+
+// Host is what the daemon knows about the machine it runs on, rather than
+// about any one app.
+service Host {
+  // Version is the daemon's version.
+  rpc Version(VersionRequest) returns (VersionResponse);
+
+  // ListEditors lists the editors found on this machine.
+  rpc ListEditors(ListEditorsRequest) returns (ListEditorsResponse);
+
+  // OpenEditor opens one of an app's source files in an editor.
+  rpc OpenEditor(OpenEditorRequest) returns (OpenEditorResponse);
+
+  // Account is who this machine is logged in to Encore Cloud as, as
+  // `encore auth whoami` says it. It reads the stored credentials and no more:
+  // it never contacts Encore Cloud, so it answers offline, and asking cannot
+  // spend a token refresh.
+  rpc Account(AccountRequest) returns (AccountResponse);
+}
+
+message VersionRequest {}
+
+message VersionResponse {
+  string version = 1;
+  // For a build made outside a release, whose version is that of every other
+  // such build ("2.0.0-dev"): a digest of the daemon's executable as it was
+  // when the daemon started. Empty for a release.
+  string binary = 2;
+  // Where the daemon keeps its state, and which Encore Cloud it talks to
+  // ("config directory", "data directory", "Encore Cloud API"): what decides
+  // the account and local state it acts on. Each as the daemon resolved it
+  // when it started, as a digest; one that didn't resolve is absent. A CLI
+  // that resolves others restarts the daemon to have its own.
+  map<string, string> locations = 3;
+  // Whether a restart would stop nothing: no request is in flight on the
+  // local socket but this one, and the daemon runs nothing between requests
+  // (a service, a job, a migration, a database connection). A CLI restarts
+  // only a daemon that says so; one that doesn't is left running.
+  bool idle = 4;
+  // The actual bound HTTP endpoint, including when a port was allocated dynamically.
+  string mcp_url = 5;
+}
+
+message ListEditorsRequest {}
+
+message ListEditorsResponse {
+  // Display names ("VSCode", "Cursor"), as OpenEditor takes them.
+  repeated string editors = 1;
+}
+
+message OpenEditorRequest {
+  WorkspaceRef workspace = 1;
+  // The editor's display name, as ListEditors gave it.
+  string editor = 2;
+  // The file to open, relative to the app root. A path that leaves the app
+  // is refused.
+  string file = 3;
+  // 1-based line and column to put the cursor at; 0 for neither.
+  uint32 start_line = 4;
+  uint32 start_col = 5;
+}
+
+message OpenEditorResponse {}
+
+message AccountRequest {}
+
+message AccountResponse {
+  // Who the stored credentials authenticate as; unset when there are none,
+  // which is being logged out.
+  oneof identity {
+    // A person, logged in interactively or with a user auth key.
+    AccountUser user = 1;
+    // An app, logged in with an app-scoped auth key.
+    AccountApp app = 2;
+  }
+}
+
+message AccountUser {
+  // Empty in credentials written by tooling old enough to predate it.
+  string email = 1;
+}
+
+message AccountApp {
+  string slug = 1;
+}

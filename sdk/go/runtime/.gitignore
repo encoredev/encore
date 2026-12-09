@@ -1,0 +1,3 @@
+# The archives `cargo xtask build-go-runtime` stages, and a
+# release publishes inside each module.
+*.a

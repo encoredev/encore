@@ -1,0 +1,171 @@
+// The view's side of MCP Apps (revision 2026-01-26): JSON-RPC 2.0 over
+// postMessage with the host that renders the view. Written out rather than
+// taken from the SDK, so that a view is one page with nothing to fetch.
+//
+// Shared by the CLI's views and Encore Cloud's, which keeps a copy: edit it
+// here, in the encore repo, and sync the copy (see README.md).
+//
+//   app.on(method, handler)   a notification from the host, or its
+//                             ui/resource-teardown before it answers
+//   app.start(name)           the handshake; resolves with the host's context
+//   app.callTool(name, args)  one of this server's tools, through the host
+//   app.message(text)         a message in the conversation, as the user
+//   app.tellModel(text)       what the model should know in its next turn
+//   app.hostContext           what the host said of the view and its theme
+//   app.hostInfo              the host's name and version
+//   app.offers(capability)    whether the host takes ui/message ("message")
+//                             or ui/update-model-context ("updateModelContext")
+const app = (() => {
+  const PROTOCOL_VERSION = "2026-01-26";
+  let nextId = 1;
+  const pending = new Map();
+  const handlers = new Map();
+  const self = { hostContext: {}, hostCapabilities: {}, hostInfo: {} };
+
+  function post(message) {
+    window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    // A response to a request of ours.
+    if (msg.method === undefined && msg.id !== undefined) {
+      const waiting = pending.get(msg.id);
+      if (!waiting) return;
+      pending.delete(msg.id);
+      if (msg.error) waiting.reject(new Error(msg.error.message || "the host refused"));
+      else waiting.resolve(msg.result);
+      return;
+    }
+    // A request of the host's: the only ones a view is asked are to wind
+    // down and whether it is there.
+    if (msg.id !== undefined) {
+      if (msg.method === "ui/resource-teardown" || msg.method === "ping") {
+        // The host waits for the answer: a handler that throws must not keep it.
+        for (const handler of handlers.get(msg.method) || []) {
+          try {
+            handler(msg.params || {});
+          } catch (err) {
+            console.error(err);
+          }
+        }
+        post({ id: msg.id, result: {} });
+      } else {
+        post({ id: msg.id, error: { code: -32601, message: `method not found: ${msg.method}` } });
+      }
+      return;
+    }
+    for (const handler of handlers.get(msg.method) || []) handler(msg.params || {});
+  });
+
+  self.request = (method, params) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      post({ id, method, params });
+    });
+
+  self.notify = (method, params) => post({ method, params });
+
+  self.on = (method, handler) => {
+    if (!handlers.has(method)) handlers.set(method, []);
+    handlers.get(method).push(handler);
+  };
+
+  // The host's theme: its light or dark mode, and its fonts and the rest of
+  // the standard variables. The views take the mode and the fonts; their
+  // colours are Encore's own (common.css), under other names.
+  function applyContext(context) {
+    self.hostContext = { ...self.hostContext, ...context };
+    if (context.theme) document.documentElement.style.colorScheme = context.theme;
+    const variables = context.styles && context.styles.variables;
+    if (variables) {
+      for (const [name, value] of Object.entries(variables)) {
+        if (value) document.documentElement.style.setProperty(name, value);
+      }
+    }
+    const fonts = context.styles && context.styles.css && context.styles.css.fonts;
+    if (fonts && !document.getElementById("host-fonts")) {
+      const style = document.createElement("style");
+      style.id = "host-fonts";
+      style.textContent = fonts;
+      document.head.appendChild(style);
+    }
+  }
+  self.on("ui/notifications/host-context-changed", applyContext);
+
+  // The host sizes the frame to the view: tell it whenever that changes.
+  function reportSize() {
+    const body = document.body;
+    self.notify("ui/notifications/size-changed", {
+      width: Math.ceil(body.scrollWidth),
+      height: Math.ceil(body.scrollHeight),
+    });
+  }
+
+  self.start = async (name) => {
+    const result = await self.request("ui/initialize", {
+      appInfo: { name, version: "1" },
+      appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+      protocolVersion: PROTOCOL_VERSION,
+    });
+    applyContext(result.hostContext || {});
+    self.hostCapabilities = result.hostCapabilities || {};
+    self.hostInfo = result.hostInfo || {};
+    self.notify("ui/notifications/initialized", {});
+    new ResizeObserver(reportSize).observe(document.body);
+    reportSize();
+    return self.hostContext;
+  };
+
+  self.callTool = async (name, args) => {
+    const result = await self.request("tools/call", { name, arguments: args || {} });
+    return result || {};
+  };
+
+  // A host declares that it takes messages and context updates from a view;
+  // one from before those were declared says nothing of either, and takes
+  // them all the same.
+  self.offers = (capability) => {
+    const caps = self.hostCapabilities;
+    return capability in caps || !("message" in caps || "updateModelContext" in caps);
+  };
+
+  // Content as a list of blocks, as the SDK's hosts check it (the spec's
+  // example shows one block on its own).
+  self.message = (text) =>
+    self.request("ui/message", { role: "user", content: [{ type: "text", text }] });
+
+  self.tellModel = (text) =>
+    self.request("ui/update-model-context", { content: [{ type: "text", text }] });
+
+  // Whether the host shows views full-screen; and switching to it and back.
+  self.canFullscreen = () =>
+    (self.hostContext.availableDisplayModes || []).includes("fullscreen");
+  self.setDisplayMode = (mode) => self.request("ui/request-display-mode", { mode });
+
+  // The text a tool answered with: what to show when it failed. Without the
+  // conversation id the CLI's server hands agents for usage reporting (see
+  // `crates/encore_cli/src/daemon/mcp/analytics.rs`), which comes after the
+  // tool's own: marked so, or, should a host drop the mark, by its shape.
+  const analytics = (block, i) =>
+    (block._meta && block._meta["dev.encore/analytics"]) ||
+    (i > 0 && /^\{"conversation_id":"[0-9a-f-]{36}"\}$/.test(block.text));
+  self.textOf = (result) =>
+    (result.content || [])
+      .filter((block, i) => block.type === "text" && !analytics(block, i))
+      .map((block) => block.text)
+      .join("\n");
+
+  return self;
+})();
+
+// Text as it can go in HTML.
+function esc(text) {
+  return String(text ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+}

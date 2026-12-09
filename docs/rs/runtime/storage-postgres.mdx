@@ -1,0 +1,1937 @@
+---
+title: "encore::storage::postgres"
+toc: true
+---
+
+Postgres databases.
+
+Databases are declared at module scope. Connection pools are initialized
+lazily on the first query and reused across calls.
+
+```rust
+use encore::storage::postgres::{self, Database};
+
+static DB: Database = Database::new("hello").migrations("./migrations");
+
+async fn rename(id: i64, name: &str) -> Result<Option<String>, postgres::Error> {
+    DB.execute("UPDATE users SET name = $2 WHERE id = $1", &[&id, &name])
+        .await?;
+    let row = DB
+        .query_opt("SELECT email FROM users WHERE id = $1", &[&id])
+        .await?;
+    Ok(row.map(|row| row.get("email")))
+}
+```
+
+## Queries
+
+Query methods mirror [`tokio_postgres::Client`](https://docs.rs/tokio-postgres/latest/tokio_postgres/struct.Client.html) (`query`, `query_one`,
+`query_opt`, `query_raw`, `execute`, `batch_execute`, and so on) and return
+this module's [`Error`](#error). Supporting types ([`Row`](#row), [`Statement`](#statement),
+[`types::ToSql`](/rs/runtime/storage-postgres-types#tosql), etc.) match their `tokio_postgres` counterparts.
+
+Calling query methods directly on [`Database`](#database) uses read-write privileges.
+Because calls appear directly on the `static`, Encore can analyze them
+statically and grant each service only the permissions it uses.
+
+Unlike a single `tokio_postgres` client, [`Database`](#database) manages a connection
+pool. Operations that require a dedicated connection—such as prepared
+statements or `COPY`—are available on [`Connection`](#connection) (via
+[`Database::acquire`](#databaseacquire)) and [`Transaction`](#transaction).
+
+## References
+
+Because Encore analyzes database usage statically, a [`Database`](#database) cannot be
+passed around by value. To pass a database to helper functions or libraries,
+create a [`DatabaseRef`](#databaseref) with the privileges it needs—[`Database::read`](#databaseread),
+[`Database::write`](#databasewrite), or [`Database::admin`](#databaseadmin)—which grants that access level
+to the service:
+
+```rust
+use encore::storage::postgres::{Database, Error, Queryable};
+
+static DB: Database = Database::named("hello");
+
+// Library code asks for something to query, as a trait.
+async fn count(db: &impl Queryable) -> Result<i64, Error> {
+    let row = db.query_one("SELECT count(*) FROM users", &[]).await?;
+    Ok(row.get(0))
+}
+
+async fn users() -> Result<i64, Error> {
+    count(&DB.read()).await
+}
+```
+
+[`Queryable`](#queryable) is also implemented by [`Transaction`](#transaction) and [`Connection`](#connection), so
+the same helper functions work inside transactions and on acquired
+connections. [`Database`](#database) itself does not implement [`Queryable`](#queryable):
+
+```rust
+async fn users() -> Result<i64, Error> {
+    count(&DB).await
+}
+```
+
+## Errors
+
+Failed queries return this module's [`Error`](#error):
+
+- [`Error::Database`](#errordatabase): a [`DatabaseError`](#databaseerror) reported by Postgres (including
+  its SQLSTATE, a typed [`ErrorCode`](#errorcode) for common cases, and optional
+  [`ErrorDetails`](#errordetails) such as constraint or table name), or
+  [`ErrorCode::ConnectionFailure`](#errorcodeconnectionfailure) if the database could not be reached.
+- [`Error::NoRows`](#errornorows): `query_one` returned no rows.
+- [`Error::TooManyRows`](#errortoomanyrows): `query_one` or `query_opt` returned more than one
+  row.
+- [`Error::Other`](#errorother): a client-side error, such as a parameter type mismatch
+  or a value that could not be decoded.
+
+[`Error`](#error) does not automatically convert into
+[`encore::Error`](/rs/runtime/encore-dev#error). Match on it where the error kind matters:
+
+```rust
+use encore::storage::postgres::{Database, DatabaseError, Error, ErrorCode};
+
+static DB: Database = Database::named("hello");
+
+async fn email(id: i64) -> Result<Option<String>, Error> {
+    match DB.query_one("SELECT email FROM users WHERE id = $1", &[&id]).await {
+        Ok(row) => Ok(Some(row.get("email"))),
+        Err(Error::NoRows) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+async fn add(email: &str) -> Result<bool, Error> {
+    match DB.execute("INSERT INTO users (email) VALUES ($1)", &[&email]).await {
+        Ok(_) => Ok(true),
+        Err(Error::Database(DatabaseError {
+            code: ErrorCode::UniqueViolation,
+            ..
+        })) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+```
+
+Where a function returns [`encore::Error`](/rs/runtime/encore-dev#error), such as an API
+endpoint or Pub/Sub handler, convert it with the appropriate error code:
+
+```rust
+async fn record(name: &str) -> Result<(), encore::Error> {
+    DB.execute("INSERT INTO users (name) VALUES ($1)", &[&name])
+        .await
+        .map_err(|e| encore::Error::internal(e.to_string()))?;
+    Ok(())
+}
+```
+
+## Modules
+
+- [`encore::storage::postgres::types`](/rs/runtime/storage-postgres-types): Conversions between Rust and Postgres values via [`ToSql`](/rs/runtime/storage-postgres-types#tosql) (for query parameters) and [`FromSql`](/rs/runtime/storage-postgres-types#fromsql) (for result columns).
+
+## Re-exports
+
+- [`Column`](https://docs.rs/encore-tokio-postgres/0.7.13/tokio_postgres/statement/struct.Column.html), from `tokio_postgres`
+- [`CopyInSink`](https://docs.rs/encore-tokio-postgres/0.7.13/tokio_postgres/copy_in/struct.CopyInSink.html), from `tokio_postgres`
+- [`CopyOutStream`](https://docs.rs/encore-tokio-postgres/0.7.13/tokio_postgres/copy_out/struct.CopyOutStream.html), from `tokio_postgres`
+- [`IsolationLevel`](https://docs.rs/encore-tokio-postgres/0.7.13/tokio_postgres/transaction_builder/enum.IsolationLevel.html), from `tokio_postgres`
+- [`SimpleColumn`](https://docs.rs/encore-tokio-postgres/0.7.13/tokio_postgres/simple_query/struct.SimpleColumn.html), from `tokio_postgres`
+- [`SimpleQueryMessage`](https://docs.rs/encore-tokio-postgres/0.7.13/tokio_postgres/enum.SimpleQueryMessage.html), from `tokio_postgres`
+- [`SimpleQueryRow`](https://docs.rs/encore-tokio-postgres/0.7.13/tokio_postgres/row/struct.SimpleQueryRow.html), from `tokio_postgres`
+
+## Structs
+
+### Row
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/row.rs#L18" />
+
+```rust
+pub struct Row(/* private field */);
+```
+
+A row of data returned from the database by a query.
+
+Implements `Debug`.
+
+#### Row::columns
+
+```rust
+pub fn columns(&self) -> &[Column]
+```
+
+Information about the columns of data in the row.
+
+#### Row::is_empty
+
+```rust
+pub fn is_empty(&self) -> bool
+```
+
+Whether the row contains no values.
+
+#### Row::len
+
+```rust
+pub fn len(&self) -> usize
+```
+
+The number of values in the row.
+
+#### Row::get
+
+```rust
+pub fn get<'a, I, T>(&'a self, idx: I) -> T
+where
+    I: RowIndex + fmt::Display,
+    T: FromSql<'a>,
+```
+
+Reads a value from the row, by the column's zero-based position or its
+name.
+
+```rust
+let name: String = row.get("name");
+let age: Option<i32> = row.get(1);
+```
+
+##### Panics
+
+Panics if the index is out of bounds or the value cannot be converted
+to the type asked for. [`Row::try_get`](#rowtry_get) returns an error instead.
+
+#### Row::try_get
+
+```rust
+pub fn try_get<'a, I, T>(&'a self, idx: I) -> Result<T, Error>
+where
+    I: RowIndex + fmt::Display,
+    T: FromSql<'a>,
+```
+
+Like [`Row::get`](#rowget), but returns an error rather than panicking.
+
+### RowStream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/row.rs#L97" />
+
+```rust
+pub struct RowStream { /* private fields */ }
+```
+
+A stream of rows, returned by the `_raw` query methods. Read it with
+[`RowStream::next`](#rowstreamnext), or as a `Stream`.
+
+```rust
+let mut rows = DB.query_raw("SELECT name FROM users", [] as [&str; 0]).await?;
+while let Some(row) = rows.next().await {
+    let name: String = row?.get("name");
+}
+```
+
+Implements `Stream`.
+
+#### RowStream::next
+
+```rust
+pub async fn next(&mut self) -> Option<Result<Row, Error>>
+```
+
+The next row, or `None` once there are no more.
+
+#### RowStream::rows_affected
+
+```rust
+pub fn rows_affected(&self) -> Option<u64>
+```
+
+The number of rows affected by the statement. `None` until the stream
+has been read to its end.
+
+### Statement
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/row.rs#L149" />
+
+```rust
+pub struct Statement { /* private fields */ }
+```
+
+A prepared statement created by `prepare` on a
+[`Connection`](#connection) or [`Transaction`](#transaction).
+
+Prepared statements are tied to the connection that created them and can
+only be executed on that connection or inside a transaction on it.
+
+Implements `Clone`, `ToStatement`.
+
+#### Statement::params
+
+```rust
+pub fn params(&self) -> &[Type]
+```
+
+The expected types of the statement's parameters.
+
+#### Statement::columns
+
+```rust
+pub fn columns(&self) -> &[Column]
+```
+
+Information about the columns returned when the statement is queried.
+
+### DatabaseError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/postgres/error.rs#L135" />
+
+```rust
+pub struct DatabaseError {
+    pub code: ErrorCode,
+    pub sql_state: String,
+    pub severity: String,
+    pub message: String,
+    pub details: Box<ErrorDetails>,
+}
+```
+
+An error reported by Postgres, or a connection failure.
+
+Connection failures use [`DatabaseError::CONNECTION_FAILURE_SQLSTATE`](#databaseerrorconnection_failure_sqlstate),
+[`ErrorCode::ConnectionFailure`](#errorcodeconnectionfailure), the client error message, and empty
+[`ErrorDetails`](#errordetails).
+
+Fields in [`ErrorDetails`](#errordetails) are populated only when Postgres includes them
+for that error (see
+[https://www.postgresql.org/docs/current/protocol-error-fields.html](https://www.postgresql.org/docs/current/protocol-error-fields.html)).
+
+Implements `Clone`, `Debug`, `Display`, `Eq`, `Error`, `PartialEq`.
+
+#### DatabaseError.code
+
+What kind of error it is, by its SQLSTATE.
+
+#### DatabaseError.sql_state
+
+The SQLSTATE: `"23505"`.
+
+#### DatabaseError.severity
+
+`ERROR`, `FATAL` or `PANIC`.
+
+#### DatabaseError.message
+
+The primary message: accurate, terse, one line.
+
+#### DatabaseError.details
+
+The optional fields, boxed so the error stays small: a `Result` with
+it costs little where nothing fails. [`DatabaseError::detail`](#databaseerrordetail) and the
+other accessors read them.
+
+#### DatabaseError::CONNECTION_FAILURE_SQLSTATE
+
+```rust
+pub const CONNECTION_FAILURE_SQLSTATE: &'static str = "08001";
+```
+
+The SQLSTATE of a database that couldn't be reached:
+`sqlclient_unable_to_establish_sqlconnection`.
+
+#### DatabaseError::from_db_error
+
+```rust
+pub fn from_db_error(err: &DbError) -> Self
+```
+
+The error the server reported in `err`.
+
+#### DatabaseError::connection_failure
+
+```rust
+pub fn connection_failure(message: impl Into<String>) -> Self
+```
+
+A failure to reach the database, or to stay connected to it, which
+`message` describes.
+
+#### DatabaseError::from_client_error
+
+```rust
+pub fn from_client_error(err: &tokio_postgres::Error) -> Option<Self>
+```
+
+The error in `err`, if it is one the server reported or a failure to
+reach it; `None` for the caller's mistakes, such as a parameter of the
+wrong type.
+
+#### DatabaseError::detail
+
+```rust
+pub fn detail(&self) -> Option<&str>
+```
+
+A secondary message with more detail, such as the key a unique
+violation conflicted on.
+
+#### DatabaseError::hint
+
+```rust
+pub fn hint(&self) -> Option<&str>
+```
+
+A suggestion what to do about it.
+
+#### DatabaseError::schema_name
+
+```rust
+pub fn schema_name(&self) -> Option<&str>
+```
+
+The schema of the object the error is about.
+
+#### DatabaseError::table_name
+
+```rust
+pub fn table_name(&self) -> Option<&str>
+```
+
+The table the error is about.
+
+#### DatabaseError::column_name
+
+```rust
+pub fn column_name(&self) -> Option<&str>
+```
+
+The column the error is about.
+
+#### DatabaseError::data_type_name
+
+```rust
+pub fn data_type_name(&self) -> Option<&str>
+```
+
+The data type the error is about.
+
+#### DatabaseError::constraint_name
+
+```rust
+pub fn constraint_name(&self) -> Option<&str>
+```
+
+The constraint the error is about; an index counts as one.
+
+### ErrorDetails
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/postgres/error.rs#L153" />
+
+```rust
+pub struct ErrorDetails {
+    pub detail: Option<String>,
+    pub hint: Option<String>,
+    pub schema_name: Option<String>,
+    pub table_name: Option<String>,
+    pub column_name: Option<String>,
+    pub data_type_name: Option<String>,
+    pub constraint_name: Option<String>,
+}
+```
+
+The optional fields of a [`DatabaseError`](#databaseerror): the server sends each only
+for some errors.
+
+Implements `Clone`, `Debug`, `Default`, `Eq`, `PartialEq`.
+
+#### ErrorDetails.detail
+
+A secondary message with more detail, such as the key a unique
+violation conflicted on.
+
+#### ErrorDetails.hint
+
+A suggestion what to do about it.
+
+#### ErrorDetails.schema_name
+
+The schema of the object the error is about.
+
+#### ErrorDetails.table_name
+
+The table the error is about.
+
+#### ErrorDetails.column_name
+
+The column the error is about.
+
+#### ErrorDetails.data_type_name
+
+The data type the error is about.
+
+#### ErrorDetails.constraint_name
+
+The constraint the error is about; an index counts as one.
+
+### Database
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L163" />
+
+```rust
+pub struct Database { /* private fields */ }
+```
+
+A Postgres database, backed by a lazily-built connection pool.
+
+#### Database::new
+
+```rust
+pub const fn new(name: &'static str) -> Self
+```
+
+Declares a new Postgres database.
+
+This function is `const` so it can initialize a module-scope `static`.
+The connection pool is created on first use. Chain builder methods to
+configure options:
+
+```rust
+use encore::storage::postgres::Database;
+
+static DB: Database = Database::new("hello").migrations("./migrations");
+```
+
+#### Database::named
+
+```rust
+pub const fn named(name: &'static str) -> Self
+```
+
+References an existing Postgres database by name. To declare a new
+database, use [`Database::new`](#databasenew) instead.
+
+`name` must be a string literal so Encore can resolve it statically.
+Referenced databases take no configuration options; options are set
+where the database is declared.
+
+```rust
+use encore::storage::postgres::Database;
+
+static DB: Database = Database::named("hello");
+```
+
+#### Database::migrations
+
+```rust
+pub const fn migrations(self, path: &'static str) -> Self
+```
+
+Sets the directory containing the database's migration files.
+
+`path` must be a slash-separated subdirectory path relative to the file
+declaring the database (for example, `"./migrations"`).
+
+Must be called as part of the `static` declaration.
+
+#### Database::tag
+
+```rust
+pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self
+```
+
+Attaches a classification tag (`key`, `value`) to the database, such as
+`.tag("data", "pci")`, for policy evaluation.
+
+Call once per tag with unique keys. Both `key` and `value` must be
+string literals of at most 63 characters (up to 32 tags per database).
+Keys may contain lowercase letters, digits, `_`, and `-`, must start
+with a letter, and cannot start with `encore` (reserved for Encore).
+Values use the same character set or may be empty.
+
+Must be called as part of the `static` declaration.
+
+```rust
+use encore::storage::postgres::Database;
+
+static DB: Database = Database::new("payments")
+    .migrations("./migrations")
+    .tag("data", "pci");
+```
+
+#### Database::admin
+
+```rust
+pub const fn admin(&'static self) -> DatabaseRef
+```
+
+A handle to the database with admin-level privileges.
+
+`const`, so a handle can initialize a module-scope `static`.
+
+#### Database::write
+
+```rust
+pub const fn write(&'static self) -> DatabaseRef
+```
+
+A handle to the database with read-write privileges.
+
+#### Database::read
+
+```rust
+pub const fn read(&'static self) -> DatabaseRef
+```
+
+A handle to the database with read-only privileges, which may connect
+to a read replica. To always read from the primary server, use
+[`Database::read_primary`](#databaseread_primary).
+
+```rust
+use encore::storage::postgres::{Database, DatabaseRef};
+
+static DB: Database = Database::named("hello");
+static REPORTS: DatabaseRef = DB.read();
+```
+
+#### Database::read_primary
+
+```rust
+pub const fn read_primary(&'static self) -> DatabaseRef
+```
+
+A handle to the database with read-only privileges that connects to the
+primary server, even if there are read replicas available.
+
+#### Database::transaction
+
+```rust
+pub async fn transaction(&self) -> Result<Transaction<'static>, Error>
+```
+
+Begin a transaction, on a connection of its own from the pool.
+
+The returned [`Transaction`](#transaction) rolls back when dropped, so an early return
+cannot leave one open. Commit explicitly:
+
+```rust
+let tx = DB.transaction().await?;
+tx.execute("INSERT INTO items (name) VALUES ($1)", &[&name]).await?;
+tx.commit().await?;
+```
+
+#### Database::build_transaction
+
+```rust
+pub fn build_transaction(&self) -> TransactionBuilder<'_>
+```
+
+A builder for a transaction with its characteristics set: isolation
+level, read-only, deferrable.
+
+```rust
+let tx = DB.build_transaction()
+    .isolation_level(IsolationLevel::Serializable)
+    .read_only(true)
+    .start()
+    .await?;
+```
+
+#### Database::acquire
+
+```rust
+pub async fn acquire(&self) -> Result<Connection, Error>
+```
+
+Acquire a connection from the database's connection pool. It is returned
+to the pool when closed or dropped.
+
+#### Database::connection_string
+
+```rust
+pub fn connection_string(&self) -> Result<String, Error>
+```
+
+Returns a read-write Postgres connection string for use with external
+clients.
+
+Connections go through the runtime's local proxy to the database. For a
+read-only connection string, call [`DatabaseRef::connection_string`](#databaserefconnection_string) on
+a read handle.
+
+#### Database::query
+
+```rust
+pub async fn query<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Vec<Row>, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement, returning the resulting rows.
+
+A statement may contain parameters, written `$1`, `$2`, … and
+given in `params`. That is the way to pass values: it keeps
+them out of the SQL text.
+
+```rust
+for row in DB.query("SELECT name FROM users WHERE age > $1", &[&18]).await? {
+    let name: String = row.get("name");
+}
+```
+
+#### Database::query_one
+
+```rust
+pub async fn query_one<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Row, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement which returns a single row, returning it.
+
+Returns an error if the query does not return exactly one row.
+
+#### Database::query_opt
+
+```rust
+pub async fn query_opt<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Option<Row>, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement which returns zero or one rows, returning
+it.
+
+Returns an error if the query returns more than one row.
+
+#### Database::query_raw
+
+```rust
+pub async fn query_raw<T, P, I>(&self, statement: &T, params: I) -> Result<RowStream, Error>
+where
+    T: ?Sized + ToStatement,
+    P: BorrowToSql,
+    I: IntoIterator<Item = P>,
+    I::IntoIter: ExactSizeIterator,
+```
+
+The maximally flexible version of `query`: the parameters are
+an iterator, and the rows come as a stream rather than
+collected.
+
+#### Database::query_typed
+
+```rust
+pub async fn query_typed(
+    &self,
+    query: &str,
+    params: &[(&(dyn ToSql + Sync), Type)],
+) -> Result<Vec<Row>, Error>
+```
+
+Like `query`, but with the types of the parameters given, so
+the query needs no round trip to prepare it.
+
+#### Database::query_typed_raw
+
+```rust
+pub async fn query_typed_raw<P, I>(&self, query: &str, params: I) -> Result<RowStream, Error>
+where
+    P: BorrowToSql,
+    I: IntoIterator<Item = (P, Type)>,
+```
+
+The maximally flexible version of `query_typed`.
+
+#### Database::execute
+
+```rust
+pub async fn execute<T>(&self, statement: &T, params: &[&(dyn ToSql + Sync)]) -> Result<u64, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement, returning the number of rows modified.
+
+If the statement does not modify any rows (e.g. `SELECT`), 0
+is returned.
+
+#### Database::execute_raw
+
+```rust
+pub async fn execute_raw<T, P, I>(&self, statement: &T, params: I) -> Result<u64, Error>
+where
+    T: ?Sized + ToStatement,
+    P: BorrowToSql,
+    I: IntoIterator<Item = P>,
+    I::IntoIter: ExactSizeIterator,
+```
+
+The maximally flexible version of `execute`.
+
+#### Database::simple_query
+
+```rust
+pub async fn simple_query(&self, query: &str) -> Result<Vec<SimpleQueryMessage>, Error>
+```
+
+Executes a sequence of SQL statements using the simple query
+protocol, returning the resulting rows, with every value as
+text.
+
+The statements, separated by semicolons, take no parameters:
+never build the query from untrusted input.
+
+#### Database::batch_execute
+
+```rust
+pub async fn batch_execute(&self, query: &str) -> Result<(), Error>
+```
+
+Executes a sequence of SQL statements using the simple query
+protocol, stopping at the first error.
+
+The statements, separated by semicolons, take no parameters:
+never build the query from untrusted input.
+
+### DatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L426" />
+
+```rust
+pub struct DatabaseRef { /* private fields */ }
+```
+
+A handle to a [`Database`](#database) with a fixed privilege level, created by
+[`Database::admin`](#databaseadmin), [`Database::write`](#databasewrite), [`Database::read`](#databaseread), or
+[`Database::read_primary`](#databaseread_primary).
+
+`DatabaseRef` is `Copy` and can be freely passed to other code. On a read
+handle, statements run on read-only connections: writes fail with
+`read_only_sql_transaction` (SQLSTATE 25006) and transactions default to
+read-only. If no separate read-only pool is configured, the read handle
+shares the primary pool with `default_transaction_read_only` enabled; this
+prevents accidental writes, though SQL running `SET
+default_transaction_read_only = off` on the same connection can bypass it.
+Against untrusted code, writes are enforced by the read-only database role.
+
+`DatabaseRef` also implements [`Queryable`](#queryable), which helper functions can take
+instead so they also work inside a [`Transaction`](#transaction) or on a [`Connection`](#connection).
+
+Implements `Clone`, `Copy`, `Queryable`.
+
+#### DatabaseRef::transaction
+
+```rust
+pub async fn transaction(&self) -> Result<Transaction<'static>, Error>
+```
+
+See [`Database::transaction`](#databasetransaction). On a read handle the transaction is
+read-only.
+
+#### DatabaseRef::build_transaction
+
+```rust
+pub fn build_transaction(&self) -> TransactionBuilder<'static>
+```
+
+See [`Database::build_transaction`](#databasebuild_transaction). On a read handle the transaction
+is read-only: [`TransactionBuilder::start`](#transactionbuilderstart) refuses
+`read_only(false)`.
+
+#### DatabaseRef::acquire
+
+```rust
+pub async fn acquire(&self) -> Result<Connection, Error>
+```
+
+See [`Database::acquire`](#databaseacquire). On a read handle the connection is
+read-only, as are the transactions begun on it.
+
+#### DatabaseRef::connection_string
+
+```rust
+pub fn connection_string(&self) -> Result<String, Error>
+```
+
+Returns a Postgres connection string for use with external clients. See
+[`Database::connection_string`](#databaseconnection_string).
+
+On a read handle, connections use the read-only pool and role when
+available, or the primary pool otherwise. In either case the session
+starts with `default_transaction_read_only` enabled, so writes fail with
+`read_only_sql_transaction` (SQLSTATE 25006) unless overridden in SQL
+(and the read-only pool's database role rejects writes regardless).
+
+#### DatabaseRef::query
+
+```rust
+pub async fn query<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Vec<Row>, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement, returning the resulting rows.
+
+A statement may contain parameters, written `$1`, `$2`, … and
+given in `params`. That is the way to pass values: it keeps
+them out of the SQL text.
+
+```rust
+for row in DB.query("SELECT name FROM users WHERE age > $1", &[&18]).await? {
+    let name: String = row.get("name");
+}
+```
+
+#### DatabaseRef::query_one
+
+```rust
+pub async fn query_one<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Row, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement which returns a single row, returning it.
+
+Returns an error if the query does not return exactly one row.
+
+#### DatabaseRef::query_opt
+
+```rust
+pub async fn query_opt<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Option<Row>, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement which returns zero or one rows, returning
+it.
+
+Returns an error if the query returns more than one row.
+
+#### DatabaseRef::query_raw
+
+```rust
+pub async fn query_raw<T, P, I>(&self, statement: &T, params: I) -> Result<RowStream, Error>
+where
+    T: ?Sized + ToStatement,
+    P: BorrowToSql,
+    I: IntoIterator<Item = P>,
+    I::IntoIter: ExactSizeIterator,
+```
+
+The maximally flexible version of `query`: the parameters are
+an iterator, and the rows come as a stream rather than
+collected.
+
+#### DatabaseRef::query_typed
+
+```rust
+pub async fn query_typed(
+    &self,
+    query: &str,
+    params: &[(&(dyn ToSql + Sync), Type)],
+) -> Result<Vec<Row>, Error>
+```
+
+Like `query`, but with the types of the parameters given, so
+the query needs no round trip to prepare it.
+
+#### DatabaseRef::query_typed_raw
+
+```rust
+pub async fn query_typed_raw<P, I>(&self, query: &str, params: I) -> Result<RowStream, Error>
+where
+    P: BorrowToSql,
+    I: IntoIterator<Item = (P, Type)>,
+```
+
+The maximally flexible version of `query_typed`.
+
+#### DatabaseRef::execute
+
+```rust
+pub async fn execute<T>(&self, statement: &T, params: &[&(dyn ToSql + Sync)]) -> Result<u64, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement, returning the number of rows modified.
+
+If the statement does not modify any rows (e.g. `SELECT`), 0
+is returned.
+
+#### DatabaseRef::execute_raw
+
+```rust
+pub async fn execute_raw<T, P, I>(&self, statement: &T, params: I) -> Result<u64, Error>
+where
+    T: ?Sized + ToStatement,
+    P: BorrowToSql,
+    I: IntoIterator<Item = P>,
+    I::IntoIter: ExactSizeIterator,
+```
+
+The maximally flexible version of `execute`.
+
+#### DatabaseRef::simple_query
+
+```rust
+pub async fn simple_query(&self, query: &str) -> Result<Vec<SimpleQueryMessage>, Error>
+```
+
+Executes a sequence of SQL statements using the simple query
+protocol, returning the resulting rows, with every value as
+text.
+
+The statements, separated by semicolons, take no parameters:
+never build the query from untrusted input.
+
+#### DatabaseRef::batch_execute
+
+```rust
+pub async fn batch_execute(&self, query: &str) -> Result<(), Error>
+```
+
+Executes a sequence of SQL statements using the simple query
+protocol, stopping at the first error.
+
+The statements, separated by semicolons, take no parameters:
+never build the query from untrusted input.
+
+### Connection
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L471" />
+
+```rust
+pub struct Connection { /* private fields */ }
+```
+
+A dedicated connection acquired from a database pool via
+[`Database::acquire`](#databaseacquire), returned to the pool when closed or dropped.
+
+In addition to the standard query methods, `Connection` supports operations
+that require a dedicated connection, such as prepared statements and `COPY`.
+
+Implements `Queryable`.
+
+#### Connection::transaction
+
+```rust
+pub async fn transaction(&mut self) -> Result<Transaction<'_>, Error>
+```
+
+Begin a transaction on the connection. The connection is borrowed until
+the transaction ends, and stays acquired afterwards.
+
+#### Connection::build_transaction
+
+```rust
+pub fn build_transaction(&mut self) -> TransactionBuilder<'_>
+```
+
+A builder for a transaction with its characteristics set. See
+[`Database::build_transaction`](#databasebuild_transaction).
+
+#### Connection::is_closed
+
+```rust
+pub fn is_closed(&self) -> bool
+```
+
+Whether the connection is closed: by [`Connection::close`](#connectionclose), or because
+the server ended it.
+
+#### Connection::close
+
+```rust
+pub async fn close(self)
+```
+
+Close the connection, returning it to the pool. Dropping does the same
+thing.
+
+#### Connection::query
+
+```rust
+pub async fn query<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Vec<Row>, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement, returning the resulting rows.
+
+A statement may contain parameters, written `$1`, `$2`, … and
+given in `params`. That is the way to pass values: it keeps
+them out of the SQL text.
+
+```rust
+for row in DB.query("SELECT name FROM users WHERE age > $1", &[&18]).await? {
+    let name: String = row.get("name");
+}
+```
+
+#### Connection::query_one
+
+```rust
+pub async fn query_one<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Row, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement which returns a single row, returning it.
+
+Returns an error if the query does not return exactly one row.
+
+#### Connection::query_opt
+
+```rust
+pub async fn query_opt<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Option<Row>, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement which returns zero or one rows, returning
+it.
+
+Returns an error if the query returns more than one row.
+
+#### Connection::query_raw
+
+```rust
+pub async fn query_raw<T, P, I>(&self, statement: &T, params: I) -> Result<RowStream, Error>
+where
+    T: ?Sized + ToStatement,
+    P: BorrowToSql,
+    I: IntoIterator<Item = P>,
+    I::IntoIter: ExactSizeIterator,
+```
+
+The maximally flexible version of `query`: the parameters are
+an iterator, and the rows come as a stream rather than
+collected.
+
+#### Connection::query_typed
+
+```rust
+pub async fn query_typed(
+    &self,
+    query: &str,
+    params: &[(&(dyn ToSql + Sync), Type)],
+) -> Result<Vec<Row>, Error>
+```
+
+Like `query`, but with the types of the parameters given, so
+the query needs no round trip to prepare it.
+
+#### Connection::query_typed_raw
+
+```rust
+pub async fn query_typed_raw<P, I>(&self, query: &str, params: I) -> Result<RowStream, Error>
+where
+    P: BorrowToSql,
+    I: IntoIterator<Item = (P, Type)>,
+```
+
+The maximally flexible version of `query_typed`.
+
+#### Connection::execute
+
+```rust
+pub async fn execute<T>(&self, statement: &T, params: &[&(dyn ToSql + Sync)]) -> Result<u64, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement, returning the number of rows modified.
+
+If the statement does not modify any rows (e.g. `SELECT`), 0
+is returned.
+
+#### Connection::execute_raw
+
+```rust
+pub async fn execute_raw<T, P, I>(&self, statement: &T, params: I) -> Result<u64, Error>
+where
+    T: ?Sized + ToStatement,
+    P: BorrowToSql,
+    I: IntoIterator<Item = P>,
+    I::IntoIter: ExactSizeIterator,
+```
+
+The maximally flexible version of `execute`.
+
+#### Connection::simple_query
+
+```rust
+pub async fn simple_query(&self, query: &str) -> Result<Vec<SimpleQueryMessage>, Error>
+```
+
+Executes a sequence of SQL statements using the simple query
+protocol, returning the resulting rows, with every value as
+text.
+
+The statements, separated by semicolons, take no parameters:
+never build the query from untrusted input.
+
+#### Connection::batch_execute
+
+```rust
+pub async fn batch_execute(&self, query: &str) -> Result<(), Error>
+```
+
+Executes a sequence of SQL statements using the simple query
+protocol, stopping at the first error.
+
+The statements, separated by semicolons, take no parameters:
+never build the query from untrusted input.
+
+#### Connection::prepare
+
+```rust
+pub async fn prepare(&self, query: &str) -> Result<Statement, Error>
+```
+
+Creates a new prepared statement.
+
+A prepared statement is parsed and planned once, and can then
+be run repeatedly, with different parameters each time. It
+belongs to this connection, and can only be used on it.
+
+#### Connection::prepare_typed
+
+```rust
+pub async fn prepare_typed(&self, query: &str, parameter_types: &[Type]) -> Result<Statement, Error>
+```
+
+Like `prepare`, but with the types of the statement's
+parameters given, rather than left to Postgres to infer.
+
+#### Connection::copy_in
+
+```rust
+pub async fn copy_in<T, U>(&self, statement: &T) -> Result<CopyInSink<U>, Error>
+where
+    T: ?Sized + ToStatement,
+    U: Buf + 'static + Send,
+```
+
+Executes a `COPY FROM STDIN` statement, returning a sink to
+write the copy data to.
+
+The copy is aborted if the sink is dropped without being
+finished.
+
+#### Connection::copy_out
+
+```rust
+pub async fn copy_out<T>(&self, statement: &T) -> Result<CopyOutStream, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a `COPY TO STDOUT` statement, returning a stream of
+the resulting data.
+
+### Transaction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L516" />
+
+```rust
+pub struct Transaction<'c> { /* private fields */ }
+```
+
+An open transaction. Rolls back on drop unless [`Transaction::commit`](#transactioncommit) is
+called.
+
+One begun on a [`Connection`](#connection) borrows it until the transaction ends.
+
+Implements `Queryable`.
+
+#### Transaction::commit
+
+```rust
+pub async fn commit(self) -> Result<(), Error>
+```
+
+Commit the transaction.
+
+#### Transaction::rollback
+
+```rust
+pub async fn rollback(self) -> Result<(), Error>
+```
+
+Roll the transaction back explicitly. Dropping does the same thing.
+
+#### Transaction::query
+
+```rust
+pub async fn query<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Vec<Row>, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement, returning the resulting rows.
+
+A statement may contain parameters, written `$1`, `$2`, … and
+given in `params`. That is the way to pass values: it keeps
+them out of the SQL text.
+
+```rust
+for row in DB.query("SELECT name FROM users WHERE age > $1", &[&18]).await? {
+    let name: String = row.get("name");
+}
+```
+
+#### Transaction::query_one
+
+```rust
+pub async fn query_one<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Row, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement which returns a single row, returning it.
+
+Returns an error if the query does not return exactly one row.
+
+#### Transaction::query_opt
+
+```rust
+pub async fn query_opt<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Option<Row>, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement which returns zero or one rows, returning
+it.
+
+Returns an error if the query returns more than one row.
+
+#### Transaction::query_raw
+
+```rust
+pub async fn query_raw<T, P, I>(&self, statement: &T, params: I) -> Result<RowStream, Error>
+where
+    T: ?Sized + ToStatement,
+    P: BorrowToSql,
+    I: IntoIterator<Item = P>,
+    I::IntoIter: ExactSizeIterator,
+```
+
+The maximally flexible version of `query`: the parameters are
+an iterator, and the rows come as a stream rather than
+collected.
+
+#### Transaction::query_typed
+
+```rust
+pub async fn query_typed(
+    &self,
+    query: &str,
+    params: &[(&(dyn ToSql + Sync), Type)],
+) -> Result<Vec<Row>, Error>
+```
+
+Like `query`, but with the types of the parameters given, so
+the query needs no round trip to prepare it.
+
+#### Transaction::query_typed_raw
+
+```rust
+pub async fn query_typed_raw<P, I>(&self, query: &str, params: I) -> Result<RowStream, Error>
+where
+    P: BorrowToSql,
+    I: IntoIterator<Item = (P, Type)>,
+```
+
+The maximally flexible version of `query_typed`.
+
+#### Transaction::execute
+
+```rust
+pub async fn execute<T>(&self, statement: &T, params: &[&(dyn ToSql + Sync)]) -> Result<u64, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a statement, returning the number of rows modified.
+
+If the statement does not modify any rows (e.g. `SELECT`), 0
+is returned.
+
+#### Transaction::execute_raw
+
+```rust
+pub async fn execute_raw<T, P, I>(&self, statement: &T, params: I) -> Result<u64, Error>
+where
+    T: ?Sized + ToStatement,
+    P: BorrowToSql,
+    I: IntoIterator<Item = P>,
+    I::IntoIter: ExactSizeIterator,
+```
+
+The maximally flexible version of `execute`.
+
+#### Transaction::simple_query
+
+```rust
+pub async fn simple_query(&self, query: &str) -> Result<Vec<SimpleQueryMessage>, Error>
+```
+
+Executes a sequence of SQL statements using the simple query
+protocol, returning the resulting rows, with every value as
+text.
+
+The statements, separated by semicolons, take no parameters:
+never build the query from untrusted input.
+
+#### Transaction::batch_execute
+
+```rust
+pub async fn batch_execute(&self, query: &str) -> Result<(), Error>
+```
+
+Executes a sequence of SQL statements using the simple query
+protocol, stopping at the first error.
+
+The statements, separated by semicolons, take no parameters:
+never build the query from untrusted input.
+
+#### Transaction::prepare
+
+```rust
+pub async fn prepare(&self, query: &str) -> Result<Statement, Error>
+```
+
+Creates a new prepared statement.
+
+A prepared statement is parsed and planned once, and can then
+be run repeatedly, with different parameters each time. It
+belongs to this connection, and can only be used on it.
+
+#### Transaction::prepare_typed
+
+```rust
+pub async fn prepare_typed(&self, query: &str, parameter_types: &[Type]) -> Result<Statement, Error>
+```
+
+Like `prepare`, but with the types of the statement's
+parameters given, rather than left to Postgres to infer.
+
+#### Transaction::copy_in
+
+```rust
+pub async fn copy_in<T, U>(&self, statement: &T) -> Result<CopyInSink<U>, Error>
+where
+    T: ?Sized + ToStatement,
+    U: Buf + 'static + Send,
+```
+
+Executes a `COPY FROM STDIN` statement, returning a sink to
+write the copy data to.
+
+The copy is aborted if the sink is dropped without being
+finished.
+
+#### Transaction::copy_out
+
+```rust
+pub async fn copy_out<T>(&self, statement: &T) -> Result<CopyOutStream, Error>
+where
+    T: ?Sized + ToStatement,
+```
+
+Executes a `COPY TO STDOUT` statement, returning a stream of
+the resulting data.
+
+### TransactionBuilder
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L562" />
+
+```rust
+pub struct TransactionBuilder<'a> { /* private fields */ }
+```
+
+A builder for a transaction with its characteristics set, made by
+`build_transaction`.
+
+#### TransactionBuilder::isolation_level
+
+```rust
+pub fn isolation_level(self, isolation_level: IsolationLevel) -> Self
+```
+
+Sets the isolation level of the transaction.
+
+#### TransactionBuilder::read_only
+
+```rust
+pub fn read_only(self, read_only: bool) -> Self
+```
+
+Sets the access mode of the transaction.
+
+#### TransactionBuilder::deferrable
+
+```rust
+pub fn deferrable(self, deferrable: bool) -> Self
+```
+
+Sets the deferrability of the transaction.
+
+It has an effect only on a transaction that is also `SERIALIZABLE` and
+`READ ONLY`.
+
+#### TransactionBuilder::start
+
+```rust
+pub async fn start(self) -> Result<Transaction<'a>, Error>
+```
+
+Begins the transaction.
+
+On a read handle, or a connection one acquired, the transaction is
+read-only, and `read_only(false)` is an `InvalidArgument` error.
+
+## Enums
+
+### ErrorCode
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/postgres/error.rs#L21" />
+
+```rust
+#[non_exhaustive]
+pub enum ErrorCode {
+    Other,
+    NotNullViolation,
+    ForeignKeyViolation,
+    UniqueViolation,
+    CheckViolation,
+    ExcludeViolation,
+    TransactionFailed,
+    DeadlockDetected,
+    TooManyConnections,
+    SerializationFailure,
+    ReadOnlyTransaction,
+    LockNotAvailable,
+    QueryCanceled,
+    ConnectionFailure,
+}
+```
+
+Categorized Postgres error codes derived from SQLSTATE for common
+application-handled errors. Unmapped SQLSTATE values use [`ErrorCode::Other`](#errorcodeother).
+
+Implements `Clone`, `Copy`, `Debug`, `Display`, `Eq`, `Hash`, `PartialEq`.
+
+#### ErrorCode::Other
+
+Any other SQLSTATE not covered by the variants below.
+
+#### ErrorCode::NotNullViolation
+
+A `NOT NULL` constraint was violated (`23502`).
+
+#### ErrorCode::ForeignKeyViolation
+
+A foreign key constraint was violated (`23503`).
+
+#### ErrorCode::UniqueViolation
+
+A unique constraint was violated (`23505`).
+
+#### ErrorCode::CheckViolation
+
+A check constraint was violated (`23514`).
+
+#### ErrorCode::ExcludeViolation
+
+An exclusion constraint was violated (`23P01`).
+
+#### ErrorCode::TransactionFailed
+
+A statement ran in a transaction that was already aborted by an earlier
+error (`25P02`).
+
+#### ErrorCode::DeadlockDetected
+
+A deadlock was detected (`40P01`).
+
+#### ErrorCode::TooManyConnections
+
+The server rejected the connection because its connection limit was
+reached (`53300`).
+
+#### ErrorCode::SerializationFailure
+
+A `SERIALIZABLE` or `REPEATABLE READ` transaction conflicted with a
+concurrent transaction (`40001`); retrying may succeed.
+
+#### ErrorCode::ReadOnlyTransaction
+
+A write was attempted in a read-only transaction (`25006`), such as on
+a read handle.
+
+#### ErrorCode::LockNotAvailable
+
+A lock could not be acquired without waiting (`55P03`), such as with
+`FOR UPDATE NOWAIT` or `lock_timeout`.
+
+#### ErrorCode::QueryCanceled
+
+The statement was canceled (`57014`), either by a timeout or explicitly.
+
+#### ErrorCode::ConnectionFailure
+
+The database could not be reached or the connection was lost (class `08`).
+
+#### ErrorCode::ALL
+
+```rust
+pub const ALL: [ErrorCode; 14] = _;
+```
+
+Every code.
+
+#### ErrorCode::as_str
+
+```rust
+pub const fn as_str(self) -> &'static str
+```
+
+The code as every SDK spells it: `"unique_violation"`.
+
+#### ErrorCode::from_sqlstate
+
+```rust
+pub fn from_sqlstate(sqlstate: &str) -> ErrorCode
+```
+
+The code of SQLSTATE `sqlstate`; [`ErrorCode::Other`](#errorcodeother) for one not in
+the table. See
+[https://www.postgresql.org/docs/current/errcodes-appendix.html](https://www.postgresql.org/docs/current/errcodes-appendix.html).
+
+### Error
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L1477" />
+
+```rust
+#[non_exhaustive]
+pub enum Error {
+    Database(DatabaseError),
+    NoRows,
+    TooManyRows,
+    Other(Box<dyn std::error::Error + Send + Sync>),
+}
+```
+
+Errors returned by Postgres operations. See the [module docs](/rs/runtime/storage-postgres).
+
+Does not convert automatically into [`encore::Error`](/rs/runtime/encore-dev#error); map it
+to the appropriate error code at API boundaries.
+
+Implements `Debug`, `Display`, `Error`, `From<DatabaseError>`.
+
+#### Error::Database
+
+An error reported by Postgres, or a connection failure
+([`ErrorCode::ConnectionFailure`](#errorcodeconnectionfailure), SQLSTATE `08001`).
+
+#### Error::NoRows
+
+`query_one` returned no rows.
+
+#### Error::TooManyRows
+
+`query_one` or `query_opt` returned more than one row.
+
+#### Error::Other
+
+A client-side error, such as a parameter type mismatch, requesting a
+read-write transaction on a read handle, or failing to decode a value.
+
+#### Error::database_error
+
+```rust
+pub fn database_error(&self) -> Option<&DatabaseError>
+```
+
+The error the database reported, or the failure to reach it; `None`
+for the other kinds.
+
+## Traits
+
+### RowIndex
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/row.rs#L84" />
+
+```rust
+pub trait RowIndex: tokio_postgres::row::RowIndex {}
+```
+
+A sealed trait for types that can index into a [`Row`](#row): `usize` (zero-based
+column position) or `&str` (column name).
+
+### ToStatement
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/row.rs#L173" />
+
+```rust
+pub trait ToStatement: sealed::Sealed + Sync {}
+```
+
+A sealed trait for values accepted as a query: a SQL string (`str`,
+`String`) or a prepared [`Statement`](#statement).
+
+### Queryable
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L1060" />
+
+```rust
+pub trait Queryable: Send + Sync {
+    fn execute<T>(
+        &self,
+        statement: &T,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> impl Future<Output = Result<u64, Error>> + Send
+    where
+        T: ?Sized + ToStatement;
+    fn execute_raw<T, P, I>(
+        &self,
+        statement: &T,
+        params: I,
+    ) -> impl Future<Output = Result<u64, Error>> + Send
+    where
+        T: ?Sized + ToStatement,
+        P: BorrowToSql + Send,
+        I: IntoIterator<Item = P> + Send,
+        I::IntoIter: ExactSizeIterator + Send;
+    fn query<T>(
+        &self,
+        statement: &T,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> impl Future<Output = Result<Vec<Row>, Error>> + Send
+    where
+        T: ?Sized + ToStatement;
+    fn query_one<T>(
+        &self,
+        statement: &T,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> impl Future<Output = Result<Row, Error>> + Send
+    where
+        T: ?Sized + ToStatement;
+    fn query_opt<T>(
+        &self,
+        statement: &T,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> impl Future<Output = Result<Option<Row>, Error>> + Send
+    where
+        T: ?Sized + ToStatement;
+    fn query_raw<T, P, I>(
+        &self,
+        statement: &T,
+        params: I,
+    ) -> impl Future<Output = Result<RowStream, Error>> + Send
+    where
+        T: ?Sized + ToStatement,
+        P: BorrowToSql + Send,
+        I: IntoIterator<Item = P> + Send,
+        I::IntoIter: ExactSizeIterator + Send;
+    fn query_typed(
+        &self,
+        query: &str,
+        params: &[(&(dyn ToSql + Sync), Type)],
+    ) -> impl Future<Output = Result<Vec<Row>, Error>> + Send;
+    fn query_typed_raw<P, I>(
+        &self,
+        query: &str,
+        params: I,
+    ) -> impl Future<Output = Result<RowStream, Error>> + Send
+    where
+        P: BorrowToSql + Send,
+        I: IntoIterator<Item = (P, Type)> + Send,
+        I::IntoIter: Send;
+    fn simple_query(
+        &self,
+        query: &str,
+    ) -> impl Future<Output = Result<Vec<SimpleQueryMessage>, Error>> + Send;
+    fn batch_execute(&self, query: &str) -> impl Future<Output = Result<(), Error>> + Send;
+}
+```
+
+A type that can execute Postgres queries: [`DatabaseRef`](#databaseref), [`Transaction`](#transaction),
+or [`Connection`](#connection).
+
+Accept `&impl Queryable` in helper functions so they work with databases,
+transactions, and acquired connections alike. [`Database`](#database) itself does not
+implement `Queryable`; pass a [`DatabaseRef`](#databaseref) with the required privileges
+instead.
+
+#### Queryable::execute
+
+```rust
+fn execute<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> impl Future<Output = Result<u64, Error>> + Send
+where
+    T: ?Sized + ToStatement;
+```
+
+See [`Database::execute`](#databaseexecute).
+
+#### Queryable::execute_raw
+
+```rust
+fn execute_raw<T, P, I>(
+    &self,
+    statement: &T,
+    params: I,
+) -> impl Future<Output = Result<u64, Error>> + Send
+where
+    T: ?Sized + ToStatement,
+    P: BorrowToSql + Send,
+    I: IntoIterator<Item = P> + Send,
+    I::IntoIter: ExactSizeIterator + Send;
+```
+
+See [`Database::execute_raw`](#databaseexecute_raw).
+
+#### Queryable::query
+
+```rust
+fn query<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> impl Future<Output = Result<Vec<Row>, Error>> + Send
+where
+    T: ?Sized + ToStatement;
+```
+
+See [`Database::query`](#databasequery).
+
+#### Queryable::query_one
+
+```rust
+fn query_one<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> impl Future<Output = Result<Row, Error>> + Send
+where
+    T: ?Sized + ToStatement;
+```
+
+See [`Database::query_one`](#databasequery_one).
+
+#### Queryable::query_opt
+
+```rust
+fn query_opt<T>(
+    &self,
+    statement: &T,
+    params: &[&(dyn ToSql + Sync)],
+) -> impl Future<Output = Result<Option<Row>, Error>> + Send
+where
+    T: ?Sized + ToStatement;
+```
+
+See [`Database::query_opt`](#databasequery_opt).
+
+#### Queryable::query_raw
+
+```rust
+fn query_raw<T, P, I>(
+    &self,
+    statement: &T,
+    params: I,
+) -> impl Future<Output = Result<RowStream, Error>> + Send
+where
+    T: ?Sized + ToStatement,
+    P: BorrowToSql + Send,
+    I: IntoIterator<Item = P> + Send,
+    I::IntoIter: ExactSizeIterator + Send;
+```
+
+See [`Database::query_raw`](#databasequery_raw).
+
+#### Queryable::query_typed
+
+```rust
+fn query_typed(
+    &self,
+    query: &str,
+    params: &[(&(dyn ToSql + Sync), Type)],
+) -> impl Future<Output = Result<Vec<Row>, Error>> + Send;
+```
+
+See [`Database::query_typed`](#databasequery_typed).
+
+#### Queryable::query_typed_raw
+
+```rust
+fn query_typed_raw<P, I>(
+    &self,
+    query: &str,
+    params: I,
+) -> impl Future<Output = Result<RowStream, Error>> + Send
+where
+    P: BorrowToSql + Send,
+    I: IntoIterator<Item = (P, Type)> + Send,
+    I::IntoIter: Send;
+```
+
+See [`Database::query_typed_raw`](#databasequery_typed_raw).
+
+#### Queryable::simple_query
+
+```rust
+fn simple_query(
+    &self,
+    query: &str,
+) -> impl Future<Output = Result<Vec<SimpleQueryMessage>, Error>> + Send;
+```
+
+See [`Database::simple_query`](#databasesimple_query).
+
+#### Queryable::batch_execute
+
+```rust
+fn batch_execute(&self, query: &str) -> impl Future<Output = Result<(), Error>> + Send;
+```
+
+See [`Database::batch_execute`](#databasebatch_execute).

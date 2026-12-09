@@ -1,0 +1,11 @@
+{
+  "name": "billing",
+  "lang": "go",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/billing" }],
+    "expose": [
+      { "gateway": "api", "path": "/billing" },
+      { "gateway": "api", "path": "/billing/{*rest}" }
+    ]
+  }
+}

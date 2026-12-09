@@ -1,0 +1,1203 @@
+---
+title: "encore::metrics"
+toc: true
+---
+
+Application metrics: counters, up-down counters, gauges, and histograms.
+
+Declare metrics as module-level `static`s and record measurements wherever
+the relevant events occur. A metric's doc comment is used as its description:
+
+```rust
+use encore::metrics::{Counter, Gauge, Histogram, UpDownCounter};
+
+/// Orders placed.
+static ORDERS: Counter = Counter::new("orders_placed");
+
+/// Jobs waiting for a worker.
+static QUEUED: UpDownCounter = UpDownCounter::new("jobs_queued").unit("{job}");
+
+/// Oven temperature.
+static OVEN: Gauge = Gauge::new("oven_temperature").unit("Cel");
+
+/// Time taken to place an order.
+static LATENCY: Histogram = Histogram::new("order_latency").unit("s");
+
+ORDERS.increment();
+QUEUED.add(12);
+OVEN.set(180.5);
+LATENCY.record(started.elapsed().as_secs_f64());
+```
+
+Each metric is backed by an instrument from the
+OpenTelemetry Metrics API under the
+`encore.sdk` meter and is created on first use. Service-scoped metrics are
+automatically prefixed with the service name when exported (for example,
+`orders_placed` in service `shop` is exported as `shop.orders_placed`).
+
+You can also create custom OpenTelemetry instruments (including observable
+instruments) using [`meter_provider`](#meter_provider); they are exported alongside Encore
+metrics. Encore does not install a global meter provider:
+
+```rust
+use encore::opentelemetry::metrics::MeterProvider as _;
+let meter = encore::metrics::meter_provider().meter("my-app");
+let requests = meter.u64_counter("requests").build();
+requests.add(1, &[]);
+```
+
+| Metric | Purpose | Supported value types |
+|---|---|---|
+| [`Counter`](#counter) | Monotonically increasing total | `u64`, `f64` |
+| [`UpDownCounter`](#updowncounter) | Total that can increase or decrease | `i64`, `f64` |
+| [`Gauge`](#gauge) | Point-in-time measurement | `f64`, `i64`, `u64` |
+| [`Histogram`](#histogram) | Distribution of recorded values | `f64` |
+
+The first type listed for each metric is the default. Units follow the
+[UCUM](https://ucum.org/ucum) convention (for example, `"s"`, `"By"`,
+`"{request}"`). When a metric has no doc comment, you can provide a
+description with `.description(...)`.
+
+## Scope
+
+A metric's declaration determines which services can record to it, just like
+[secrets](/rs/runtime/secrets):
+
+- `Counter::new("requests")` (and `Gauge::new(...)`, etc.) belongs to the
+  declaring service, and only that service may record to it. Names are
+  unique per service: two services may each declare a `requests` counter,
+  exported as `<service>.requests`. Must be declared inside a service.
+- `Counter::new("signups").shared()` is shared across services under a
+  single app-wide name. Every service that records to it is tracked as a
+  user.
+- `Counter::new("requests").global()` is available app-wide to any code
+  (including shared libraries outside any service) without per-service
+  tracking.
+
+Metric groups support the same scopes (for example,
+`CounterGroup::new("...").shared()`). Scope and option methods can be
+chained in any order, and both the name and scope must be written directly
+in the declaration so Encore can parse them statically.
+
+```rust
+/// Users signed up across all services.
+static SIGNUPS: Counter = Counter::new("signups").shared().unit("{user}");
+```
+
+Declare a shared or global metric once in the app (just like a
+[shared secret](/rs/runtime/secrets)). Other code can record to it either
+by importing the `static` or, from another crate or language, by binding it
+with `named`:
+
+```rust
+static SERVED: CounterGroup<Served> = CounterGroup::named("greetings.served");
+```
+
+A bound metric inherits the declaration's kind, labels, scope, unit,
+description, and histogram buckets, and is exported under the exact name
+given (never prefixed with a service name). To pass a metric to helper
+functions, use [`reference()`](#counterreference); calling `reference()`
+counts as recording to the metric for static analysis.
+
+## Labels
+
+A plain metric ([`Counter`](#counter), [`Gauge`](#gauge), etc.) records a single series. A
+*group* ([`CounterGroup`](#countergroup), [`GaugeGroup`](#gaugegroup), etc.) records a separate series
+for each combination of label values, defined as fields on a struct
+deriving [`Labels`](#labels-1):
+
+```rust
+use encore::metrics::{CounterGroup, Labels};
+
+#[derive(Labels)]
+struct Outcome {
+    method: &'static str,
+    status: u16,
+}
+
+/// Requests handled, by method and status.
+static REQUESTS: CounterGroup<Outcome> = CounterGroup::new("requests_handled");
+
+REQUESTS.with(&Outcome { method: "GET", status: 200 }).increment();
+```
+
+Each distinct label combination creates its own time series. Keep label
+cardinality low (such as status codes or regions) and avoid unbounded values
+like user IDs. For arbitrary attributes, use the OpenTelemetry API directly.
+
+## Histograms
+
+A [`Histogram`](#histogram) aggregates measurements into buckets to measure
+distributions such as median or p99 latency. Custom
+[`buckets`](#histogrambuckets) are part of the metric definition and are
+exported as declared.
+
+## Testing
+
+Under `encore test` (and whenever the runtime does not export metrics),
+recording methods are no-ops.
+
+## Structs
+
+### MeterProvider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L151" />
+
+```rust
+pub struct MeterProvider(/* private field */);
+```
+
+OpenTelemetry `MeterProvider` backed by the Encore
+runtime. Cheap to clone.
+
+Implements `Clone`, `Debug`, `MeterProvider`.
+
+### Counter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L635" />
+
+```rust
+pub struct Counter<N: CounterValue = u64> { /* private fields */ }
+```
+
+A monotonically increasing counter for tracking event counts or
+cumulative totals. See the [module documentation](/rs/runtime/metrics).
+
+Declare as a module-level `static`. Service-scoped by default unless
+marked [`shared`](#countershared) or [`global`](#counterglobal); see
+[scope](/rs/runtime/metrics).
+
+#### Counter::new
+
+```rust
+impl<N: CounterValue> Counter<N> {
+    pub const fn new(name: &'static str) -> Self;
+}
+```
+
+Declares a counter with the given `name`. Names must start with a letter and contain only letters, digits, `_`, `.`, `-`, and `/`. `name` must be a string literal so Encore can parse it statically.
+
+#### Counter::shared
+
+```rust
+impl<N: CounterValue> Counter<N> {
+    pub const fn shared(self) -> Self;
+}
+```
+
+Declares the counter with shared app-wide scope rather than service scope. Any service may record to it, and each service that does is tracked as a user. See [scope](/rs/runtime/metrics).
+
+#### Counter::global
+
+```rust
+impl<N: CounterValue> Counter<N> {
+    pub const fn global(self) -> Self;
+}
+```
+
+Declares the counter with global app-wide scope so any code (including shared libraries outside any service) may record to it without per-service tracking. See [scope](/rs/runtime/metrics).
+
+#### Counter::unit
+
+```rust
+impl<N: CounterValue> Counter<N> {
+    pub const fn unit(self, unit: &'static str) -> Self;
+}
+```
+
+Sets the exported unit of the counter (using UCUM notation such as `"s"`, `"By"`, or `"{request}"`).
+
+#### Counter::description
+
+```rust
+impl<N: CounterValue> Counter<N> {
+    pub const fn description(self, description: &'static str) -> Self;
+}
+```
+
+Sets the description of the counter when no doc comment is present.
+
+#### Counter::tag
+
+```rust
+impl<N: CounterValue> Counter<N> {
+    pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self;
+}
+```
+
+Attaches a key/value tag to the counter (for example, `.tag("data", "pii")`) for policy and governance tooling. Call once per tag with unique keys. Both `key` and `value` must be string literals so Encore can parse them statically. Keys must start with a letter, contain only lowercase letters, digits, `_`, and `-`, and must not start with `encore` (reserved for Encore's own tags). Values use the same character set or may be empty. Each key and value is at most 63 characters, and a counter may have at most 32 tags.
+
+Tags classify the metric declaration itself and are distinct from
+recorded metric labels.
+
+#### Counter::reference
+
+```rust
+impl<N: CounterValue> Counter<N> {
+    pub fn reference(&self) -> &Self;
+}
+```
+
+Returns a reference to this counter that can be passed to helper functions taking `&Counter`.
+
+Calling `reference()` explicitly signals to Encore's static
+analyzer that the calling service records to this metric.
+
+#### Counter::increment
+
+```rust
+impl<N: CounterValue> Counter<N> {
+    pub fn increment(&self);
+}
+```
+
+Increments the counter by 1.
+
+#### Counter::add
+
+```rust
+impl<N: CounterValue> Counter<N> {
+    pub fn add(&self, amount: N);
+}
+```
+
+Adds `amount` to the counter. Negative values are ignored because
+counters are monotonically increasing.
+
+#### Counter::named
+
+```rust
+impl<N: CounterValue> Counter<N> {
+    pub const fn named(name: &'static str) -> Self;
+}
+```
+
+Binds a shared or global counter named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's kind, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
+
+### CounterGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L635" />
+
+```rust
+pub struct CounterGroup<L: Labels, N: CounterValue = u64> { /* private fields */ }
+```
+
+A [`Counter`](#counter) partitioned by labels of type `L`.
+
+#### CounterGroup::new
+
+```rust
+impl<L: Labels, N: CounterValue> CounterGroup<L, N> {
+    pub const fn new(name: &'static str) -> Self;
+}
+```
+
+Declares a counter group with the given `name`. Names must start with a letter and contain only letters, digits, `_`, `.`, `-`, and `/`. `name` must be a string literal so Encore can parse it statically.
+
+#### CounterGroup::shared
+
+```rust
+impl<L: Labels, N: CounterValue> CounterGroup<L, N> {
+    pub const fn shared(self) -> Self;
+}
+```
+
+Declares the counter with shared app-wide scope rather than service scope. Any service may record to it, and each service that does is tracked as a user. See [scope](/rs/runtime/metrics).
+
+#### CounterGroup::global
+
+```rust
+impl<L: Labels, N: CounterValue> CounterGroup<L, N> {
+    pub const fn global(self) -> Self;
+}
+```
+
+Declares the counter with global app-wide scope so any code (including shared libraries outside any service) may record to it without per-service tracking. See [scope](/rs/runtime/metrics).
+
+#### CounterGroup::unit
+
+```rust
+impl<L: Labels, N: CounterValue> CounterGroup<L, N> {
+    pub const fn unit(self, unit: &'static str) -> Self;
+}
+```
+
+Sets the exported unit of the counter (using UCUM notation such as `"s"`, `"By"`, or `"{request}"`).
+
+#### CounterGroup::description
+
+```rust
+impl<L: Labels, N: CounterValue> CounterGroup<L, N> {
+    pub const fn description(self, description: &'static str) -> Self;
+}
+```
+
+Sets the description of the counter when no doc comment is present.
+
+#### CounterGroup::tag
+
+```rust
+impl<L: Labels, N: CounterValue> CounterGroup<L, N> {
+    pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self;
+}
+```
+
+Attaches a key/value tag to the counter (for example, `.tag("data", "pii")`) for policy and governance tooling. Call once per tag with unique keys. Both `key` and `value` must be string literals so Encore can parse them statically. Keys must start with a letter, contain only lowercase letters, digits, `_`, and `-`, and must not start with `encore` (reserved for Encore's own tags). Values use the same character set or may be empty. Each key and value is at most 63 characters, and a counter may have at most 32 tags.
+
+Tags classify the metric declaration itself and are distinct from
+recorded metric labels.
+
+#### CounterGroup::with
+
+```rust
+impl<L: Labels, N: CounterValue> CounterGroup<L, N> {
+    pub fn with(&self, labels: &L) -> Counter<N>;
+}
+```
+
+Returns a counter bound to the given `labels`. Cache the returned handle on hot paths to avoid recomputing label attributes on every recording.
+
+#### CounterGroup::reference
+
+```rust
+impl<L: Labels, N: CounterValue> CounterGroup<L, N> {
+    pub fn reference(&self) -> &Self;
+}
+```
+
+Returns a reference to this counter group that can be passed to helper functions taking `&CounterGroup<L>`.
+
+Calling `reference()` explicitly signals to Encore's static
+analyzer that the calling service records to this metric group.
+
+#### CounterGroup::named
+
+```rust
+impl<L: Labels, N: CounterValue> CounterGroup<L, N> {
+    pub const fn named(name: &'static str) -> Self;
+}
+```
+
+Binds a shared or global counter group named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's labels, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
+
+### UpDownCounter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L663" />
+
+```rust
+pub struct UpDownCounter<N: UpDownCounterValue = i64> { /* private fields */ }
+```
+
+A counter that can increase or decrease, useful for tracking values
+such as in-flight requests or queue depth. See the
+[module documentation](/rs/runtime/metrics).
+
+Declare as a module-level `static`. Service-scoped by default unless
+marked [`shared`](#updowncountershared) or [`global`](#updowncounterglobal); see
+[scope](/rs/runtime/metrics).
+
+#### UpDownCounter::new
+
+```rust
+impl<N: UpDownCounterValue> UpDownCounter<N> {
+    pub const fn new(name: &'static str) -> Self;
+}
+```
+
+Declares a up-down counter with the given `name`. Names must start with a letter and contain only letters, digits, `_`, `.`, `-`, and `/`. `name` must be a string literal so Encore can parse it statically.
+
+#### UpDownCounter::shared
+
+```rust
+impl<N: UpDownCounterValue> UpDownCounter<N> {
+    pub const fn shared(self) -> Self;
+}
+```
+
+Declares the up-down counter with shared app-wide scope rather than service scope. Any service may record to it, and each service that does is tracked as a user. See [scope](/rs/runtime/metrics).
+
+#### UpDownCounter::global
+
+```rust
+impl<N: UpDownCounterValue> UpDownCounter<N> {
+    pub const fn global(self) -> Self;
+}
+```
+
+Declares the up-down counter with global app-wide scope so any code (including shared libraries outside any service) may record to it without per-service tracking. See [scope](/rs/runtime/metrics).
+
+#### UpDownCounter::unit
+
+```rust
+impl<N: UpDownCounterValue> UpDownCounter<N> {
+    pub const fn unit(self, unit: &'static str) -> Self;
+}
+```
+
+Sets the exported unit of the up-down counter (using UCUM notation such as `"s"`, `"By"`, or `"{request}"`).
+
+#### UpDownCounter::description
+
+```rust
+impl<N: UpDownCounterValue> UpDownCounter<N> {
+    pub const fn description(self, description: &'static str) -> Self;
+}
+```
+
+Sets the description of the up-down counter when no doc comment is present.
+
+#### UpDownCounter::tag
+
+```rust
+impl<N: UpDownCounterValue> UpDownCounter<N> {
+    pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self;
+}
+```
+
+Attaches a key/value tag to the up-down counter (for example, `.tag("data", "pii")`) for policy and governance tooling. Call once per tag with unique keys. Both `key` and `value` must be string literals so Encore can parse them statically. Keys must start with a letter, contain only lowercase letters, digits, `_`, and `-`, and must not start with `encore` (reserved for Encore's own tags). Values use the same character set or may be empty. Each key and value is at most 63 characters, and a up-down counter may have at most 32 tags.
+
+Tags classify the metric declaration itself and are distinct from
+recorded metric labels.
+
+#### UpDownCounter::reference
+
+```rust
+impl<N: UpDownCounterValue> UpDownCounter<N> {
+    pub fn reference(&self) -> &Self;
+}
+```
+
+Returns a reference to this up-down counter that can be passed to helper functions taking `&UpDownCounter`.
+
+Calling `reference()` explicitly signals to Encore's static
+analyzer that the calling service records to this metric.
+
+#### UpDownCounter::increment
+
+```rust
+impl<N: UpDownCounterValue> UpDownCounter<N> {
+    pub fn increment(&self);
+}
+```
+
+Increments the counter by 1.
+
+#### UpDownCounter::decrement
+
+```rust
+impl<N: UpDownCounterValue> UpDownCounter<N> {
+    pub fn decrement(&self);
+}
+```
+
+Decrements the counter by 1.
+
+#### UpDownCounter::add
+
+```rust
+impl<N: UpDownCounterValue> UpDownCounter<N> {
+    pub fn add(&self, amount: N);
+}
+```
+
+Adds `amount` to the counter (may be negative).
+
+#### UpDownCounter::named
+
+```rust
+impl<N: UpDownCounterValue> UpDownCounter<N> {
+    pub const fn named(name: &'static str) -> Self;
+}
+```
+
+Binds a shared or global up-down counter named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's kind, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
+
+### UpDownCounterGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L663" />
+
+```rust
+pub struct UpDownCounterGroup<L: Labels, N: UpDownCounterValue = i64> { /* private fields */ }
+```
+
+An [`UpDownCounter`](#updowncounter) partitioned by labels of type `L`.
+
+#### UpDownCounterGroup::new
+
+```rust
+impl<L: Labels, N: UpDownCounterValue> UpDownCounterGroup<L, N> {
+    pub const fn new(name: &'static str) -> Self;
+}
+```
+
+Declares a up-down counter group with the given `name`. Names must start with a letter and contain only letters, digits, `_`, `.`, `-`, and `/`. `name` must be a string literal so Encore can parse it statically.
+
+#### UpDownCounterGroup::shared
+
+```rust
+impl<L: Labels, N: UpDownCounterValue> UpDownCounterGroup<L, N> {
+    pub const fn shared(self) -> Self;
+}
+```
+
+Declares the up-down counter with shared app-wide scope rather than service scope. Any service may record to it, and each service that does is tracked as a user. See [scope](/rs/runtime/metrics).
+
+#### UpDownCounterGroup::global
+
+```rust
+impl<L: Labels, N: UpDownCounterValue> UpDownCounterGroup<L, N> {
+    pub const fn global(self) -> Self;
+}
+```
+
+Declares the up-down counter with global app-wide scope so any code (including shared libraries outside any service) may record to it without per-service tracking. See [scope](/rs/runtime/metrics).
+
+#### UpDownCounterGroup::unit
+
+```rust
+impl<L: Labels, N: UpDownCounterValue> UpDownCounterGroup<L, N> {
+    pub const fn unit(self, unit: &'static str) -> Self;
+}
+```
+
+Sets the exported unit of the up-down counter (using UCUM notation such as `"s"`, `"By"`, or `"{request}"`).
+
+#### UpDownCounterGroup::description
+
+```rust
+impl<L: Labels, N: UpDownCounterValue> UpDownCounterGroup<L, N> {
+    pub const fn description(self, description: &'static str) -> Self;
+}
+```
+
+Sets the description of the up-down counter when no doc comment is present.
+
+#### UpDownCounterGroup::tag
+
+```rust
+impl<L: Labels, N: UpDownCounterValue> UpDownCounterGroup<L, N> {
+    pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self;
+}
+```
+
+Attaches a key/value tag to the up-down counter (for example, `.tag("data", "pii")`) for policy and governance tooling. Call once per tag with unique keys. Both `key` and `value` must be string literals so Encore can parse them statically. Keys must start with a letter, contain only lowercase letters, digits, `_`, and `-`, and must not start with `encore` (reserved for Encore's own tags). Values use the same character set or may be empty. Each key and value is at most 63 characters, and a up-down counter may have at most 32 tags.
+
+Tags classify the metric declaration itself and are distinct from
+recorded metric labels.
+
+#### UpDownCounterGroup::with
+
+```rust
+impl<L: Labels, N: UpDownCounterValue> UpDownCounterGroup<L, N> {
+    pub fn with(&self, labels: &L) -> UpDownCounter<N>;
+}
+```
+
+Returns a up-down counter bound to the given `labels`. Cache the returned handle on hot paths to avoid recomputing label attributes on every recording.
+
+#### UpDownCounterGroup::reference
+
+```rust
+impl<L: Labels, N: UpDownCounterValue> UpDownCounterGroup<L, N> {
+    pub fn reference(&self) -> &Self;
+}
+```
+
+Returns a reference to this up-down counter group that can be passed to helper functions taking `&UpDownCounterGroup<L>`.
+
+Calling `reference()` explicitly signals to Encore's static
+analyzer that the calling service records to this metric group.
+
+#### UpDownCounterGroup::named
+
+```rust
+impl<L: Labels, N: UpDownCounterValue> UpDownCounterGroup<L, N> {
+    pub const fn named(name: &'static str) -> Self;
+}
+```
+
+Binds a shared or global up-down counter group named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's labels, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
+
+### Gauge
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L696" />
+
+```rust
+pub struct Gauge<N: GaugeValue = f64> { /* private fields */ }
+```
+
+A point-in-time gauge holding its most recently recorded value. See the
+[module documentation](/rs/runtime/metrics).
+
+Declare as a module-level `static`. Service-scoped by default unless
+marked [`shared`](#gaugeshared) or [`global`](#gaugeglobal); see
+[scope](/rs/runtime/metrics).
+
+#### Gauge::new
+
+```rust
+impl<N: GaugeValue> Gauge<N> {
+    pub const fn new(name: &'static str) -> Self;
+}
+```
+
+Declares a gauge with the given `name`. Names must start with a letter and contain only letters, digits, `_`, `.`, `-`, and `/`. `name` must be a string literal so Encore can parse it statically.
+
+#### Gauge::shared
+
+```rust
+impl<N: GaugeValue> Gauge<N> {
+    pub const fn shared(self) -> Self;
+}
+```
+
+Declares the gauge with shared app-wide scope rather than service scope. Any service may record to it, and each service that does is tracked as a user. See [scope](/rs/runtime/metrics).
+
+#### Gauge::global
+
+```rust
+impl<N: GaugeValue> Gauge<N> {
+    pub const fn global(self) -> Self;
+}
+```
+
+Declares the gauge with global app-wide scope so any code (including shared libraries outside any service) may record to it without per-service tracking. See [scope](/rs/runtime/metrics).
+
+#### Gauge::unit
+
+```rust
+impl<N: GaugeValue> Gauge<N> {
+    pub const fn unit(self, unit: &'static str) -> Self;
+}
+```
+
+Sets the exported unit of the gauge (using UCUM notation such as `"s"`, `"By"`, or `"{request}"`).
+
+#### Gauge::description
+
+```rust
+impl<N: GaugeValue> Gauge<N> {
+    pub const fn description(self, description: &'static str) -> Self;
+}
+```
+
+Sets the description of the gauge when no doc comment is present.
+
+#### Gauge::tag
+
+```rust
+impl<N: GaugeValue> Gauge<N> {
+    pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self;
+}
+```
+
+Attaches a key/value tag to the gauge (for example, `.tag("data", "pii")`) for policy and governance tooling. Call once per tag with unique keys. Both `key` and `value` must be string literals so Encore can parse them statically. Keys must start with a letter, contain only lowercase letters, digits, `_`, and `-`, and must not start with `encore` (reserved for Encore's own tags). Values use the same character set or may be empty. Each key and value is at most 63 characters, and a gauge may have at most 32 tags.
+
+Tags classify the metric declaration itself and are distinct from
+recorded metric labels.
+
+#### Gauge::reference
+
+```rust
+impl<N: GaugeValue> Gauge<N> {
+    pub fn reference(&self) -> &Self;
+}
+```
+
+Returns a reference to this gauge that can be passed to helper functions taking `&Gauge`.
+
+Calling `reference()` explicitly signals to Encore's static
+analyzer that the calling service records to this metric.
+
+#### Gauge::set
+
+```rust
+impl<N: GaugeValue> Gauge<N> {
+    pub fn set(&self, value: N);
+}
+```
+
+Sets the gauge to `value`.
+
+#### Gauge::named
+
+```rust
+impl<N: GaugeValue> Gauge<N> {
+    pub const fn named(name: &'static str) -> Self;
+}
+```
+
+Binds a shared or global gauge named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's kind, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
+
+### GaugeGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L696" />
+
+```rust
+pub struct GaugeGroup<L: Labels, N: GaugeValue = f64> { /* private fields */ }
+```
+
+A [`Gauge`](#gauge) partitioned by labels of type `L`.
+
+#### GaugeGroup::new
+
+```rust
+impl<L: Labels, N: GaugeValue> GaugeGroup<L, N> {
+    pub const fn new(name: &'static str) -> Self;
+}
+```
+
+Declares a gauge group with the given `name`. Names must start with a letter and contain only letters, digits, `_`, `.`, `-`, and `/`. `name` must be a string literal so Encore can parse it statically.
+
+#### GaugeGroup::shared
+
+```rust
+impl<L: Labels, N: GaugeValue> GaugeGroup<L, N> {
+    pub const fn shared(self) -> Self;
+}
+```
+
+Declares the gauge with shared app-wide scope rather than service scope. Any service may record to it, and each service that does is tracked as a user. See [scope](/rs/runtime/metrics).
+
+#### GaugeGroup::global
+
+```rust
+impl<L: Labels, N: GaugeValue> GaugeGroup<L, N> {
+    pub const fn global(self) -> Self;
+}
+```
+
+Declares the gauge with global app-wide scope so any code (including shared libraries outside any service) may record to it without per-service tracking. See [scope](/rs/runtime/metrics).
+
+#### GaugeGroup::unit
+
+```rust
+impl<L: Labels, N: GaugeValue> GaugeGroup<L, N> {
+    pub const fn unit(self, unit: &'static str) -> Self;
+}
+```
+
+Sets the exported unit of the gauge (using UCUM notation such as `"s"`, `"By"`, or `"{request}"`).
+
+#### GaugeGroup::description
+
+```rust
+impl<L: Labels, N: GaugeValue> GaugeGroup<L, N> {
+    pub const fn description(self, description: &'static str) -> Self;
+}
+```
+
+Sets the description of the gauge when no doc comment is present.
+
+#### GaugeGroup::tag
+
+```rust
+impl<L: Labels, N: GaugeValue> GaugeGroup<L, N> {
+    pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self;
+}
+```
+
+Attaches a key/value tag to the gauge (for example, `.tag("data", "pii")`) for policy and governance tooling. Call once per tag with unique keys. Both `key` and `value` must be string literals so Encore can parse them statically. Keys must start with a letter, contain only lowercase letters, digits, `_`, and `-`, and must not start with `encore` (reserved for Encore's own tags). Values use the same character set or may be empty. Each key and value is at most 63 characters, and a gauge may have at most 32 tags.
+
+Tags classify the metric declaration itself and are distinct from
+recorded metric labels.
+
+#### GaugeGroup::with
+
+```rust
+impl<L: Labels, N: GaugeValue> GaugeGroup<L, N> {
+    pub fn with(&self, labels: &L) -> Gauge<N>;
+}
+```
+
+Returns a gauge bound to the given `labels`. Cache the returned handle on hot paths to avoid recomputing label attributes on every recording.
+
+#### GaugeGroup::reference
+
+```rust
+impl<L: Labels, N: GaugeValue> GaugeGroup<L, N> {
+    pub fn reference(&self) -> &Self;
+}
+```
+
+Returns a reference to this gauge group that can be passed to helper functions taking `&GaugeGroup<L>`.
+
+Calling `reference()` explicitly signals to Encore's static
+analyzer that the calling service records to this metric group.
+
+#### GaugeGroup::named
+
+```rust
+impl<L: Labels, N: GaugeValue> GaugeGroup<L, N> {
+    pub const fn named(name: &'static str) -> Self;
+}
+```
+
+Binds a shared or global gauge group named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's labels, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
+
+### Histogram
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L718" />
+
+```rust
+pub struct Histogram<N: HistogramValue = f64> { /* private fields */ }
+```
+
+A histogram for tracking value distributions such as request latencies
+or payload sizes. See the [module documentation](/rs/runtime/metrics).
+
+Declare as a module-level `static`. Service-scoped by default unless
+marked [`shared`](#histogramshared) or [`global`](#histogramglobal); see
+[scope](/rs/runtime/metrics).
+
+#### Histogram::new
+
+```rust
+impl<N: HistogramValue> Histogram<N> {
+    pub const fn new(name: &'static str) -> Self;
+}
+```
+
+Declares a histogram with the given `name`. Names must start with a letter and contain only letters, digits, `_`, `.`, `-`, and `/`. `name` must be a string literal so Encore can parse it statically.
+
+#### Histogram::shared
+
+```rust
+impl<N: HistogramValue> Histogram<N> {
+    pub const fn shared(self) -> Self;
+}
+```
+
+Declares the histogram with shared app-wide scope rather than service scope. Any service may record to it, and each service that does is tracked as a user. See [scope](/rs/runtime/metrics).
+
+#### Histogram::global
+
+```rust
+impl<N: HistogramValue> Histogram<N> {
+    pub const fn global(self) -> Self;
+}
+```
+
+Declares the histogram with global app-wide scope so any code (including shared libraries outside any service) may record to it without per-service tracking. See [scope](/rs/runtime/metrics).
+
+#### Histogram::unit
+
+```rust
+impl<N: HistogramValue> Histogram<N> {
+    pub const fn unit(self, unit: &'static str) -> Self;
+}
+```
+
+Sets the exported unit of the histogram (using UCUM notation such as `"s"`, `"By"`, or `"{request}"`).
+
+#### Histogram::description
+
+```rust
+impl<N: HistogramValue> Histogram<N> {
+    pub const fn description(self, description: &'static str) -> Self;
+}
+```
+
+Sets the description of the histogram when no doc comment is present.
+
+#### Histogram::tag
+
+```rust
+impl<N: HistogramValue> Histogram<N> {
+    pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self;
+}
+```
+
+Attaches a key/value tag to the histogram (for example, `.tag("data", "pii")`) for policy and governance tooling. Call once per tag with unique keys. Both `key` and `value` must be string literals so Encore can parse them statically. Keys must start with a letter, contain only lowercase letters, digits, `_`, and `-`, and must not start with `encore` (reserved for Encore's own tags). Values use the same character set or may be empty. Each key and value is at most 63 characters, and a histogram may have at most 32 tags.
+
+Tags classify the metric declaration itself and are distinct from
+recorded metric labels.
+
+#### Histogram::buckets
+
+```rust
+impl<N: HistogramValue> Histogram<N> {
+    pub const fn buckets(self, bounds: &'static [f64]) -> Self;
+}
+```
+
+Sets explicit increasing upper bucket boundaries.
+
+Each recorded value is counted in the first bucket whose upper bound
+is greater than or equal to the value (or in an overflow bucket if
+larger than all bounds). If omitted, OpenTelemetry's default bucket
+boundaries are used.
+
+#### Histogram::reference
+
+```rust
+impl<N: HistogramValue> Histogram<N> {
+    pub fn reference(&self) -> &Self;
+}
+```
+
+Returns a reference to this histogram that can be passed to helper functions taking `&Histogram`.
+
+Calling `reference()` explicitly signals to Encore's static
+analyzer that the calling service records to this metric.
+
+#### Histogram::record
+
+```rust
+impl<N: HistogramValue> Histogram<N> {
+    pub fn record(&self, value: N);
+}
+```
+
+Records a single observation `value`.
+
+#### Histogram::named
+
+```rust
+impl<N: HistogramValue> Histogram<N> {
+    pub const fn named(name: &'static str) -> Self;
+}
+```
+
+Binds a shared or global histogram named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's kind, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
+
+### HistogramGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L718" />
+
+```rust
+pub struct HistogramGroup<L: Labels, N: HistogramValue = f64> { /* private fields */ }
+```
+
+A [`Histogram`](#histogram) partitioned by labels of type `L`.
+
+#### HistogramGroup::new
+
+```rust
+impl<L: Labels, N: HistogramValue> HistogramGroup<L, N> {
+    pub const fn new(name: &'static str) -> Self;
+}
+```
+
+Declares a histogram group with the given `name`. Names must start with a letter and contain only letters, digits, `_`, `.`, `-`, and `/`. `name` must be a string literal so Encore can parse it statically.
+
+#### HistogramGroup::shared
+
+```rust
+impl<L: Labels, N: HistogramValue> HistogramGroup<L, N> {
+    pub const fn shared(self) -> Self;
+}
+```
+
+Declares the histogram with shared app-wide scope rather than service scope. Any service may record to it, and each service that does is tracked as a user. See [scope](/rs/runtime/metrics).
+
+#### HistogramGroup::global
+
+```rust
+impl<L: Labels, N: HistogramValue> HistogramGroup<L, N> {
+    pub const fn global(self) -> Self;
+}
+```
+
+Declares the histogram with global app-wide scope so any code (including shared libraries outside any service) may record to it without per-service tracking. See [scope](/rs/runtime/metrics).
+
+#### HistogramGroup::unit
+
+```rust
+impl<L: Labels, N: HistogramValue> HistogramGroup<L, N> {
+    pub const fn unit(self, unit: &'static str) -> Self;
+}
+```
+
+Sets the exported unit of the histogram (using UCUM notation such as `"s"`, `"By"`, or `"{request}"`).
+
+#### HistogramGroup::description
+
+```rust
+impl<L: Labels, N: HistogramValue> HistogramGroup<L, N> {
+    pub const fn description(self, description: &'static str) -> Self;
+}
+```
+
+Sets the description of the histogram when no doc comment is present.
+
+#### HistogramGroup::tag
+
+```rust
+impl<L: Labels, N: HistogramValue> HistogramGroup<L, N> {
+    pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self;
+}
+```
+
+Attaches a key/value tag to the histogram (for example, `.tag("data", "pii")`) for policy and governance tooling. Call once per tag with unique keys. Both `key` and `value` must be string literals so Encore can parse them statically. Keys must start with a letter, contain only lowercase letters, digits, `_`, and `-`, and must not start with `encore` (reserved for Encore's own tags). Values use the same character set or may be empty. Each key and value is at most 63 characters, and a histogram may have at most 32 tags.
+
+Tags classify the metric declaration itself and are distinct from
+recorded metric labels.
+
+#### HistogramGroup::buckets
+
+```rust
+impl<L: Labels, N: HistogramValue> HistogramGroup<L, N> {
+    pub const fn buckets(self, bounds: &'static [f64]) -> Self;
+}
+```
+
+Sets explicit increasing upper bucket boundaries.
+
+Each recorded value is counted in the first bucket whose upper bound
+is greater than or equal to the value (or in an overflow bucket if
+larger than all bounds). If omitted, OpenTelemetry's default bucket
+boundaries are used.
+
+#### HistogramGroup::with
+
+```rust
+impl<L: Labels, N: HistogramValue> HistogramGroup<L, N> {
+    pub fn with(&self, labels: &L) -> Histogram<N>;
+}
+```
+
+Returns a histogram bound to the given `labels`. Cache the returned handle on hot paths to avoid recomputing label attributes on every recording.
+
+#### HistogramGroup::reference
+
+```rust
+impl<L: Labels, N: HistogramValue> HistogramGroup<L, N> {
+    pub fn reference(&self) -> &Self;
+}
+```
+
+Returns a reference to this histogram group that can be passed to helper functions taking `&HistogramGroup<L>`.
+
+Calling `reference()` explicitly signals to Encore's static
+analyzer that the calling service records to this metric group.
+
+#### HistogramGroup::named
+
+```rust
+impl<L: Labels, N: HistogramValue> HistogramGroup<L, N> {
+    pub const fn named(name: &'static str) -> Self;
+}
+```
+
+Binds a shared or global histogram group named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's labels, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
+
+## Traits
+
+### CounterValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L296" />
+
+```rust
+pub trait CounterValue: sealed::Counter + Copy + Send + Sync + 'static {}
+```
+
+Numeric types supported by [`Counter`](#counter): `u64` (default) and `f64`.
+
+### UpDownCounterValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L299" />
+
+```rust
+pub trait UpDownCounterValue: sealed::UpDownCounter + Copy + std::ops::Neg<Output = Self> + Send + Sync + 'static {}
+```
+
+Numeric types supported by [`UpDownCounter`](#updowncounter): `i64` (default) and `f64`.
+
+### GaugeValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L305" />
+
+```rust
+pub trait GaugeValue: sealed::Gauge + Copy + Send + Sync + 'static {}
+```
+
+Numeric types supported by [`Gauge`](#gauge): `f64` (default), `i64`, and `u64`.
+
+### HistogramValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L308" />
+
+```rust
+pub trait HistogramValue: sealed::Histogram + Copy + Send + Sync + 'static {}
+```
+
+Numeric types supported by [`Histogram`](#histogram): `f64`.
+
+### Labels
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L385" />
+
+```rust
+pub trait Labels {
+    fn attributes(&self) -> Vec<KeyValue>;
+}
+```
+
+Label set for a metric group, typically derived on a struct with named
+fields:
+
+```rust
+#[derive(Labels)]
+struct Outcome {
+    method: &'static str,
+    status: u16,
+}
+```
+
+#### Labels::attributes
+
+```rust
+fn attributes(&self) -> Vec<KeyValue>;
+```
+
+Converts the label fields into OpenTelemetry key-value attributes.
+
+### LabelValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L408" />
+
+```rust
+pub trait LabelValue {
+    fn label_value(&self) -> Value;
+}
+```
+
+Value types that can be used as metric labels.
+
+Implemented out of the box for strings, integers, `bool`, and `char`.
+Implement this trait for custom enums to use them as labels:
+
+```rust
+enum Plan { Free, Paid }
+
+impl LabelValue for Plan {
+    fn label_value(&self) -> Value {
+        match self {
+            Plan::Free => "free",
+            Plan::Paid => "paid",
+        }
+        .into()
+    }
+}
+```
+
+#### LabelValue::label_value
+
+```rust
+fn label_value(&self) -> Value;
+```
+
+Converts this value into an OpenTelemetry attribute `Value` (string,
+integer, or `bool`).
+
+## Functions
+
+### meter_provider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L182" />
+
+```rust
+pub fn meter_provider() -> MeterProvider
+```
+
+Returns Encore's OpenTelemetry [`MeterProvider`](#meterprovider), or a no-op provider when
+the runtime does not export metrics.
+
+## Macros
+
+### Labels
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore-macros/src/lib.rs#L299" />
+
+```rust
+#[derive(Labels)]
+```
+
+Derives [`Labels`](#labels-1) for a struct with named fields. Each field becomes a
+metric label with the field's name and a value implementing [`LabelValue`](#labelvalue).
+
+See `encore::metrics::Labels`.

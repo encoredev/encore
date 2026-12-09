@@ -1,0 +1,27 @@
+[package]
+name = "encore-pubsub-filter"
+version = "0.1.0"
+description = "Pub/Sub subscription filters: the language, its checks against GCP Pub/Sub's and Amazon SNS's limits, their renderings, and local evaluation"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+[lib]
+name = "encore_pubsub_filter"
+
+[features]
+default = ["parse"]
+# Reading a filter's source. Without it, a filter is made from the tree the
+# metadata holds (`Filter::from_expr`), as the SDK core does: it evaluates
+# filters, and leaves reading them to the parser.
+parse = ["dep:cel"]
+
+[dependencies]
+# The CEL parser, which policies are read with too (`encore_policy`). Default
+# features off: they are the evaluator's, which reading a filter does not need.
+cel = { version = "0.15", default-features = false, optional = true }
+serde_json = "1"
+
+[dev-dependencies]
+# CEL's evaluator: a filter must mean there what it means here.
+cel = "0.15"

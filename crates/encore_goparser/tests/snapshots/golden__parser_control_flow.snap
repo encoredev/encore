@@ -1,0 +1,1496 @@
+---
+source: crates/encore_goparser/tests/golden.rs
+expression: rust_json
+---
+{
+  "ast": {
+    "Comments": null,
+    "Decls": [
+      {
+        "Body": {
+          "End": {
+            "filename": "input.go",
+            "offset": 325,
+            "line": 19,
+            "column": 2
+          },
+          "Lbrace": {
+            "filename": "input.go",
+            "offset": 59,
+            "line": 3,
+            "column": 49
+          },
+          "List": [
+            {
+              "Colon": {
+                "filename": "input.go",
+                "offset": 66,
+                "line": 4,
+                "column": 6
+              },
+              "End": {
+                "filename": "input.go",
+                "offset": 257,
+                "line": 13,
+                "column": 6
+              },
+              "Label": {
+                "End": {
+                  "filename": "input.go",
+                  "offset": 66,
+                  "line": 4,
+                  "column": 6
+                },
+                "Name": "label",
+                "NamePos": {
+                  "filename": "input.go",
+                  "offset": 61,
+                  "line": 4,
+                  "column": 1
+                },
+                "Pos": {
+                  "filename": "input.go",
+                  "offset": 61,
+                  "line": 4,
+                  "column": 1
+                },
+                "node": "*go/ast.Ident"
+              },
+              "Pos": {
+                "filename": "input.go",
+                "offset": 61,
+                "line": 4,
+                "column": 1
+              },
+              "Stmt": {
+                "Body": {
+                  "End": {
+                    "filename": "input.go",
+                    "offset": 257,
+                    "line": 13,
+                    "column": 6
+                  },
+                  "Lbrace": {
+                    "filename": "input.go",
+                    "offset": 93,
+                    "line": 5,
+                    "column": 26
+                  },
+                  "List": [
+                    {
+                      "Body": {
+                        "End": {
+                          "filename": "input.go",
+                          "offset": 251,
+                          "line": 12,
+                          "column": 10
+                        },
+                        "Lbrace": {
+                          "filename": "input.go",
+                          "offset": 110,
+                          "line": 6,
+                          "column": 16
+                        },
+                        "List": [
+                          {
+                            "Body": [
+                              {
+                                "Arrow": {
+                                  "filename": "input.go",
+                                  "offset": 151,
+                                  "line": 8,
+                                  "column": 17
+                                },
+                                "Chan": {
+                                  "End": {
+                                    "filename": "input.go",
+                                    "offset": 150,
+                                    "line": 8,
+                                    "column": 16
+                                  },
+                                  "Name": "out",
+                                  "NamePos": {
+                                    "filename": "input.go",
+                                    "offset": 147,
+                                    "line": 8,
+                                    "column": 13
+                                  },
+                                  "Pos": {
+                                    "filename": "input.go",
+                                    "offset": 147,
+                                    "line": 8,
+                                    "column": 13
+                                  },
+                                  "node": "*go/ast.Ident"
+                                },
+                                "End": {
+                                  "filename": "input.go",
+                                  "offset": 155,
+                                  "line": 8,
+                                  "column": 21
+                                },
+                                "Pos": {
+                                  "filename": "input.go",
+                                  "offset": 147,
+                                  "line": 8,
+                                  "column": 13
+                                },
+                                "Value": {
+                                  "End": {
+                                    "filename": "input.go",
+                                    "offset": 155,
+                                    "line": 8,
+                                    "column": 21
+                                  },
+                                  "Name": "x",
+                                  "NamePos": {
+                                    "filename": "input.go",
+                                    "offset": 154,
+                                    "line": 8,
+                                    "column": 20
+                                  },
+                                  "Pos": {
+                                    "filename": "input.go",
+                                    "offset": 154,
+                                    "line": 8,
+                                    "column": 20
+                                  },
+                                  "node": "*go/ast.Ident"
+                                },
+                                "node": "*go/ast.SendStmt"
+                              }
+                            ],
+                            "Case": {
+                              "filename": "input.go",
+                              "offset": 120,
+                              "line": 7,
+                              "column": 9
+                            },
+                            "Colon": {
+                              "filename": "input.go",
+                              "offset": 133,
+                              "line": 7,
+                              "column": 22
+                            },
+                            "End": {
+                              "filename": "input.go",
+                              "offset": 155,
+                              "line": 8,
+                              "column": 21
+                            },
+                            "List": [
+                              {
+                                "End": {
+                                  "filename": "input.go",
+                                  "offset": 133,
+                                  "line": 7,
+                                  "column": 22
+                                },
+                                "Op": "==",
+                                "OpPos": {
+                                  "filename": "input.go",
+                                  "offset": 129,
+                                  "line": 7,
+                                  "column": 18
+                                },
+                                "Pos": {
+                                  "filename": "input.go",
+                                  "offset": 125,
+                                  "line": 7,
+                                  "column": 14
+                                },
+                                "X": {
+                                  "End": {
+                                    "filename": "input.go",
+                                    "offset": 128,
+                                    "line": 7,
+                                    "column": 17
+                                  },
+                                  "Op": "%",
+                                  "OpPos": {
+                                    "filename": "input.go",
+                                    "offset": 126,
+                                    "line": 7,
+                                    "column": 15
+                                  },
+                                  "Pos": {
+                                    "filename": "input.go",
+                                    "offset": 125,
+                                    "line": 7,
+                                    "column": 14
+                                  },
+                                  "X": {
+                                    "End": {
+                                      "filename": "input.go",
+                                      "offset": 126,
+                                      "line": 7,
+                                      "column": 15
+                                    },
+                                    "Name": "i",
+                                    "NamePos": {
+                                      "filename": "input.go",
+                                      "offset": 125,
+                                      "line": 7,
+                                      "column": 14
+                                    },
+                                    "Pos": {
+                                      "filename": "input.go",
+                                      "offset": 125,
+                                      "line": 7,
+                                      "column": 14
+                                    },
+                                    "node": "*go/ast.Ident"
+                                  },
+                                  "Y": {
+                                    "End": {
+                                      "filename": "input.go",
+                                      "offset": 128,
+                                      "line": 7,
+                                      "column": 17
+                                    },
+                                    "Kind": "INT",
+                                    "Pos": {
+                                      "filename": "input.go",
+                                      "offset": 127,
+                                      "line": 7,
+                                      "column": 16
+                                    },
+                                    "Value": "2",
+                                    "ValueEnd": {
+                                      "filename": "input.go",
+                                      "offset": 128,
+                                      "line": 7,
+                                      "column": 17
+                                    },
+                                    "ValuePos": {
+                                      "filename": "input.go",
+                                      "offset": 127,
+                                      "line": 7,
+                                      "column": 16
+                                    },
+                                    "node": "*go/ast.BasicLit"
+                                  },
+                                  "node": "*go/ast.BinaryExpr"
+                                },
+                                "Y": {
+                                  "End": {
+                                    "filename": "input.go",
+                                    "offset": 133,
+                                    "line": 7,
+                                    "column": 22
+                                  },
+                                  "Kind": "INT",
+                                  "Pos": {
+                                    "filename": "input.go",
+                                    "offset": 132,
+                                    "line": 7,
+                                    "column": 21
+                                  },
+                                  "Value": "0",
+                                  "ValueEnd": {
+                                    "filename": "input.go",
+                                    "offset": 133,
+                                    "line": 7,
+                                    "column": 22
+                                  },
+                                  "ValuePos": {
+                                    "filename": "input.go",
+                                    "offset": 132,
+                                    "line": 7,
+                                    "column": 21
+                                  },
+                                  "node": "*go/ast.BasicLit"
+                                },
+                                "node": "*go/ast.BinaryExpr"
+                              }
+                            ],
+                            "Pos": {
+                              "filename": "input.go",
+                              "offset": 120,
+                              "line": 7,
+                              "column": 9
+                            },
+                            "node": "*go/ast.CaseClause"
+                          },
+                          {
+                            "Body": [
+                              {
+                                "Call": {
+                                  "Args": null,
+                                  "Ellipsis": {
+                                    "filename": "",
+                                    "offset": 0,
+                                    "line": 0,
+                                    "column": 0
+                                  },
+                                  "End": {
+                                    "filename": "input.go",
+                                    "offset": 217,
+                                    "line": 10,
+                                    "column": 45
+                                  },
+                                  "Fun": {
+                                    "Body": {
+                                      "End": {
+                                        "filename": "input.go",
+                                        "offset": 215,
+                                        "line": 10,
+                                        "column": 43
+                                      },
+                                      "Lbrace": {
+                                        "filename": "input.go",
+                                        "offset": 195,
+                                        "line": 10,
+                                        "column": 23
+                                      },
+                                      "List": [
+                                        {
+                                          "Call": {
+                                            "Args": [
+                                              {
+                                                "End": {
+                                                  "filename": "input.go",
+                                                  "offset": 212,
+                                                  "line": 10,
+                                                  "column": 40
+                                                },
+                                                "Name": "x",
+                                                "NamePos": {
+                                                  "filename": "input.go",
+                                                  "offset": 211,
+                                                  "line": 10,
+                                                  "column": 39
+                                                },
+                                                "Pos": {
+                                                  "filename": "input.go",
+                                                  "offset": 211,
+                                                  "line": 10,
+                                                  "column": 39
+                                                },
+                                                "node": "*go/ast.Ident"
+                                              }
+                                            ],
+                                            "Ellipsis": {
+                                              "filename": "",
+                                              "offset": 0,
+                                              "line": 0,
+                                              "column": 0
+                                            },
+                                            "End": {
+                                              "filename": "input.go",
+                                              "offset": 213,
+                                              "line": 10,
+                                              "column": 41
+                                            },
+                                            "Fun": {
+                                              "End": {
+                                                "filename": "input.go",
+                                                "offset": 210,
+                                                "line": 10,
+                                                "column": 38
+                                              },
+                                              "Name": "println",
+                                              "NamePos": {
+                                                "filename": "input.go",
+                                                "offset": 203,
+                                                "line": 10,
+                                                "column": 31
+                                              },
+                                              "Pos": {
+                                                "filename": "input.go",
+                                                "offset": 203,
+                                                "line": 10,
+                                                "column": 31
+                                              },
+                                              "node": "*go/ast.Ident"
+                                            },
+                                            "Lparen": {
+                                              "filename": "input.go",
+                                              "offset": 210,
+                                              "line": 10,
+                                              "column": 38
+                                            },
+                                            "Pos": {
+                                              "filename": "input.go",
+                                              "offset": 203,
+                                              "line": 10,
+                                              "column": 31
+                                            },
+                                            "Rparen": {
+                                              "filename": "input.go",
+                                              "offset": 212,
+                                              "line": 10,
+                                              "column": 40
+                                            },
+                                            "node": "*go/ast.CallExpr"
+                                          },
+                                          "Defer": {
+                                            "filename": "input.go",
+                                            "offset": 197,
+                                            "line": 10,
+                                            "column": 25
+                                          },
+                                          "End": {
+                                            "filename": "input.go",
+                                            "offset": 213,
+                                            "line": 10,
+                                            "column": 41
+                                          },
+                                          "Pos": {
+                                            "filename": "input.go",
+                                            "offset": 197,
+                                            "line": 10,
+                                            "column": 25
+                                          },
+                                          "node": "*go/ast.DeferStmt"
+                                        }
+                                      ],
+                                      "Pos": {
+                                        "filename": "input.go",
+                                        "offset": 195,
+                                        "line": 10,
+                                        "column": 23
+                                      },
+                                      "Rbrace": {
+                                        "filename": "input.go",
+                                        "offset": 214,
+                                        "line": 10,
+                                        "column": 42
+                                      },
+                                      "node": "*go/ast.BlockStmt"
+                                    },
+                                    "End": {
+                                      "filename": "input.go",
+                                      "offset": 215,
+                                      "line": 10,
+                                      "column": 43
+                                    },
+                                    "Pos": {
+                                      "filename": "input.go",
+                                      "offset": 188,
+                                      "line": 10,
+                                      "column": 16
+                                    },
+                                    "Type": {
+                                      "End": {
+                                        "filename": "input.go",
+                                        "offset": 194,
+                                        "line": 10,
+                                        "column": 22
+                                      },
+                                      "Func": {
+                                        "filename": "input.go",
+                                        "offset": 188,
+                                        "line": 10,
+                                        "column": 16
+                                      },
+                                      "Params": {
+                                        "Closing": {
+                                          "filename": "input.go",
+                                          "offset": 193,
+                                          "line": 10,
+                                          "column": 21
+                                        },
+                                        "End": {
+                                          "filename": "input.go",
+                                          "offset": 194,
+                                          "line": 10,
+                                          "column": 22
+                                        },
+                                        "List": null,
+                                        "Opening": {
+                                          "filename": "input.go",
+                                          "offset": 192,
+                                          "line": 10,
+                                          "column": 20
+                                        },
+                                        "Pos": {
+                                          "filename": "input.go",
+                                          "offset": 192,
+                                          "line": 10,
+                                          "column": 20
+                                        },
+                                        "node": "*go/ast.FieldList"
+                                      },
+                                      "Pos": {
+                                        "filename": "input.go",
+                                        "offset": 188,
+                                        "line": 10,
+                                        "column": 16
+                                      },
+                                      "Results": null,
+                                      "TypeParams": null,
+                                      "node": "*go/ast.FuncType"
+                                    },
+                                    "node": "*go/ast.FuncLit"
+                                  },
+                                  "Lparen": {
+                                    "filename": "input.go",
+                                    "offset": 215,
+                                    "line": 10,
+                                    "column": 43
+                                  },
+                                  "Pos": {
+                                    "filename": "input.go",
+                                    "offset": 188,
+                                    "line": 10,
+                                    "column": 16
+                                  },
+                                  "Rparen": {
+                                    "filename": "input.go",
+                                    "offset": 216,
+                                    "line": 10,
+                                    "column": 44
+                                  },
+                                  "node": "*go/ast.CallExpr"
+                                },
+                                "End": {
+                                  "filename": "input.go",
+                                  "offset": 217,
+                                  "line": 10,
+                                  "column": 45
+                                },
+                                "Go": {
+                                  "filename": "input.go",
+                                  "offset": 185,
+                                  "line": 10,
+                                  "column": 13
+                                },
+                                "Pos": {
+                                  "filename": "input.go",
+                                  "offset": 185,
+                                  "line": 10,
+                                  "column": 13
+                                },
+                                "node": "*go/ast.GoStmt"
+                              },
+                              {
+                                "End": {
+                                  "filename": "input.go",
+                                  "offset": 241,
+                                  "line": 11,
+                                  "column": 24
+                                },
+                                "Label": {
+                                  "End": {
+                                    "filename": "input.go",
+                                    "offset": 241,
+                                    "line": 11,
+                                    "column": 24
+                                  },
+                                  "Name": "label",
+                                  "NamePos": {
+                                    "filename": "input.go",
+                                    "offset": 236,
+                                    "line": 11,
+                                    "column": 19
+                                  },
+                                  "Pos": {
+                                    "filename": "input.go",
+                                    "offset": 236,
+                                    "line": 11,
+                                    "column": 19
+                                  },
+                                  "node": "*go/ast.Ident"
+                                },
+                                "Pos": {
+                                  "filename": "input.go",
+                                  "offset": 230,
+                                  "line": 11,
+                                  "column": 13
+                                },
+                                "Tok": "break",
+                                "TokPos": {
+                                  "filename": "input.go",
+                                  "offset": 230,
+                                  "line": 11,
+                                  "column": 13
+                                },
+                                "node": "*go/ast.BranchStmt"
+                              }
+                            ],
+                            "Case": {
+                              "filename": "input.go",
+                              "offset": 164,
+                              "line": 9,
+                              "column": 9
+                            },
+                            "Colon": {
+                              "filename": "input.go",
+                              "offset": 171,
+                              "line": 9,
+                              "column": 16
+                            },
+                            "End": {
+                              "filename": "input.go",
+                              "offset": 241,
+                              "line": 11,
+                              "column": 24
+                            },
+                            "List": null,
+                            "Pos": {
+                              "filename": "input.go",
+                              "offset": 164,
+                              "line": 9,
+                              "column": 9
+                            },
+                            "node": "*go/ast.CaseClause"
+                          }
+                        ],
+                        "Pos": {
+                          "filename": "input.go",
+                          "offset": 110,
+                          "line": 6,
+                          "column": 16
+                        },
+                        "Rbrace": {
+                          "filename": "input.go",
+                          "offset": 250,
+                          "line": 12,
+                          "column": 9
+                        },
+                        "node": "*go/ast.BlockStmt"
+                      },
+                      "End": {
+                        "filename": "input.go",
+                        "offset": 251,
+                        "line": 12,
+                        "column": 10
+                      },
+                      "Init": null,
+                      "Pos": {
+                        "filename": "input.go",
+                        "offset": 103,
+                        "line": 6,
+                        "column": 9
+                      },
+                      "Switch": {
+                        "filename": "input.go",
+                        "offset": 103,
+                        "line": 6,
+                        "column": 9
+                      },
+                      "Tag": null,
+                      "node": "*go/ast.SwitchStmt"
+                    }
+                  ],
+                  "Pos": {
+                    "filename": "input.go",
+                    "offset": 93,
+                    "line": 5,
+                    "column": 26
+                  },
+                  "Rbrace": {
+                    "filename": "input.go",
+                    "offset": 256,
+                    "line": 13,
+                    "column": 5
+                  },
+                  "node": "*go/ast.BlockStmt"
+                },
+                "End": {
+                  "filename": "input.go",
+                  "offset": 257,
+                  "line": 13,
+                  "column": 6
+                },
+                "For": {
+                  "filename": "input.go",
+                  "offset": 72,
+                  "line": 5,
+                  "column": 5
+                },
+                "Key": {
+                  "End": {
+                    "filename": "input.go",
+                    "offset": 77,
+                    "line": 5,
+                    "column": 10
+                  },
+                  "Name": "i",
+                  "NamePos": {
+                    "filename": "input.go",
+                    "offset": 76,
+                    "line": 5,
+                    "column": 9
+                  },
+                  "Pos": {
+                    "filename": "input.go",
+                    "offset": 76,
+                    "line": 5,
+                    "column": 9
+                  },
+                  "node": "*go/ast.Ident"
+                },
+                "Pos": {
+                  "filename": "input.go",
+                  "offset": 72,
+                  "line": 5,
+                  "column": 5
+                },
+                "Range": {
+                  "filename": "input.go",
+                  "offset": 84,
+                  "line": 5,
+                  "column": 17
+                },
+                "Tok": ":=",
+                "TokPos": {
+                  "filename": "input.go",
+                  "offset": 81,
+                  "line": 5,
+                  "column": 14
+                },
+                "Value": {
+                  "End": {
+                    "filename": "input.go",
+                    "offset": 80,
+                    "line": 5,
+                    "column": 13
+                  },
+                  "Name": "x",
+                  "NamePos": {
+                    "filename": "input.go",
+                    "offset": 79,
+                    "line": 5,
+                    "column": 12
+                  },
+                  "Pos": {
+                    "filename": "input.go",
+                    "offset": 79,
+                    "line": 5,
+                    "column": 12
+                  },
+                  "node": "*go/ast.Ident"
+                },
+                "X": {
+                  "End": {
+                    "filename": "input.go",
+                    "offset": 92,
+                    "line": 5,
+                    "column": 25
+                  },
+                  "Name": "xs",
+                  "NamePos": {
+                    "filename": "input.go",
+                    "offset": 90,
+                    "line": 5,
+                    "column": 23
+                  },
+                  "Pos": {
+                    "filename": "input.go",
+                    "offset": 90,
+                    "line": 5,
+                    "column": 23
+                  },
+                  "node": "*go/ast.Ident"
+                },
+                "node": "*go/ast.RangeStmt"
+              },
+              "node": "*go/ast.LabeledStmt"
+            },
+            {
+              "Body": {
+                "End": {
+                  "filename": "input.go",
+                  "offset": 323,
+                  "line": 18,
+                  "column": 6
+                },
+                "Lbrace": {
+                  "filename": "input.go",
+                  "offset": 269,
+                  "line": 14,
+                  "column": 12
+                },
+                "List": [
+                  {
+                    "Body": [
+                      {
+                        "End": {
+                          "filename": "input.go",
+                          "offset": 304,
+                          "line": 16,
+                          "column": 14
+                        },
+                        "Lhs": [
+                          {
+                            "End": {
+                              "filename": "input.go",
+                              "offset": 300,
+                              "line": 16,
+                              "column": 10
+                            },
+                            "Name": "_",
+                            "NamePos": {
+                              "filename": "input.go",
+                              "offset": 299,
+                              "line": 16,
+                              "column": 9
+                            },
+                            "Pos": {
+                              "filename": "input.go",
+                              "offset": 299,
+                              "line": 16,
+                              "column": 9
+                            },
+                            "node": "*go/ast.Ident"
+                          }
+                        ],
+                        "Pos": {
+                          "filename": "input.go",
+                          "offset": 299,
+                          "line": 16,
+                          "column": 9
+                        },
+                        "Rhs": [
+                          {
+                            "End": {
+                              "filename": "input.go",
+                              "offset": 304,
+                              "line": 16,
+                              "column": 14
+                            },
+                            "Name": "v",
+                            "NamePos": {
+                              "filename": "input.go",
+                              "offset": 303,
+                              "line": 16,
+                              "column": 13
+                            },
+                            "Pos": {
+                              "filename": "input.go",
+                              "offset": 303,
+                              "line": 16,
+                              "column": 13
+                            },
+                            "node": "*go/ast.Ident"
+                          }
+                        ],
+                        "Tok": "=",
+                        "TokPos": {
+                          "filename": "input.go",
+                          "offset": 301,
+                          "line": 16,
+                          "column": 11
+                        },
+                        "node": "*go/ast.AssignStmt"
+                      }
+                    ],
+                    "Case": {
+                      "filename": "input.go",
+                      "offset": 275,
+                      "line": 15,
+                      "column": 5
+                    },
+                    "Colon": {
+                      "filename": "input.go",
+                      "offset": 289,
+                      "line": 15,
+                      "column": 19
+                    },
+                    "Comm": {
+                      "End": {
+                        "filename": "input.go",
+                        "offset": 289,
+                        "line": 15,
+                        "column": 19
+                      },
+                      "Lhs": [
+                        {
+                          "End": {
+                            "filename": "input.go",
+                            "offset": 281,
+                            "line": 15,
+                            "column": 11
+                          },
+                          "Name": "v",
+                          "NamePos": {
+                            "filename": "input.go",
+                            "offset": 280,
+                            "line": 15,
+                            "column": 10
+                          },
+                          "Pos": {
+                            "filename": "input.go",
+                            "offset": 280,
+                            "line": 15,
+                            "column": 10
+                          },
+                          "node": "*go/ast.Ident"
+                        }
+                      ],
+                      "Pos": {
+                        "filename": "input.go",
+                        "offset": 280,
+                        "line": 15,
+                        "column": 10
+                      },
+                      "Rhs": [
+                        {
+                          "End": {
+                            "filename": "input.go",
+                            "offset": 289,
+                            "line": 15,
+                            "column": 19
+                          },
+                          "Op": "<-",
+                          "OpPos": {
+                            "filename": "input.go",
+                            "offset": 285,
+                            "line": 15,
+                            "column": 15
+                          },
+                          "Pos": {
+                            "filename": "input.go",
+                            "offset": 285,
+                            "line": 15,
+                            "column": 15
+                          },
+                          "X": {
+                            "End": {
+                              "filename": "input.go",
+                              "offset": 289,
+                              "line": 15,
+                              "column": 19
+                            },
+                            "Name": "ch",
+                            "NamePos": {
+                              "filename": "input.go",
+                              "offset": 287,
+                              "line": 15,
+                              "column": 17
+                            },
+                            "Pos": {
+                              "filename": "input.go",
+                              "offset": 287,
+                              "line": 15,
+                              "column": 17
+                            },
+                            "node": "*go/ast.Ident"
+                          },
+                          "node": "*go/ast.UnaryExpr"
+                        }
+                      ],
+                      "Tok": ":=",
+                      "TokPos": {
+                        "filename": "input.go",
+                        "offset": 282,
+                        "line": 15,
+                        "column": 12
+                      },
+                      "node": "*go/ast.AssignStmt"
+                    },
+                    "End": {
+                      "filename": "input.go",
+                      "offset": 304,
+                      "line": 16,
+                      "column": 14
+                    },
+                    "Pos": {
+                      "filename": "input.go",
+                      "offset": 275,
+                      "line": 15,
+                      "column": 5
+                    },
+                    "node": "*go/ast.CommClause"
+                  },
+                  {
+                    "Body": null,
+                    "Case": {
+                      "filename": "input.go",
+                      "offset": 309,
+                      "line": 17,
+                      "column": 5
+                    },
+                    "Colon": {
+                      "filename": "input.go",
+                      "offset": 316,
+                      "line": 17,
+                      "column": 12
+                    },
+                    "Comm": null,
+                    "End": {
+                      "filename": "input.go",
+                      "offset": 317,
+                      "line": 17,
+                      "column": 13
+                    },
+                    "Pos": {
+                      "filename": "input.go",
+                      "offset": 309,
+                      "line": 17,
+                      "column": 5
+                    },
+                    "node": "*go/ast.CommClause"
+                  }
+                ],
+                "Pos": {
+                  "filename": "input.go",
+                  "offset": 269,
+                  "line": 14,
+                  "column": 12
+                },
+                "Rbrace": {
+                  "filename": "input.go",
+                  "offset": 322,
+                  "line": 18,
+                  "column": 5
+                },
+                "node": "*go/ast.BlockStmt"
+              },
+              "End": {
+                "filename": "input.go",
+                "offset": 323,
+                "line": 18,
+                "column": 6
+              },
+              "Pos": {
+                "filename": "input.go",
+                "offset": 262,
+                "line": 14,
+                "column": 5
+              },
+              "Select": {
+                "filename": "input.go",
+                "offset": 262,
+                "line": 14,
+                "column": 5
+              },
+              "node": "*go/ast.SelectStmt"
+            }
+          ],
+          "Pos": {
+            "filename": "input.go",
+            "offset": 59,
+            "line": 3,
+            "column": 49
+          },
+          "Rbrace": {
+            "filename": "input.go",
+            "offset": 324,
+            "line": 19,
+            "column": 1
+          },
+          "node": "*go/ast.BlockStmt"
+        },
+        "Doc": null,
+        "End": {
+          "filename": "input.go",
+          "offset": 325,
+          "line": 19,
+          "column": 2
+        },
+        "Name": {
+          "End": {
+            "filename": "input.go",
+            "offset": 17,
+            "line": 3,
+            "column": 7
+          },
+          "Name": "f",
+          "NamePos": {
+            "filename": "input.go",
+            "offset": 16,
+            "line": 3,
+            "column": 6
+          },
+          "Pos": {
+            "filename": "input.go",
+            "offset": 16,
+            "line": 3,
+            "column": 6
+          },
+          "node": "*go/ast.Ident"
+        },
+        "Pos": {
+          "filename": "input.go",
+          "offset": 11,
+          "line": 3,
+          "column": 1
+        },
+        "Recv": null,
+        "Type": {
+          "End": {
+            "filename": "input.go",
+            "offset": 58,
+            "line": 3,
+            "column": 48
+          },
+          "Func": {
+            "filename": "input.go",
+            "offset": 11,
+            "line": 3,
+            "column": 1
+          },
+          "Params": {
+            "Closing": {
+              "filename": "input.go",
+              "offset": 57,
+              "line": 3,
+              "column": 47
+            },
+            "End": {
+              "filename": "input.go",
+              "offset": 58,
+              "line": 3,
+              "column": 48
+            },
+            "List": [
+              {
+                "Comment": null,
+                "Doc": null,
+                "End": {
+                  "filename": "input.go",
+                  "offset": 31,
+                  "line": 3,
+                  "column": 21
+                },
+                "Names": [
+                  {
+                    "End": {
+                      "filename": "input.go",
+                      "offset": 20,
+                      "line": 3,
+                      "column": 10
+                    },
+                    "Name": "ch",
+                    "NamePos": {
+                      "filename": "input.go",
+                      "offset": 18,
+                      "line": 3,
+                      "column": 8
+                    },
+                    "Pos": {
+                      "filename": "input.go",
+                      "offset": 18,
+                      "line": 3,
+                      "column": 8
+                    },
+                    "node": "*go/ast.Ident"
+                  }
+                ],
+                "Pos": {
+                  "filename": "input.go",
+                  "offset": 18,
+                  "line": 3,
+                  "column": 8
+                },
+                "Tag": null,
+                "Type": {
+                  "Arrow": {
+                    "filename": "input.go",
+                    "offset": 21,
+                    "line": 3,
+                    "column": 11
+                  },
+                  "Begin": {
+                    "filename": "input.go",
+                    "offset": 21,
+                    "line": 3,
+                    "column": 11
+                  },
+                  "Dir": 2,
+                  "End": {
+                    "filename": "input.go",
+                    "offset": 31,
+                    "line": 3,
+                    "column": 21
+                  },
+                  "Pos": {
+                    "filename": "input.go",
+                    "offset": 21,
+                    "line": 3,
+                    "column": 11
+                  },
+                  "Value": {
+                    "End": {
+                      "filename": "input.go",
+                      "offset": 31,
+                      "line": 3,
+                      "column": 21
+                    },
+                    "Name": "int",
+                    "NamePos": {
+                      "filename": "input.go",
+                      "offset": 28,
+                      "line": 3,
+                      "column": 18
+                    },
+                    "Pos": {
+                      "filename": "input.go",
+                      "offset": 28,
+                      "line": 3,
+                      "column": 18
+                    },
+                    "node": "*go/ast.Ident"
+                  },
+                  "node": "*go/ast.ChanType"
+                },
+                "node": "*go/ast.Field"
+              },
+              {
+                "Comment": null,
+                "Doc": null,
+                "End": {
+                  "filename": "input.go",
+                  "offset": 47,
+                  "line": 3,
+                  "column": 37
+                },
+                "Names": [
+                  {
+                    "End": {
+                      "filename": "input.go",
+                      "offset": 36,
+                      "line": 3,
+                      "column": 26
+                    },
+                    "Name": "out",
+                    "NamePos": {
+                      "filename": "input.go",
+                      "offset": 33,
+                      "line": 3,
+                      "column": 23
+                    },
+                    "Pos": {
+                      "filename": "input.go",
+                      "offset": 33,
+                      "line": 3,
+                      "column": 23
+                    },
+                    "node": "*go/ast.Ident"
+                  }
+                ],
+                "Pos": {
+                  "filename": "input.go",
+                  "offset": 33,
+                  "line": 3,
+                  "column": 23
+                },
+                "Tag": null,
+                "Type": {
+                  "Arrow": {
+                    "filename": "input.go",
+                    "offset": 41,
+                    "line": 3,
+                    "column": 31
+                  },
+                  "Begin": {
+                    "filename": "input.go",
+                    "offset": 37,
+                    "line": 3,
+                    "column": 27
+                  },
+                  "Dir": 1,
+                  "End": {
+                    "filename": "input.go",
+                    "offset": 47,
+                    "line": 3,
+                    "column": 37
+                  },
+                  "Pos": {
+                    "filename": "input.go",
+                    "offset": 37,
+                    "line": 3,
+                    "column": 27
+                  },
+                  "Value": {
+                    "End": {
+                      "filename": "input.go",
+                      "offset": 47,
+                      "line": 3,
+                      "column": 37
+                    },
+                    "Name": "int",
+                    "NamePos": {
+                      "filename": "input.go",
+                      "offset": 44,
+                      "line": 3,
+                      "column": 34
+                    },
+                    "Pos": {
+                      "filename": "input.go",
+                      "offset": 44,
+                      "line": 3,
+                      "column": 34
+                    },
+                    "node": "*go/ast.Ident"
+                  },
+                  "node": "*go/ast.ChanType"
+                },
+                "node": "*go/ast.Field"
+              },
+              {
+                "Comment": null,
+                "Doc": null,
+                "End": {
+                  "filename": "input.go",
+                  "offset": 57,
+                  "line": 3,
+                  "column": 47
+                },
+                "Names": [
+                  {
+                    "End": {
+                      "filename": "input.go",
+                      "offset": 51,
+                      "line": 3,
+                      "column": 41
+                    },
+                    "Name": "xs",
+                    "NamePos": {
+                      "filename": "input.go",
+                      "offset": 49,
+                      "line": 3,
+                      "column": 39
+                    },
+                    "Pos": {
+                      "filename": "input.go",
+                      "offset": 49,
+                      "line": 3,
+                      "column": 39
+                    },
+                    "node": "*go/ast.Ident"
+                  }
+                ],
+                "Pos": {
+                  "filename": "input.go",
+                  "offset": 49,
+                  "line": 3,
+                  "column": 39
+                },
+                "Tag": null,
+                "Type": {
+                  "Elt": {
+                    "End": {
+                      "filename": "input.go",
+                      "offset": 57,
+                      "line": 3,
+                      "column": 47
+                    },
+                    "Name": "int",
+                    "NamePos": {
+                      "filename": "input.go",
+                      "offset": 54,
+                      "line": 3,
+                      "column": 44
+                    },
+                    "Pos": {
+                      "filename": "input.go",
+                      "offset": 54,
+                      "line": 3,
+                      "column": 44
+                    },
+                    "node": "*go/ast.Ident"
+                  },
+                  "End": {
+                    "filename": "input.go",
+                    "offset": 57,
+                    "line": 3,
+                    "column": 47
+                  },
+                  "Lbrack": {
+                    "filename": "input.go",
+                    "offset": 52,
+                    "line": 3,
+                    "column": 42
+                  },
+                  "Len": null,
+                  "Pos": {
+                    "filename": "input.go",
+                    "offset": 52,
+                    "line": 3,
+                    "column": 42
+                  },
+                  "node": "*go/ast.ArrayType"
+                },
+                "node": "*go/ast.Field"
+              }
+            ],
+            "Opening": {
+              "filename": "input.go",
+              "offset": 17,
+              "line": 3,
+              "column": 7
+            },
+            "Pos": {
+              "filename": "input.go",
+              "offset": 17,
+              "line": 3,
+              "column": 7
+            },
+            "node": "*go/ast.FieldList"
+          },
+          "Pos": {
+            "filename": "input.go",
+            "offset": 11,
+            "line": 3,
+            "column": 1
+          },
+          "Results": null,
+          "TypeParams": null,
+          "node": "*go/ast.FuncType"
+        },
+        "node": "*go/ast.FuncDecl"
+      }
+    ],
+    "Doc": null,
+    "End": {
+      "filename": "input.go",
+      "offset": 325,
+      "line": 19,
+      "column": 2
+    },
+    "FileEnd": {
+      "filename": "input.go",
+      "offset": 326,
+      "line": 19,
+      "column": 3
+    },
+    "FileStart": {
+      "filename": "input.go",
+      "offset": 0,
+      "line": 1,
+      "column": 1
+    },
+    "GoVersion": "",
+    "Imports": null,
+    "Name": {
+      "End": {
+        "filename": "input.go",
+        "offset": 9,
+        "line": 1,
+        "column": 10
+      },
+      "Name": "p",
+      "NamePos": {
+        "filename": "input.go",
+        "offset": 8,
+        "line": 1,
+        "column": 9
+      },
+      "Pos": {
+        "filename": "input.go",
+        "offset": 8,
+        "line": 1,
+        "column": 9
+      },
+      "node": "*go/ast.Ident"
+    },
+    "Package": {
+      "filename": "input.go",
+      "offset": 0,
+      "line": 1,
+      "column": 1
+    },
+    "Pos": {
+      "filename": "input.go",
+      "offset": 0,
+      "line": 1,
+      "column": 1
+    },
+    "node": "*go/ast.File"
+  },
+  "errors": []
+}

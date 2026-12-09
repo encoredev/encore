@@ -1,0 +1,48 @@
+[package]
+name = "encore-call-signing"
+version = "0.1.0"
+description = "The Encore signing service: signing and verifying calls between containers for gateway programs"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+# The signing service (encore_gateway ADR 0002): the supervisor, which holds
+# the keys that sign and verify calls between containers, signs and verifies
+# them for its gateway programs, which hold none, over a unix socket. The
+# server is the supervisor's, the client a gateway program's, through the SDK
+# core; a crate of its own so neither links the other's side of the gateway.
+
+[lib]
+name = "encore_call_signing"
+path = "src/lib.rs"
+
+[features]
+# Applying a signature to pingora's request headers, for a gateway program,
+# whose upstream requests are pingora's.
+pingora = ["dep:pingora-http", "encore-reqauth/pingora"]
+
+[dependencies]
+encore-os = { path = "../encore_os", version = "0.1.0" }
+# The runtime config the server reads its methods, services and gateways
+# from, and the gRPC service it serves.
+encore-runtimecfg = { path = "../encore_runtimecfg", version = "0.1.0", features = ["signing"] }
+# The signature itself: the protocol and code everything that signs uses.
+encore-reqauth = { path = "../encore_reqauth", version = "0.1.0" }
+http = "1.0"
+# The client dials the socket as encore-pubsub-push dials a push socket.
+hyper-util = { version = "0.1", features = ["tokio"] }
+thiserror = "1.0"
+tokio = { version = "1.38", features = ["net", "time"] }
+# The server's connections, as a stream of accepted sockets.
+futures-util = "0.3"
+tonic = "0.14"
+tower = { version = "0.4", default-features = false, features = ["util"] }
+tracing = "0.1"
+pingora-http = { version = "0.9", optional = true }
+
+[dev-dependencies]
+encore-call-signing = { path = ".", features = ["pingora"] }
+# Dating the platform's signed requests.
+httpdate = "1.0.3"
+tempfile = "3"
+tokio = { version = "1.38", features = ["macros", "rt-multi-thread", "sync"] }

@@ -1,0 +1,681 @@
+---
+title: "sdk.encore.dev/v2/encoretest/system"
+toc: true
+---
+
+Package system provides helpers for system tests: waiting for the application to settle, reaching it with custom clients or a managed browser, and inspecting recorded telemetry.
+
+While a test inside a service package runs in isolation, a test in a system test suite (a package directory containing encore.systest.json) runs against the full application in a test session. Services start lazily on first request—just as under `encore run`—using the test secrets, test configs, and session infrastructure. System tests begin with [sdk.encore.dev/v2/encoretest.Begin](/go/runtime/testing#begin), just like unit tests.
+
+```go
+var billing = postgres.Named("billing")
+
+func TestPlacingAnOrderChargesTheCard(t *testing.T) {
+	ctx := encoretest.Begin(t)
+
+	order, err := orders.Place(ctx, &orders.PlaceParams{SKU: "tee", Qty: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Wait for billing's subscription to process the order event.
+	system.Settled(ctx)
+
+	var amount int64
+	err = billing.QueryRow(ctx, "SELECT amount FROM charges WHERE order_id = $1", order.ID).Scan(&amount)
+	if err != nil || amount != 4000 {
+		t.Fatalf("charged %d, %v; want 4000", amount, err)
+	}
+}
+```
+
+A system test can call any service and access any resource declared by the application, either by name or through a service's own declaration.
+
+By default, each test gets isolated instances of every database, Redis database, and object bucket (with databases migrated and other resources empty). All service work triggered by the test operates on that test's isolated data, allowing tests to run safely in parallel.
+
+A test can also start from an [sdk.encore.dev/v2/encoretest.Fixture](/go/runtime/testing#fixture). Its setup calls into the application, and once all resulting work settles, the resulting state across every database, bucket, and Redis database is saved and copied for each test using the fixture.
+
+Background work not tied to a request (such as a worker loop or polling job) runs against the session's shared data, which isolated tests do not see. To test such behavior, set "data": "shared" in encore.systest.json so tests share that data with the background workers and with each other.
+
+Messages published in a system test are delivered to their subscriptions in the services that declare them. Use [Settled](#settled) to wait for processing to finish; [sdk.encore.dev/v2/encoretest.Deliver](/go/runtime/testing#deliver) and [sdk.encore.dev/v2/encoretest.Published](/go/runtime/testing#published) are not used in system tests. Similarly, secrets and configs cannot be overridden per test because services read their own values from secrets.test.toml and test config files.
+
+Each test is assigned an ID that propagates automatically across all calls and messages it triggers, enabling [Telemetry](#telemetry) and automatic failure logs. Calls using the context from encoretest.Begin carry this ID, as do calls with an unbound context on the test's goroutine (or a child goroutine) or when only one test is running; otherwise, calling without a test context while multiple tests run panics. Custom clients outside the Encore SDK can connect via [URL](#url) and propagate the test ID using [Headers](#headers).
+
+To test application frontends, use [Browser](#browser) to connect a browser automation tool to a headless Chromium managed by Encore. Requests made by pages carry the test ID automatically, and page activity is recorded on failure.
+
+Run system tests with `encore test`, or `go test` inside the suite directory.
+
+## Functions
+
+### Headers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L226" />
+
+```go
+func Headers(ctx context.Context) http.Header
+```
+
+Headers returns the HTTP headers needed for a custom client to associate a request with the test of ctx, including the test's Request Context ID and active trace context.
+
+```go
+req, err := http.NewRequestWithContext(ctx, "GET", system.URL(ctx, "api")+"/health", nil)
+if err != nil {
+	t.Fatal(err)
+}
+req.Header = system.Headers(ctx)
+```
+
+Headers fails the test if called outside a system test.
+
+### Settled
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L171" />
+
+```go
+func Settled(ctx context.Context, opts ...SettleOption)
+```
+
+Settled blocks until all work triggered by the test associated with ctx has completed: no in-flight requests to services or gateways, and no Pub/Sub messages queued, in progress, or awaiting retry. It waits up to 30 seconds (or the duration passed to [Within](#within)) and fails the test with details of any remaining work if the timeout expires.
+
+Settled only waits for work carrying this test's ID—not work from other parallel tests or unrelated background activity. If a service drops its request context when calling another service, that downstream work loses the test ID, is not waited for, and runs against shared data instead; check [Telemetry](#telemetry) to identify calls that lost context.
+
+In suites configured with "data": "shared", Settled waits for all in-flight work across the application.
+
+```go
+orders.Place(ctx, params)   // publishes order-placed
+system.Settled(ctx)         // billing has handled it
+```
+
+Detached goroutines that continue running after a service responds are not tracked by Settled.
+
+Settled fails the test if called outside a system test.
+
+### URL
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L199" />
+
+```go
+func URL(ctx context.Context, name string) string
+```
+
+URL returns the base URL of the named gateway or frontend in the test session, for use with custom clients such as http.Client or WebSocket clients. Frontends start lazily on first connection.
+
+Clients from sdk.encore.dev/v2/clients and generated clients propagate the test context automatically. Custom clients should attach [Headers](#headers) to their requests.
+
+URL fails the test if no gateway or frontend with the given name exists, or if called outside a system test.
+
+## Types
+
+### BrowserOption
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L24" />
+
+```go
+type BrowserOption interface {
+	// contains filtered or unexported methods
+}
+```
+
+BrowserOption configures [Browser](#browser). Available options are [Record](#record), [BrowserArgs](#browserargs), and [Window](#window).
+
+#### BrowserArgs
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L62" />
+
+```go
+func BrowserArgs(args ...string) BrowserOption
+```
+
+BrowserArgs appends extra command-line arguments to the browser launch flags after Encore's defaults.
+
+#### Record
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L56" />
+
+```go
+func Record(when RecordWhen) BrowserOption
+```
+
+Record controls when the browser recording is saved, overriding the default [RecordFailed](#recordwhen) behavior.
+
+#### Window
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L68" />
+
+```go
+func Window(width, height int) BrowserOption
+```
+
+Window sets the browser viewport size in CSS pixels, overriding the default 1280×800.
+
+### Log
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L204" />
+
+```go
+type Log struct {
+	Time time.Time
+	// Level is "error", "warn", "info", "debug", "trace", or empty if unknown.
+	Level   string
+	Body    string
+	Service string
+	// TraceID and SpanID identify the span in which the log was emitted, if any.
+	TraceID string
+	SpanID  string
+	// EventName is set for structured events rather than plain log lines.
+	EventName  string
+	Attributes map[string]any
+}
+```
+
+Log represents a log line emitted by a service or a request event captured by Encore.
+
+### LostContext
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L37" />
+
+```go
+type LostContext struct {
+	// Caller is the service that made the call, when known (from its parent
+	// span).
+	Caller string `json:"caller"`
+	// Service is the target service that was called.
+	Service string `json:"service"`
+	Method  string `json:"method"`
+	Path    string `json:"path"`
+	// Verdict describes how context was lost: "context_dropped" (in the
+	// request's trace without Request Context), "detached" (started a new
+	// trace), or "untraced" (no trace context).
+	Verdict string `json:"verdict"`
+	// OfTest reports whether the call definitely belonged to this test (part
+	// of its trace), as opposed to merely occurring while the test was
+	// running (which could belong to a concurrent test).
+	OfTest bool `json:"of_test"`
+}
+```
+
+LostContext describes an inter-service call that failed to propagate its request context and therefore lost the test ID, causing the downstream service to operate on shared data instead of the test's isolated data.
+
+### RecordWhen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L42" />
+
+```go
+type RecordWhen string
+```
+
+RecordWhen controls when browser recordings are retained. See [Record](#record).
+
+```go
+const (
+	// RecordFailed keeps recordings only for failed tests. This is the
+	// default unless overridden by ENCORE_TEST_RECORD.
+	RecordFailed RecordWhen = "failed"
+	// RecordAll keeps recordings for every test.
+	RecordAll RecordWhen = "all"
+	// RecordOff disables browser recordings.
+	RecordOff RecordWhen = "off"
+)
+```
+
+### Recorded
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L16" />
+
+```go
+type Recorded struct {
+	// TestID is the test's unique ID, propagated across its calls and
+	// messages and attached to spans as the encore.test.id attribute.
+	TestID string
+	// Spans contains all spans from traces triggered by the test, ordered by
+	// start time, including the test's own trace and any Pub/Sub delivery
+	// traces.
+	Spans []*Span
+	// Logs contains log entries emitted in those traces and request events
+	// captured by Encore, ordered by timestamp.
+	Logs []Log
+
+}
+```
+
+Recorded holds the telemetry captured by the application for a single system test. See [Telemetry](#telemetry).
+
+#### Telemetry
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L269" />
+
+```go
+func Telemetry(ctx context.Context, opts ...TelemetryOption) *Recorded
+```
+
+Telemetry returns everything the application recorded for the test of ctx after waiting for it to settle (see [Settled](#settled)): all spans triggered by the test—including service requests, inter-service calls, database queries, and Pub/Sub deliveries—along with log lines emitted in those traces. Pass [Within](#within) to change the settle timeout or [WithoutSettling](#withoutsettling) to read telemetry immediately.
+
+Each span's [Span.What](#span) classifies the operation so tests can assert on it:
+
+```go
+recorded := system.Telemetry(ctx)
+if n := len(recorded.Requests(system.What{Service: "catalog"})); n != 1 {
+	t.Errorf("catalog was called %d times, want once", n)
+}
+for _, d := range recorded.Deliveries() {
+	if !d.What.Handled {
+		t.Errorf("%s was not handled", d.Name)
+	}
+}
+if errs := recorded.Errors(); len(errs) > 0 {
+	t.Errorf("the app reported errors: %v", errs)
+}
+```
+
+[Recorded.String](#recordedstring) formats the call tree logged on test failure, and [Recorded.Shape](#recordedshape) strips run-specific values (IDs, timestamps, durations) for stable snapshot comparisons.
+
+Telemetry fails the test if the application does not settle in time or if called outside a system test.
+
+#### Recorded.Deliveries
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L244" />
+
+```go
+func (r *Recorded) Deliveries(matches ...What) []*Span
+```
+
+Deliveries returns all Pub/Sub delivery-attempt spans in chronological order. If matches are provided, only spans matching at least one filter (for example, What&#123;Topic: "signups", Subscription: "welcome"&#125;) are returned.
+
+#### Recorded.Errors
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L278" />
+
+```go
+func (r *Recorded) Errors() []string
+```
+
+Errors returns human-readable descriptions of every error observed during the test: 5xx responses, failed spans, failed Pub/Sub deliveries, calls that lost request context, and error-level log lines.
+
+#### Recorded.LostContext
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L287" />
+
+```go
+func (r *Recorded) LostContext() []LostContext
+```
+
+LostContext returns deduplicated inter-service calls that lost their request context (and thus the test ID), ordered with calls definitively from this test first, followed by concurrent calls observed while the test ran. Check this if a test does not see expected changes in its isolated data. [Recorded.String](#recordedstring) also lists these calls below the trace tree.
+
+#### Recorded.Publishes
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L237" />
+
+```go
+func (r *Recorded) Publishes(matches ...What) []*Span
+```
+
+Publishes returns all Pub/Sub publish spans in chronological order. If matches are provided, only spans matching at least one filter (for example, What&#123;Topic: "signups"&#125;) are returned.
+
+#### Recorded.Queries
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L230" />
+
+```go
+func (r *Recorded) Queries(matches ...What) []*Span
+```
+
+Queries returns all database query spans in chronological order. If matches are provided, only spans matching at least one filter (for example, What&#123;Database: "orders"&#125;) are returned.
+
+#### Recorded.Requests
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L223" />
+
+```go
+func (r *Recorded) Requests(matches ...What) []*Span
+```
+
+Requests returns all service and gateway request spans in chronological order. If matches are provided, only spans matching at least one [What](#what) filter (see [What.Matches](#whatmatches)) are returned.
+
+```go
+recorded.Requests(system.What{Service: "catalog", Caller: "test"})
+```
+
+#### Recorded.Shape
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L302" />
+
+```go
+func (r *Recorded) Shape() string
+```
+
+Shape returns a normalized version of [Recorded.String](#recordedstring) with run-specific values (IDs, timestamps, durations, cold starts) stripped out, suitable for snapshot testing. Overlapping sibling spans are sorted by name so concurrent calls produce a deterministic shape.
+
+#### Recorded.String
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L294" />
+
+```go
+func (r *Recorded) String() string
+```
+
+String formats the recorded activity as an indented tree of requests and deliveries with statuses, durations, and any [Recorded.LostContext](#recordedlostcontext) calls. This is the summary automatically logged when a system test fails.
+
+### SettleOption
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L86" />
+
+```go
+type SettleOption interface {
+	// contains filtered or unexported methods
+}
+```
+
+SettleOption configures [Settled](#settled). See [Within](#within).
+
+### Span
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L56" />
+
+```go
+type Span struct {
+	TraceID string
+	SpanID  string
+	// ParentSpanID is the parent span's ID, or empty for a root span.
+	ParentSpanID string
+	Name         string
+	Kind         SpanKind
+	// Service is the service that recorded the span (or the app name for the
+	// test's own spans).
+	Service string
+	// Scope is the instrumentation scope that produced the span.
+	Scope string
+	Start time.Time
+	End   time.Time
+	// Status indicates whether the span succeeded or failed, with details in
+	// StatusMessage.
+	Status        SpanStatus
+	StatusMessage string
+	// Attributes holds span attributes (strings, bools, int64s, float64s, and
+	// slices or maps thereof).
+	Attributes map[string]any
+	Events     []SpanEvent
+	// Links holds references to related spans (for example, a delivery span
+	// linked to the publish span of its message).
+	Links []SpanLink
+	// What classifies the operation this span represents.
+	What What
+}
+```
+
+Span represents a single recorded trace span.
+
+#### Span.Duration
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L87" />
+
+```go
+func (s *Span) Duration() time.Duration
+```
+
+Duration returns the elapsed duration of the span, or 0 if End precedes Start.
+
+### SpanEvent
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L115" />
+
+```go
+type SpanEvent struct {
+	Name       string
+	Time       time.Time
+	Attributes map[string]any
+}
+```
+
+SpanEvent represents a timestamped event recorded on a span.
+
+### SpanKind
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L95" />
+
+```go
+type SpanKind string
+```
+
+SpanKind classifies a span's role in a trace.
+
+```go
+const (
+	SpanInternal SpanKind = "internal"
+	SpanServer   SpanKind = "server"
+	SpanClient   SpanKind = "client"
+	SpanProducer SpanKind = "producer"
+	SpanConsumer SpanKind = "consumer"
+)
+```
+
+### SpanLink
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L122" />
+
+```go
+type SpanLink struct {
+	TraceID string
+	SpanID  string
+}
+```
+
+SpanLink references another span in the same or another trace.
+
+### SpanStatus
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L106" />
+
+```go
+type SpanStatus string
+```
+
+SpanStatus indicates the outcome of a span.
+
+```go
+const (
+	StatusUnset SpanStatus = "unset"
+	StatusOK    SpanStatus = "ok"
+	StatusError SpanStatus = "error"
+)
+```
+
+### TelemetryOption
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L92" />
+
+```go
+type TelemetryOption interface {
+	// contains filtered or unexported methods
+}
+```
+
+TelemetryOption configures [Telemetry](#telemetry). Available options are [Within](#within) and [WithoutSettling](#withoutsettling).
+
+#### WithoutSettling
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L131" />
+
+```go
+func WithoutSettling() TelemetryOption
+```
+
+WithoutSettling instructs [Telemetry](#telemetry) to return whatever has been recorded so far without waiting for the application to settle.
+
+### TestBrowser
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L74" />
+
+```go
+type TestBrowser struct {
+	// WSEndpoint is the Chrome DevTools Protocol WebSocket URL to connect
+	// automation clients to (for example, chromedp's NewRemoteAllocator or
+	// rod's ControlURL).
+	WSEndpoint string
+	// Recording is the path to the self-contained HTML recording written when
+	// the test ends, pairing page playback with test and app telemetry. Empty
+	// when recording is disabled or not retained.
+	Recording string
+
+	// s is the owning test scope, used to report failures from URL.
+
+	// steps reports named test steps to the browser session.
+
+}
+```
+
+TestBrowser represents the managed browser instance for a system test. See [Browser](#browser).
+
+#### Browser
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L125" />
+
+```go
+func Browser(ctx context.Context, opts ...BrowserOption) *TestBrowser
+```
+
+Browser returns the headless Chromium instance managed by Encore for the test of ctx. It starts lazily on the first call (when opts take effect) and shuts down automatically when the test ends.
+
+The browser is wired into the test session just like SDK calls:
+
+  - Pages reach frontends and gateways at their normal `encore run` addresses (such as [http://localhost:4000](http://localhost:4000)), routed transparently to the test session. Use [TestBrowser.URL](#testbrowserurl) to get the URL to open.
+  - Requests made by pages carry the test ID automatically, so backend work runs on the test's isolated data and [Settled](#settled) waits for it.
+  - Browser actions, network requests, console errors, uncaught exceptions, and failed requests appear in [Telemetry](#telemetry) alongside the backend spans they trigger.
+  - Page activity is recorded; on failure, the test logs the path to the HTML replay file ([TestBrowser.Recording](#testbrowser)).
+
+For chromedp, prefer sdk.encore.dev/v2/encoretest/system/chromedp, which connects automatically and records test statements as steps. Use Browser directly for any other DevTools Protocol client:
+
+```go
+b := system.Browser(ctx)
+browser := rod.New().ControlURL(b.WSEndpoint).MustConnect()
+page := browser.MustPage(b.URL("web"))
+```
+
+Encore downloads the browser/chromium component automatically the first time a test requests a browser.
+
+Browser fails the test if called outside a system test or if the browser fails to start.
+
+#### TestBrowser.BeginStep
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L251" />
+
+```go
+func (b *TestBrowser) BeginStep(name, file string, line int) (end func(err error))
+```
+
+BeginStep starts a named step at the given source file and line (pass an empty file to omit location) and returns a function to end it with an optional error. Browser actions and requests occurring until end is called are recorded under the step.
+
+BeginStep is intended for browser tool adapters; tests should normally use [TestBrowser.Step](#testbrowserstep). It blocks until the session acknowledges the step so subsequent browser commands stay ordered. If the session cannot be reached, further step notifications are silently skipped.
+
+#### TestBrowser.Step
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L226" />
+
+```go
+func (b *TestBrowser) Step(name string, fn func() error) error
+```
+
+Step runs fn as a named step in the test's telemetry and browser recording, capturing the caller's file and line. Browser actions and resulting requests executed during fn are grouped under name. If fn returns an error, the step is marked failed and the error is returned.
+
+```go
+err := b.Step("pay with a saved card", func() error {
+	return page.MustElement("#pay").Click(proto.InputMouseButtonLeft, 1)
+})
+```
+
+Use Step to group multiple actions under one label, or when using a browser tool without a dedicated step adapter.
+
+#### TestBrowser.URL
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L192" />
+
+```go
+func (b *TestBrowser) URL(name string) string
+```
+
+URL returns the URL that browser pages use to reach the named gateway or frontend (the same address used under `encore run`, routed to the test session by the browser proxy).
+
+Unlike the package-level [URL](#url) function, which returns direct session addresses for non-browser clients, TestBrowser.URL is intended for pages loaded inside the managed browser.
+
+URL fails the test if no gateway or frontend with the given name exists.
+
+### WaitOption
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L97" />
+
+```go
+type WaitOption interface {
+	SettleOption
+	TelemetryOption
+}
+```
+
+WaitOption configures both [Settled](#settled) and [Telemetry](#telemetry). See [Within](#within).
+
+#### Within
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L121" />
+
+```go
+func Within(timeout time.Duration) WaitOption
+```
+
+Within sets the maximum duration [Settled](#settled) and [Telemetry](#telemetry) wait for the application to settle, overriding the 30-second default. A timeout of zero or less keeps the default.
+
+### What
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L153" />
+
+```go
+type What struct {
+	Type WhatType
+
+	// Name is the test name (for [WhatTest]).
+	Name string
+
+	// Fields for [WhatRequest]:
+
+	// Service is the target service or receiving gateway name.
+	Service string
+	Method  string
+	Path    string
+	// Route is the matched route pattern from the service's API spec, if known.
+	Route string
+	// Endpoint is the matched endpoint name, if known.
+	Endpoint string
+	// Status is the HTTP response status code, or 0 if no response was sent.
+	Status int
+	// Caller is the initiator of the request: the calling service name,
+	// "test" for the test itself, or empty if the parent span is absent.
+	Caller string
+	// ColdStart is how long the request waited for the target service to start.
+	ColdStart time.Duration
+	// Propagation reports Encore's context-propagation verdict for an
+	// inter-service call (for example, "propagated").
+	Propagation string
+
+	// Fields for [WhatQuery]:
+
+	// Database is the database name the query ran against.
+	Database string
+	// Summary is a short description of the query (for example, "INSERT charges").
+	Summary   string
+	Statement string
+
+	// Fields for [WhatPublish] and [WhatDelivery]:
+
+	Topic     string
+	MessageID string
+
+	// Fields for [WhatDelivery]:
+
+	Subscription string
+	// Attempt is the 1-based delivery attempt number.
+	Attempt int
+	// Handled reports whether the subscription handler succeeded.
+	Handled bool
+}
+```
+
+What classifies a [Span](#span) and holds structured fields for matching in test assertions. Type determines which fields are populated; all other fields are zero.
+
+#### What.Matches
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L265" />
+
+```go
+func (w What) Matches(match What) bool
+```
+
+Matches reports whether w equals every non-zero field of match (including Type, if set). Zero-valued fields in match act as wildcards, so Matches cannot filter specifically for Handled == false or Status == 0.
+
+### WhatType
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L128" />
+
+```go
+type WhatType string
+```
+
+WhatType classifies the kind of operation a [Span](#span) represents.
+
+```go
+const (
+	// WhatTest is the root span representing the test itself.
+	WhatTest WhatType = "test"
+	// WhatRequest is a request handled by a service or received by a gateway,
+	// recorded by Encore even if the service does not emit its own spans.
+	WhatRequest WhatType = "request"
+	// WhatQuery is a database query executed by a service or the test.
+	WhatQuery WhatType = "query"
+	// WhatPublish is a message published to a Pub/Sub topic.
+	WhatPublish WhatType = "publish"
+	// WhatDelivery is a single delivery attempt of a message to a subscription.
+	WhatDelivery WhatType = "delivery"
+	// WhatHop is an internal Encore proxy hop, such as forwarding a request
+	// or holding it while a service starts up.
+	WhatHop WhatType = "hop"
+	// WhatOther is any other span, such as custom application spans, Redis
+	// commands, or connection setup.
+	WhatOther WhatType = "other"
+)
+```

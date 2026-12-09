@@ -1,0 +1,12 @@
+{
+  "name": "orders",
+  "lang": "typescript",
+  "dev": { "cmd": ["bun", "run", "server.ts"] },
+  "api": {
+    "specs": [{ "type": "openapi", "spec": "openapi.yaml" }],
+    "expose": [
+      { "gateway": "api", "path": "/orders" },
+      { "gateway": "api", "path": "/orders/{id}" }
+    ]
+  }
+}

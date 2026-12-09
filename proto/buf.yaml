@@ -1,0 +1,6 @@
+# Buf module for the shared Encore proto tree. This is the single proto source;
+# crates compile from it via `../../proto` (tonic_build / connectrpc-build) and
+# TypeScript is generated from it via buf.gen.yaml.
+version: v2
+modules:
+  - path: .

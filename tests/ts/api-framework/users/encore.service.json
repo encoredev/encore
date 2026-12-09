@@ -1,0 +1,20 @@
+{
+  "name": "users",
+  "lang": "typescript",
+  "type": "encore-api",
+  "api": {
+    "expose": [
+      { "gateway": "api", "path": "/users" },
+      { "gateway": "api", "path": "/users/{id}" },
+      { "gateway": "api", "path": "/login" },
+      { "gateway": "api", "path": "/files/{*path}" },
+      { "gateway": "api", "path": "/hook" },
+      { "gateway": "api", "path": "/tags" },
+      { "gateway": "api", "path": "/remember" },
+      { "gateway": "api", "path": "/recall" },
+      { "gateway": "api", "path": "/chat/{room}" },
+      { "gateway": "api", "path": "/sum" },
+      { "gateway": "api", "path": "/countdown" }
+    ]
+  }
+}

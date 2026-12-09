@@ -1,0 +1,620 @@
+---
+title: "sdk.encore.dev/v2/pubsub"
+toc: true
+---
+
+Package pubsub provides typed Pub/Sub topics and subscriptions. Declare a topic as a package-level variable parameterized by its message type, and attach subscriptions with a handler function.
+
+```go
+type SignupEvent struct {
+	UserID string
+}
+
+var Signups = pubsub.NewTopic[*SignupEvent]("signups", pubsub.TopicConfig{})
+
+var _ = pubsub.NewSubscription(Signups, "send-welcome", pubsub.SubscriptionConfig[*SignupEvent]{
+	Handler: sendWelcome,
+})
+
+func sendWelcome(ctx context.Context, msg pubsub.Message[*SignupEvent]) error {
+	log.Printf("welcome, %s", msg.Data.UserID)
+	return nil
+}
+
+func signedUp(ctx context.Context, userID string) error {
+	_, err := Signups.Publish(ctx, &SignupEvent{UserID: userID})
+	return err
+}
+```
+
+## Encodings
+
+Message encoding is determined by the topic's type parameter: \[]byte is sent raw, [proto.Message](https://pkg.go.dev/google.golang.org/protobuf/proto#Message) values are encoded as protocol buffers, and all other types are encoded as JSON. Because encoding is part of the topic's type, publishers and subscribers always agree on the wire format.
+
+## Ordered topics
+
+An [OrderedTopic](#orderedtopic) delivers messages that share the same ordering key in publish order. Pass the ordering key to [OrderedTopic.Publish](#orderedtopicpublish).
+
+## Batches
+
+PublishBatch publishes up to [MaxBatchSize](#maxbatchsize) messages using as few requests as possible. Batch publishing is not atomic; partial failures return a [\*BatchError](#batcherror) detailing which messages failed and why.
+
+## References
+
+Topics cannot be passed around as values because Encore determines which services publish to a topic by statically analyzing calls to its methods. To pass a topic to helper code, create a permission-scoped reference with [TopicRef](#topicref) (or [OrderedTopicRef](#orderedtopicref)):
+
+```go
+var publisher = pubsub.TopicRef[pubsub.Publisher[*SignupEvent]](Signups)
+```
+
+## Constants
+
+### ContentTypeAttribute
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L74" />
+
+```go
+const ContentTypeAttribute = "encore_content_type"
+```
+
+ContentTypeAttribute is the attribute each published message carries its payload's format in: "application/json", "application/protobuf" for a [proto.Message](https://pkg.go.dev/google.golang.org/protobuf/proto#Message) topic, or "application/octet-stream" for a \[]byte topic. It tells a handler that takes the payload as bytes how to read them. A publisher that sets it in [Attributes](#attributes) keeps its own value, to name the format of a \[]byte payload, say.
+
+### MaxBatchSize
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/batch.go#L15" />
+
+```go
+const MaxBatchSize = 1000
+```
+
+MaxBatchSize is the maximum number of messages accepted by a single PublishBatch call.
+
+## Functions
+
+### OrderedTopicRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/refs.go#L77" />
+
+```go
+func OrderedTopicRef[P OrderedTopicPerms[T], T any](topic *OrderedTopic[T]) P
+```
+
+OrderedTopicRef returns a permission-scoped interface reference to an [OrderedTopic](#orderedtopic), analogous to [TopicRef](#topicref).
+
+```go
+var Changes = pubsub.NewOrderedTopic[Change](...)
+var ref = pubsub.OrderedTopicRef[pubsub.OrderedPublisher[Change]](Changes)
+```
+
+### TopicRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/refs.go#L42" />
+
+```go
+func TopicRef[P TopicPerms[T], T any](topic *Topic[T]) P
+```
+
+TopicRef returns a permission-scoped interface reference to topic that can be passed freely within a service, bypassing the static analysis restrictions on direct \*Topic values.
+
+The type argument P (satisfying [TopicPerms](#topicperms)) declares which operations the reference grants; the calling service receives those permissions, and the returned reference exposes only those methods.
+
+```go
+var MyTopic = pubsub.NewTopic[Msg](...)
+var ref = pubsub.TopicRef[pubsub.Publisher[Msg]](MyTopic)
+// ref.Publish(...) can now be used to publish messages to MyTopic.
+```
+
+## Types
+
+### Attributes
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L66" />
+
+```go
+type Attributes map[string]string
+```
+
+Attributes are key/value metadata pairs delivered alongside a message. Pass them to Publish to attach attributes that handlers receive in [Message](#message):
+
+```go
+Signups.Publish(ctx, event, pubsub.Attributes{"source": "web"})
+```
+
+If multiple Attributes options are provided, they are merged with later values overriding earlier ones for the same key.
+
+### BatchError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/batch.go#L48" />
+
+```go
+type BatchError struct {
+	// IDs holds the published message IDs in input order, with "" for each
+	// message that failed.
+	IDs []string
+	// Errs holds the per-message errors in input order, with nil for each
+	// message that succeeded.
+	Errs []error
+}
+```
+
+BatchError is returned by PublishBatch when some messages in a batch fail to publish. Inspect it with [errors.As](https://pkg.go.dev/errors#As):
+
+```go
+ids, err := Signups.PublishBatch(ctx, msgs)
+var batchErr *pubsub.BatchError
+if errors.As(err, &batchErr) {
+	for i, err := range batchErr.Errs {
+		if err != nil {
+			// msgs[i] was not published.
+		}
+	}
+}
+```
+
+#### BatchError.Error
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/batch.go#L57" />
+
+```go
+func (e *BatchError) Error() string
+```
+
+#### BatchError.Unwrap
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/batch.go#L75" />
+
+```go
+func (e *BatchError) Unwrap() []error
+```
+
+Unwrap returns the non-nil per-message errors so [errors.Is](https://pkg.go.dev/errors#Is) and [errors.As](https://pkg.go.dev/errors#As) inspect all failures in the batch.
+
+### BatchMessage
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/batch.go#L18" />
+
+```go
+type BatchMessage[T any] struct {
+	// Data is the message payload.
+	Data T
+	// Attributes are key/value metadata pairs published with the message.
+	Attributes Attributes
+}
+```
+
+BatchMessage is a single message in a batch passed to [Topic.PublishBatch](#topicpublishbatch).
+
+### Message
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L16" />
+
+```go
+type Message[T any] struct {
+	// ID is the unique message ID within its topic.
+	ID string
+	// Data is the decoded message payload.
+	Data T
+	// RawData is the raw encoded payload bytes before decoding.
+	RawData []byte
+	// Attributes holds the attributes published with the message, excluding
+	// Encore's internal Request Context attributes (which are extracted into
+	// the handler's context).
+	Attributes Attributes
+	// PublishTime is when the message was published.
+	PublishTime time.Time
+	// DeliveryAttempt is the 1-based delivery attempt number. On GCP, it counts
+	// the message's failed deliveries plus one, so a message redelivered
+	// because an earlier one with its ordering key failed may keep its number.
+	DeliveryAttempt int
+	// OrderingKey is the ordering key published with the message on an
+	// [OrderedTopic].
+	OrderingKey string
+}
+```
+
+Message represents a Pub/Sub message delivered to a subscription handler.
+
+### OrderedBatchMessage
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/batch.go#L27" />
+
+```go
+type OrderedBatchMessage[T any] struct {
+	// Data is the message payload.
+	Data T
+	// OrderingKey is the message's non-empty ordering key.
+	OrderingKey string
+	// Attributes are key/value metadata pairs published with the message.
+	Attributes Attributes
+}
+```
+
+OrderedBatchMessage is a single message in a batch passed to [OrderedTopic.PublishBatch](#orderedtopicpublishbatch).
+
+### OrderedPublisher
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/refs.go#L61" />
+
+```go
+type OrderedPublisher[T any] interface {
+	// Publish publishes a single message to the topic with an ordering key.
+	Publish(ctx context.Context, msg T, orderingKey string, opts ...PublishOption) (id string, err error)
+
+	// PublishBatch publishes a batch of ordered messages to the topic.
+	PublishBatch(ctx context.Context, msgs []OrderedBatchMessage[T]) (ids []string, err error)
+
+	// Meta returns metadata about the topic.
+	Meta() TopicMeta
+}
+```
+
+OrderedPublisher grants permission to publish messages to an [OrderedTopic](#orderedtopic). Use it with [OrderedTopicRef](#orderedtopicref), analogous to [Publisher](#publisher) with [TopicRef](#topicref).
+
+### OrderedTopic
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L213" />
+
+```go
+type OrderedTopic[T any] struct {
+	// contains filtered or unexported fields
+}
+```
+
+OrderedTopic is a Pub/Sub topic that delivers messages sharing the same ordering key in publish order.
+
+A failing message is retried before subsequent messages with the same key are delivered, which can cause a backlog behind it until the subscription's retry limit is reached. On GCP, later messages already received when one fails can be handled before its retry, and are then delivered again after it, so handlers must be idempotent. Cloud throughput limits apply: 300 messages/second per topic on AWS, and 1 MB/second per ordering key on GCP.
+
+#### NamedOrdered
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L223" />
+
+```go
+func NamedOrdered[T any](name string) *OrderedTopic[T]
+```
+
+NamedOrdered references an existing ordered topic by name. See [Named](#named).
+
+#### NewOrderedTopic
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L218" />
+
+```go
+func NewOrderedTopic[T any](name string, cfg TopicConfig) *OrderedTopic[T]
+```
+
+NewOrderedTopic declares a new ordered Pub/Sub topic. See [NewTopic](#newtopic).
+
+#### OrderedTopic.Meta
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L241" />
+
+```go
+func (t *OrderedTopic[T]) Meta() TopicMeta
+```
+
+Meta returns metadata about the topic.
+
+#### OrderedTopic.Name
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L238" />
+
+```go
+func (t *OrderedTopic[T]) Name() string
+```
+
+Name returns the topic's name.
+
+#### OrderedTopic.Publish
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L230" />
+
+```go
+func (t *OrderedTopic[T]) Publish(ctx context.Context, msg T, orderingKey string, opts ...PublishOption) (id string, err error)
+```
+
+Publish publishes msg with orderingKey and returns its message ID. Messages sharing the same orderingKey are delivered in publish order. See [Topic.Publish](#topicpublish) for options and Request Context propagation.
+
+#### OrderedTopic.PublishBatch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/batch.go#L107" />
+
+```go
+func (t *OrderedTopic[T]) PublishBatch(ctx context.Context, msgs []OrderedBatchMessage[T]) (ids []string, err error)
+```
+
+PublishBatch publishes up to [MaxBatchSize](#maxbatchsize) ordered messages (see [Topic.PublishBatch](#topicpublishbatch)). Messages sharing an ordering key are published in input order; if one fails, all subsequent messages with the same key also fail in the returned [\*BatchError](#batcherror). If any message has an empty OrderingKey, the entire batch is rejected without publishing.
+
+### OrderedTopicPerms
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/refs.go#L54" />
+
+```go
+type OrderedTopicPerms[T any] interface {
+	Publish(ctx context.Context, msg T, orderingKey string, opts ...PublishOption) (id string, err error)
+	Meta() TopicMeta
+}
+```
+
+OrderedTopicPerms constrains the permission interfaces accepted by [OrderedTopicRef](#orderedtopicref): [OrderedPublisher](#orderedpublisher), or an interface embedding it. Because Publish requires an ordering key, [Publisher](#publisher) cannot be used with ordered topics and [OrderedPublisher](#orderedpublisher) cannot be used with plain topics.
+
+### PublishOption
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L51" />
+
+```go
+type PublishOption interface {
+	// contains filtered or unexported methods
+}
+```
+
+PublishOption configures a publish operation. See [Attributes](#attributes).
+
+### Publisher
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/refs.go#L20" />
+
+```go
+type Publisher[T any] interface {
+	// Publish publishes a single message to the topic.
+	Publish(ctx context.Context, msg T, opts ...PublishOption) (id string, err error)
+
+	// PublishBatch publishes a batch of messages to the topic.
+	PublishBatch(ctx context.Context, msgs []BatchMessage[T]) (ids []string, err error)
+
+	// Meta returns metadata about the topic.
+	Meta() TopicMeta
+}
+```
+
+Publisher grants permission to publish messages to a [Topic](#topic). Pass it as the type parameter to [TopicRef](#topicref) to create a reference that can be passed freely within a service without triggering Encore's static analysis restrictions on \*Topic values:
+
+```go
+var MyTopic = pubsub.NewTopic[Msg](...)
+var ref = pubsub.TopicRef[pubsub.Publisher[Msg]](MyTopic)
+```
+
+### Subscribable
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L125" />
+
+```go
+type Subscribable[T any] interface {
+	// contains filtered or unexported methods
+}
+```
+
+Subscribable represents a topic that can be subscribed to: a [\*Topic](#topic) or an [\*OrderedTopic](#orderedtopic).
+
+### Subscription
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L130" />
+
+```go
+type Subscription[T any] struct {
+
+	// Topic decoder and handler used by encoretest.Deliver.
+
+}
+```
+
+Subscription represents a subscription to a Pub/Sub topic.
+
+#### NewSubscription
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L149" />
+
+```go
+func NewSubscription[T any](topic Subscribable[T], name string, cfg SubscriptionConfig[T]) *Subscription[T]
+```
+
+NewSubscription declares a subscription to topic. The subscription begins consuming messages once main calls encore.Start (if encore.Start is never called, Encore logs a warning). Because Encore provisions subscriptions by static analysis, NewSubscription must be called in a package-level variable declaration with a string literal name.
+
+Subscription names must be unique per topic, kebab-case (lowercase letters, digits, and hyphens, starting with a letter and ending with a letter or digit), and at most 63 characters. Do not rename a deployed subscription or its topic, as in-flight messages will be lost.
+
+#### Subscription.Name
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L207" />
+
+```go
+func (s *Subscription[T]) Name() string
+```
+
+Name returns the subscription's name.
+
+### SubscriptionConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L41" />
+
+```go
+type SubscriptionConfig[T any] struct {
+	// Handler processes each message delivered to the subscription. Required.
+	//
+	// Handler must not return until processing is complete. Returning nil
+	// acknowledges the message; returning an error or panicking triggers
+	// redelivery according to the retry settings.
+	Handler func(ctx context.Context, msg Message[T]) error
+
+	// AckDeadline is the duration a message is leased to the handler before
+	// being redelivered. For pull subscriptions, the runtime automatically
+	// extends the lease while the handler runs (up to 1 hour, or AckDeadline
+	// if longer). For push subscriptions (such as GCP push), AckDeadline is
+	// the hard deadline. Defaults to 30 seconds.
+	AckDeadline time.Duration
+
+	// MessageRetention is how long undelivered messages are retained. Defaults
+	// to 7 days.
+	MessageRetention time.Duration
+
+	// MinBackoff is the minimum delay before retrying a failed message.
+	// Defaults to 10 seconds.
+	MinBackoff time.Duration
+
+	// MaxBackoff is the maximum delay before retrying a failed message.
+	// Defaults to 10 minutes.
+	MaxBackoff time.Duration
+
+	// MaxAttempts is the maximum number of times a message is delivered,
+	// including the first delivery, before it is moved to the dead-letter
+	// queue. Must be between 1 (no retries) and 100. Defaults to 100. On GCP,
+	// the minimum is 5, so lower values behave as 5.
+	MaxAttempts int
+
+	// MaxConcurrency is the maximum number of messages processed concurrently
+	// per service instance. If set, it must be at least 1. Defaults to 100. On
+	// an ordered topic, messages sharing an ordering key are processed one at a
+	// time.
+	//
+	// It has no effect on GCP Cloud Run for unordered topics, whose messages
+	// are pushed with a concurrency GCP adapts.
+	MaxConcurrency int
+
+	// Filter restricts which messages the subscription receives based on
+	// message attributes. Messages that do not match are never delivered. If
+	// empty, all messages are delivered.
+	//
+	// Filters use a portable subset of CEL (https://cel.dev), the language
+	// policies are written in, supported across all Encore cloud targets:
+	//
+	//	Filter: `attrs.region in ["eu-west-1", "eu-north-1"] && !attrs.kind.startsWith("test-")`
+	//
+	// Supported syntax:
+	//   - Attribute comparisons: attrs.region == "eu", !=, in [...],
+	//     .startsWith("eu-"); use attrs["iana.org-lang"] for keys containing
+	//     characters outside letters, digits, and "_".
+	//   - Key presence: has(attrs.region), or "iana.org-lang" in attrs. An
+	//     absent attribute reads as the empty string, so value comparisons
+	//     evaluate to false when it is absent (and negated comparisons
+	//     evaluate to true).
+	//   - Boolean operators: &&, ||, !, and parentheses.
+	//
+	// Must be a string literal so Encore can validate it statically against
+	// cloud limits.
+	Filter string
+
+	// Worker names the service worker (declared in the "workers" section of
+	// encore.service.json) that consumes this subscription. Only that worker
+	// process receives messages; other processes do not consume from it. If
+	// empty, the service's main process consumes the subscription.
+	//
+	// Must be a string literal.
+	Worker string
+
+	// Tags attaches key/value metadata for policy evaluation (for example,
+	// {"data": "pci"}). Up to 32 tags may be specified. Keys and values may
+	// contain lowercase letters, digits, "_", and "-" (up to 63 characters),
+	// and keys must start with a letter; keys starting with "encore" are
+	// reserved. Must be a map literal of string literals; tags are not visible
+	// at runtime.
+	Tags map[string]string
+}
+```
+
+SubscriptionConfig configures a Pub/Sub subscription. Encore reads it statically from the declaration, so all fields except Handler must be constants. Cloud providers may clamp values to their supported ranges.
+
+### Topic
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L155" />
+
+```go
+type Topic[T any] struct {
+	// contains filtered or unexported fields
+}
+```
+
+Topic is a Pub/Sub topic carrying messages of type T. Each subscription receives a copy of every message published to it.
+
+#### Named
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L179" />
+
+```go
+func Named[T any](name string) *Topic[T]
+```
+
+Named references an existing topic declared elsewhere (including in another service or language). To declare a new topic, use [NewTopic](#newtopic).
+
+The name must be a string literal so Encore can resolve it statically. The type argument T must be specified explicitly; across languages, Encore cannot statically verify that T matches the declaring service's type.
+
+```go
+var Signups = pubsub.Named[*SignupEvent]("signups")
+```
+
+#### NewTopic
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L167" />
+
+```go
+func NewTopic[T any](name string, cfg TopicConfig) *Topic[T]
+```
+
+NewTopic declares a new Pub/Sub topic. Because Encore provisions topics by static analysis, NewTopic must be called in a package-level variable declaration with a string literal name.
+
+Topic names must be unique across the app, kebab-case (lowercase letters, digits, and hyphens, starting with a letter and ending with a letter or digit), and at most 63 characters. Do not rename a deployed topic, as existing messages will not be delivered under the new name.
+
+#### Topic.Meta
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L202" />
+
+```go
+func (t *Topic[T]) Meta() TopicMeta
+```
+
+Meta returns metadata about the topic.
+
+#### Topic.Name
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L199" />
+
+```go
+func (t *Topic[T]) Name() string
+```
+
+Name returns the topic's name.
+
+#### Topic.Publish
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L194" />
+
+```go
+func (t *Topic[T]) Publish(ctx context.Context, msg T, opts ...PublishOption) (id string, err error)
+```
+
+Publish publishes msg to the topic and returns its message ID. Pass [Attributes](#attributes) to attach message attributes.
+
+Any Request Context fields in ctx configured with PubSub (see sdk.encore.dev/v2/reqctx) are propagated to subscription handlers in reserved "encore\_ctx\_&lt;name>" attributes, overriding any conflicting keys in opts.
+
+Publish returns once the broker accepts the message. If an error is returned, the message was likely not published, though delivery cannot be ruled out in the event of a network failure after acceptance.
+
+#### Topic.PublishBatch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/batch.go#L96" />
+
+```go
+func (t *Topic[T]) PublishBatch(ctx context.Context, msgs []BatchMessage[T]) (ids []string, err error)
+```
+
+PublishBatch publishes up to [MaxBatchSize](#maxbatchsize) messages using as few broker requests as possible and returns their IDs in input order. Each message carries Request Context as in [Topic.Publish](#topicpublish) along with its own [BatchMessage.Attributes](#batchmessage).
+
+Batch publishing is not atomic. On partial failure, PublishBatch returns the IDs slice (with "" for failed entries) and a [\*BatchError](#batcherror) containing the same IDs and per-message errors. If the entire batch is rejected before publishing (for example, an encoding error, exceeding [MaxBatchSize](#maxbatchsize), or a topic error), no messages are published and ids is nil. An empty batch is a no-op returning nil, nil.
+
+### TopicConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L19" />
+
+```go
+type TopicConfig struct {
+	// ExactlyOnce enables exactly-once delivery instead of the default
+	// at-least-once delivery.
+	//
+	// This applies to message delivery to subscriptions, not publishing: a
+	// message published twice (for example, by an application retry) will be
+	// delivered twice. Cloud throughput limits apply: 300 messages/second per
+	// topic on AWS, and at least 3,000 messages/second per region across
+	// topics on GCP.
+	ExactlyOnce bool
+
+	// Tags attaches key/value metadata for policy evaluation (for example,
+	// {"data": "pci"}). Up to 32 tags may be specified. Keys and values may
+	// contain lowercase letters, digits, "_", and "-" (up to 63 characters),
+	// and keys must start with a letter; keys starting with "encore" are
+	// reserved. Must be a map literal of string literals; tags are not visible
+	// at runtime.
+	Tags map[string]string
+}
+```
+
+TopicConfig configures a Pub/Sub topic. Encore reads it statically from the declaration, so all fields must be constants.
+
+### TopicMeta
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/topic.go#L40" />
+
+```go
+type TopicMeta struct {
+	// Name is the topic name.
+	Name string
+	// Config is the topic's configuration, or the zero value for topics
+	// referenced with [Named] or [NamedOrdered].
+	Config TopicConfig
+	// Ordered reports whether the topic is an ordered topic.
+	Ordered bool
+}
+```
+
+TopicMeta describes a declared or referenced topic.
+
+### TopicPerms
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/refs.go#L8" />
+
+```go
+type TopicPerms[T any] interface {
+	Publish(ctx context.Context, msg T, opts ...PublishOption) (id string, err error)
+	Meta() TopicMeta
+}
+```
+
+TopicPerms constrains the permission interfaces accepted by [TopicRef](#topicref): [Publisher](#publisher), or an interface embedding it. For ordered topics, use [OrderedTopicPerms](#orderedtopicperms).

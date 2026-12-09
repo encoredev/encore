@@ -1,0 +1,1210 @@
+---
+title: "encore::storage::clickhouse"
+toc: true
+---
+
+ClickHouse databases.
+
+Databases are declared at module scope and accessed over ClickHouse's HTTP
+interface. Each call runs as a single HTTP request using the database user
+for the handle's access level.
+
+```rust
+use encore::storage::clickhouse::{self, Database};
+
+static EVENTS: Database = Database::new("events").migrations("./migrations");
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Event {
+    id: u64,
+    kind: String,
+    at: chrono::DateTime<chrono::Utc>,
+}
+
+async fn record(events: &[Event]) -> Result<(), clickhouse::Error> {
+    EVENTS.insert("events", events).await?;
+    Ok(())
+}
+
+async fn of_kind(kind: &str) -> Result<Vec<Event>, clickhouse::Error> {
+    EVENTS
+        .read()
+        .query("SELECT id, kind, at FROM events WHERE kind = {kind:String} ORDER BY at")
+        .param("kind", kind)
+        .fetch_all()
+        .await
+}
+```
+
+## Queries
+
+[`Database::query`](#databasequery) starts a [`Query`](#query). Configure parameters, settings, and
+a query ID on it, then run it with a `fetch` method:
+
+- [`Query::fetch_all`](#queryfetch_all) reads all rows.
+- [`Query::fetch_one`](#queryfetch_one) reads exactly one row, returning [`Error::NoRows`](#errornorows) or
+  [`Error::TooManyRows`](#errortoomanyrows) otherwise.
+- [`Query::fetch_optional`](#queryfetch_optional) reads at most one row.
+- [`Query::fetch`](#queryfetch) returns a [`RowStream`](#rowstream) (which implements `Stream`) that
+  streams rows as they arrive. Dropping the stream cancels read queries on
+  the server.
+
+Each method decodes rows into the requested type: either [`Row`](#row) directly, or
+any `serde::Deserialize` type matched by column name (see
+[Reading rows](#reading-rows)).
+
+[`Database::exec`](#databaseexec) runs a statement that returns no rows, such as an
+`ALTER TABLE … UPDATE`, and returns an [`ExecResult`](#execresult).
+[`Database::insert`](#databaseinsert) inserts rows of any type that implements
+`serde::Serialize` (see [Inserting](#inserting)).
+
+ClickHouse has no transactions and each request is independent, so `SET`
+statements and temporary tables do not carry over between calls. Pass
+settings directly to the call that needs them instead:
+
+```rust
+async fn count() -> Result<u64, Error> {
+    EVENTS
+        .read()
+        .query("SELECT count() FROM events")
+        .setting("max_execution_time", "30")
+        .fetch_one()
+        .await
+}
+```
+
+## Parameters
+
+ClickHouse binds parameters on the server. Name each parameter and its type
+in the SQL (`{name:Type}`), then supply its value with [`Query::param`](#queryparam). Any
+[`Param`](#param) type is accepted: integers, floats, `bool`, strings, bytes,
+`uuid::Uuid`, `chrono` timestamps and dates, IP addresses, `Option`s,
+`Vec`s, maps, or a [`Value`](#value) for any other type. Values are never interpolated
+into the SQL string.
+
+```rust
+async fn since(kinds: Vec<String>, at: chrono::DateTime<chrono::Utc>) -> Result<u64, Error> {
+    EVENTS
+        .read()
+        .query(
+            "SELECT count() FROM events \
+             WHERE kind IN {kinds:Array(String)} AND at >= {at:DateTime64(6)}",
+        )
+        .param("kinds", kinds)
+        .param("at", at)
+        .fetch_one()
+        .await
+}
+```
+
+## Reading rows
+
+When deserializing a row into a type that implements `serde::Deserialize`:
+
+- Structs and maps are matched by column name (use `#[serde(rename = "…")]`
+  to map a field to a different column).
+- Tuples are matched by position and must have one element per column.
+- Scalar types decode from a single-column row (for example,
+  `fetch_one::<u64>()` for `SELECT count()`).
+
+Each column's [`Value`](#value) maps to Rust types as follows:
+
+| ClickHouse | Rust |
+|---|---|
+| integers, floats, `Bool` | the numbers, with a range check; `bool` |
+| `Decimal`, `Int256` | `String` (the exact text), a float, a whole integer, or a decimal type that reads strings |
+| `String`, `FixedString` | `String` if UTF-8; `Vec<u8>` |
+| `UUID` | `uuid::Uuid` (with its `serde` feature), `String` |
+| `DateTime`, `DateTime64` | `chrono::DateTime<Utc>` (RFC 3339 text), an integer (Unix seconds), a float |
+| `Date`, `Date32` | `chrono::NaiveDate`, `String` |
+| `Enum8`/`Enum16` | a Rust enum's unit variant of that name, `String` |
+| `IPv4`, `IPv6` | `std::net::IpAddr` and its variants, `String` |
+| `Nullable(T)` | `Option<T>` |
+| `Array(T)` | `Vec<T>` |
+| `Tuple(…)` | a tuple, or a struct by position |
+| `Map(K, V)` | `HashMap`/`BTreeMap`, or a struct |
+| `JSON` | anything that reads JSON, such as `serde_json::Value` or a struct; `String` for its text |
+
+Timestamps decode as UTC text with a trailing `Z`, which `chrono::NaiveDateTime`
+does not parse—use `DateTime<Utc>` instead.
+
+[`Row`](#row) keeps the raw [`Value`](#value)s for each column; use [`Row::get`](#rowget) to decode
+a single column.
+
+## Inserting
+
+[`Database::insert`](#databaseinsert) inserts rows from any `serde::Serialize` struct or
+map, mapping fields to columns. The inserted column list is the union of all
+fields across the batch. If a row omits a column (such as a missing map key
+or a field skipped with `#[serde(skip_serializing_if = …)]`), ClickHouse
+uses that column's default value. `None` is sent as `NULL`, which also falls
+back to the column default for non-`Nullable` columns.
+
+`chrono` timestamps and dates and `uuid::Uuid` values are serialized as text
+that ClickHouse parses into the corresponding column types. Byte slices
+(`serde_bytes`) are also serialized as text, which alters non-UTF-8 bytes;
+to insert arbitrary binary data, use a parameterized `INSERT … VALUES`
+statement with [`Database::exec`](#databaseexec).
+
+## References
+
+Calling query methods directly on [`Database`](#database) uses write access (reads and
+row mutations). Because calls appear directly on the `static`, Encore can
+analyze them statically and grant each service only the permissions it uses.
+
+For this reason, a [`Database`](#database) cannot be passed around by value. To pass a
+database to helper functions or libraries, create a [`DatabaseRef`](#databaseref) with the
+access level it needs—[`Database::read`](#databaseread), [`Database::write`](#databasewrite), or
+[`Database::admin`](#databaseadmin)—which grants that access level to the service. Requests
+run as that level's database user: read handles reject writes, and only
+admin handles can modify the schema.
+
+```rust
+use encore::storage::clickhouse::{Database, DatabaseRef, Error};
+
+static EVENTS: Database = Database::named("events");
+static REPORTS: DatabaseRef = EVENTS.read();
+
+async fn kinds() -> Result<Vec<(String, u64)>, Error> {
+    REPORTS
+        .query("SELECT kind, count() FROM events GROUP BY kind")
+        .fetch_all()
+        .await
+}
+```
+
+## Errors
+
+Failed calls return this module's [`Error`](#error):
+
+- [`Error::Server`](#errorserver): an error reported by ClickHouse, with its exception
+  code and name.
+- [`Error::Unavailable`](#errorunavailable): the database could not be reached or is not
+  configured.
+- [`Error::Decode`](#errordecode): the response or a row could not be decoded into the
+  requested type.
+- [`Error::InvalidArgument`](#errorinvalidargument): an invalid argument in the call itself.
+- [`Error::NoRows`](#errornorows) and [`Error::TooManyRows`](#errortoomanyrows): the query returned a
+  different number of rows than expected.
+
+[`Error`](#error) does not automatically convert into
+[`encore::Error`](/rs/runtime/encore-dev#error). Match on it when you need to handle
+specific cases, and convert it with the appropriate error code where a
+function returns [`encore::Error`](/rs/runtime/encore-dev#error):
+
+```rust
+async fn first_seen(id: u64) -> Result<Option<String>, encore::Error> {
+    match EVENTS
+        .read()
+        .query("SELECT min(at) FROM events WHERE id = {id:UInt64} HAVING count() > 0")
+        .param("id", id)
+        .fetch_optional()
+        .await
+    {
+        Ok(at) => Ok(at),
+        Err(Error::Server { name, .. }) if name == "UNKNOWN_TABLE" => Ok(None),
+        Err(err) => Err(encore::Error::internal(err.to_string())),
+    }
+}
+```
+
+## Tracing
+
+Each call records a span in the current OpenTelemetry trace context with the
+query text and summary. A [`RowStream`](#rowstream) span ends after the last row is read
+or when the stream is dropped.
+
+## Structs
+
+### Param
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/param.rs#L37" />
+
+```rust
+pub struct Param(/* private field */);
+```
+
+A query parameter value accepted by [`Query::param`](#queryparam)
+and [`Exec::param`](#execparam).
+
+Because ClickHouse parses parameters according to the type declared in the
+SQL (`{id:UInt64}`), any compatible Rust representation works: an `i64` in
+range works for `UInt8`, and a string works for `Decimal`, `IPv4`, or
+`DateTime`.
+
+| Rust | Sent as |
+|---|---|
+| integers, floats, `bool` | the number, `true`/`false` |
+| `&str`, `String` | the text |
+| `Vec<u8>`, `&[u8]` | the bytes, as a `String` |
+| `uuid::Uuid` | the hyphenated form |
+| `chrono::DateTime<Utc>`, `chrono::NaiveDateTime` (as UTC) | Unix seconds with a fraction, so no time zone applies |
+| `chrono::NaiveDate` | `YYYY-MM-DD` |
+| `std::net::IpAddr` and its variants | dotted / RFC 5952 text |
+| `Option<T>` | `T`, or `NULL` for `None` (declare the type `Nullable(…)`) |
+| `Vec<T>` (`T` not `u8`) | an array |
+| `HashMap<K, V>`, `BTreeMap<K, V>` | a map |
+| [`Value`](#value) | the value as it is: the explicit form, for any type |
+
+Use [`Value`](#value) directly for ClickHouse types without a dedicated Rust type
+here, such as exact decimals (`Value::Decimal("12.30".into())`) or tuples
+(`Value::Tuple(vec![1i64.into(), "a".into()])`).
+
+Implements `ArrayElement`, `Clone`, `Debug`, `From<&String>`, `From<&[u8]>`, `From<&str>`, `From<BTreeMap<K, V>>`, `From<DateTime<Utc>>`, `From<HashMap<K, V, S>>`, `From<IpAddr>`, `From<Ipv4Addr>`, `From<Ipv6Addr>`, `From<NaiveDate>`, `From<NaiveDateTime>`, `From<Option<T>>`, `From<String>`, `From<Uuid>`, `From<Value>`, `From<Vec<T>>`, `From<Vec<u8>>`, `From<bool>`, `From<f32>`, `From<f64>`, `From<i128>`, `From<i16>`, `From<i32>`, `From<i64>`, `From<i8>`, `From<isize>`, `From<u128>`, `From<u16>`, `From<u32>`, `From<u64>`, `From<u8>`, `From<usize>`, `PartialEq`.
+
+#### Param::null
+
+```rust
+pub fn null() -> Self
+```
+
+`NULL`, for a `Nullable(…)` parameter.
+
+#### Param::value
+
+```rust
+pub fn value(&self) -> &Value
+```
+
+The value the parameter is sent as.
+
+### Column
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_clickhouse/src/client.rs#L178" />
+
+```rust
+pub struct Column {
+    pub name: String,
+    pub type_name: String,
+    pub ty: crate::types::Type,
+}
+```
+
+A result column.
+
+Implements `Clone`, `Debug`, `PartialEq`.
+
+#### Column.type_name
+
+The type's name as the server gave it.
+
+### Database
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L246" />
+
+```rust
+pub struct Database { /* private fields */ }
+```
+
+A ClickHouse database.
+
+#### Database::new
+
+```rust
+pub const fn new(name: &'static str) -> Self
+```
+
+Declares a new ClickHouse database.
+
+This function is `const` so it can initialize a module-scope `static`.
+The connection is established on first use. Chain builder methods to
+configure options:
+
+```rust
+use encore::storage::clickhouse::Database;
+
+static EVENTS: Database = Database::new("events").migrations("./migrations");
+```
+
+#### Database::named
+
+```rust
+pub const fn named(name: &'static str) -> Self
+```
+
+References an existing ClickHouse database by name. To declare a new
+database, use [`Database::new`](#databasenew) instead.
+
+`name` must be a string literal so Encore can resolve it statically.
+Referenced databases take no configuration options; options are set
+where the database is declared.
+
+```rust
+use encore::storage::clickhouse::Database;
+
+static EVENTS: Database = Database::named("events");
+```
+
+#### Database::migrations
+
+```rust
+pub const fn migrations(self, path: &'static str) -> Self
+```
+
+Sets the directory containing the database's migration files.
+
+`path` must be a slash-separated subdirectory path relative to the file
+declaring the database (for example, `"./migrations"`). Migration files
+are named `{n}_{description}.up.sql` with statements separated by `;`.
+
+Must be called as part of the `static` declaration.
+
+#### Database::tag
+
+```rust
+pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self
+```
+
+Attaches a classification tag (`key`, `value`) to the database, such as
+`.tag("data", "pii")`, for policy evaluation.
+
+Call once per tag with unique keys. Both `key` and `value` must be
+string literals of at most 63 characters (up to 32 tags per database).
+Keys may contain lowercase letters, digits, `_`, and `-`, must start
+with a letter, and cannot start with `encore` (reserved for Encore).
+Values use the same character set or may be empty.
+
+Must be called as part of the `static` declaration.
+
+#### Database::admin
+
+```rust
+pub const fn admin(&'static self) -> DatabaseRef
+```
+
+Returns a handle with admin access, allowing any operation including
+schema changes.
+
+`const`, so it can initialize a module-scope `static`.
+
+#### Database::write
+
+```rust
+pub const fn write(&'static self) -> DatabaseRef
+```
+
+Returns a handle with write access (reads and row mutations such as
+`INSERT`, `ALTER … UPDATE/DELETE`, and `DELETE`).
+
+#### Database::read
+
+```rust
+pub const fn read(&'static self) -> DatabaseRef
+```
+
+Returns a handle with read-only access (`SELECT` and `SHOW`).
+
+```rust
+use encore::storage::clickhouse::{Database, DatabaseRef};
+
+static EVENTS: Database = Database::named("events");
+static REPORTS: DatabaseRef = EVENTS.read();
+```
+
+#### Database::query
+
+```rust
+pub fn query(&self, sql: impl Into<String>) -> Query<'_>
+```
+
+Begins a query, with write access. See [`DatabaseRef::query`](#databaserefquery).
+
+#### Database::exec
+
+```rust
+pub fn exec(&self, sql: impl Into<String>) -> Exec<'_>
+```
+
+Begins a statement that returns no rows, with write access. See
+[`DatabaseRef::exec`](#databaserefexec).
+
+#### Database::insert
+
+```rust
+pub fn insert<'a, T: Serialize>(&'a self, table: &str, rows: &'a [T]) -> Insert<'a, T>
+```
+
+Begins an insert of `rows` into `table`, with write access. See
+[`DatabaseRef::insert`](#databaserefinsert).
+
+#### Database::connection_string
+
+```rust
+pub fn connection_string(&self) -> Result<String, Error>
+```
+
+Returns a connection URL (`http[s]://user:password@host:port/database`)
+with write access for use with external ClickHouse clients. See
+[`DatabaseRef::connection_string`](#databaserefconnection_string).
+
+### DatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L407" />
+
+```rust
+pub struct DatabaseRef { /* private fields */ }
+```
+
+A handle to a [`Database`](#database) with a fixed access level, created by
+[`Database::admin`](#databaseadmin), [`Database::write`](#databasewrite), or [`Database::read`](#databaseread).
+
+`DatabaseRef` is `Copy` and can be freely passed to other code. Calls run as
+the database user for its access level. If the runtime has no user for that
+level, it falls back to the next higher level and sets `readonly = 2` on
+read handles so writes are still rejected.
+
+Implements `Clone`, `Copy`.
+
+#### DatabaseRef::query
+
+```rust
+pub fn query(&self, sql: impl Into<String>) -> Query<'static>
+```
+
+Starts a query. Set parameters, settings, and an optional query ID on
+the returned [`Query`](#query), then run it with a `fetch` method.
+
+```rust
+async fn kinds(id: u64) -> Result<Vec<String>, Error> {
+    EVENTS
+        .read()
+        .query("SELECT kind FROM events WHERE id = {id:UInt64}")
+        .param("id", id)
+        .fetch_all()
+        .await
+}
+```
+
+#### DatabaseRef::exec
+
+```rust
+pub fn exec(&self, sql: impl Into<String>) -> Exec<'static>
+```
+
+Starts a statement that returns no rows, such as `ALTER TABLE … UPDATE`
+or `INSERT … SELECT`. Set parameters and settings on the returned
+[`Exec`](#exec), then await it for an [`ExecResult`](#execresult). Any rows returned by the
+server are discarded.
+
+```rust
+async fn forget(id: u64) -> Result<(), Error> {
+    EVENTS
+        .write()
+        .exec("DELETE FROM events WHERE id = {id:UInt64}")
+        .param("id", id)
+        .await?;
+    Ok(())
+}
+```
+
+#### DatabaseRef::insert
+
+```rust
+pub fn insert<'a, T: Serialize>(&self, table: &str, rows: &'a [T]) -> Insert<'a, T>
+```
+
+Starts an insert of `rows` into `table` (`table` or `db.table`). Each
+row must serialize as a struct or map whose fields match column names
+(see the [module docs](/rs/runtime/storage-clickhouse)). Configure optional settings
+such as `async_insert` on the returned [`Insert`](#insert), then await it for an
+[`ExecResult`](#execresult).
+
+```rust
+#[derive(serde::Serialize)]
+struct Event<'a> {
+    id: u64,
+    kind: &'a str,
+}
+
+async fn record(id: u64) -> Result<(), Error> {
+    EVENTS
+        .write()
+        .insert("events", &[Event { id, kind: "signup" }])
+        .await?;
+    Ok(())
+}
+```
+
+#### DatabaseRef::connection_string
+
+```rust
+pub fn connection_string(&self) -> Result<String, Error>
+```
+
+Returns a connection URL (`http[s]://user:password@host:port/database`)
+for use with external ClickHouse clients, with URL-encoded credentials
+for this handle's access level.
+
+If the runtime has no user for this access level, the URL uses the next
+higher level's credentials. In that case, `readonly` is not embedded in
+the URL—configure it on your client if you want read-only enforcement.
+
+### Query
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L497" />
+
+```rust
+#[must_use = "a query does nothing until a `fetch` method runs it"]
+pub struct Query<'a> { /* private fields */ }
+```
+
+A query builder created by [`Database::query`](#databasequery) or [`DatabaseRef::query`](#databaserefquery).
+
+Configure parameters, settings, and an optional query ID, then run it with a
+`fetch` method.
+
+#### Query::param
+
+```rust
+pub fn param(self, name: impl Into<String>, value: impl Into<Param>) -> Self
+```
+
+Binds `value` to the `{name:Type}` parameter placeholder. See [`Param`](#param)
+for supported types.
+
+#### Query::setting
+
+```rust
+pub fn setting(self, name: impl Into<String>, value: impl Into<String>) -> Self
+```
+
+Sets a ClickHouse query setting such as `max_execution_time`. Unknown
+settings are reported as server errors.
+
+#### Query::query_id
+
+```rust
+pub fn query_id(self, id: impl Into<String>) -> Self
+```
+
+Sets an explicit server-side query ID (visible in `system.query_log`)
+instead of letting ClickHouse generate one.
+
+#### Query::fetch
+
+```rust
+pub async fn fetch<T: FromRow>(self) -> Result<RowStream<T>, Error>
+```
+
+Runs the query and streams rows as they arrive, decoding each as `T`
+(either [`Row`](#row) or a `serde::Deserialize` type).
+
+```rust
+async fn scan() -> Result<u64, Error> {
+    let mut rows = EVENTS.read().query("SELECT id FROM events").fetch::<u64>().await?;
+    let mut sum = 0;
+    while let Some(id) = rows.next().await {
+        sum += id?;
+    }
+    Ok(sum)
+}
+```
+
+#### Query::fetch_all
+
+```rust
+pub async fn fetch_all<T: FromRow>(self) -> Result<Vec<T>, Error>
+```
+
+Runs the query and collects all rows decoded as `T`.
+
+#### Query::fetch_one
+
+```rust
+pub async fn fetch_one<T: FromRow>(self) -> Result<T, Error>
+```
+
+Runs the query and returns its single row decoded as `T`.
+
+Returns [`Error::NoRows`](#errornorows) if no rows are returned, or
+[`Error::TooManyRows`](#errortoomanyrows) if more than one row is returned.
+
+#### Query::fetch_optional
+
+```rust
+pub async fn fetch_optional<T: FromRow>(self) -> Result<Option<T>, Error>
+```
+
+Runs the query and returns at most one row decoded as `T`.
+
+Returns [`Error::TooManyRows`](#errortoomanyrows) if more than one row is returned.
+
+### Exec
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L595" />
+
+```rust
+#[must_use = "a statement does nothing until it is awaited"]
+pub struct Exec<'a> { /* private fields */ }
+```
+
+A statement builder created by [`Database::exec`](#databaseexec) or [`DatabaseRef::exec`](#databaserefexec).
+
+Configure parameters, settings, and an optional query ID, then await it.
+
+Implements `IntoFuture`.
+
+#### Exec::param
+
+```rust
+pub fn param(self, name: impl Into<String>, value: impl Into<Param>) -> Self
+```
+
+See [`Query::param`](#queryparam).
+
+#### Exec::setting
+
+```rust
+pub fn setting(self, name: impl Into<String>, value: impl Into<String>) -> Self
+```
+
+See [`Query::setting`](#querysetting).
+
+#### Exec::query_id
+
+```rust
+pub fn query_id(self, id: impl Into<String>) -> Self
+```
+
+See [`Query::query_id`](#queryquery_id).
+
+### Insert
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L647" />
+
+```rust
+#[must_use = "an insert does nothing until it is awaited"]
+pub struct Insert<'a, T> { /* private fields */ }
+```
+
+An insert builder created by [`Database::insert`](#databaseinsert) or [`DatabaseRef::insert`](#databaserefinsert).
+
+Configure any ClickHouse settings, then await it.
+
+Implements `IntoFuture`.
+
+#### Insert::query_id
+
+```rust
+impl<'a, T: Serialize> Insert<'a, T> {
+    pub fn query_id(self, id: impl Into<String>) -> Self;
+}
+```
+
+Runs the insert with `id` as its query id on the server.
+
+#### Insert::setting
+
+```rust
+impl<'a, T: Serialize> Insert<'a, T> {
+    pub fn setting(self, name: impl Into<String>, value: impl Into<String>) -> Self;
+}
+```
+
+Runs the insert with the ClickHouse setting `name` set to `value`,
+such as `async_insert`. An unknown setting is the server's error.
+
+### ExecResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L749" />
+
+```rust
+#[non_exhaustive]
+pub struct ExecResult {
+    pub rows_written: u64,
+    pub bytes_written: u64,
+    pub rows_read: u64,
+    pub query_id: String,
+}
+```
+
+Execution summary reported by ClickHouse for a statement or insert.
+
+Implements `Clone`, `Debug`, `Default`, `Eq`, `From<Summary>`, `PartialEq`.
+
+#### ExecResult.rows_written
+
+The rows it wrote.
+
+#### ExecResult.bytes_written
+
+The bytes it wrote, uncompressed.
+
+#### ExecResult.rows_read
+
+The rows it read.
+
+#### ExecResult.query_id
+
+Its id on the server.
+
+### Row
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L773" />
+
+```rust
+pub struct Row { /* private fields */ }
+```
+
+A single row from a query result, pairing column metadata with [`Value`](#value)s.
+
+Implements `Clone`, `Debug`, `FromRow`, `PartialEq`.
+
+#### Row::columns
+
+```rust
+pub fn columns(&self) -> &[Column]
+```
+
+The row's columns: their names and types.
+
+#### Row::values
+
+```rust
+pub fn values(&self) -> &[Value]
+```
+
+The row's values, in column order.
+
+#### Row::into_values
+
+```rust
+pub fn into_values(self) -> Vec<Value>
+```
+
+The row's values, in column order.
+
+#### Row::len
+
+```rust
+pub fn len(&self) -> usize
+```
+
+The number of columns.
+
+#### Row::is_empty
+
+```rust
+pub fn is_empty(&self) -> bool
+```
+
+Whether the row has no columns.
+
+#### Row::get
+
+```rust
+pub fn get<T: DeserializeOwned>(&self, column: impl ColumnIndex) -> T
+```
+
+Decodes a column value as `T`, looking it up by name or zero-based index.
+
+##### Panics
+
+Panics if the column does not exist or cannot be decoded as `T`. Use
+[`Row::try_get`](#rowtry_get) to handle errors instead.
+
+#### Row::try_get
+
+```rust
+pub fn try_get<T: DeserializeOwned>(&self, column: impl ColumnIndex) -> Result<T, Error>
+```
+
+Decodes a column value as `T`, looking it up by name or zero-based index.
+
+Returns [`Error::InvalidArgument`](#errorinvalidargument) if the column does not exist, or
+[`Error::Decode`](#errordecode) if its value cannot be decoded as `T`.
+
+#### Row::deserialize
+
+```rust
+pub fn deserialize<T: DeserializeOwned>(&self) -> Result<T, Error>
+```
+
+Deserializes the entire row into `T`. See [Reading rows](/rs/runtime/storage-clickhouse).
+
+### RowStream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L915" />
+
+```rust
+pub struct RowStream<T = Row> { /* private fields */ }
+```
+
+A stream of rows returned by [`Query::fetch`](#queryfetch), decoding each row as `T`.
+
+Consume rows using [`RowStream::next`](#rowstreamnext) or the `Stream` trait. Dropping the
+stream before the last row cancels read queries on the server.
+
+Implements `Debug`, `Stream`.
+
+#### RowStream::columns
+
+```rust
+impl<T: FromRow> RowStream<T> {
+    pub fn columns(&self) -> &[Column];
+}
+```
+
+The columns of the rows: their names and types.
+
+#### RowStream::query_id
+
+```rust
+impl<T: FromRow> RowStream<T> {
+    pub fn query_id(&self) -> &str;
+}
+```
+
+The query's id on the server.
+
+#### RowStream::next
+
+```rust
+impl<T: FromRow> RowStream<T> {
+    pub async fn next(&mut self) -> Option<Result<T, Error>>;
+}
+```
+
+The next row, or `None` after the last.
+
+## Enums
+
+### Type
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_clickhouse/src/types.rs#L14" />
+
+```rust
+pub enum Type {
+    Bool,
+    Int8,
+    Int16,
+    Int32,
+    Int64,
+    Int128,
+    Int256,
+    UInt8,
+    UInt16,
+    UInt32,
+    UInt64,
+    UInt128,
+    UInt256,
+    Float32,
+    Float64,
+    BFloat16,
+    Decimal { precision: u8, scale: u8 },
+    String,
+    FixedString(usize),
+    Uuid,
+    Date,
+    Date32,
+    DateTime(Option<std::sync::Arc<str>>),
+    DateTime64(u8, Option<std::sync::Arc<str>>),
+    Time,
+    Time64(u8),
+    Enum8(Vec<(String, i8)>),
+    Enum16(Vec<(String, i16)>),
+    Ipv4,
+    Ipv6,
+    Nullable(Box<Type>),
+    Array(Box<Type>),
+    Tuple(Vec<(Option<String>, Type)>),
+    Map(Box<Type>, Box<Type>),
+    Variant(Vec<Type>),
+    Json,
+    Interval,
+    Nothing,
+    Unsupported(String),
+}
+```
+
+A column's type, as far as decoding it needs. Wrappers that don't change
+the binary form (`LowCardinality`, `SimpleAggregateFunction`) and aliases
+(`Nested`, the geo types, `Object('json')`) are resolved while parsing.
+
+Implements `Clone`, `Debug`, `Display`, `PartialEq`.
+
+#### Type::Decimal
+
+`Decimal(P, S)` and its sized aliases. The width in bytes follows from
+the precision.
+
+#### Type::Tuple
+
+Element names are set for a named tuple.
+
+#### Type::Variant
+
+In the order the server names them, which is the discriminators'.
+
+#### Type::Json
+
+`JSON`, read as its text (`output_format_binary_write_json_as_string`).
+
+#### Type::Interval
+
+`Interval*`: an Int64 count of its unit.
+
+#### Type::Unsupported
+
+Types the decoder refuses, by name: `Dynamic`, `AggregateFunction(...)`.
+
+#### Type::parse
+
+```rust
+pub fn parse(name: &str) -> Result<Type, Error>
+```
+
+Parses a type name as ClickHouse prints it.
+
+#### Type::is_nullable
+
+```rust
+pub fn is_nullable(&self) -> bool
+```
+
+Whether the type is `Nullable(...)`.
+
+### Value
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_clickhouse/src/value.rs#L14" />
+
+```rust
+pub enum Value {
+    Null,
+    Bool(bool),
+    Int(i64),
+    UInt(u64),
+    Int128(i128),
+    UInt128(u128),
+    BigInt(String),
+    Float32(f32),
+    Float64(f64),
+    Decimal(String),
+    String(Vec<u8>),
+    Uuid(uuid::Uuid),
+    Date(i32),
+    DateTime { secs: i64, tz: Option<std::sync::Arc<str>> },
+    DateTime64 { ticks: i64, precision: u8, tz: Option<std::sync::Arc<str>> },
+    Time(i64),
+    Time64 { ticks: i64, precision: u8 },
+    Enum(String),
+    Ipv4(std::net::Ipv4Addr),
+    Ipv6(std::net::Ipv6Addr),
+    Array(Vec<Value>),
+    Tuple(Vec<Value>),
+    Map(Vec<(Value, Value)>),
+    Json(String),
+}
+```
+
+One ClickHouse value. See the design's type table for which column types
+decode to which variant.
+
+Implements `Clone`, `Debug`, `From<&str>`, `From<DateTime<Utc>>`, `From<Option<T>>`, `From<String>`, `From<Uuid>`, `From<Vec<T>>`, `From<bool>`, `From<f64>`, `From<i64>`, `From<u64>`, `PartialEq`.
+
+#### Value::Int
+
+`Int8`–`Int64` (and `Interval*`).
+
+#### Value::UInt
+
+`UInt8`–`UInt64`.
+
+#### Value::BigInt
+
+`Int256`/`UInt256`, as decimal text.
+
+#### Value::Decimal
+
+A decimal's exact text, such as `"-12.30"`.
+
+#### Value::String
+
+`String` and `FixedString`: bytes, not necessarily UTF-8.
+
+#### Value::Date
+
+`Date`/`Date32`: days since 1970-01-01.
+
+#### Value::DateTime
+
+`DateTime`: seconds since the epoch, and the column's time zone.
+
+#### Value::DateTime64
+
+`DateTime64(precision)`: ticks of 10^-precision seconds since the epoch.
+
+#### Value::Time
+
+`Time`: seconds.
+
+#### Value::Time64
+
+`Time64(precision)`: ticks of 10^-precision seconds.
+
+#### Value::Enum
+
+An enum's name.
+
+#### Value::Json
+
+A `JSON` column's text.
+
+#### Value::timestamp_micros
+
+```rust
+pub fn timestamp_micros(micros: i64) -> Value
+```
+
+A UTC timestamp in microseconds, as SDKs pass their time values.
+
+#### Value::date
+
+```rust
+pub fn date(d: NaiveDate) -> Value
+```
+
+A calendar date.
+
+#### Value::as_naive_date
+
+```rust
+pub fn as_naive_date(days: i32) -> Option<NaiveDate>
+```
+
+The date of a `Date` value.
+
+#### Value::epoch
+
+```rust
+pub fn epoch(&self) -> Option<(i64, u32)>
+```
+
+Seconds and nanoseconds since the epoch of a `DateTime`/`DateTime64`.
+
+#### Value::to_param_text
+
+```rust
+pub fn to_param_text(&self) -> Vec<u8>
+```
+
+The value as the text of a query parameter (`param_<name>`), which
+ClickHouse parses as its declared type in the Escaped format.
+
+#### Value::write_json
+
+```rust
+pub fn write_json(&self, out: &mut String)
+```
+
+The value as JSON for a `JSONEachRow` insert.
+
+#### Value::display_text
+
+```rust
+pub fn display_text(&self) -> String
+```
+
+The value as display text, for tables in tools: strings unquoted,
+composites in ClickHouse's own literal syntax.
+
+#### Value::calendar_text
+
+```rust
+pub fn calendar_text(&self) -> String
+```
+
+A timestamp as calendar text in UTC, with the column's precision.
+
+#### Value::to_display_json
+
+```rust
+pub fn to_display_json(&self) -> serde_json::Value
+```
+
+The value as JSON for tools and the explorer: like an insert's, but
+timestamps as calendar text and 64-bit and wider integers as strings
+when they don't fit a double exactly.
+
+### Error
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L1013" />
+
+```rust
+#[non_exhaustive]
+pub enum Error {
+    Server { code: i32, name: String, message: String },
+    Unavailable(String),
+    Canceled,
+    Decode(String),
+    InvalidArgument(String),
+    NoRows,
+    TooManyRows,
+}
+```
+
+Errors returned by ClickHouse operations. See the [module docs](/rs/runtime/storage-clickhouse).
+
+Does not convert automatically into [`encore::Error`](/rs/runtime/encore-dev#error); map it
+to the appropriate error code at API boundaries.
+
+Implements `Clone`, `Debug`, `Display`, `Error`, `PartialEq`.
+
+#### Error::Server
+
+The server rejected or failed the query.
+
+#### Error::Unavailable
+
+The database could not be reached or is not configured for this service
+at the required access level.
+
+#### Error::Canceled
+
+The call was canceled.
+
+#### Error::Decode
+
+A response or row could not be decoded into the requested type.
+
+#### Error::InvalidArgument
+
+Invalid argument passed to the call (such as an empty table name or a
+row that is not a struct or map).
+
+#### Error::NoRows
+
+A query expecting a row returned none.
+
+#### Error::TooManyRows
+
+A query expecting at most one row returned multiple rows.
+
+#### Error::code
+
+```rust
+pub fn code(&self) -> Option<i32>
+```
+
+ClickHouse's exception code, for a [`Error::Server`](#errorserver).
+
+## Traits
+
+### ArrayElement
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/param.rs#L62" />
+
+```rust
+pub trait ArrayElement: Into<Param> {}
+```
+
+Types that can be elements of a `Vec<T>` array parameter.
+
+Every parameter type except `u8` implements this trait, because `Vec<u8>` is
+sent as raw bytes. For an array of `UInt8`, pass `Vec<u16>` or
+`Value::Array`.
+
+### ColumnIndex
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L840" />
+
+```rust
+pub trait ColumnIndex: private::SealedIndex {}
+```
+
+A column of a [`Row`](#row): its name (`&str`) or its position (`usize`).
+
+### FromRow
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L867" />
+
+```rust
+pub trait FromRow: Sized + Send + 'static + private::SealedRow {}
+```
+
+Types that a ClickHouse row can be decoded into: [`Row`](#row) or any type
+implementing `serde::Deserialize` (see [Reading rows](/rs/runtime/storage-clickhouse)).

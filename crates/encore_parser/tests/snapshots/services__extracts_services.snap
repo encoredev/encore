@@ -1,0 +1,44 @@
+---
+source: crates/encore_parser/tests/services.rs
+expression: metadata.services
+---
+- name: users
+  lang: typescript
+  doc: ~
+  build:
+    type: typescript
+    entrypoints: []
+    hoist: []
+    external: []
+    inline: []
+    runtime: node
+  run:
+    type: custom
+    cmd: []
+  test:
+    type: typescript
+  api: []
+  frontend: ~
+  gateway: ~
+  workers: []
+  docker: ~
+  root_dir: users
+- name: billing
+  lang: go
+  doc: ~
+  build:
+    type: go
+    package: "."
+  run:
+    type: go
+    package: "."
+  test:
+    type: go
+    packages:
+      - "./..."
+  api: []
+  frontend: ~
+  gateway: ~
+  workers: []
+  docker: ~
+  root_dir: billing

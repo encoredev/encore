@@ -1,0 +1,31 @@
+=== [1/10] curl /users/grace -f -s -X POST ===
+{"added":"grace"}
+--- exit: 0 ---
+=== [2/10] curl /users/grace -f -s ===
+{"name":"grace"}
+--- exit: 0 ---
+=== [3/10] curl /users/nobody -s -w \n%{http_code}\n --no-fail ===
+{"error":"user not found"}
+404
+--- exit: 0 ---
+=== [4/10] curl /files/hello.txt -f -s -X PUT --data-binary hello ===
+{"name":"hello.txt","size":5}
+--- exit: 0 ---
+=== [5/10] curl /files/hello.txt -f -s ===
+hello
+--- exit: 0 ---
+=== [6/10] curl /events/e1 -f -s -X POST ===
+{"published":"e1"}
+--- exit: 0 ---
+=== [7/10] curl /events/e1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
+{"received":"e1"}
+--- exit: 0 ---
+=== [8/10] curl /counter -f -s -X POST ===
+{"count":1}
+--- exit: 0 ---
+=== [9/10] curl /counter -f -s -X POST ===
+{"count":2}
+--- exit: 0 ---
+=== [10/10] curl /greetings/grace -f -s ===
+{"greeting":"Hello, grace!"}
+--- exit: 0 ---

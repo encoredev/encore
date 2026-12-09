@@ -1,0 +1,150 @@
+---
+title: "encore::objects::perms"
+toc: true
+---
+
+Permission marker types for [`BucketRef`](/rs/runtime/storage-objects#bucketref).
+
+Each marker type has a matching trait in [`objects`](/rs/runtime/encore-dev) exposing the
+operations it grants.
+
+## Enums
+
+### Uploader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1894" />
+
+```rust
+pub enum Uploader {}
+```
+
+Upload objects: [`Uploader`](/rs/runtime/storage-objects#uploader).
+
+Implements `BucketPerms`.
+
+### SignedUploader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1898" />
+
+```rust
+pub enum SignedUploader {}
+```
+
+Make signed upload URLs: [`SignedUploader`](/rs/runtime/storage-objects#signeduploader).
+
+Implements `BucketPerms`.
+
+### Downloader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1902" />
+
+```rust
+pub enum Downloader {}
+```
+
+Download objects: [`Downloader`](/rs/runtime/storage-objects#downloader).
+
+Implements `BucketPerms`.
+
+### SignedDownloader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1906" />
+
+```rust
+pub enum SignedDownloader {}
+```
+
+Make signed download URLs:
+[`SignedDownloader`](/rs/runtime/storage-objects#signeddownloader).
+
+Implements `BucketPerms`.
+
+### Attrser
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1911" />
+
+```rust
+pub enum Attrser {}
+```
+
+Read objects' attributes, and whether they exist:
+[`Attrser`](/rs/runtime/storage-objects#attrser).
+
+Implements `BucketPerms`.
+
+### Lister
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1916" />
+
+```rust
+pub enum Lister {}
+```
+
+List objects and their versions: [`Lister`](/rs/runtime/storage-objects#lister).
+
+Implements `BucketPerms`.
+
+### Remover
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1920" />
+
+```rust
+pub enum Remover {}
+```
+
+Remove objects: [`Remover`](/rs/runtime/storage-objects#remover).
+
+Implements `BucketPerms`.
+
+### PublicUrler
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1924" />
+
+```rust
+pub enum PublicUrler {}
+```
+
+Resolve objects' public URLs: [`PublicUrler`](/rs/runtime/storage-objects#publicurler).
+
+Implements `BucketPerms`.
+
+### AttrsUpdater
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1928" />
+
+```rust
+pub enum AttrsUpdater {}
+```
+
+Change objects' attributes and extend their retention:
+[`AttrsUpdater`](/rs/runtime/storage-objects#attrsupdater).
+
+Implements `BucketPerms`.
+
+### IfMatchUploader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1933" />
+
+```rust
+pub enum IfMatchUploader {}
+```
+
+Upload objects only over the revision named:
+[`IfMatchUploader`](/rs/runtime/storage-objects#ifmatchuploader). On AWS it reads too,
+which Encore grants for it.
+
+Implements `BucketPerms`.
+
+### IfMatchRemover
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1939" />
+
+```rust
+pub enum IfMatchRemover {}
+```
+
+Remove objects only if they are the revision named:
+[`IfMatchRemover`](/rs/runtime/storage-objects#ifmatchremover). On AWS it reads too,
+which Encore grants for it.
+
+Implements `BucketPerms`.
+
+### ReadWriter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1945" />
+
+```rust
+pub enum ReadWriter {}
+```
+
+Every permission but [`PublicUrler`](#publicurler): [`ReadWriter`](/rs/runtime/storage-objects#readwriter).
+
+Implements `BucketPerms`.

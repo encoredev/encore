@@ -1,0 +1,7 @@
+{
+  "name": "greeter",
+  "lang": "go",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/greet", "name": "greeter" }]
+  }
+}

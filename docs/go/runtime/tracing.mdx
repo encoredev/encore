@@ -1,0 +1,225 @@
+---
+title: "sdk.encore.dev/v2/tracing"
+toc: true
+---
+
+Package tracing records spans through Encore's telemetry pipeline.
+
+Start an operation with [Start](#start), pass its context to nested work, and defer [Span.End](#spanend). [Span.SetAttributes](#spansetattributes) records typed attributes; [Span.RecordError](#spanrecorderror) records an exception and an error status:
+
+```go
+ctx, span := tracing.Start(ctx, "place_order")
+defer span.End()
+span.SetAttributes(tracing.String("order.id", id))
+if err := save(ctx); err != nil {
+	span.RecordError(err)
+	return err
+}
+```
+
+[Middleware](#middleware) traces incoming net/http requests, extracting W3C trace context and Encore Request Context (sdk.encore.dev/v2/reqctx), and names each request's span after the net/http.ServeMux pattern it matched. sdk.encore.dev/v2.Run wraps the handler it serves with it; a main that serves otherwise wraps its router once:
+
+```go
+srv := &http.Server{Handler: tracing.Middleware(mux)}
+```
+
+With another router, name the span from its middleware with [SetRoute](#setroute). Use net/http.ResponseController for optional writer operations; see the [Middleware](#middleware) contract in sdk/go/README.md.
+
+Infrastructure spans inherit the span in the context they receive. slog.InfoContext and slog.ErrorContext carry its trace and span IDs through the Encore log handler (sdk.encore.dev/v2/env.NewLogHandler), which sdk.encore.dev/v2.Run and sdk.encore.dev/v2.Start make slog's default. Metrics use sdk.encore.dev/v2/metrics; neither requires OpenTelemetry setup.
+
+## OpenTelemetry interoperability
+
+sdk.encore.dev/v2.Run and sdk.encore.dev/v2.Start register [TracerProvider](#tracerprovider) and [Propagator](#propagator) as OpenTelemetry's global tracer provider and propagator, so spans started through the OpenTelemetry API, by the app or by an instrumentation library such as otelhttp, are recorded in the app's traces. Each is registered only when the app has registered none by then, and neither with sdk.encore.dev/v2.WithoutTracing. Encore registers no other OpenTelemetry global.
+
+An app with a global tracer provider or propagator of its own passes Encore's to instrumentation options instead:
+
+```go
+otelhttp.WithTracerProvider(tracing.TracerProvider())
+otelhttp.WithPropagators(tracing.Propagator())
+```
+
+Native and OpenTelemetry spans share the same context and can nest in either direction. Do not wrap a handler in both Middleware and otelhttp. Propagator injects trace context only; Encore service transports handle Request Context forwarding to the app's services.
+
+## Functions
+
+### Middleware
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/http.go#L54" />
+
+```go
+func Middleware(next http.Handler) http.Handler
+```
+
+Middleware wraps next to trace incoming HTTP requests as server spans, extracting W3C Trace Context and Encore Request Context. encore.Run applies it automatically; otherwise, wrap your router once:
+
+```go
+handler := tracing.Middleware(mux)
+```
+
+When the request finishes, the span is named using the HTTP method and the matched route: either the route set with [SetRoute](#setroute) (which takes precedence) or the [http.ServeMux](https://pkg.go.dev/net/http#ServeMux) pattern without its method or host prefix (for example, "GET /orders/&#123;id&#125;" becomes "/orders/&#123;id&#125;"). Requests that match no route are named by HTTP method only. When a deployed redaction policy resolves a canonical route, that route is used. Unrecognized HTTP methods are recorded as "\_OTHER" with the original method in a separate attribute.
+
+The request's URL path, query, and User-Agent are recorded as redacted by the deployed policy once the request completes; handlers may omit them (as the API framework does for sensitive endpoints). Responses with status >= 500 and write errors mark the span as an error. Panics are recorded as span exceptions and re-panicked unchanged without writing a response. Requests already traced by Middleware are not traced again.
+
+For optional ResponseWriter capabilities (Flush, Hijack, deadlines, etc.), use [http.ResponseController](https://pkg.go.dev/net/http#ResponseController), which follows the underlying Unwrap chain and returns [http.ErrNotSupported](https://pkg.go.dev/net/http#ErrNotSupported) when unavailable. Do not type-assert the wrapped ResponseWriter directly—it statically implements Flush, FlushError, Hijack, Push, ReadFrom, and WriteString regardless of underlying support (Flush ignores errors, and CloseNotifier is not exposed; use Request.Context for cancellation). Uncommitted ReadFrom sources are wrapped so non-empty reads count as write attempts (including rejected writes), which may disable zero-copy fast paths.
+
+Middleware does not install OpenTelemetry globals. Do not wrap a handler in both Middleware and another server tracing middleware such as otelhttp.
+
+### Propagator
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/provider.go#L50" />
+
+```go
+func Propagator() propagation.TextMapPropagator
+```
+
+Propagator returns Encore's composite TextMapPropagator, combining W3C Trace Context with Encore Request Context extraction (see sdk.encore.dev/v2/reqctx). As the global propagator, it has instrumented servers (such as otelhttp) extract both trace and Request Context. sdk.encore.dev/v2.Run and sdk.encore.dev/v2.Start register it as the global one when the app has registered none; an app that opts out of that registers it itself:
+
+```go
+otel.SetTextMapPropagator(tracing.Propagator())
+```
+
+On injection, Propagator writes only W3C Trace Context so outgoing calls to third parties never leak internal Request Context headers. Outgoing Request Context propagation to Encore services is handled by sdk.encore.dev/v2/clients.Transport.
+
+### SetRoute
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/http.go#L70" />
+
+```go
+func SetRoute(ctx context.Context, route string)
+```
+
+SetRoute names the span of the request ctx belongs to after route, a fixed route template such as "/orders/&#123;id&#125;", never a request path: for a router other than net/http.ServeMux, whose pattern [Middleware](#middleware) cannot read. Call it from the router's middleware, once it has matched the route. It does nothing for a request [Middleware](#middleware) does not trace.
+
+## Types
+
+### Attribute
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L56" />
+
+```go
+type Attribute struct {
+	// contains filtered or unexported fields
+}
+```
+
+Attribute is a typed span attribute. Its zero value is ignored.
+
+#### Bool
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L62" />
+
+```go
+func Bool(key string, value bool) Attribute
+```
+
+Bool returns a boolean attribute.
+
+#### Float64
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L71" />
+
+```go
+func Float64(key string, value float64) Attribute
+```
+
+Float64 returns a floating-point attribute.
+
+#### Int
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L65" />
+
+```go
+func Int(key string, value int) Attribute
+```
+
+Int returns an integer attribute.
+
+#### Int64
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L68" />
+
+```go
+func Int64(key string, value int64) Attribute
+```
+
+Int64 returns a 64-bit integer attribute.
+
+#### String
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L59" />
+
+```go
+func String(key, value string) Attribute
+```
+
+String returns a string attribute.
+
+### Provider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/provider.go#L56" />
+
+```go
+type Provider struct {
+	embedded.TracerProvider
+
+	// scope -> *tracer
+
+}
+```
+
+Provider implements [trace.TracerProvider](https://pkg.go.dev/go.opentelemetry.io/otel/trace#TracerProvider) on top of the Encore runtime's telemetry pipeline, which assigns trace/span IDs and timestamps.
+
+#### TracerProvider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/provider.go#L25" />
+
+```go
+func TracerProvider() *Provider
+```
+
+TracerProvider returns Encore's OpenTelemetry TracerProvider, which records spans into the Encore runtime's telemetry pipeline. sdk.encore.dev/v2.Run and sdk.encore.dev/v2.Start register it as OpenTelemetry's global one when the app has registered none, so OpenTelemetry spans are exported alongside Encore spans. An app that opts out of that passes it to instrumentation libraries or registers it itself with otel.SetTracerProvider.
+
+#### Provider.Tracer
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/provider.go#L76" />
+
+```go
+func (p *Provider) Tracer(name string, opts ...trace.TracerOption) trace.Tracer
+```
+
+Tracer returns a [trace.Tracer](https://pkg.go.dev/go.opentelemetry.io/otel/trace#Tracer) for the given instrumentation scope name and version, reusing the same instance for identical scopes.
+
+### Span
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L23" />
+
+```go
+type Span struct {
+	// contains filtered or unexported fields
+}
+```
+
+Span records an operation in Encore's telemetry pipeline. Its zero value records nothing. Methods are safe for concurrent use.
+
+#### Start
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L16" />
+
+```go
+func Start(ctx context.Context, name string) (context.Context, *Span)
+```
+
+Start starts a child of the span in ctx. Pass the returned context to nested work, infrastructure calls and slog's context methods. End the span when the work finishes, usually with defer span.End(). It uses Encore's provider, independently of OpenTelemetry globals.
+
+#### Span.End
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L26" />
+
+```go
+func (s *Span) End()
+```
+
+End finishes the span. Repeated calls have no effect.
+
+#### Span.RecordError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L47" />
+
+```go
+func (s *Span) RecordError(err error)
+```
+
+RecordError records an exception and marks the span as an error. A nil error has no effect.
+
+#### Span.SetAttributes
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L34" />
+
+```go
+func (s *Span) SetAttributes(attrs ...Attribute)
+```
+
+SetAttributes sets attributes, replacing any with the same key. Use bounded keys; put request-specific values in attributes, not span names.

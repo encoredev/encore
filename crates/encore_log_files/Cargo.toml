@@ -1,0 +1,19 @@
+[package]
+name = "encore-log-files"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "encore_log_files"
+path = "src/lib.rs"
+
+[dependencies]
+tracing = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+# File ids: volume serial number and file index.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile = "3"

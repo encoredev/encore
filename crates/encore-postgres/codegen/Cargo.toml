@@ -1,0 +1,12 @@
+[package]
+publish = false
+name = "codegen"
+version = "0.1.0"
+edition = "2024"
+authors = ["Steven Fackler <sfackler@gmail.com>"]
+
+[dependencies]
+phf_codegen = "0.11"
+regex = "1.0"
+marksman_escape = "0.1"
+linked-hash-map = "0.5"

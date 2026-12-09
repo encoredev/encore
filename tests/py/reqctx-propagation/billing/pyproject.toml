@@ -1,0 +1,14 @@
+[project]
+name = "reqctx-propagation-billing"
+version = "0.1.0"
+description = "The billing service of the Request Context propagation fixture: a Flask app"
+requires-python = ">=3.10"
+dependencies = [
+    "flask",
+    "a2wsgi",
+    "encore-dev[requests]",
+]
+
+# The Python SDK from the repo, with the separately built native runtime.
+[tool.uv.sources]
+encore-dev = { path = "../../../../sdk/py/infra", editable = true }

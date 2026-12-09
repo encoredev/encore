@@ -1,0 +1,85 @@
+file_format: definition/2
+attributes:
+  - key: encore.pubsub.topic
+    type: string
+    stability: development
+    brief: Declared name of the topic.
+    examples: ["order-created"]
+  - key: encore.pubsub.subscription
+    type: string
+    stability: development
+    brief: Declared name of the subscription.
+    examples: ["send-receipt"]
+  - key: encore.pubsub.message.id
+    type: string
+    stability: development
+    brief: Provider-assigned message ID.
+  - key: encore.pubsub.batch.message_count
+    type: int
+    stability: development
+    brief: How many messages a batch publish was given.
+    note: Set only on the span of a batch publish, which carries no message ID.
+    examples: [10, 1000]
+  - key: encore.pubsub.delivery_attempt
+    type: int
+    stability: development
+    brief: Delivery attempt of the message, starting at 1.
+    examples: [1, 3]
+  - key: encore.pubsub.provider
+    type:
+      members:
+        - id: gcp_pubsub
+          value: gcp_pubsub
+          stability: development
+        - id: aws_sns_sqs
+          value: aws_sns_sqs
+          stability: development
+        - id: nsq
+          value: nsq
+          stability: development
+    stability: development
+    brief: Infra provider implementing the topic.
+
+spans:
+  - type: encore.pubsub.publish
+    kind: producer
+    annotations:
+      encore.scope.name: encore.sdk
+    requirement_level: recommended
+    stability: development
+    brief: Publishing a message, or a batch of messages, to a topic.
+    name:
+      note: "publish {encore.pubsub.topic}"
+    attributes:
+      - ref: encore.pubsub.topic
+        requirement_level: required
+        sampling_relevant: true
+      - ref: encore.pubsub.message.id
+      - ref: encore.pubsub.batch.message_count
+      - ref: encore.pubsub.provider
+        requirement_level:
+          conditionally_required: If the topic has a configured provider.
+  - type: encore.pubsub.process
+    kind: consumer
+    annotations:
+      encore.scope.name: encore.sdk
+    requirement_level: recommended
+    stability: development
+    brief: Handling a delivered message, linked to the publish span when known.
+    note: Root of a pull delivery trace; child of the handoff span for push delivery.
+    name:
+      note: "process {encore.pubsub.subscription}"
+    attributes:
+      - ref: encore.pubsub.topic
+        requirement_level: required
+        sampling_relevant: true
+      - ref: encore.pubsub.subscription
+        requirement_level: required
+        sampling_relevant: true
+      - ref: encore.pubsub.message.id
+        requirement_level: required
+      - ref: encore.pubsub.delivery_attempt
+        requirement_level: required
+      - ref: encore.pubsub.provider
+        requirement_level:
+          conditionally_required: If the subscription has a configured provider.

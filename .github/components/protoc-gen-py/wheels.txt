@@ -1,0 +1,10 @@
+# The wheels the protoc-gen/py component is made of (see
+# .github/scripts/components.py): protoc-gen-py, the protobuf-py it requires
+# at its own version, protobuf-py's pure-Python encoder (protoc-gen-py
+# generates the same with it alone as with the native protobuf-py-ext), and
+# the typing_extensions that requires. Pure Python, so one archive serves
+# every platform. Each line: the wheel's SHA-256, and where PyPI serves it.
+37d651bd70d4384c73818aa06cc6496406eff3811b31f0efa69787ad7f1f3d2e https://files.pythonhosted.org/packages/8c/6c/b1b8f89726437bbc08196314d392b7f4208879273fc9176d54a207d4a6ea/protoc_gen_py-0.7.0-py3-none-any.whl
+215c7083946cbe484f1734ba47bfc04913c1b8aa0ad3f0dc36d81da50d6e7fab https://files.pythonhosted.org/packages/1c/af/9876b0734662f4cbec932a41c174404aadb4efc2a8a75dff412d39979ede/protobuf_py-0.7.0-py3-none-any.whl
+9871a60800778e406d1378b589d2dd53da7c13cd644d16f6444d521443c99565 https://files.pythonhosted.org/packages/f9/58/fa940f26fb1a01d85ccf1aac5193751b8507e2648a30936b5e99f605679a/protobuf_py_pure-0.7.0-py3-none-any.whl
+481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl

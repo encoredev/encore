@@ -1,0 +1,128 @@
+{
+  "resources": {
+    "contextFields": {
+      "tenant": {
+        "def": {},
+        "jsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"string\"}",
+        "name": "tenant",
+        "trace": true
+      },
+      "user": {
+        "def": {},
+        "jsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"admin\":{\"type\":\"boolean\"}},\"required\":[\"id\"],\"additionalProperties\":false}",
+        "name": "user"
+      }
+    },
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "frontend"
+          }
+        ]
+      }
+    },
+    "services": {
+      "billing": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "billing",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {
+            "services": [
+              {
+                "records": [
+                  {
+                    "operations": [
+                      {
+                        "baseUrl": {}
+                      }
+                    ]
+                  }
+                ],
+                "service": "orders"
+              }
+            ]
+          }
+        },
+        "name": "billing"
+      },
+      "frontend": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "frontend",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {
+            "services": [
+              {
+                "records": [
+                  {
+                    "operations": [
+                      {
+                        "baseUrl": {}
+                      }
+                    ]
+                  },
+                  {
+                    "operations": [
+                      {
+                        "baseUrl": {}
+                      }
+                    ]
+                  }
+                ],
+                "service": "orders"
+              },
+              {
+                "records": [
+                  {
+                    "operations": [
+                      {
+                        "baseUrl": {}
+                      }
+                    ]
+                  }
+                ],
+                "service": "billing"
+              }
+            ]
+          }
+        },
+        "name": "frontend"
+      },
+      "orders": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "orders",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {}
+        },
+        "name": "orders"
+      }
+    }
+  }
+}

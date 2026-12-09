@@ -1,0 +1,31 @@
+[package]
+name = "encore-postgres-native-tls"
+version = "0.5.1"
+authors = ["Steven Fackler <sfackler@gmail.com>"]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "TLS support for tokio-postgres via native-tls"
+repository = "https://github.com/encoredev/encore"
+readme = "../ENCORE.md"
+
+[badges]
+circle-ci = { repository = "sfackler/rust-postgres" }
+
+[features]
+default = ["runtime"]
+runtime = ["tokio-postgres/runtime"]
+
+[dependencies]
+native-tls = { version = "0.2", features = ["alpn"] }
+tokio = "1.0"
+tokio-native-tls = "0.3"
+tokio-postgres = { package = "encore-tokio-postgres", version = "0.7.13", path = "../tokio-postgres", default-features = false }
+
+[dev-dependencies]
+futures-util = "0.3"
+tokio = { version = "1.0", features = ["macros", "net", "rt"] }
+# Local integration tests use the synchronous wrapper of the fork.
+postgres = { path = "../postgres" }
+
+[lib]
+name = "postgres_native_tls"

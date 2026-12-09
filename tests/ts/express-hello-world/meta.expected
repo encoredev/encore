@@ -1,0 +1,150 @@
+{
+  "resources": {
+    "buckets": {
+      "uploads": {
+        "def": {
+          "doc": "uploads is the object-storage bucket. Encore's static analysis discovers this\ndeclaration and the local daemon provisions it — via the built-in GCS\nemulator — before the service starts."
+        },
+        "name": "uploads"
+      }
+    },
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "express-hello-world"
+          }
+        ]
+      }
+    },
+    "metrics": {
+      "express-hello-world.uploads": {
+        "counter": {},
+        "description": "Uploads to the bucket, by outcome.",
+        "labels": [
+          {
+            "description": "Whether the object was stored.",
+            "key": "stored"
+          }
+        ],
+        "name": "express-hello-world.uploads",
+        "service": {
+          "service": "express-hello-world"
+        },
+        "unit": "{upload}"
+      }
+    },
+    "services": {
+      "express-hello-world": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "express_hello_world",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {
+            "buckets": [
+              {
+                "bucket": "uploads",
+                "records": [
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  }
+                ]
+              }
+            ],
+            "envVars": [
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              },
+              {
+                "name": "PORT",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "helloworld",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "express-hello-world"
+      }
+    },
+    "sqlDatabases": {
+      "helloworld": {
+        "def": {
+          "doc": "db is the hello-world database. Encore's static analysis discovers this\ndeclaration, provisions it, and applies the migrations in ./migrations before\nthe service starts.\nIt lives in its own module (rather than inline in index.ts) so tests can\nimport it without also running index.ts's HTTP-server side effects.",
+          "migrations": [
+            {
+              "description": "create_users",
+              "file": {},
+              "isUp": true,
+              "number": "1"
+            }
+          ],
+          "migrationsDir": {}
+        },
+        "name": "helloworld"
+      }
+    }
+  }
+}

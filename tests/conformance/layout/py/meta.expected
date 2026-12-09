@@ -1,0 +1,34 @@
+{
+  "resources": {
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "hello"
+          }
+        ]
+      }
+    },
+    "services": {
+      "hello": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "hello",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {}
+        },
+        "name": "hello"
+      }
+    }
+  }
+}

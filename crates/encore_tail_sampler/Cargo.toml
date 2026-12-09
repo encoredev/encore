@@ -1,0 +1,69 @@
+[package]
+name = "encore-tail-sampler"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autobins = false
+
+[lib]
+name = "encore_tail_sampler"
+path = "src/lib.rs"
+
+[features]
+binary = [
+    "axum/http1",
+    "axum/tokio",
+    "dep:env_logger",
+    "dep:serde",
+    "dep:toml",
+    "dep:jsonwebtoken",
+    "dep:base64",
+    "dep:serde_json",
+    "dep:humantime",
+    "dep:flate2",
+    "dep:sha2",
+    "dep:subtle",
+    "tokio/signal",
+]
+
+[[bin]]
+name = "encore-tail-sampler"
+path = "src/bin/main.rs"
+required-features = ["binary"]
+
+[dependencies]
+env_logger = { version = "0.11", default-features = false, optional = true }
+toml = { version = "0.8", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", features = ["raw_value"], optional = true }
+humantime = { version = "2", optional = true }
+flate2 = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
+subtle = { version = "2", optional = true }
+axum = { version = "0.8", default-features = false }
+jsonwebtoken = { version = "=9.3.1", default-features = false, features = ["use_pem"], optional = true }
+base64 = { version = "0.22", optional = true }
+async-trait = "0.1"
+encore-telemetry = { path = "../encore_telemetry", features = ["runtime-config", "server"] }
+encore-runtimecfg = { path = "../encore_runtimecfg" }
+url = "2"
+futures-util = "0.3"
+http = "1"
+log = "0.4"
+prost = "0.14"
+thiserror = "1.0.64"
+tokio = { version = "1.38", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tonic = "0.14"
+tonic-health = "0.14"
+
+[dev-dependencies]
+axum = { version = "0.8", features = ["tokio", "http1"] }
+encore-telemetry = { path = "../encore_telemetry", features = ["server-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+h2 = "0.4"
+tempfile = "3"
+rcgen = "0.14"
+reqwest = { version = "0.13", default-features = false }
+bytes = "1.5"
+tokio = { version = "1.38", features = ["test-util"] }

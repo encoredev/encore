@@ -1,0 +1,559 @@
+syntax = "proto3";
+
+package encore.policy.v1;
+
+import "google/protobuf/duration.proto";
+
+option go_package = "encr.dev/proto/encore/policy/v1";
+
+// The policy model: what a policy's CEL expressions see of an app.
+//
+// It is derived from the app's metadata (encore.parser.meta.v2) but is not
+// that metadata. It is shaped for writing rules: domains know their
+// ancestry, tags are merged down the domains, every link knows which domain
+// boundaries it crosses, and locations are file paths. It holds only what an
+// Encore v2 app declares. It is a contract with the people who write
+// policies, so it changes only by addition.
+//
+// A policy names one or more kinds of subject (`Policy.Subject`), and its
+// expressions are evaluated once per subject of those kinds, with the same
+// three variables bound in every policy:
+//
+//   app      the App
+//   self     the subject being judged
+//   domain   the Domain the policy belongs to: the one whose
+//            encore.domain.json declares it, or the root ("") for the app's
+//            own, in encore.app.json
+//
+// Naming one kind of subject, `self` is that kind's message. Naming several,
+// it is any of them, so it has only the fields every one of those kinds has,
+// of the same type. Every link has `crossing`, so one expression over
+// `self.crossing` covers every kind of link; services, frontends, gateways
+// and resources all have `name`, `domain`, `tags`, `effective_tags` and
+// `location`.
+//
+// A policy judges only the subjects in its domain, and the links with an end
+// in it: an app's own policies, everything.
+//
+// A tag a subject doesn't have reads as the empty string, so
+// `self.tags.data == 'pci'` is false for a subject with no `data` tag;
+// `has(self.tags.data)` tells whether it has the tag. Any other key a map
+// lacks is CEL's error, as is the field of an unset oneof member.
+//
+// Beside CEL's own functions, the host provides:
+//   within(id string, d Domain) bool   whether d is the domain `id` or is in it
+//   glob(pattern string, s string) bool
+//   reaches(s Service) list(Resource)  the resources s uses, and those the
+//                                      services it calls and the subscribers
+//                                      of the topics it publishes to reach
+
+// The whole app, bound as `app` in every expression.
+message App {
+  // Every domain, by id, the root ("") among them.
+  map<string, Domain> domains = 1;
+  map<string, Service> services = 2;
+  map<string, Frontend> frontends = 3;
+  map<string, Gateway> gateways = 4;
+  // By Resource.id.
+  map<string, Resource> resources = 5;
+  repeated Endpoint endpoints = 6;
+
+  repeated ResourceLink resource_links = 7;
+  repeated ServiceLink service_links = 8;
+  repeated SubscriptionLink subscription_links = 9;
+  repeated ExposureLink exposure_links = 10;
+
+  // The names in its encore.app.json's `features`, as written.
+  repeated string features = 11;
+  // The revision the app was parsed at (a commit hash), when known.
+  optional string revision = 12;
+}
+
+// Where something is declared or used.
+message Location {
+  // Relative to the app root: "billing/invoices/topics.ts".
+  string file = 1;
+  uint32 line = 2;
+  uint32 column = 3;
+}
+
+// A domain: a directory holding an encore.domain.json, and everything under
+// it. The app itself is the root domain, with id "" and depth 0: the domain
+// of whatever is in no declared one, so a domain field is never unset.
+message Domain {
+  // The names of the domains it is in, outermost first, and its own, joined
+  // by "/": "billing/payments". "" for the root.
+  string id = 1;
+  // Its own name, "payments". "" for the root.
+  string name = 2;
+  // The id of the domain it is in: "" (the root) for a top-level domain.
+  // Unset for the root alone.
+  optional string parent = 3;
+  // The ids of the domains it is in and its own, the root first:
+  // ["", "billing", "billing/payments"]. `"billing" in d.ancestry` says
+  // whether d is billing or in it.
+  repeated string ancestry = 4;
+  uint32 depth = 5;
+  // Its own tags, as its encore.domain.json declares them.
+  map<string, string> tags = 6;
+  // Its tags merged with those of the domains it is in, the nearest winning.
+  map<string, string> effective_tags = 7;
+  optional string doc = 8;
+  // Its encore.domain.json. Unset for the root.
+  optional Location location = 9;
+}
+
+message Service {
+  string name = 1;
+  Language language = 2;
+  Domain domain = 3;
+  // Its own tags, in its encore.service.json.
+  map<string, string> tags = 4;
+  // Its domain's effective tags, then its own: its own win.
+  map<string, string> effective_tags = 5;
+  optional string doc = 6;
+  // Its encore.service.json.
+  Location location = 7;
+  // Relative to the app root.
+  string root_dir = 8;
+  // Whether it can be sent anything: requests, cron calls, Pub/Sub pushes.
+  // False for a service whose `run` is "none", which runs only its Workers.
+  bool serves_traffic = 9;
+  // Its Workers, by name.
+  repeated string workers = 10;
+  // It hosts a frontend, which has its name.
+  bool hosts_frontend = 11;
+  // It hosts a gateway, which has its name and runs its middleware.
+  bool hosts_gateway = 12;
+  // The gateways any of its endpoints is exposed on, sorted. Empty: it is
+  // reachable only from inside the app.
+  repeated string gateways = 13;
+  // The frontends and the gateways whose URL its code looks up, by name,
+  // sorted: what it links to, as to send a user to a frontend.
+  repeated string frontend_urls = 14;
+  repeated string gateway_urls = 15;
+
+  enum Language {
+    LANGUAGE_UNSPECIFIED = 0;
+    GO = 1;
+    TYPESCRIPT = 2;
+    RUST = 3;
+    PYTHON = 4;
+  }
+}
+
+// A frontend: static, its code running only in browsers, or hosted by a
+// service.
+message Frontend {
+  string name = 1;
+  Service.Language language = 2;
+  // The service hosting it, which has its name. Unset for a static frontend.
+  optional string service = 3;
+  Domain domain = 4;
+  // Its own tags: its encore.frontend.json's, or its service's.
+  map<string, string> tags = 5;
+  map<string, string> effective_tags = 6;
+  optional string doc = 7;
+  // Its encore.frontend.json, or its service's encore.service.json.
+  Location location = 8;
+  string root_dir = 9;
+  // The gateways it calls, sorted: its `gateways` in encore.frontend.json,
+  // or in its service's `frontend` section. Each allows its every origin
+  // with credentials, unless the gateway's CORS is off (`cors_disabled`).
+  repeated string gateways = 10;
+}
+
+message Gateway {
+  string name = 1;
+  // Was `default`: an app has no default gateway now (parser ADR 0020).
+  reserved 2;
+  reserved "default";
+  // The service hosting it, which has its name and runs its middleware.
+  // Unset for a stock gateway, which runs no code of the app's, and so
+  // authenticates nothing.
+  optional string service = 3;
+  // The domain around its directory.
+  Domain domain = 4;
+  // Its own tags: its encore.gateway.json's, or its service's.
+  map<string, string> tags = 5;
+  map<string, string> effective_tags = 6;
+  // CORS: the origins allowed with credentials, and without. Empty
+  // `origins_without_credentials`: every origin.
+  repeated string origins_with_credentials = 7;
+  repeated string origins_without_credentials = 8;
+  // 9 was allow_frontends, the frontends listing the gateway: read the
+  // frontends' `gateways` instead.
+  reserved 9;
+  reserved "allow_frontends";
+  // Its encore.gateway.json, or its service's encore.service.json.
+  optional Location location = 10;
+  // Its CORS handling is off (`"cors": false`): the service answers CORS
+  // itself, and the fields above are empty.
+  bool cors_disabled = 11;
+}
+
+// An infrastructure resource: the fields every kind has, then its kind's own.
+message Resource {
+  // Unique in the app: its kind, then the key the metadata keeps it under.
+  // "postgres_database:payments", "secret:billing.StripeKey",
+  // "pubsub_subscription:orders.ship".
+  string id = 1;
+  Kind kind = 2;
+  // As declared: "payments", "StripeKey", "ship".
+  string name = 3;
+  // The domain around the file declaring it.
+  Domain domain = 4;
+  // Its own tags: its declaration's `tags` option.
+  map<string, string> tags = 5;
+  map<string, string> effective_tags = 6;
+  optional string doc = 7;
+  // Its declaration.
+  Location location = 8;
+
+  oneof details {
+    PostgresDatabase postgres_database = 20;
+    Bucket bucket = 21;
+    PubSubTopic pubsub_topic = 22;
+    PubSubSubscription pubsub_subscription = 23;
+    RedisDatabase redis_database = 24;
+    CronJob cron_job = 25;
+    Scoped secret = 26;
+    Scoped config = 27;
+    Metric metric = 28;
+    ContextField context_field = 29;
+    ClickHouseDatabase clickhouse_database = 30;
+  }
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    POSTGRES_DATABASE = 1;
+    BUCKET = 2;
+    PUBSUB_TOPIC = 3;
+    PUBSUB_SUBSCRIPTION = 4;
+    REDIS_DATABASE = 5;
+    CRON_JOB = 6;
+    SECRET = 7;
+    CONFIG = 8;
+    METRIC = 9;
+    CONTEXT_FIELD = 10;
+    CLICKHOUSE_DATABASE = 11;
+  }
+
+  // Whose a secret, config or metric is.
+  enum Scope {
+    SCOPE_UNSPECIFIED = 0;
+    // The declaring service's own.
+    SERVICE = 1;
+    // One for the app, each service using it linked to it.
+    SHARED = 2;
+    // One for the app, which every service has without being linked to it.
+    GLOBAL = 3;
+  }
+
+  // A Postgres database. Which services read, write or administer it is in its
+  // links.
+  message PostgresDatabase {}
+
+  // A ClickHouse database. Which services read, write or administer it is in
+  // its links.
+  message ClickHouseDatabase {}
+
+  message Bucket {
+    bool public = 1;
+    bool versioned = 2;
+    // The class an upload gets when it names none.
+    StorageClass storage_class = 3;
+    // In declaration order. Where rules overlap, the earliest action wins.
+    repeated LifecycleRule lifecycle = 4;
+    // Every object is kept at least this many days after it was written.
+    optional uint32 retention_days = 5;
+    // Objects may carry their own retain-until time.
+    bool object_retention = 6;
+
+    enum StorageClass {
+      STORAGE_CLASS_UNSPECIFIED = 0;
+      STANDARD = 1;
+      INFREQUENT = 2;
+      COLD = 3;
+      // The provider moves objects between classes by how often they are
+      // read.
+      AUTO = 4;
+    }
+
+    // Days count from when an object was written, or for the noncurrent
+    // fields, from when it was replaced or removed.
+    message LifecycleRule {
+      // Only the objects whose names start with it. Unset: every object.
+      optional string prefix = 1;
+      optional uint32 move_to_infrequent_after_days = 2;
+      optional uint32 move_to_cold_after_days = 3;
+      optional uint32 delete_after_days = 4;
+      optional uint32 delete_noncurrent_after_days = 5;
+      optional uint32 keep_noncurrent_versions = 6;
+    }
+  }
+
+  message PubSubTopic {
+    // Messages sharing an ordering key are delivered in order.
+    bool ordered = 1;
+    // Each message is delivered to each subscription exactly once, rather
+    // than at least once.
+    bool exactly_once = 2;
+  }
+
+  message PubSubSubscription {
+    // The Resource.id of its topic.
+    string topic = 1;
+    // The service its messages are delivered to: the one declaring it.
+    string service = 2;
+    // The Worker of that service consuming it. Unset: its main process.
+    optional string worker = 3;
+    // It receives only the messages its filter matches.
+    bool filtered = 4;
+    // How long an undelivered message is kept.
+    google.protobuf.Duration message_retention = 5;
+    // How many times a message is delivered, the first time included, before
+    // it goes to the dead letters.
+    int32 max_attempts = 6;
+  }
+
+  message RedisDatabase {
+    // Its data survives a restart. Otherwise it is a cache.
+    bool persistent = 1;
+  }
+
+  message CronJob {
+    // The service whose path it requests: the one declaring it.
+    string service = 1;
+    // "every:60" for every hour, or "schedule:" and a five-field cron
+    // expression: "schedule:0 3 * * *".
+    string schedule = 2;
+    string path = 3;
+  }
+
+  // A secret or a config.
+  message Scoped {
+    Scope scope = 1;
+    // The service whose own it is. Set exactly when the scope is SERVICE.
+    optional string service = 2;
+  }
+
+  message Metric {
+    Scope scope = 1;
+    // As Scoped's.
+    optional string service = 2;
+    // The keys of its labels: the attributes its values are recorded with.
+    repeated string labels = 3;
+  }
+
+  message ContextField {
+    // It travels on the Pub/Sub messages published with it set.
+    bool travels_on_pubsub = 1;
+    // Its value is put on the request's spans.
+    bool traced = 2;
+  }
+}
+
+// An endpoint of a service: an OpenAPI operation, a gRPC method, a GraphQL
+// entry, a passthrough, or one written with Encore's API framework.
+message Endpoint {
+  Service service = 1;
+  // Unique in its service.
+  string name = 2;
+  Protocol protocol = 3;
+  // The HTTP methods it answers, uppercase. Empty for gRPC.
+  repeated string methods = 4;
+  // Its route, "/invoices/{id}", or its gRPC method's path.
+  string path = 5;
+  // The gateways it is exposed on, sorted. Empty: it is reachable only from
+  // inside the app.
+  repeated string gateways = 6;
+  // A Sensitive Endpoint: telemetry keeps none of its payloads.
+  bool sensitive = 7;
+  // Its spec marks some of its values sensitive, which telemetry redacts.
+  bool has_sensitive_values = 8;
+  // Its method, for one written with the API framework; else the API spec
+  // declaring it.
+  Location location = 9;
+  // Its own key/value tags (ADR 0023). Empty for endpoints from specs that
+  // declare no Encore tags.
+  map<string, string> tags = 10;
+  // Its effective tags: domain -> service -> endpoint, child overriding parent.
+  map<string, string> effective_tags = 11;
+
+  enum Protocol {
+    PROTOCOL_UNSPECIFIED = 0;
+    // An OpenAPI operation.
+    HTTP = 1;
+    GRAPHQL = 2;
+    GRPC = 3;
+    // An `http` entry: everything under a prefix, as the service serves it.
+    PASSTHROUGH = 4;
+    // Written with Encore's API framework.
+    FRAMEWORK = 5;
+  }
+}
+
+// Which domain boundaries a link crosses, from the side that acts to the
+// side acted on. For a service in billing/payments using a resource in
+// identity: common is the root, exits [billing/payments, billing], enters
+// [identity].
+message Crossing {
+  // The innermost domain holding both ends.
+  Domain common = 1;
+  // The acting side's domains, from its own up to, not including, common.
+  repeated Domain exits = 2;
+  // The other side's, from just below common down to its own.
+  repeated Domain enters = 3;
+}
+
+// A service using a resource: all its uses of the resource, together.
+// Declared by the service, whose code uses it.
+message ResourceLink {
+  Service service = 1;
+  Resource resource = 2;
+  // What it does with the resource, sorted.
+  repeated Operation operations = 3;
+  // The highest access its operations need.
+  Access access = 4;
+  // Where it uses the resource.
+  repeated Location locations = 5;
+  Crossing crossing = 6;
+}
+
+// A service depending on another: through a client its config lists, or by
+// looking its URL up in code. Declared by the caller. Its requests are not
+// seen endpoint by endpoint.
+message ServiceLink {
+  Service caller = 1;
+  Service callee = 2;
+  repeated Location locations = 3;
+  Crossing crossing = 4;
+}
+
+// A service subscribing to a topic, through a subscription it declares.
+// Messages flow from the topic to the service; the link points at the topic,
+// which the service chose to depend on.
+message SubscriptionLink {
+  Service service = 1;
+  Resource subscription = 2;
+  Resource topic = 3;
+  Crossing crossing = 4;
+}
+
+// A gateway exposing an endpoint: reachable from outside the app through
+// it. Declared by the endpoint's spec, on the side the link enters: the
+// endpoint's domain opened itself to the gateway, which had no say.
+message ExposureLink {
+  Gateway gateway = 1;
+  Endpoint endpoint = 2;
+  Crossing crossing = 3;
+}
+
+// One scale of access for every kind of resource.
+enum Access {
+  ACCESS_UNSPECIFIED = 0;
+  // Nothing it does changes the resource.
+  READ = 1;
+  // Changes its data.
+  WRITE = 2;
+  // Changes its structure: a database's schema.
+  ADMIN = 3;
+}
+
+// What a service does with a resource, as an Encore v2 SDK's use of it
+// records. After each, its Access.
+enum Operation {
+  OPERATION_UNSPECIFIED = 0;
+
+  POSTGRES_READ = 1;  // READ
+  POSTGRES_WRITE = 2; // WRITE
+  POSTGRES_ADMIN = 3; // ADMIN
+
+  BUCKET_LIST = 10;                // READ
+  BUCKET_READ = 11;                // READ
+  BUCKET_GET_METADATA = 12;        // READ
+  BUCKET_PUBLIC_URL = 13;          // READ
+  BUCKET_SIGNED_DOWNLOAD_URL = 14; // READ
+  // Conditional writes and deletes included.
+  BUCKET_WRITE = 15;               // WRITE
+  BUCKET_UPDATE_METADATA = 16;     // WRITE
+  BUCKET_DELETE = 17;              // WRITE
+  BUCKET_SIGNED_UPLOAD_URL = 18;   // WRITE
+
+  TOPIC_PUBLISH = 30;        // WRITE
+  SUBSCRIPTION_RECEIVE = 31; // READ
+
+  // A Redis database's command families are folded into reads and writes:
+  // a policy is about access, not data structures.
+  REDIS_READ = 40;      // READ
+  REDIS_WRITE = 41;     // WRITE
+  REDIS_SUBSCRIBE = 42; // READ: receiving on channels
+  REDIS_PUBLISH = 43;   // WRITE: publishing to channels
+
+  SECRET_READ = 50;   // READ
+  CONFIG_READ = 51;   // READ
+  METRIC_RECORD = 52; // WRITE
+
+  CLICKHOUSE_READ = 60;  // READ
+  CLICKHOUSE_WRITE = 61; // WRITE
+  CLICKHOUSE_ADMIN = 62; // ADMIN
+}
+
+// A policy: a rule each of its subjects must keep. Declared in the
+// `policies` list of encore.app.json (the app's) or of an encore.domain.json
+// (the domain's).
+message Policy {
+  string name = 1;
+  // The kinds of subject it applies to: one or more.
+  repeated Subject subjects = 2;
+  // A CEL expression choosing the subjects it applies to. Unset: all of
+  // them.
+  optional string match = 3;
+  // A CEL expression each matched subject must make true.
+  string require = 4;
+  Effect effect = 5;
+  // What a subject that breaks it is told: text with placeholders, each a
+  // CEL expression in braces over the subject's variables, replaced by its
+  // value.
+  //
+  //   "{self.service.name} writes {self.resource.id}, which holds PCI
+  //    data, from {self.service.domain.id}"
+  //
+  // A placeholder's value is written as follows: a string as it is; a
+  // number, bool or duration as CEL writes it; an enum value by its name
+  // (READ); a list of these joined by ", ". Any other value (a message, a
+  // map) is an error. `{{` and `}}` are literal braces; braces inside a
+  // placeholder, as in a map literal or a string, nest.
+  //
+  // Placeholders are checked with `match` and `require`, when the policy is
+  // loaded: one that does not compile, or whose value cannot be written, is
+  // an error in the policy. One that fails on a subject, say by reading a
+  // field it lacks, is written as its own source, in braces, and the
+  // violation is still reported. Unset: the subject, in words ("reports
+  // using database ledger").
+  string message = 6;
+
+  enum Subject {
+    SUBJECT_UNSPECIFIED = 0;
+    DOMAIN = 1;
+    SERVICE = 2;
+    FRONTEND = 3;
+    GATEWAY = 4;
+    RESOURCE = 5;
+    ENDPOINT = 6;
+    RESOURCE_LINK = 7;
+    SERVICE_LINK = 8;
+    SUBSCRIPTION_LINK = 9;
+    EXPOSURE_LINK = 10;
+  }
+
+  enum Effect {
+    EFFECT_UNSPECIFIED = 0;
+    // Breaking it is an error, which stops a deploy. It never fails the
+    // parse: what policies find is reported beside it.
+    DENY = 1;
+    // Breaking it is reported, and nothing stops.
+    WARN = 2;
+  }
+}

@@ -1,0 +1,25 @@
+[package]
+name = "encore-api-ts"
+version = "0.1.0"
+edition = "2024"
+description = "The native module of @encore.dev/framework, Encore's TypeScript API Framework: request decoding"
+license = "MPL-2.0"
+
+[lib]
+name = "encore_api_ts"
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3", features = ["napi6"] }
+napi-derive = "3"
+# Validates the decoded request against its JSON Schema; no file parsers.
+encore-appconfig = { path = "../../crates/encore_appconfig", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# RFC 3339 timestamps of `Date` fields.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+# Percent-decoding query strings and cookies.
+percent-encoding = "2"
+
+[build-dependencies]
+napi-build = "2"

@@ -1,0 +1,362 @@
+---
+title: "encore::storage::redis::generic"
+toc: true
+---
+
+Commands that work on a key of any type.
+
+## Structs
+
+### Commands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L279" />
+
+```rust
+pub struct Commands<'a> { /* private fields */ }
+```
+
+The group's commands, run as they are called.
+
+Implements `Clone`, `Copy`.
+
+#### Commands::exists
+
+```rust
+pub async fn exists(&self, key: impl ToRedisArgs) -> Result<bool, Error>
+```
+
+Whether the key exists.
+
+#### Commands::ttl
+
+```rust
+pub async fn ttl(&self, key: impl ToRedisArgs) -> Result<i64, Error>
+```
+
+The seconds until the key expires: -1 if it never does, -2 if it does
+not exist.
+
+#### Commands::pttl
+
+```rust
+pub async fn pttl(&self, key: impl ToRedisArgs) -> Result<i64, Error>
+```
+
+The milliseconds until the key expires: -1 if it never does, -2 if it
+does not exist.
+
+#### Commands::key_type
+
+```rust
+pub async fn key_type(&self, key: impl ToRedisArgs) -> Result<String, Error>
+```
+
+The type of the value at the key: `string`, `list`, `set`, `zset`,
+`hash`, `stream`, or `none` if it does not exist.
+
+#### Commands::expire_time
+
+```rust
+pub async fn expire_time(&self, key: impl ToRedisArgs) -> Result<i64, Error>
+```
+
+The Unix time, in seconds, the key expires at: -1 if it never does, -2
+if it does not exist.
+
+#### Commands::del
+
+```rust
+pub async fn del(&self, keys: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+Deletes the keys, returning how many existed.
+
+#### Commands::unlink
+
+```rust
+pub async fn unlink(&self, keys: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+Deletes the keys, reclaiming their memory in the background. Returns
+how many existed.
+
+#### Commands::expire
+
+```rust
+pub async fn expire(&self, key: impl ToRedisArgs, seconds: i64) -> Result<bool, Error>
+```
+
+Has the key expire in `seconds`. `false` if it does not exist.
+
+#### Commands::pexpire
+
+```rust
+pub async fn pexpire(&self, key: impl ToRedisArgs, milliseconds: i64) -> Result<bool, Error>
+```
+
+Has the key expire in `milliseconds`. `false` if it does not exist.
+
+#### Commands::expire_at
+
+```rust
+pub async fn expire_at(&self, key: impl ToRedisArgs, timestamp: i64) -> Result<bool, Error>
+```
+
+Has the key expire at a Unix time, in seconds. `false` if it does not
+exist.
+
+#### Commands::persist
+
+```rust
+pub async fn persist(&self, key: impl ToRedisArgs) -> Result<bool, Error>
+```
+
+Removes the key's expiry. `false` if it had none, or does not exist.
+
+#### Commands::rename
+
+```rust
+pub async fn rename(&self, key: impl ToRedisArgs, new_key: impl ToRedisArgs) -> Result<(), Error>
+```
+
+Renames the key, replacing `new_key` if it exists.
+
+#### Commands::rename_nx
+
+```rust
+pub async fn rename_nx(
+    &self,
+    key: impl ToRedisArgs,
+    new_key: impl ToRedisArgs,
+) -> Result<bool, Error>
+```
+
+Renames the key unless `new_key` exists. `false` if it does.
+
+#### Commands::copy
+
+```rust
+pub async fn copy(
+    &self,
+    source: impl ToRedisArgs,
+    destination: impl ToRedisArgs,
+) -> Result<bool, Error>
+```
+
+Copies the value at `source` to `destination`. `false` if `destination`
+exists.
+
+#### Commands::touch
+
+```rust
+pub async fn touch(&self, keys: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+Marks the keys as used just now, returning how many exist.
+
+#### Commands::scan
+
+```rust
+pub fn scan<T: FromRedisValue>(&self, options: ScanOptions) -> Scan<'a, T>
+```
+
+Iterates over the database's keys.
+
+### ReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L279" />
+
+```rust
+pub struct ReadCommands<'a> { /* private fields */ }
+```
+
+The group's commands that only read.
+
+Implements `Clone`, `Copy`.
+
+#### ReadCommands::exists
+
+```rust
+pub async fn exists(&self, key: impl ToRedisArgs) -> Result<bool, Error>
+```
+
+Whether the key exists.
+
+#### ReadCommands::ttl
+
+```rust
+pub async fn ttl(&self, key: impl ToRedisArgs) -> Result<i64, Error>
+```
+
+The seconds until the key expires: -1 if it never does, -2 if it does
+not exist.
+
+#### ReadCommands::pttl
+
+```rust
+pub async fn pttl(&self, key: impl ToRedisArgs) -> Result<i64, Error>
+```
+
+The milliseconds until the key expires: -1 if it never does, -2 if it
+does not exist.
+
+#### ReadCommands::key_type
+
+```rust
+pub async fn key_type(&self, key: impl ToRedisArgs) -> Result<String, Error>
+```
+
+The type of the value at the key: `string`, `list`, `set`, `zset`,
+`hash`, `stream`, or `none` if it does not exist.
+
+#### ReadCommands::expire_time
+
+```rust
+pub async fn expire_time(&self, key: impl ToRedisArgs) -> Result<i64, Error>
+```
+
+The Unix time, in seconds, the key expires at: -1 if it never does, -2
+if it does not exist.
+
+#### ReadCommands::scan
+
+```rust
+pub fn scan<T: FromRedisValue>(&self, options: ScanOptions) -> Scan<'a, T>
+```
+
+Iterates over the database's keys.
+
+### Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L279" />
+
+```rust
+pub struct Queue<'a> { /* private fields */ }
+```
+
+The group's commands, queued on a pipeline or a transaction.
+What each replies is read from `exec`, in the order queued.
+
+#### Queue::exists
+
+```rust
+pub fn exists(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+Whether the key exists.
+
+#### Queue::ttl
+
+```rust
+pub fn ttl(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+The seconds until the key expires: -1 if it never does, -2 if it does
+not exist.
+
+#### Queue::pttl
+
+```rust
+pub fn pttl(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+The milliseconds until the key expires: -1 if it never does, -2 if it
+does not exist.
+
+#### Queue::key_type
+
+```rust
+pub fn key_type(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+The type of the value at the key: `string`, `list`, `set`, `zset`,
+`hash`, `stream`, or `none` if it does not exist.
+
+#### Queue::expire_time
+
+```rust
+pub fn expire_time(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+The Unix time, in seconds, the key expires at: -1 if it never does, -2
+if it does not exist.
+
+#### Queue::del
+
+```rust
+pub fn del(&mut self, keys: impl ToRedisArgs) -> &mut Self
+```
+
+Deletes the keys, returning how many existed.
+
+#### Queue::unlink
+
+```rust
+pub fn unlink(&mut self, keys: impl ToRedisArgs) -> &mut Self
+```
+
+Deletes the keys, reclaiming their memory in the background. Returns
+how many existed.
+
+#### Queue::expire
+
+```rust
+pub fn expire(&mut self, key: impl ToRedisArgs, seconds: i64) -> &mut Self
+```
+
+Has the key expire in `seconds`. `false` if it does not exist.
+
+#### Queue::pexpire
+
+```rust
+pub fn pexpire(&mut self, key: impl ToRedisArgs, milliseconds: i64) -> &mut Self
+```
+
+Has the key expire in `milliseconds`. `false` if it does not exist.
+
+#### Queue::expire_at
+
+```rust
+pub fn expire_at(&mut self, key: impl ToRedisArgs, timestamp: i64) -> &mut Self
+```
+
+Has the key expire at a Unix time, in seconds. `false` if it does not
+exist.
+
+#### Queue::persist
+
+```rust
+pub fn persist(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+Removes the key's expiry. `false` if it had none, or does not exist.
+
+#### Queue::rename
+
+```rust
+pub fn rename(&mut self, key: impl ToRedisArgs, new_key: impl ToRedisArgs) -> &mut Self
+```
+
+Renames the key, replacing `new_key` if it exists.
+
+#### Queue::rename_nx
+
+```rust
+pub fn rename_nx(&mut self, key: impl ToRedisArgs, new_key: impl ToRedisArgs) -> &mut Self
+```
+
+Renames the key unless `new_key` exists. `false` if it does.
+
+#### Queue::copy
+
+```rust
+pub fn copy(&mut self, source: impl ToRedisArgs, destination: impl ToRedisArgs) -> &mut Self
+```
+
+Copies the value at `source` to `destination`. `false` if `destination`
+exists.
+
+#### Queue::touch
+
+```rust
+pub fn touch(&mut self, keys: impl ToRedisArgs) -> &mut Self
+```
+
+Marks the keys as used just now, returning how many exist.

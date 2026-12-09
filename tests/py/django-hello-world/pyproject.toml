@@ -1,0 +1,28 @@
+[project]
+name = "django-hello-world"
+version = "0.1.0"
+description = "Django views with Encore object storage"
+requires-python = ">=3.14"
+dependencies = [
+    "django>=5.2,<6",
+    "encore-dev",
+    "psycopg[binary]>=3.2",
+]
+
+[dependency-groups]
+dev = [
+    "django-stubs>=5.2,<5.3",
+    "pyright>=1.1.414",
+    "pytest>=8",
+]
+
+[tool.uv.sources]
+encore-dev = { path = "../../../sdk/py/infra", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"

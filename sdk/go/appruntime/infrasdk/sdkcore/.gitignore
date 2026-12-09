@@ -1,0 +1,3 @@
+# Native library + C header staged in by `cargo xtask build-go-runtime`.
+/lib/
+/include/

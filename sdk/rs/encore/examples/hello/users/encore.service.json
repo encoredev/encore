@@ -1,0 +1,5 @@
+{
+  "name": "users",
+  "lang": "rust",
+  "dev": { "cmd": ["cargo", "run", "--example", "hello"] }
+}

@@ -1,0 +1,681 @@
+---
+title: "encore::storage::redis::stream"
+toc: true
+---
+
+Commands on streams.
+
+## Re-exports
+
+- [`StreamAutoClaimReply`](https://docs.rs/redis/1.3.0/redis/commands/streams/struct.StreamAutoClaimReply.html), from `redis`
+- [`StreamClaimReply`](https://docs.rs/redis/1.3.0/redis/commands/streams/struct.StreamClaimReply.html), from `redis`
+- [`StreamId`](https://docs.rs/redis/1.3.0/redis/commands/streams/struct.StreamId.html), from `redis`
+- [`StreamInfoStreamReply`](https://docs.rs/redis/1.3.0/redis/commands/streams/struct.StreamInfoStreamReply.html), from `redis`
+- [`StreamKey`](https://docs.rs/redis/1.3.0/redis/commands/streams/struct.StreamKey.html), from `redis`
+- [`StreamMaxlen`](https://docs.rs/redis/1.3.0/redis/commands/streams/enum.StreamMaxlen.html), from `redis`
+- [`StreamPendingReply`](https://docs.rs/redis/1.3.0/redis/commands/streams/enum.StreamPendingReply.html), from `redis`
+- [`StreamRangeReply`](https://docs.rs/redis/1.3.0/redis/commands/streams/struct.StreamRangeReply.html), from `redis`
+- [`StreamReadReply`](https://docs.rs/redis/1.3.0/redis/commands/streams/struct.StreamReadReply.html), from `redis`
+
+## Structs
+
+### Commands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L780" />
+
+```rust
+pub struct Commands<'a> { /* private fields */ }
+```
+
+The group's commands, run as they are called.
+
+Implements `Clone`, `Copy`.
+
+#### Commands::xrange
+
+```rust
+pub async fn xrange<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: impl ToRedisArgs,
+    end: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The entries with an id from `start` to `end`, oldest first. `"-"` and
+`"+"` are the lowest and highest ids. Read as a `StreamRangeReply`.
+
+#### Commands::xrange_count
+
+```rust
+pub async fn xrange_count<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: impl ToRedisArgs,
+    end: impl ToRedisArgs,
+    count: usize,
+) -> Result<RV, Error>
+```
+
+[`Commands::xrange`](#commandsxrange), at most `count` entries.
+
+#### Commands::xrevrange
+
+```rust
+pub async fn xrevrange<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    end: impl ToRedisArgs,
+    start: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The entries with an id from `end` down to `start`, newest first.
+
+#### Commands::xrevrange_count
+
+```rust
+pub async fn xrevrange_count<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    end: impl ToRedisArgs,
+    start: impl ToRedisArgs,
+    count: usize,
+) -> Result<RV, Error>
+```
+
+[`Commands::xrevrange`](#commandsxrevrange), at most `count` entries.
+
+#### Commands::xlen
+
+```rust
+pub async fn xlen(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+How many entries the stream has.
+
+#### Commands::xread
+
+```rust
+pub async fn xread<RV: FromRedisValue>(
+    &self,
+    keys: impl ToRedisArgs,
+    ids: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The entries after an id in each of the streams, `ids` giving the id for
+each of `keys` in order. Returns at once with what is there. Read as a
+`StreamReadReply`.
+
+#### Commands::xpending
+
+```rust
+pub async fn xpending<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+A summary of the entries a consumer group has been given and not
+acknowledged. Read as a `StreamPendingReply`.
+
+#### Commands::xinfo_stream
+
+```rust
+pub async fn xinfo_stream<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+What the server knows about the stream. Read as a
+`StreamInfoStreamReply`.
+
+#### Commands::xadd
+
+```rust
+pub async fn xadd<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    id: impl ToRedisArgs,
+    items: &[(impl ToRedisArgs, impl ToRedisArgs)],
+) -> Result<RV, Error>
+```
+
+Appends an entry with the given fields, returning its id. Pass `"*"`
+as the id to have the server choose it.
+
+#### Commands::xadd_maxlen
+
+```rust
+pub async fn xadd_maxlen<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    maxlen: StreamMaxlen,
+    id: impl ToRedisArgs,
+    items: &[(impl ToRedisArgs, impl ToRedisArgs)],
+) -> Result<RV, Error>
+```
+
+[`Commands::xadd`](#commandsxadd), trimming the stream to a maximum length.
+
+#### Commands::xdel
+
+```rust
+pub async fn xdel(&self, key: impl ToRedisArgs, ids: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+Deletes the entries with the given ids, returning how many existed.
+
+#### Commands::xtrim
+
+```rust
+pub async fn xtrim(&self, key: impl ToRedisArgs, maxlen: StreamMaxlen) -> Result<u64, Error>
+```
+
+Trims the stream to a maximum length, returning how many entries were
+removed.
+
+#### Commands::xgroup_create
+
+```rust
+pub async fn xgroup_create(
+    &self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+    id: impl ToRedisArgs,
+) -> Result<(), Error>
+```
+
+Creates a consumer group that starts reading after `id`: `"$"` for only
+new entries, `"0"` for all. The stream must exist.
+
+#### Commands::xgroup_create_mkstream
+
+```rust
+pub async fn xgroup_create_mkstream(
+    &self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+    id: impl ToRedisArgs,
+) -> Result<(), Error>
+```
+
+[`Commands::xgroup_create`](#commandsxgroup_create), creating the stream if it does not exist.
+
+#### Commands::xgroup_destroy
+
+```rust
+pub async fn xgroup_destroy(
+    &self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+) -> Result<bool, Error>
+```
+
+Deletes a consumer group. `false` if there was none.
+
+#### Commands::xread_group
+
+```rust
+pub async fn xread_group<RV: FromRedisValue>(
+    &self,
+    group: impl ToRedisArgs,
+    consumer: impl ToRedisArgs,
+    keys: impl ToRedisArgs,
+    ids: impl ToRedisArgs,
+    count: Option<usize>,
+) -> Result<RV, Error>
+```
+
+Reads entries as `consumer` of a group: `">"` as the id for the ones
+no consumer has been given yet. At most `count` per stream. A write: it
+records them as given to the consumer. Read as a `StreamReadReply`.
+
+#### Commands::xack
+
+```rust
+pub async fn xack(
+    &self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+    ids: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Acknowledges entries a consumer group was given, returning how many
+were pending.
+
+#### Commands::xclaim
+
+```rust
+pub async fn xclaim<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+    consumer: impl ToRedisArgs,
+    min_idle_ms: u64,
+    ids: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+Takes over pending entries that have been idle for `min_idle_ms`, for
+`consumer`. Read as a `StreamClaimReply`.
+
+#### Commands::xautoclaim
+
+```rust
+pub async fn xautoclaim<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+    consumer: impl ToRedisArgs,
+    min_idle_ms: u64,
+    start: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+Takes over the pending entries from id `start` that have been idle for
+`min_idle_ms`, for `consumer`. Read as a `StreamAutoClaimReply`.
+
+#### Commands::xread_block
+
+```rust
+pub async fn xread_block<RV: FromRedisValue>(
+    &self,
+    keys: impl ToRedisArgs,
+    ids: impl ToRedisArgs,
+    block: std::time::Duration,
+    count: Option<usize>,
+) -> Result<RV, Error>
+```
+
+[`Commands::xread`](#commandsxread), waiting up to `block` for an entry if none is
+available yet (`Duration::ZERO` waits indefinitely). Returns at most
+`count` entries per stream, or `None` if the wait times out.
+
+#### Commands::xread_group_block
+
+```rust
+pub async fn xread_group_block<RV: FromRedisValue>(
+    &self,
+    group: impl ToRedisArgs,
+    consumer: impl ToRedisArgs,
+    keys: impl ToRedisArgs,
+    ids: impl ToRedisArgs,
+    block: std::time::Duration,
+    count: Option<usize>,
+) -> Result<RV, Error>
+```
+
+[`Commands::xread_group`](#commandsxread_group), waiting up to `block` for an entry if none is
+available yet (`Duration::ZERO` waits indefinitely). Returns `None` if
+the wait times out.
+
+### ReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L780" />
+
+```rust
+pub struct ReadCommands<'a> { /* private fields */ }
+```
+
+The group's commands that only read.
+
+Implements `Clone`, `Copy`.
+
+#### ReadCommands::xrange
+
+```rust
+pub async fn xrange<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: impl ToRedisArgs,
+    end: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The entries with an id from `start` to `end`, oldest first. `"-"` and
+`"+"` are the lowest and highest ids. Read as a `StreamRangeReply`.
+
+#### ReadCommands::xrange_count
+
+```rust
+pub async fn xrange_count<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: impl ToRedisArgs,
+    end: impl ToRedisArgs,
+    count: usize,
+) -> Result<RV, Error>
+```
+
+[`Commands::xrange`](#commandsxrange), at most `count` entries.
+
+#### ReadCommands::xrevrange
+
+```rust
+pub async fn xrevrange<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    end: impl ToRedisArgs,
+    start: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The entries with an id from `end` down to `start`, newest first.
+
+#### ReadCommands::xrevrange_count
+
+```rust
+pub async fn xrevrange_count<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    end: impl ToRedisArgs,
+    start: impl ToRedisArgs,
+    count: usize,
+) -> Result<RV, Error>
+```
+
+[`Commands::xrevrange`](#commandsxrevrange), at most `count` entries.
+
+#### ReadCommands::xlen
+
+```rust
+pub async fn xlen(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+How many entries the stream has.
+
+#### ReadCommands::xread
+
+```rust
+pub async fn xread<RV: FromRedisValue>(
+    &self,
+    keys: impl ToRedisArgs,
+    ids: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The entries after an id in each of the streams, `ids` giving the id for
+each of `keys` in order. Returns at once with what is there. Read as a
+`StreamReadReply`.
+
+#### ReadCommands::xpending
+
+```rust
+pub async fn xpending<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+A summary of the entries a consumer group has been given and not
+acknowledged. Read as a `StreamPendingReply`.
+
+#### ReadCommands::xinfo_stream
+
+```rust
+pub async fn xinfo_stream<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+What the server knows about the stream. Read as a
+`StreamInfoStreamReply`.
+
+#### ReadCommands::xread_block
+
+```rust
+pub async fn xread_block<RV: FromRedisValue>(
+    &self,
+    keys: impl ToRedisArgs,
+    ids: impl ToRedisArgs,
+    block: std::time::Duration,
+    count: Option<usize>,
+) -> Result<RV, Error>
+```
+
+[`Commands::xread`](#commandsxread), waiting up to `block` for an entry if none is
+available yet (`Duration::ZERO` waits indefinitely). Returns at most
+`count` entries per stream, or `None` if the wait times out.
+
+### Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L780" />
+
+```rust
+pub struct Queue<'a> { /* private fields */ }
+```
+
+The group's commands, queued on a pipeline or a transaction.
+What each replies is read from `exec`, in the order queued.
+
+#### Queue::xrange
+
+```rust
+pub fn xrange(
+    &mut self,
+    key: impl ToRedisArgs,
+    start: impl ToRedisArgs,
+    end: impl ToRedisArgs,
+) -> &mut Self
+```
+
+The entries with an id from `start` to `end`, oldest first. `"-"` and
+`"+"` are the lowest and highest ids. Read as a `StreamRangeReply`.
+
+#### Queue::xrange_count
+
+```rust
+pub fn xrange_count(
+    &mut self,
+    key: impl ToRedisArgs,
+    start: impl ToRedisArgs,
+    end: impl ToRedisArgs,
+    count: usize,
+) -> &mut Self
+```
+
+[`Commands::xrange`](#commandsxrange), at most `count` entries.
+
+#### Queue::xrevrange
+
+```rust
+pub fn xrevrange(
+    &mut self,
+    key: impl ToRedisArgs,
+    end: impl ToRedisArgs,
+    start: impl ToRedisArgs,
+) -> &mut Self
+```
+
+The entries with an id from `end` down to `start`, newest first.
+
+#### Queue::xrevrange_count
+
+```rust
+pub fn xrevrange_count(
+    &mut self,
+    key: impl ToRedisArgs,
+    end: impl ToRedisArgs,
+    start: impl ToRedisArgs,
+    count: usize,
+) -> &mut Self
+```
+
+[`Commands::xrevrange`](#commandsxrevrange), at most `count` entries.
+
+#### Queue::xlen
+
+```rust
+pub fn xlen(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+How many entries the stream has.
+
+#### Queue::xread
+
+```rust
+pub fn xread(&mut self, keys: impl ToRedisArgs, ids: impl ToRedisArgs) -> &mut Self
+```
+
+The entries after an id in each of the streams, `ids` giving the id for
+each of `keys` in order. Returns at once with what is there. Read as a
+`StreamReadReply`.
+
+#### Queue::xpending
+
+```rust
+pub fn xpending(&mut self, key: impl ToRedisArgs, group: impl ToRedisArgs) -> &mut Self
+```
+
+A summary of the entries a consumer group has been given and not
+acknowledged. Read as a `StreamPendingReply`.
+
+#### Queue::xinfo_stream
+
+```rust
+pub fn xinfo_stream(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+What the server knows about the stream. Read as a
+`StreamInfoStreamReply`.
+
+#### Queue::xadd
+
+```rust
+pub fn xadd(
+    &mut self,
+    key: impl ToRedisArgs,
+    id: impl ToRedisArgs,
+    items: &[(impl ToRedisArgs, impl ToRedisArgs)],
+) -> &mut Self
+```
+
+Appends an entry with the given fields, returning its id. Pass `"*"`
+as the id to have the server choose it.
+
+#### Queue::xadd_maxlen
+
+```rust
+pub fn xadd_maxlen(
+    &mut self,
+    key: impl ToRedisArgs,
+    maxlen: StreamMaxlen,
+    id: impl ToRedisArgs,
+    items: &[(impl ToRedisArgs, impl ToRedisArgs)],
+) -> &mut Self
+```
+
+[`Commands::xadd`](#commandsxadd), trimming the stream to a maximum length.
+
+#### Queue::xdel
+
+```rust
+pub fn xdel(&mut self, key: impl ToRedisArgs, ids: impl ToRedisArgs) -> &mut Self
+```
+
+Deletes the entries with the given ids, returning how many existed.
+
+#### Queue::xtrim
+
+```rust
+pub fn xtrim(&mut self, key: impl ToRedisArgs, maxlen: StreamMaxlen) -> &mut Self
+```
+
+Trims the stream to a maximum length, returning how many entries were
+removed.
+
+#### Queue::xgroup_create
+
+```rust
+pub fn xgroup_create(
+    &mut self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+    id: impl ToRedisArgs,
+) -> &mut Self
+```
+
+Creates a consumer group that starts reading after `id`: `"$"` for only
+new entries, `"0"` for all. The stream must exist.
+
+#### Queue::xgroup_create_mkstream
+
+```rust
+pub fn xgroup_create_mkstream(
+    &mut self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+    id: impl ToRedisArgs,
+) -> &mut Self
+```
+
+[`Commands::xgroup_create`](#commandsxgroup_create), creating the stream if it does not exist.
+
+#### Queue::xgroup_destroy
+
+```rust
+pub fn xgroup_destroy(&mut self, key: impl ToRedisArgs, group: impl ToRedisArgs) -> &mut Self
+```
+
+Deletes a consumer group. `false` if there was none.
+
+#### Queue::xread_group
+
+```rust
+pub fn xread_group(
+    &mut self,
+    group: impl ToRedisArgs,
+    consumer: impl ToRedisArgs,
+    keys: impl ToRedisArgs,
+    ids: impl ToRedisArgs,
+    count: Option<usize>,
+) -> &mut Self
+```
+
+Reads entries as `consumer` of a group: `">"` as the id for the ones
+no consumer has been given yet. At most `count` per stream. A write: it
+records them as given to the consumer. Read as a `StreamReadReply`.
+
+#### Queue::xack
+
+```rust
+pub fn xack(
+    &mut self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+    ids: impl ToRedisArgs,
+) -> &mut Self
+```
+
+Acknowledges entries a consumer group was given, returning how many
+were pending.
+
+#### Queue::xclaim
+
+```rust
+pub fn xclaim(
+    &mut self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+    consumer: impl ToRedisArgs,
+    min_idle_ms: u64,
+    ids: impl ToRedisArgs,
+) -> &mut Self
+```
+
+Takes over pending entries that have been idle for `min_idle_ms`, for
+`consumer`. Read as a `StreamClaimReply`.
+
+#### Queue::xautoclaim
+
+```rust
+pub fn xautoclaim(
+    &mut self,
+    key: impl ToRedisArgs,
+    group: impl ToRedisArgs,
+    consumer: impl ToRedisArgs,
+    min_idle_ms: u64,
+    start: impl ToRedisArgs,
+) -> &mut Self
+```
+
+Takes over the pending entries from id `start` that have been idle for
+`min_idle_ms`, for `consumer`. Read as a `StreamAutoClaimReply`.

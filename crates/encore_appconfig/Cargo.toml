@@ -1,0 +1,33 @@
+[package]
+name = "encore-appconfig"
+version = "0.1.0"
+description = "App config schemas, validation and config files for Encore"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+[lib]
+name = "encore_appconfig"
+path = "src/lib.rs"
+
+[features]
+# Reading config files from disk and layering them: what the daemon (and,
+# later, Encore Cloud) needs. The runtime only validates the values it is
+# given, so it goes without the file parsers and editors.
+files = ["dep:toml_edit", "dep:jsonc-parser"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# A schema's `pattern` keyword.
+regex = "1"
+# Spans for TOML config files: `ImDocument` keeps every key's and value's byte
+# range, which errors point at. Already the workspace's TOML editor.
+toml_edit = { version = "0.22", optional = true }
+# Editing JSON config files without losing their formatting: its concrete
+# syntax tree is to JSON what `toml_edit` is to TOML. Already what encore_lib
+# edits `encore.app.json` with.
+jsonc-parser = { version = "0.33", default-features = false, features = ["cst"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"

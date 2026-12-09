@@ -1,0 +1,17 @@
+[alias]
+# Build the sdk/ts native runtime (`encore-runtime.node`) for the host platform,
+# regenerating the napi type-def wrappers. See xtask/src/main.rs.
+xtask = "run -p xtask --"
+
+# Include the MSVC runtime so Windows distributions do not require a separate
+# Visual C++ Redistributable installation.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[env]
+# Read by the `cmake` crate. Without it CMake-built C deps (e.g. zlib-ng) use
+# the dynamic MSVC runtime and fail to link against `+crt-static`.
+CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc = { value = ".cargo/msvc-static-crt.cmake", relative = true }
+# Read by PostgreSQL's configure, which PgDog's pg_internals build script runs:
+# see the file for what it turns off.
+CONFIG_SITE = { value = ".cargo/postgres-config.site", relative = true }

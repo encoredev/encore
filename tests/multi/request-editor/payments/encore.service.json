@@ -1,0 +1,8 @@
+{
+  "name": "payments",
+  "lang": "typescript",
+  "dev": { "cmd": ["bun", "run", "server.ts"] },
+  "api": {
+    "specs": [{ "type": "grpc", "protos": "proto" }]
+  }
+}

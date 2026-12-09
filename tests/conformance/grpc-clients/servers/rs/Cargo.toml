@@ -1,0 +1,25 @@
+[package]
+name = "encore-grpc-conformance-server"
+version = "0.0.0"
+description = "The tonic reference server of the conformance suite for generated gRPC clients"
+edition = "2024"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+bytes = "1"
+hyper = { version = "1", features = ["http2", "server"] }
+hyper-util = { version = "0.1", features = ["http2", "server", "service", "tokio"] }
+prost = "0.14"
+prost-types = "0.14"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tokio-stream = "0.1"
+tonic = { version = "0.14", features = ["gzip"] }
+tonic-prost = "0.14"
+
+[build-dependencies]
+prost-build = "0.14"
+protox = "0.9"
+tonic-build = "0.14"

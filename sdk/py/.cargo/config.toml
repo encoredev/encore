@@ -1,0 +1,11 @@
+# A PyO3 extension module deliberately leaves the libpython symbols unresolved (the
+# host interpreter provides them at import time). `maturin` passes the right linker
+# flags automatically; this config lets a plain `cargo build`/`cargo test` of the
+# crate link too, on macOS, by allowing dynamic symbol lookup. Scoped to this crate
+# (only applies when cargo is invoked from sdk/py).
+
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-arg=-undefined", "-C", "link-arg=dynamic_lookup"]
+
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-undefined", "-C", "link-arg=dynamic_lookup"]

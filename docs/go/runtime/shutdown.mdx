@@ -1,0 +1,238 @@
+---
+title: "sdk.encore.dev/v2/shutdown"
+toc: true
+---
+
+Package shutdown lets an application participate in Encore's graceful shutdown while keeping main in control of the process lifecycle.
+
+Shutdown begins on SIGTERM or SIGINT, or when the application calls [Begin](#begin). Encore stops fetching new Pub/Sub messages and waits for in-flight message handlers and any application drain hooks registered with [OnShutdown](#onshutdown) to finish. It then closes database, cache, and other infrastructure connections, flushes metrics and telemetry, and reports the shutdown result. A second signal (or a call to [ForceCleanup](#forcecleanup)) skips the remainder of the drain wait and proceeds directly to cleanup.
+
+Register your server's shutdown method with [OnShutdown](#onshutdown) and defer [Exit](#exit) at the start of main:
+
+```go
+func main() {
+	defer shutdown.Exit()
+	srv := &http.Server{Addr: addr, Handler: mux}
+	shutdown.OnShutdown(srv.Shutdown)
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("serving failed", "err", err)
+	}
+}
+```
+
+However main returns, [Exit](#exit) initiates shutdown if it has not started yet, waits for in-flight requests to drain before closing infrastructure, and exits with the shutdown status code. If main blocks indefinitely and never reaches [Exit](#exit) or [Finish](#finish), Encore exits the process once shutdown completes.
+
+For a standard net/http handler, [sdk.encore.dev/v2.Run](/go/runtime/encore-dev#run) handles all of this and returns once shutdown completes, leaving process exit to main.
+
+Outside Encore (such as under plain "go run"), no signals are intercepted, [Started](#started) and [Cleanup](#cleanup) never close, and [Finish](#finish) runs registered drain hooks and returns [Success](#result).
+
+## Variables
+
+### ErrTimeout, ErrFailed
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L84" />
+
+```go
+var (
+	// ErrTimeout is [Timeout] as an error.
+	ErrTimeout = errors.New("encore: the shutdown did not complete within its deadline")
+	// ErrFailed is [Failed] as an error.
+	ErrFailed = errors.New("encore: the shutdown's cleanup failed")
+)
+```
+
+## Functions
+
+### Begin
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L183" />
+
+```go
+func Begin(reason error)
+```
+
+Begin starts graceful shutdown programmatically without waiting for a signal (for example, when an HTTP server fails). If reason is non-nil, it is logged. Only the first trigger—whether a signal or a call to Begin—has an effect.
+
+### Cleanup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L152" />
+
+```go
+func Cleanup() <-chan struct{}
+```
+
+Cleanup returns a channel that is closed once draining ends—either because all drain hooks and Pub/Sub handlers finished, the drain deadline expired, or [ForceCleanup](#forcecleanup) was called. Encore closes infrastructure connections at this point, making it the right time to close your own application clients.
+
+### DrainContext
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L163" />
+
+```go
+func DrainContext() context.Context
+```
+
+DrainContext returns a context that is canceled when the drain period ends (at the same time [Cleanup](#cleanup) closes). It is never canceled before shutdown begins. Pass it to drain operations such as http.Server.Shutdown; Pub/Sub handlers also receive a context derived from it.
+
+### Exit
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L254" />
+
+```go
+func Exit()
+```
+
+Exit completes graceful shutdown and exits the process with the resulting exit code. Defer it at the start of main so it runs however main terminates:
+
+```go
+func main() {
+	defer shutdown.Exit()
+	// ...
+}
+```
+
+If main panics, Exit prints the panic and stack trace just as Go would, completes graceful shutdown, and exits with status code 2.
+
+### ForceCleanup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L200" />
+
+```go
+func ForceCleanup()
+```
+
+ForceCleanup stops waiting for remaining drain hooks and in-flight Pub/Sub handlers and moves immediately to infrastructure cleanup. Use this when the application cannot wait longer (for instance, ahead of an external deadline). Running handlers are not forcibly terminated. A second SIGTERM or SIGINT has the same effect. ForceCleanup does nothing if shutdown has not started.
+
+### IgnoreSignals
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L212" />
+
+```go
+func IgnoreSignals()
+```
+
+IgnoreSignals stops Encore from triggering graceful shutdown on SIGTERM and SIGINT, leaving signal handling to the application. Call [Begin](#begin) manually when you are ready to shut down (for example, after a custom grace period). If you do not install your own signal handler with signal.Notify, SIGTERM and SIGINT revert to their default OS behavior and terminate the process immediately.
+
+### OnShutdown
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L132" />
+
+```go
+func OnShutdown(fn func(ctx context.Context) error)
+```
+
+OnShutdown registers a drain function to run when graceful shutdown begins (for example, an HTTP server's Shutdown method):
+
+```go
+shutdown.OnShutdown(srv.Shutdown)
+```
+
+Encore waits for all registered drain functions to return before closing infrastructure connections, keeping databases and other resources available to in-flight requests. Each fn receives [DrainContext](#draincontext), which is canceled when the drain deadline expires; Encore then proceeds to cleanup even if fn has not returned. Any error returned by fn is logged.
+
+Do not call [Finish](#finish), [Exit](#exit), or [Wait](#wait) inside fn, as they wait for fn itself and would deadlock until the drain deadline expires.
+
+### Started
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L140" />
+
+```go
+func Started() <-chan struct{}
+```
+
+Started returns a channel that is closed when graceful shutdown begins.
+
+## Types
+
+### Phase
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L103" />
+
+```go
+type Phase int
+```
+
+Phase represents the current stage of graceful shutdown.
+
+```go
+const (
+	// PhaseNotStarted indicates shutdown has not begun.
+	PhaseNotStarted Phase = iota
+	// PhaseStarted indicates Pub/Sub has stopped fetching new messages and
+	// registered drain hooks and in-flight handlers are draining.
+	PhaseStarted
+	// PhaseCleanup indicates draining has finished or timed out, and
+	// infrastructure connections are being closed.
+	PhaseCleanup
+	// PhaseCompleted indicates cleanup is complete and the shutdown result is
+	// known.
+	PhaseCompleted
+)
+```
+
+#### CurrentPhase
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L172" />
+
+```go
+func CurrentPhase() Phase
+```
+
+CurrentPhase returns the current shutdown phase, for example to fail readiness checks once shutdown has begun.
+
+### Result
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L51" />
+
+```go
+type Result int
+```
+
+Result describes the outcome of a graceful shutdown.
+
+```go
+const (
+	// Success indicates shutdown completed within its deadline.
+	Success Result = iota
+	// Timeout indicates the deadline expired before draining or cleanup
+	// finished. Cleanup still ran to completion.
+	Timeout
+	// Failed indicates cleanup failed.
+	Failed
+)
+```
+
+#### Finish
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L236" />
+
+```go
+func Finish() Result
+```
+
+Finish starts graceful shutdown if it has not begun, waits for draining and cleanup to complete, and returns the outcome. The caller is responsible for exiting the process:
+
+```go
+os.Exit(shutdown.Finish().Code())
+```
+
+Consider using [Exit](#exit) instead, which also recovers and reports panics.
+
+#### Wait
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L221" />
+
+```go
+func Wait() Result
+```
+
+Wait blocks until graceful shutdown finishes and returns the outcome. It does not start shutdown or exit the process. Outside Encore, Wait returns [Success](#result) immediately.
+
+#### Result.Code
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L64" />
+
+```go
+func (r Result) Code() int
+```
+
+Code returns the process exit code for r: 0 for [Success](#result), and 1 otherwise.
+
+#### Result.Err
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L73" />
+
+```go
+func (r Result) Err() error
+```
+
+Err is the outcome as an error: nil for [Success](#result), else [ErrTimeout](#errtimeout-errfailed) or [ErrFailed](#errtimeout-errfailed).
+
+#### Result.String
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L91" />
+
+```go
+func (r Result) String() string
+```

@@ -1,0 +1,32 @@
+---
+source: crates/encore_parser/tests/frontends.rs
+expression: metadata.frontends
+---
+- name: web
+  lang: typescript
+  build:
+    type: script
+    script: build
+  output: dist
+  run:
+    type: script
+    script: dev
+  test:
+    type: script
+    script: test
+  root_dir: web
+  gateways: []
+- name: admin
+  lang: typescript
+  build:
+    type: script
+    script: build
+  output: dist
+  run:
+    type: script
+    script: start
+  test:
+    type: script
+    script: test
+  root_dir: admin
+  gateways: []

@@ -1,0 +1,7 @@
+{
+  "name": "orders",
+  "lang": "python",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "orders" }]
+  }
+}

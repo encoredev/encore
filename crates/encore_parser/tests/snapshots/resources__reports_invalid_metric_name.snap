@@ -1,0 +1,11 @@
+---
+source: crates/encore_parser/tests/resources.rs
+expression: diagnostics
+---
+- code: ENC0006
+  severity: error
+  message: "invalid metric name '5xx_responses': name must start with a letter (got '5')."
+  range:
+    file_id: 0
+    lo: 83
+    hi: 98

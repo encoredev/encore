@@ -1,0 +1,581 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+import "encore/daemon/v3/workspaces.proto";
+import "opentelemetry/proto/logs/v1/logs.proto";
+import "opentelemetry/proto/trace/v1/trace.proto";
+
+// Telemetry is what a workspace's app has done: the events of its sessions,
+// the traces of its requests, and the last hour of its metrics, read from the
+// store they are kept in. None of it needs the workspace to be open.
+service Telemetry {
+  // Query reads a page of stored events.
+  rpc Query(QueryEventsRequest) returns (QueryEventsResponse);
+
+  // Follow sends the events after a cursor, and then each new one as it is
+  // stored, until the client ends the stream.
+  rpc Follow(FollowEventsRequest) returns (stream Event);
+
+  // ListTraces lists a page of the workspace's traces, most recent first.
+  // Another workspace that shares its infra namespace shares its store, and
+  // not its traces.
+  rpc ListTraces(ListTracesRequest) returns (ListTracesResponse);
+
+  // GetTrace returns one trace's spans and the logs recorded in it.
+  rpc GetTrace(GetTraceRequest) returns (Trace);
+
+  // ListMetrics lists the metrics the workspace's services reported in the
+  // last hour, once for each service recording it, each with its stats over
+  // a window, and the Encore metrics the app declares that have none.
+  rpc ListMetrics(ListMetricsRequest) returns (ListMetricsResponse);
+
+  // GetMetric returns one metric's series with their stats over a window,
+  // and their points in it if asked.
+  rpc GetMetric(GetMetricRequest) returns (GetMetricResponse);
+
+  // ListAttributes lists the attribute keys a window's log records, spans or
+  // metric series carry, a page at a time, each with its values: each of up
+  // to ten, or the five most frequent. What an attribute filter can match.
+  rpc ListAttributes(ListAttributesRequest) returns (ListAttributesResponse);
+
+  // GetAttribute returns one attribute key of a window's log records, spans
+  // or metric series, with its values a page at a time.
+  rpc GetAttribute(GetAttributeRequest) returns (GetAttributeResponse);
+
+  // Clear discards the workspace's stored events, traces and metrics. Another
+  // workspace that shares its infra namespace keeps its own. Cursors stay
+  // valid: what comes next still comes after them.
+  rpc Clear(ClearTelemetryRequest) returns (ClearTelemetryResponse);
+}
+
+// Filter picks log records. Every field that is set must hold.
+message Filter {
+  // Only records of this entry ("req/4f2a91c0").
+  string entry = 1;
+  // Only records carrying this trace id (hex), and the other records of the
+  // entries those are in (a request's end, which carries none).
+  string trace_id = 2;
+  // Only records concerning this service.
+  string service = 3;
+  // Only records at least this severe.
+  LogLevel min_level = 4;
+  // Only records whose text contains this, whatever the case.
+  string text = 5;
+  // Only lines services wrote, structured or raw: no daemon events.
+  bool lines_only = 6;
+  // Only daemon events with one of these names ("encore.request.end").
+  repeated string events = 7;
+  // Only records with each of these attributes, valued so: their own,
+  // their resource's, or their instrumentation scope's name as
+  // otel.scope.name (a line's logger). A record's resource names only its
+  // service, as service.name.
+  repeated Attribute attributes = 8;
+}
+
+message QueryEventsRequest {
+  WorkspaceRef workspace = 1;
+  Filter filter = 2;
+  // Only events after this cursor.
+  optional uint64 after = 3;
+  // Only events before this cursor: what paging back passes.
+  optional uint64 before = 4;
+  // Only events at or after this time.
+  optional uint64 since_unix_ms = 5;
+  // At most this many; 0 for the default (1000).
+  uint32 limit = 6;
+  // Read the newest first. Events are returned oldest first either way.
+  bool newest = 7;
+  // Which session to read, when neither `after`, `before` nor
+  // `since_unix_ms` says: 0 is the latest, 1 the one before it. A session is
+  // the stretch between the workspace being opened and closed.
+  optional uint32 session = 8;
+}
+
+message QueryEventsResponse {
+  // Oldest first.
+  repeated Event events = 1;
+  // Where to go on from: the last event committed when this was read, or,
+  // when the answer was cut short, the last one read.
+  uint64 cursor = 2;
+  // The oldest event still kept. A cursor before it has lost what came
+  // between.
+  uint64 first = 3;
+  // Whether the answer was cut short: by `limit`, or by how many events an
+  // attribute filter reads at most.
+  bool truncated = 4;
+  // When a newest-first answer was cut short, the oldest event read: the
+  // next page back's `before`. 0 otherwise.
+  uint64 older = 5;
+}
+
+message FollowEventsRequest {
+  WorkspaceRef workspace = 1;
+  // Send everything after this. Unset starts from now.
+  optional uint64 cursor = 2;
+  Filter filter = 3;
+}
+
+// TraceFilter picks traces. Every field that is set must hold.
+message TraceFilter {
+  // Only traces this service handled (a summary's service_name).
+  string service = 1;
+  // Only traces with one of these routes (a summary's route).
+  repeated string routes = 2;
+  // Only traces that failed.
+  bool errors_only = 3;
+  // Only traces at least this long.
+  uint64 min_duration_nanos = 4;
+  // Only traces whose id, in hex, contains this, whatever the case.
+  string trace_id = 5;
+  // Only traces with each of these attributes, valued so: a span's own, its
+  // instrumentation scope's or its resource's, of any span of the trace, or
+  // a line's logged in it: its own, its service as service.name, or its
+  // logger as otel.scope.name.
+  repeated Attribute attributes = 6;
+}
+
+message ListTracesRequest {
+  WorkspaceRef workspace = 1;
+  // At most this many; 0 for the default (50).
+  uint32 limit = 2;
+  TraceFilter filter = 3;
+  // Only traces after this cursor: the previous page's next_cursor. Traces
+  // stored since do not move it.
+  string before = 4;
+}
+
+message ListTracesResponse {
+  // Newest first.
+  repeated TraceSummary traces = 1;
+  // Where the next page starts; empty when this is the last. A page an
+  // attribute filter stopped reading early ends where it stopped, and may
+  // hold fewer than `limit`.
+  string next_cursor = 2;
+}
+
+message TraceSummary {
+  // The trace ID, lowercase hex (32 chars).
+  string trace_id = 1;
+  // The root span's name.
+  optional string root_name = 2;
+  uint64 started_at_unix_nanos = 3;
+  uint64 duration_nanos = 4;
+  bool is_error = 5;
+  uint64 span_count = 6;
+  // The service that handled the root span's request: for a gateway's span,
+  // the service.name of the nearest server span below it that is not a
+  // gateway's, else of the nearest gateway's server span below it, else the
+  // root's own service.name.
+  optional string service_name = 7;
+  reserved 8;
+  // The lines its services logged in it.
+  uint64 log_count = 9;
+  // Its payload events: content its spans captured (a request or response
+  // body, a message).
+  uint64 payload_count = 11;
+  // The http.response.status_code of the root span: the request's HTTP
+  // status; 0 when it has none.
+  uint32 status_code = 12;
+  // The http.route of the span that handled the root span's request (as
+  // service_name is found: for a gateway's span, the nearest server span
+  // below it that is not a gateway's), else the root's own; empty when
+  // neither has one. A service reports it in its framework's syntax.
+  string route = 10;
+  // What the root span's request was: which protocol it spoke.
+  TraceKind kind = 13;
+  // The http.request.method of the root span; empty when it has none.
+  string method = 14;
+  // The url.path of the span that handled the root span's request (as
+  // route is found), else the root's own: the path as requested, not its
+  // route template; empty when neither has one.
+  string path = 15;
+  // A gRPC call's status code (rpc.grpc.status_code of the span that
+  // handled it): 0 is OK. Unset when the trace is not a gRPC call or the
+  // call ended without a status.
+  optional uint32 grpc_status_code = 16;
+  // A GraphQL request's operation; unset when the trace is not a GraphQL
+  // request.
+  optional GraphQLOperation graphql = 17;
+  // The name of the gateway the request came in through ("api"); empty when
+  // it reached its service another way, as through the service proxy, or
+  // the trace is no request.
+  string gateway = 18;
+  // Who made the request; unset when the trace is no request.
+  optional TraceCaller caller = 19;
+}
+
+// Who made a trace's request.
+message TraceCaller {
+  TraceCallerKind kind = 1;
+  // For a call the daemon made on a client's behalf, the client's name: an
+  // MCP client's own name ("claude-code"), or the CLI command that called
+  // ("encore migrate"). Empty for the dashboard and for an external caller.
+  string name = 2;
+  // The request's User-Agent (user_agent.original); empty when it sent
+  // none, as the daemon's calls do not.
+  string user_agent = 3;
+}
+
+enum TraceCallerKind {
+  TRACE_CALLER_KIND_UNSPECIFIED = 0;
+  // The dev dashboard, through Workspaces.Call or CallGrpc.
+  TRACE_CALLER_KIND_DASHBOARD = 1;
+  // An MCP client, through the daemon's MCP server.
+  TRACE_CALLER_KIND_MCP = 2;
+  // The encore CLI, or another client of the daemon's API.
+  TRACE_CALLER_KIND_CLI = 3;
+  // Something outside the daemon that sent the request itself: curl, a
+  // browser, another program.
+  TRACE_CALLER_KIND_EXTERNAL = 4;
+}
+
+// What a trace's root span handled.
+enum TraceKind {
+  TRACE_KIND_UNSPECIFIED = 0;
+  // An HTTP request.
+  TRACE_KIND_HTTP = 1;
+  // A gRPC call.
+  TRACE_KIND_GRPC = 2;
+  // A GraphQL request.
+  TRACE_KIND_GRAPHQL = 3;
+  // A Pub/Sub message delivered to a subscription.
+  TRACE_KIND_PUBSUB = 4;
+}
+
+// The GraphQL operation a request ran.
+message GraphQLOperation {
+  // "query", "mutation" or "subscription" (graphql.operation.type); empty
+  // when the request's document could not be read.
+  string type = 1;
+  // The operation's name (graphql.operation.name); empty for an anonymous
+  // operation.
+  string name = 2;
+  // The errors in the response's "errors" list; unset when the response
+  // was not read.
+  optional uint32 error_count = 3;
+}
+
+message GetTraceRequest {
+  WorkspaceRef workspace = 1;
+  // The trace ID, lowercase hex (32 chars).
+  string trace_id = 2;
+}
+
+// Trace is one stored trace.
+message Trace {
+  // The trace's spans by resource and scope, ordered by start.
+  repeated opentelemetry.proto.trace.v1.ResourceSpans resource_spans = 1;
+  // The trace's payload events and the lines its services logged in it, by
+  // resource and scope, ordered by time.
+  repeated opentelemetry.proto.logs.v1.ResourceLogs resource_logs = 2;
+}
+
+message ClearTelemetryRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ClearTelemetryResponse {}
+
+message ListMetricsRequest {
+  WorkspaceRef workspace = 1;
+  // The window's start: stats are over the time from it to now. Unset for
+  // the last 5 minutes.
+  optional uint64 since_unix_ms = 2;
+  // How many equal spans each MetricStats.trend splits the window into, at
+  // most 200; 0 for no trend.
+  uint32 trend_buckets = 3;
+}
+
+message ListMetricsResponse {
+  // By name.
+  repeated MetricSummary metrics = 1;
+}
+
+// MetricDescriptor is a metric: a name of one kind and unit, whichever
+// services and instrumentation scopes record it.
+message MetricDescriptor {
+  // The reporting resource's service.name when one service records it;
+  // empty for a shared or global Encore metric (scope `encore`, named as one
+  // the app declares), for several services, or none reported.
+  string service = 1;
+  // The instrumentation scope's name, when one scope records it; else
+  // empty.
+  string scope = 2;
+  string name = 3;
+  MetricKind kind = 4;
+  string unit = 5;
+  string description = 6;
+  // How a sum or histogram reports; unspecified for the others.
+  MetricTemporality temporality = 7;
+  // Whether a sum only grows.
+  bool monotonic = 8;
+  // The services recording it, sorted: `service` alone, every one of a
+  // shared or global Encore metric, or, for a declared metric with no data,
+  // its declaring service if it is a service's own.
+  repeated string services = 9;
+  // The instrumentation scopes recording it, sorted.
+  repeated string scopes = 10;
+}
+
+enum MetricKind {
+  METRIC_KIND_UNSPECIFIED = 0;
+  METRIC_KIND_GAUGE = 1;
+  METRIC_KIND_SUM = 2;
+  METRIC_KIND_HISTOGRAM = 3;
+  METRIC_KIND_EXPONENTIAL_HISTOGRAM = 4;
+  METRIC_KIND_SUMMARY = 5;
+}
+
+// The values are OTLP's AggregationTemporality's.
+enum MetricTemporality {
+  METRIC_TEMPORALITY_UNSPECIFIED = 0;
+  // Each point is the change since the one before.
+  METRIC_TEMPORALITY_DELTA = 1;
+  // Each point is the total since its start.
+  METRIC_TEMPORALITY_CUMULATIVE = 2;
+}
+
+// MetricSummary is a metric in the list: every series of the name, kind and
+// unit that one service records, whichever scopes, folded together; for a
+// shared or global Encore metric (scope `encore`, named as one the app
+// declares), those of every service recording it.
+message MetricSummary {
+  // Its service, but for a shared or global Encore metric's.
+  MetricDescriptor metric = 1;
+  // Its series as GetMetric returns them by default.
+  uint64 series_count = 2;
+  reserved 3, 4;
+  // Its series' stats folded together, a gauge's values added up. Unset when
+  // it has no value in the window.
+  MetricStats stats = 5;
+  // Whether the Encore runtime records it, rather than the app: each of its
+  // scopes `encore`, and it not an Encore metric the app declares, or named
+  // `encore-` and more (the gateway's, the supervisor's).
+  bool built_in = 6;
+  // Its series' attributes, as MetricSeries.attributes has them: their
+  // points' attributes, and their service.name and otel.scope.name where those
+  // tell them apart; sorted by key.
+  // Each key's count and values' counts are of series, its scopes empty.
+  repeated AttributeKey attributes = 7;
+}
+
+// MetricStats is what a series' points in a window say. A counter's and a
+// histogram's add up across series; a gauge's and an up-down counter's are
+// of the series' values added up.
+message MetricStats {
+  // A counter's increase in the window, a reset counted from zero.
+  optional double increase = 1;
+  // A counter's increase, or a histogram's measurement count, per second of
+  // the window.
+  optional double rate = 2;
+  // A gauge's or up-down counter's newest value in the window, and its
+  // least and greatest.
+  optional double last = 3;
+  optional double min = 4;
+  optional double max = 5;
+  // The measurements a histogram or summary made in the window. Its min and
+  // max are estimated from the buckets, within the reported ones.
+  Distribution distribution = 6;
+  // For each of the window's equal spans, oldest first: a counter's or
+  // histogram's rate per second in it, or a gauge's or up-down counter's
+  // newest value, held over a span with none and NaN before the first.
+  repeated double trend = 7;
+  // The trace of the greatest exemplar made in a span in the window,
+  // lowercase hex; empty for none.
+  string trace_id = 8;
+}
+
+// MetricValue is a data point's value.
+message MetricValue {
+  oneof value {
+    // A gauge's or a sum's.
+    double number = 1;
+    // A histogram's or a summary's.
+    Distribution distribution = 2;
+  }
+}
+
+// Distribution is what a histogram or summary point aggregated.
+message Distribution {
+  uint64 count = 1;
+  optional double sum = 2;
+  optional double min = 3;
+  optional double max = 4;
+  // The median and the 95th and 99th percentiles: a summary's own, else
+  // estimated from the buckets.
+  optional double p50 = 5;
+  optional double p95 = 6;
+  optional double p99 = 7;
+}
+
+message GetMetricRequest {
+  WorkspaceRef workspace = 1;
+  string name = 2;
+  reserved 3, 6, 10;
+  // Only series with each of these attributes, valued so.
+  repeated Attribute attributes = 4;
+  // The window's start: stats are over the time from it to now, and the
+  // points returned in it. Unset for the last 5 minutes.
+  optional uint64 since_unix_ms = 5;
+  // Fold series together but for these attribute keys. Unset tells series
+  // apart by service.name, otel.scope.name and their points' attributes; a
+  // shared or global Encore metric's but a gauge's are folded across services.
+  MetricGroupBy group_by = 7;
+  // Return each series' points in the window, not only its stats.
+  bool points = 8;
+  // How many equal spans each MetricStats.trend splits the window into, at
+  // most 200; 0 for no trend.
+  uint32 trend_buckets = 9;
+}
+
+// MetricGroupBy is what series are told apart by when folding them.
+message MetricGroupBy {
+  // Attribute keys: series alike in these are one.
+  repeated string keys = 1;
+}
+
+message GetMetricResponse {
+  // By metric, then the most active (a counter's increase, a histogram's
+  // measurement count) first, then attributes.
+  repeated MetricSeries series = 1;
+}
+
+// Attribute is an attribute's key and its value as text: a string as it is,
+// anything else as JSON. A metric series' attributes are its resource's
+// (service.name, service.instance.id, …), its instrumentation scope's name
+// and version as otel.scope.name and otel.scope.version, and its points',
+// which win over the others of the same key.
+message Attribute {
+  string key = 1;
+  string value = 2;
+}
+
+// MetricSeries is a metric's points of one attribute set, oldest first: those
+// of the series folded into it at each time any has one, adding up their
+// values there, a cumulative metric's latest of each. Series alike in
+// service.name, otel.scope.name, their points' attributes and the
+// attributes grouped by, as a process's before and after it restarts, follow
+// one another.
+message MetricSeries {
+  MetricDescriptor metric = 1;
+  // The attributes it is told apart by, sorted by key.
+  repeated Attribute attributes = 2;
+  // Empty unless asked for.
+  repeated MetricPoint points = 3;
+  reserved 4, 6;
+  MetricStats stats = 5;
+}
+
+message MetricPoint {
+  uint64 start_unix_nanos = 1;
+  uint64 time_unix_nanos = 2;
+  // Unset for a point with no recorded value.
+  MetricValue value = 3;
+  repeated MetricExemplar exemplars = 4;
+}
+
+// MetricExemplar is a measurement a point aggregated, with the span it was
+// made in.
+message MetricExemplar {
+  uint64 time_unix_nanos = 1;
+  optional double value = 2;
+  // Lowercase hex; empty when it was made in no span.
+  string trace_id = 3;
+  string span_id = 4;
+}
+
+// Signal is a kind of telemetry.
+enum Signal {
+  SIGNAL_UNSPECIFIED = 0;
+  // Log records: their own attributes, their resource's, which names only
+  // their service, as service.name, and their instrumentation scope's name
+  // (a line's logger) as otel.scope.name.
+  SIGNAL_LOGS = 1;
+  // Spans: their own attributes, their instrumentation scope's and their
+  // resource's. Each header family, http.request.header.* and
+  // http.response.header.*, is one key of that name, counted by the spans
+  // carrying any of its keys, its values those keys; unless a listing's
+  // `prefix` starts with the family's name. GetAttribute reads a family by
+  // its name, and each of its keys by its own.
+  SIGNAL_SPANS = 2;
+  // Metric series: their points' attributes, their resource's, and their
+  // instrumentation scope's name and version as otel.scope.name and
+  // otel.scope.version.
+  SIGNAL_METRICS = 3;
+}
+
+message ListAttributesRequest {
+  WorkspaceRef workspace = 1;
+  Signal signal = 2;
+  // With SIGNAL_METRICS: only this metric's series.
+  string metric = 3;
+  // Only keys starting with this.
+  string prefix = 4;
+  // The window's start: only log records from it on, spans starting from
+  // it on, series with points from it on. Unset for the last hour.
+  optional uint64 since_unix_ms = 5;
+  // At most this many keys; 0 for the default (50).
+  uint32 limit = 6;
+  // Only keys after this cursor: the previous page's next_cursor.
+  string after = 7;
+}
+
+message ListAttributesResponse {
+  // The keys the most records carry first, then by key.
+  repeated AttributeKey keys = 1;
+  // Where the next page starts; empty when this is the last. Records stored
+  // since do not move it.
+  string next_cursor = 2;
+}
+
+message GetAttributeRequest {
+  WorkspaceRef workspace = 1;
+  Signal signal = 2;
+  // With SIGNAL_METRICS: only this metric's series.
+  string metric = 3;
+  // The key: as ListAttributes names it, a header family's included, or one
+  // of a family's keys.
+  string key = 4;
+  // Only values starting with this.
+  string prefix = 5;
+  // The window's start, as in ListAttributesRequest.
+  optional uint64 since_unix_ms = 6;
+  // At most this many values; 0 for the default (100).
+  uint32 limit = 7;
+  // Only values after this cursor: the previous page's next_cursor.
+  string after = 8;
+}
+
+message GetAttributeResponse {
+  // The key, with a page of its values; counting none when no record
+  // carries it.
+  AttributeKey key = 1;
+  // Where the next page of values starts; empty when this is the last.
+  string next_cursor = 2;
+}
+
+// AttributeKey is a key records carry; or, in a MetricSummary, one its
+// series do.
+message AttributeKey {
+  string key = 1;
+  // Whose it is of the records carrying it, sorted: "log", "point" (a
+  // metric point's), "resource", "scope" (its instrumentation scope's) or
+  // "span".
+  repeated string scopes = 2;
+  // How many records carry it, in any scope.
+  uint64 count = 3;
+  // Its values, as text as in Attribute, the most frequent first, then by
+  // value. In ListAttributes and a MetricSummary, each of up to ten, or the
+  // five most frequent; in GetAttribute, a page.
+  repeated AttributeValue values = 4;
+  // How many values it has.
+  uint64 distinct = 5;
+}
+
+message AttributeValue {
+  string value = 1;
+  // How many records carry it.
+  uint64 count = 2;
+}

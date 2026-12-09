@@ -1,0 +1,227 @@
+---
+title: "sdk.encore.dev/v2/clients/grpcclient"
+toc: true
+---
+
+Package grpcclient provides transport and streaming support for Encore's generated gRPC service clients.
+
+Calls use the standard gRPC protocol over HTTP/2 through sdk.encore.dev/v2/clients, propagating trace and Request Context headers automatically. A sampled parent on a call to a discovered internal origin produces an RPC CLIENT span unless a nonempty traceparent is set explicitly. The span ends when the RPC completes, the stream closes, the context is canceled, or the transport fails without a response. It records `encore.grpc.status_code` when the server returns a gRPC status. Requests to http:// base URLs use h2c (unencrypted HTTP/2 with prior knowledge); requests to https:// base URLs use HTTP/2 over TLS. Internally, calls use connect-go, which interoperates with any standard gRPC server (grpc-go, tonic, grpcio, Connect, etc.).
+
+This package is separate from sdk.encore.dev/v2/clients so services without gRPC clients do not pull in connect-go and protobuf dependencies. Failed calls and streams return a [\*clients.CallError](/go/runtime/clients#callerror) whose Details field holds decoded gRPC error details (each a [proto.Message](https://pkg.go.dev/google.golang.org/protobuf/proto#Message) from protobuf-go's global registry, or an [\*anypb.Any](https://pkg.go.dev/google.golang.org/protobuf/types/known/anypb#Any) for unregistered types).
+
+## Transports
+
+By default, all gRPC clients share a single transport created by [NewTransport](#newtransport). If ClientSettings.Transport is set, it is still wrapped by [clients.Transport](/go/runtime/clients#transport) and must support HTTP/2 (including h2c with prior knowledge for http:// URLs). An otelhttp transport supplied directly owns client tracing; Encore does not create an RPC span. Start from [NewTransport](#newtransport) when customizing:
+
+```go
+t := grpcclient.NewTransport()
+t.TLSClientConfig = &tls.Config{RootCAs: pool}
+client := &cataloggrpc.Client{Transport: t}
+```
+
+A plain \*http.Transport speaks HTTP/1.1 to http:// URLs unless its Protocols are configured for unencrypted HTTP/2, which gRPC servers will reject.
+
+## Messages
+
+Request and response types are standard protobuf-go messages generated into encore\_gen/protos (one Go package per proto package, shared across clients), using google.golang.org/protobuf/types/known for well-known types. Encoding errors (such as invalid UTF-8 in proto3 strings or missing proto2 required fields) fail with [clients.InvalidArgument](/go/runtime/clients#errcode) before sending; response decoding errors fail with [clients.Internal](/go/runtime/clients#errcode).
+
+Because protobuf-go registers every .proto file globally and panics on duplicate registration, a binary using generated encore\_gen/protos packages cannot also link duplicate Go bindings generated from the same .proto files.
+
+Except for [NewTransport](#newtransport) and the stream types, symbols in this package are intended for Encore's generated client code and may change alongside the code generator.
+
+## Functions
+
+### NewTransport
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L80" />
+
+```go
+func NewTransport() *http.Transport
+```
+
+NewTransport returns an [\*http.Transport](https://pkg.go.dev/net/http#Transport) configured for gRPC: HTTP/2 only, supporting both TLS (ALPN h2) for https:// URLs and unencrypted h2c with prior knowledge for http:// URLs, with all other settings cloned from [http.DefaultTransport](https://pkg.go.dev/net/http#DefaultTransport).
+
+### Unary
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L190" />
+
+```go
+func Unary[Req, Resp any](ctx context.Context, c Call, req *Req, opts []clients.CallOption) (*Resp, error)
+```
+
+Unary invokes a unary gRPC method, treating a nil req as an empty message. Used by generated clients.
+
+## Types
+
+### BidiStream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L373" />
+
+```go
+type BidiStream[Req, Resp any] struct {
+	// contains filtered or unexported fields
+}
+```
+
+BidiStream sends requests and receives responses independently on a bidirectional-streaming gRPC call. Sending and receiving may run concurrently in separate goroutines.
+
+#### BidiStreaming
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L250" />
+
+```go
+func BidiStreaming[Req, Resp any](ctx context.Context, c Call, opts []clients.CallOption) (*BidiStream[Req, Resp], error)
+```
+
+BidiStreaming opens a bidirectional-streaming gRPC stream. Used by generated clients.
+
+#### BidiStream.CloseRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L396" />
+
+```go
+func (s *BidiStream[Req, Resp]) CloseRequest() error
+```
+
+CloseRequest closes the send side of the stream.
+
+#### BidiStream.CloseResponse
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L433" />
+
+```go
+func (s *BidiStream[Req, Resp]) CloseResponse() error
+```
+
+CloseResponse closes the receive side of the stream early and releases its resources. Streams drained until [BidiStream.Receive](#bidistreamreceive) returns io.EOF do not need to be closed.
+
+#### BidiStream.Receive
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L405" />
+
+```go
+func (s *BidiStream[Req, Resp]) Receive() (*Resp, error)
+```
+
+Receive reads the next response message from the stream, returning an error matching io.EOF when the server closes the stream cleanly.
+
+#### BidiStream.Send
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L382" />
+
+```go
+func (s *BidiStream[Req, Resp]) Send(req *Req) error
+```
+
+Send writes a request message to the stream. If the server stops receiving, Send returns an error matching io.EOF; call [BidiStream.Receive](#bidistreamreceive) to retrieve the server's error.
+
+### Call
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L136" />
+
+```go
+type Call struct {
+	// Service identifies the target service.
+	Service *clientcall.Service
+	// Settings holds optional per-client configuration.
+	Settings *clients.ClientSettings
+	// Procedure is the full gRPC method path (for example, "/shop.v1.ProductService/GetProduct").
+	Procedure string
+}
+```
+
+Call describes a single gRPC procedure invocation. Used by generated clients.
+
+### ClientStream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L334" />
+
+```go
+type ClientStream[Req, Resp any] struct {
+	// contains filtered or unexported fields
+}
+```
+
+ClientStream sends requests on a client-streaming gRPC call and receives a single response upon closing.
+
+#### ClientStreaming
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L238" />
+
+```go
+func ClientStreaming[Req, Resp any](ctx context.Context, c Call, opts []clients.CallOption) (*ClientStream[Req, Resp], error)
+```
+
+ClientStreaming opens a client-streaming gRPC stream. Used by generated clients.
+
+#### ClientStream.CloseAndReceive
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L357" />
+
+```go
+func (s *ClientStream[Req, Resp]) CloseAndReceive() (*Resp, error)
+```
+
+CloseAndReceive closes the request stream and waits for the server's response.
+
+#### ClientStream.Send
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L342" />
+
+```go
+func (s *ClientStream[Req, Resp]) Send(req *Req) error
+```
+
+Send writes a request message to the stream. If the server closes the stream early, Send returns an error matching io.EOF; call [ClientStream.CloseAndReceive](#clientstreamcloseandreceive) to retrieve the server's error.
+
+### ServerStream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L275" />
+
+```go
+type ServerStream[T any] struct {
+	// contains filtered or unexported fields
+}
+```
+
+ServerStream reads messages from a server-streaming gRPC call:
+
+```go
+for stream.Receive() {
+	use(stream.Msg())
+}
+if err := stream.Err(); err != nil {
+	return err
+}
+```
+
+#### ServerStreaming
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L214" />
+
+```go
+func ServerStreaming[Req, Resp any](ctx context.Context, c Call, req *Req, opts []clients.CallOption) (*ServerStream[Resp], error)
+```
+
+ServerStreaming invokes a server-streaming gRPC method, treating a nil req as an empty message. Used by generated clients.
+
+#### ServerStream.Close
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L322" />
+
+```go
+func (s *ServerStream[T]) Close() error
+```
+
+Close closes the stream early and releases its resources. Streams drained until [ServerStream.Receive](#serverstreamreceive) returns false do not need to be closed.
+
+#### ServerStream.Err
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L310" />
+
+```go
+func (s *ServerStream[T]) Err() error
+```
+
+Err returns the error that terminated the stream, or nil if the stream completed cleanly.
+
+#### ServerStream.Msg
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L306" />
+
+```go
+func (s *ServerStream[T]) Msg() *T
+```
+
+Msg returns the message read by the most recent call to [ServerStream.Receive](#serverstreamreceive).
+
+#### ServerStream.Receive
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L285" />
+
+```go
+func (s *ServerStream[T]) Receive() bool
+```
+
+Receive advances the stream to the next message (accessible via [ServerStream.Msg](#serverstreammsg)). It returns false when the stream ends or encounters an error; check [ServerStream.Err](#serverstreamerr) afterward.

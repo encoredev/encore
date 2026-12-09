@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+package encore.runtime.v1;
+
+// A body recording rule: redaction by format, or withholding.
+message RedactionRules {
+  oneof rules {
+    // Redacted if protobuf, its paths (there may be none).
+    ProtobufRules protobuf = 1;
+    // Redacted if JSON, its paths (there may be none).
+    JsonRules json = 2;
+    // Redacted if a form (`application/x-www-form-urlencoded`), its fields
+    // (there may be none).
+    FormRules form = 3;
+    // Omit the body, taking precedence over format rules.
+    Omit omit = 4;
+  }
+}
+
+// Omit body bytes from telemetry, regardless of format. Headers and URLs are
+// governed separately. Forwarding is unaffected.
+message Omit {}
+
+// The Sensitive Values of a form, `application/x-www-form-urlencoded`: the
+// fields whose values are redacted whole, as `REDACTED`. Names are matched
+// percent-decoded, `+` a space; `card` also matches its deep-object forms,
+// `card[number]` (`card%5Bnumber%5D`).
+message FormRules {
+  repeated string fields = 1;
+  // Redact the entire form, including its field names, as REDACTED.
+  bool whole = 2;
+}
+
+// The Sensitive Values of a protobuf message, binary format.
+message ProtobufRules {
+  // Paths into the message, sorted, none under another.
+  repeated FieldPath paths = 1;
+}
+
+// A path from a protobuf message to a Sensitive Value, one element per field
+// stepped through; the last is redacted whole. Repeated fields add no
+// element: a path applies to every element. Shaped after protovalidate's
+// buf.validate.FieldPath.
+message FieldPath {
+  repeated FieldPathElement elements = 1;
+}
+
+// One field of a FieldPath.
+message FieldPathElement {
+  // Its tag.
+  int32 field_number = 1;
+
+  // Its type, as far as redacting it needs. Redacted whole, a string or
+  // bytes value reads `[REDACTED]`; any other length-delimited value (a
+  // message, a map's entries, packed numbers) is left out; numbers are
+  // zeroed.
+  FieldType field_type = 2;
+
+  // For a map field, the type of its values; absent for any other. An
+  // element followed by others steps into every value (each entry's field
+  // 2); as the last element, the whole map.
+  optional FieldType value_type = 3;
+}
+
+// Sensitive Values in a JSON document, replaced with "[REDACTED]".
+message JsonRules {
+  repeated ScrubPath paths = 1;
+}
+
+// A path to a Sensitive Value. Arrays are traversed without consuming an
+// entry. The last entry selects the whole value; no entries selects the root.
+message ScrubPath {
+  repeated ScrubEntry entries = 1;
+
+  message ScrubEntry {
+    oneof kind {
+      ObjectField object_field = 1;
+      MapKey map_key = 2;
+      MapValue map_value = 3;
+    }
+  }
+
+  // An exact, case-sensitive member name.
+  message ObjectField {
+    string field_name = 1;
+  }
+
+  // Every member name. Must be the last entry.
+  message MapKey {}
+  // Every member value.
+  message MapValue {}
+}
+
+// The type of a field's value, as far as redacting it needs: text (string,
+// bytes) or not (unspecified: messages, map entries, numbers, enums, bools).
+enum FieldType {
+  FIELD_TYPE_UNSPECIFIED = 0;
+  FIELD_TYPE_STRING = 1;
+  FIELD_TYPE_BYTES = 2;
+}

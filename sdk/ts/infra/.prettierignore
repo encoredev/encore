@@ -1,0 +1,6 @@
+node_modules/
+dist/
+internal/runtime/napi/
+*.tsbuildinfo
+package-lock.json
+scripts/pages/

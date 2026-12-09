@@ -1,0 +1,37 @@
+file_format: definition/2
+attributes:
+  - key: encore.runtime.target
+    type: string
+    stability: development
+    brief: The original module or tracing target of an Encore diagnostic log.
+    note: Used with `encore.runtime` and `encore.sdk` diagnostics.
+    examples: ["encore_sdk_core::postgres"]
+attribute_groups:
+  - id: encore.log
+    visibility: public
+    stability: development
+    brief: Attributes of a log record in the Encore log format, beside its reserved keys.
+    note: >
+      The logger becomes the OTLP instrumentation scope. Platform
+      diagnostics use encore.runtime; SDK diagnostics use encore.sdk.
+    annotations:
+      encore.scope.names: [encore.runtime, encore.sdk]
+    attributes:
+      - ref: exception.type
+        brief: The exception's type.
+      - ref: exception.message
+        brief: The exception's message.
+      - ref: exception.stacktrace
+        brief: The stack trace in the language's native format.
+      - ref: code.function.name
+        brief: The calling function's fully qualified name.
+      - ref: code.file.path
+        brief: The caller's source file.
+      - ref: code.line.number
+        brief: The caller's line.
+      - ref: code.column.number
+        brief: The caller's column.
+      - ref: service.name
+      - ref: encore.runtime.target
+      - ref: encore.gateway.name
+      - ref: encore.target.service.name

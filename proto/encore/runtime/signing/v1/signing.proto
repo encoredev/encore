@@ -1,0 +1,154 @@
+syntax = "proto3";
+
+package encore.runtime.signing.v1;
+
+option go_package = "encr.dev/proto/encore/runtime/signing/v1;signingv1";
+
+// CallSigning is what a container's supervisor serves its gateway programs
+// on, at the socket their runtime configs name, so that they can send calls
+// to services in other containers, and take calls from them, without
+// holding the keys that sign and verify those calls (encore_gateway ADR
+// 0002). Locally, the daemon serves it in the supervisor's place.
+//
+// A call's signature covers only its metadata headers (`x-encore-meta-*`,
+// Request Context among them, `x-correlation-id` and `x-encore-service`),
+// never its path or body, so only those headers cross the socket. A request
+// from the Encore platform carries a MAC of its own, over its date, method,
+// service, path and query, so those cross it for one, and never its body.
+//
+// The caller is the process at the other end of the connection, as the
+// kernel names it: a gateway program the supervisor started, or a
+// descendant of one. Nothing a request says identifies it. Every call from
+// any other process is refused with PERMISSION_DENIED.
+service CallSigning {
+  // Sign signs a call the gateway program is about to send to a service in
+  // another container, with that service's auth method, as the supervisor
+  // signs its services' calls.
+  //
+  // The caller is the service's to decide: a forwarded request names none,
+  // and the gateway's own call names the gateway's service, whatever the
+  // request said. A forwarded request is signed only for a service on the
+  // gateway's routes.
+  //
+  // - PERMISSION_DENIED: the peer is not a gateway program, or a forwarded
+  //   request's service is not on its gateway's routes.
+  // - NOT_FOUND: service discovery has no such service.
+  // - FAILED_PRECONDITION: the service's auth method cannot be used, as its
+  //   keys cannot be read.
+  // - INVALID_ARGUMENT: the request is malformed.
+  // - INTERNAL: signing failed.
+  rpc Sign(SignRequest) returns (SignResponse);
+
+  // Verify checks a call another container sent to the gateway program's
+  // external port, against the deployment's auth methods, as the supervisor
+  // checks the calls it takes. A refused call is a verdict, not an error.
+  //
+  // - PERMISSION_DENIED: the peer is not a gateway program.
+  // - INVALID_ARGUMENT: the request is malformed.
+  rpc Verify(VerifyRequest) returns (VerifyResponse);
+
+  // VerifyPlatform checks a request from the Encore platform — a cron job,
+  // the dashboard — that the gateway program took on the external port it
+  // owns, against the platform's keys, as the supervisor checks the
+  // platform's requests it takes. A refused request is a verdict, not an
+  // error.
+  //
+  // - PERMISSION_DENIED: the peer is not a gateway program.
+  rpc VerifyPlatform(VerifyPlatformRequest) returns (VerifyPlatformResponse);
+}
+
+// A request header: its name, lowercase, and its value, as bytes, since a
+// header value need not be UTF-8. A header with several values is several
+// Headers of the same name.
+message Header {
+  string name = 1;
+  bytes value = 2;
+}
+
+message SignRequest {
+  // The name of the service the call is for.
+  string service = 1;
+
+  // Which kind of call this is. UNSPECIFIED is refused, so that leaving it
+  // out never asks for the wider of the two.
+  Origin origin = 2;
+
+  // The call's metadata headers, as the gateway program means to send them.
+  // Only those the signature covers are read; the caller and the service
+  // are the supervisor's to set, and any others, and any signature, are
+  // ignored.
+  repeated Header metadata = 3;
+
+  enum Origin {
+    ORIGIN_UNSPECIFIED = 0;
+    // A public request the gateway forwards to a service on its routes. It
+    // has no caller.
+    ORIGIN_FORWARDED = 1;
+    // A call the gateway's service makes itself, to any service. Its caller
+    // is the gateway's service.
+    ORIGIN_OWN = 2;
+  }
+}
+
+message SignResponse {
+  // The call's metadata as signed: its signature, the method that made it,
+  // and every header the signature covers. The gateway program sets these
+  // on its request in place of every metadata header the request carries,
+  // so that what it sends is what was signed.
+  repeated Header metadata = 1;
+}
+
+message VerifyRequest {
+  // The call's metadata headers, as it arrived, with its signature. Any
+  // other headers are ignored.
+  repeated Header metadata = 1;
+}
+
+message VerifyResponse {
+  Verdict verdict = 1;
+
+  // Why the call is refused; empty unless it is.
+  string reason = 2;
+
+  enum Verdict {
+    VERDICT_UNSPECIFIED = 0;
+    // Signed with one of the deployment's methods, validly: the caller it
+    // names is vouched for.
+    VERDICT_VERIFIED = 1;
+    // Not signed, where the deployment accepts `noop`. Nothing vouches for
+    // the caller, so the call is handled as a public request.
+    VERDICT_UNSIGNED = 2;
+    // Signed invalidly, or not signed where the deployment requires it.
+    VERDICT_REFUSED = 3;
+  }
+}
+
+// A request from the Encore platform: its MAC, and what the MAC covers, as
+// the request arrived.
+message VerifyPlatformRequest {
+  // Its `x-encore-auth`.
+  string mac = 1;
+
+  // Its `Date`.
+  string date = 2;
+
+  // Its method.
+  string method = 3;
+
+  // The service its `x-encore-service` names; empty when it names none.
+  string service = 4;
+
+  // Its path, as sent: percent-encoded.
+  string path = 5;
+
+  // Its query, as sent, without the `?`; empty when it has none.
+  string query = 6;
+}
+
+message VerifyPlatformResponse {
+  // Whether the platform's MAC is valid for the request, and recent.
+  bool verified = 1;
+
+  // Why the request is refused; empty when it is verified.
+  string reason = 2;
+}

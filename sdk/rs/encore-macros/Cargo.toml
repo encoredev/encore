@@ -1,0 +1,15 @@
+[package]
+name = "encore-macros"
+version = "0.1.0"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+description = "Procedural macros for the Encore Rust SDK. Use them through the `encore` crate."
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2.0", features = ["full"] }
+quote = "1.0"
+proc-macro2 = "1.0"

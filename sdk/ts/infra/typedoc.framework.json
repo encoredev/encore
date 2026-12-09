@@ -1,0 +1,9 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "extends": ["./typedoc.json"],
+  "entryPoints": ["../../ts-api/api/mod.ts"],
+  "tsconfig": "../../ts-api/api/tsconfig.json",
+  "out": "../../../target/typedoc/framework",
+  "name": "@encore.dev/framework",
+  "intentionallyNotExported": []
+}

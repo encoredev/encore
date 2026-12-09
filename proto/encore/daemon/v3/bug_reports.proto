@@ -1,0 +1,128 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+// BugReports are the reports about Encore itself that agents filed from this
+// machine with the MCP server's `bug_report` tool, and where each stands. The
+// daemon asks Encore Cloud about the unsettled ones now and then; a report's
+// id is all that takes, so reports filed logged out are followed too.
+service BugReports {
+  // List lists the reports, the newest first. It asks Encore Cloud first
+  // about the reports it last asked about more than a few minutes ago, unless
+  // told not to; a failure to ask is not an error: the answer is then what
+  // the daemon last heard.
+  rpc List(ListBugReportsRequest) returns (ListBugReportsResponse);
+  // MarkSeen notes that the developer has seen the reports as they are now,
+  // so that they are no longer `unseen`.
+  rpc MarkSeen(MarkBugReportsSeenRequest) returns (MarkBugReportsSeenResponse);
+  // Discard stops following reports: the daemon forgets them, so they are
+  // no longer listed, Encore Cloud isn't asked about them, and no one is told
+  // of their fixes. They stay filed with the Encore team.
+  rpc Discard(DiscardBugReportsRequest) returns (DiscardBugReportsResponse);
+}
+
+message ListBugReportsRequest {
+  // Answer with what the daemon last heard, without asking Encore Cloud.
+  bool cached = 1;
+}
+
+message ListBugReportsResponse {
+  repeated BugReport reports = 1;
+  // How many of them are `unseen`.
+  uint32 unseen = 2;
+  // When the reports were read: what MarkSeen is to take as seen.
+  uint64 as_of_unix_ms = 3;
+}
+
+message MarkBugReportsSeenRequest {
+  // The reports seen. Empty: every report.
+  repeated string ids = 1;
+  // As they were at this time, a listing's `as_of_unix_ms`: a report that
+  // changed since stays unseen. Unset: as they are now.
+  uint64 as_of_unix_ms = 2;
+}
+
+message MarkBugReportsSeenResponse {}
+
+message DiscardBugReportsRequest {
+  // The reports to discard; at least one. An id the daemon doesn't know is
+  // skipped.
+  repeated string ids = 1;
+}
+
+message DiscardBugReportsResponse {
+  // How many were discarded.
+  uint32 discarded = 1;
+}
+
+enum BugReportKind {
+  BUG_REPORT_KIND_UNSPECIFIED = 0;
+  // Encore does something wrong.
+  BUG_REPORT_KIND_BUG = 1;
+  // Encore does what it should, but makes it hard.
+  BUG_REPORT_KIND_FRICTION = 2;
+}
+
+enum BugReportStatus {
+  // A status this daemon doesn't know, from a newer Encore Cloud.
+  BUG_REPORT_STATUS_UNSPECIFIED = 0;
+  // Nobody has started on it.
+  BUG_REPORT_STATUS_OPEN = 1;
+  BUG_REPORT_STATUS_IN_PROGRESS = 2;
+  // Its fix is merged, but in no release yet.
+  BUG_REPORT_STATUS_FIXED = 3;
+  // Its fix is in `fixed_in_version`, or live without one when that is
+  // empty: no upgrade needed.
+  BUG_REPORT_STATUS_RELEASED = 4;
+  // It won't be fixed: canceled, or a duplicate (`status_detail` says).
+  BUG_REPORT_STATUS_CLOSED = 5;
+}
+
+// BugReport is one report filed from this machine: what was sent, and where
+// it stands as Encore Cloud last said.
+message BugReport {
+  // The report's id on Encore Cloud: "bug_…".
+  string id = 1;
+  BugReportKind kind = 2;
+  string title = 3;
+  // What was sent, in Markdown, and the reproducer.
+  string description = 4;
+  string reproducer = 5;
+  // The app it was filed about; empty for none.
+  string app_root = 6;
+  // The app's id on Encore Cloud when it is linked; empty when not.
+  string app_id = 7;
+  // The MCP client that filed it ("claude-code 2.1.3").
+  string client = 8;
+  // The Encore version that filed it.
+  string encore_version = 9;
+  uint64 filed_unix_ms = 10;
+
+  BugReportStatus status = 11;
+  // The tracker's name for its state ("In Review", "Duplicate").
+  string status_detail = 12;
+  // The release with the fix, once it is released.
+  string fixed_in_version = 13;
+  // The pull requests working on it, in public repositories.
+  repeated BugReportPullRequest pull_requests = 14;
+  // When this daemon saw the status change, or the report filed.
+  uint64 status_changed_unix_ms = 15;
+  // When Encore Cloud was last asked; 0 for never.
+  uint64 checked_unix_ms = 16;
+  // Whether it was fixed or closed since the developer last saw it.
+  bool unseen = 17;
+  // Whether it is fixed in a release newer than this daemon's Encore:
+  // `encore version upgrade` gets the fix.
+  bool upgrade_needed = 18;
+}
+
+message BugReportPullRequest {
+  // "owner/name".
+  string repo = 1;
+  uint64 number = 2;
+  string title = 3;
+  string url = 4;
+  bool merged = 5;
+  // The first release that contains it, once one does.
+  string release = 6;
+}

@@ -1,0 +1,371 @@
+---
+title: "encore.storage.redis.string"
+toc: true
+---
+
+Redis string commands.
+
+Keys are strings without Encore prefixes. Values accept bytes, str, int, float,
+or
+RedisValue implementations; value reads default to bytes. Use command[T](...) to
+decode values as T. Custom encoding and decoding errors propagate to the caller.
+Repeated arguments are variadic. Individual commands document their reply
+shapes and any option-dependent behavior.
+
+## Classes
+
+### Interface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/string.py#L427" />
+
+```python
+class Interface(ReadOnlyInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Read and write commands.
+
+#### Interface.append
+
+```python
+async def append(self, key: str, value: Value) -> int
+```
+
+Append bytes to a string, creating it if needed.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `value` (`Value`): The value to encode and store.
+
+**Returns**
+
+- `int`: The resulting string length in bytes.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.decr
+
+```python
+async def decr(self, key: str) -> int
+```
+
+Subtract one from an integer string, starting from zero if missing.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `int`: The integer value after the decrement.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.decrby
+
+```python
+async def decrby(self, key: str, amount: int) -> int
+```
+
+Subtract an amount from an integer string.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `amount` (`int`): The amount to subtract; negative values add.
+
+**Returns**
+
+- `int`: The integer value after the decrement; a missing key starts at zero.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.getdel
+
+```python
+@property
+def getdel(self) -> _GetdelCommand[bytes]
+```
+
+The callable GETDEL command.
+
+Use getdel[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### Interface.getex
+
+```python
+@property
+def getex(self) -> _GetexCommand[bytes]
+```
+
+The callable GETEX command.
+
+Use getex[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### Interface.incr
+
+```python
+async def incr(self, key: str) -> int
+```
+
+Add one to an integer string, starting from zero if missing.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `int`: The integer value after the increment.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.incrby
+
+```python
+async def incrby(self, key: str, amount: int) -> int
+```
+
+Add an amount to an integer string.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `amount` (`int`): The amount to add; negative values subtract.
+
+**Returns**
+
+- `int`: The integer value after the increment; a missing key starts at zero.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.incrbyfloat
+
+```python
+async def incrbyfloat(self, key: str, amount: float) -> float
+```
+
+Add an amount to a numeric string.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `amount` (`float`): The amount to add; negative values subtract.
+
+**Returns**
+
+- `float`: The numeric value after the increment; a missing key starts at zero.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.mset
+
+```python
+async def mset(self, item: tuple[str, Value], *items: tuple[str, Value]) -> None
+```
+
+Set multiple string values atomically, replacing existing values.
+
+**Args**
+
+- `item` (`tuple[str, Value]`): The first (key, value) pair.
+- `*items` (`tuple[str, Value]`): Additional tuples of the same shape, in order.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.msetnx
+
+```python
+async def msetnx(self, item: tuple[str, Value], *items: tuple[str, Value]) -> bool
+```
+
+Set multiple string values only if none of the keys exist.
+
+**Args**
+
+- `item` (`tuple[str, Value]`): The first (key, value) pair.
+- `*items` (`tuple[str, Value]`): Additional tuples of the same shape, in order.
+
+**Returns**
+
+- `bool`: True if all values were set; False if any key exists and nothing
+  changed.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.psetex
+
+```python
+async def psetex(self, key: str, milliseconds: int, value: Value) -> None
+```
+
+Set a string value with a lifetime in milliseconds.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `milliseconds` (`int`): The positive lifetime in milliseconds.
+- `value` (`Value`): The value to encode and store.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.set
+
+```python
+@property
+def set(self) -> _SetCommand[bytes]
+```
+
+The callable SET command.
+
+Use set[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+Selecting a non-bytes type requires get=True and decodes the previous
+value.
+
+#### Interface.setex
+
+```python
+async def setex(self, key: str, seconds: int, value: Value) -> None
+```
+
+Set a string value with a lifetime in seconds.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `seconds` (`int`): The positive lifetime in seconds.
+- `value` (`Value`): The value to encode and store.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.setnx
+
+```python
+async def setnx(self, key: str, value: Value) -> bool
+```
+
+Set a string value only if the key does not exist.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `value` (`Value`): The value to encode and store.
+
+**Returns**
+
+- `bool`: True if the value was set; False if the key already exists.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.setrange
+
+```python
+async def setrange(self, key: str, offset: int, value: Value) -> int
+```
+
+Overwrite bytes starting at an offset, padding gaps with zero bytes.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `offset` (`int`): The nonnegative byte offset at which to begin writing.
+- `value` (`Value`): The value to encode and store.
+
+**Returns**
+
+- `int`: The resulting string length in bytes.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+### ReadOnlyInterface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/string.py#L382" />
+
+```python
+class ReadOnlyInterface(CommandInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Commands available through a read-only database handle.
+
+#### ReadOnlyInterface.get
+
+```python
+@property
+def get(self) -> _GetCommand[bytes]
+```
+
+The callable GET command.
+
+Use get[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.getrange
+
+```python
+@property
+def getrange(self) -> _GetrangeCommand[bytes]
+```
+
+The callable GETRANGE command.
+
+Use getrange[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.mget
+
+```python
+@property
+def mget(self) -> _MgetCommand[bytes]
+```
+
+The callable MGET command.
+
+Use mget[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.strlen
+
+```python
+async def strlen(self, key: str) -> int
+```
+
+Return the length of a stored string in bytes.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `int`: The byte length, or zero if the key does not exist.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.

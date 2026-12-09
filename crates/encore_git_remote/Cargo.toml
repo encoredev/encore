@@ -1,0 +1,24 @@
+[package]
+name = "encore-git-remote"
+version = "0.1.0"
+edition = "2024"
+
+# Named for the scheme it serves, because that is how git finds it: a URL of the
+# form `encore://<app>` makes git look for an executable called
+# `git-remote-encore` on PATH. It cannot be a subcommand of `encore` for the same
+# reason.
+[[bin]]
+name = "git-remote-encore"
+path = "src/main.rs"
+
+# Its own crate rather than a second binary in encore-cli: all it needs is a
+# token and an ssh subprocess, and building it inside the CLI would drag the
+# daemon's dependency tree — tonic, rusqlite, rolldown — into a 200-line helper.
+[dependencies]
+# The credential file and the token refresh. This helper is the first thing to
+# exercise that path in anger: a fetch may sit idle long enough for the access
+# token to age out mid-session.
+encore-platform = { path = "../encore_platform" }
+tempfile = "3"
+thiserror = "1.0"
+tokio = { version = "1.38", features = ["rt", "rt-multi-thread"] }

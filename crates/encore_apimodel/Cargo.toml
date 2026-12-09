@@ -1,0 +1,14 @@
+[package]
+name = "encore-apimodel"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_apimodel"
+path = "src/lib.rs"
+
+[dependencies]
+# The model is stored in `encore_parser`'s salsa graph, so its types are
+# plain, comparable data.
+salsa = "0.27.0"
+serde = { version = "1.0.188", features = ["derive"] }

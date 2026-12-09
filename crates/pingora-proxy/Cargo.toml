@@ -1,0 +1,126 @@
+[package]
+edition = "2021"
+rust-version = "1.85"
+name = "pingora-proxy"
+version = "0.9.1"
+authors = ["Yuchen Wu <yuchen@cloudflare.com>"]
+build = false
+exclude = ["tests/*"]
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = """
+Pingora HTTP proxy APIs and traits.
+"""
+readme = false
+keywords = [
+    "async",
+    "http",
+    "proxy",
+    "pingora",
+]
+categories = [
+    "asynchronous",
+    "network-programming",
+]
+license = "Apache-2.0"
+repository = "https://github.com/cloudflare/pingora"
+
+[package.metadata.docs.rs]
+rustdoc-args = [
+    "--cfg",
+    "doc_async_trait",
+]
+
+[features]
+any_tls = []
+boringssl = [
+    "pingora-core/boringssl",
+    "pingora-cache/boringssl",
+    "openssl_derived",
+]
+connection_filter = ["pingora-core/connection_filter"]
+default = []
+openssl = [
+    "pingora-core/openssl",
+    "pingora-cache/openssl",
+    "openssl_derived",
+]
+openssl_derived = ["any_tls"]
+patched_http1 = ["pingora-core/patched_http1"]
+rustls = [
+    "pingora-core/rustls",
+    "pingora-cache/rustls",
+    "any_tls",
+]
+s2n = [
+    "pingora-core/s2n",
+    "pingora-cache/s2n",
+    "any_tls",
+]
+sentry = ["pingora-core/sentry"]
+trace = ["pingora-cache/trace"]
+upstream_modules = []
+
+[lib]
+name = "pingora_proxy"
+path = "src/lib.rs"
+
+[dependencies.async-trait]
+version = "0.1.42"
+
+[dependencies.bytes]
+version = "1.0"
+
+[dependencies.clap]
+version = "4"
+features = ["derive"]
+
+[dependencies.futures]
+version = "0.3"
+
+[dependencies.h2]
+version = ">=0.4.16"
+
+[dependencies.http]
+version = "1"
+
+[dependencies.log]
+version = "0.4"
+
+[dependencies.once_cell]
+version = "1"
+
+[dependencies.pingora-cache]
+version = "0.9.1"
+default-features = false
+
+[dependencies.pingora-core]
+version = "0.9.1"
+default-features = false
+
+[dependencies.pingora-error]
+version = "0.9.1"
+
+[dependencies.pingora-http]
+version = "0.9.1"
+
+[dependencies.rand]
+version = "0.8"
+
+[dependencies.regex]
+version = "1"
+
+[dependencies.tokio]
+version = "1"
+features = [
+    "macros",
+    "net",
+]
+
+[lints.rust.unexpected_cfgs]
+level = "warn"
+priority = 0
+check-cfg = ["cfg(doc_async_trait)"]

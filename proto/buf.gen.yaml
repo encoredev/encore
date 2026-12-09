@@ -1,0 +1,62 @@
+# Generates TypeScript clients from the shared proto tree. Run from this dir:
+#
+#   cd proto && buf generate
+#
+# Output (gen/ts/**) is the artifact copied into the dashboard frontend —
+# mirroring how the existing protobuf-ts files are vendored there. Scoped to
+# what the dashboard calls and renders; add more `paths` as other protos need
+# TS clients.
+#
+# connect-es v2 note: there is NO separate connect plugin. protoc-gen-es (v2)
+# emits both the message types AND the service descriptor; the browser does
+# `createClient(TraceService, transport)` with the service from the _pb file.
+version: v2
+inputs:
+  - directory: .
+    paths:
+      # The daemon's API, which the dashboard calls.
+      - encore/daemon/v3/common.proto
+      - encore/daemon/v3/host.proto
+      - encore/daemon/v3/apps.proto
+      - encore/daemon/v3/workspaces.proto
+      - encore/daemon/v3/sessions.proto
+      - encore/daemon/v3/telemetry.proto
+      - encore/daemon/v3/postgres.proto
+      - encore/daemon/v3/clickhouse.proto
+      - encore/daemon/v3/objects.proto
+      - encore/daemon/v3/pubsub.proto
+      - encore/daemon/v3/redis.proto
+      - encore/daemon/v3/namespaces.proto
+      - encore/daemon/v3/secrets.proto
+      - encore/daemon/v3/configs.proto
+      - encore/daemon/v3/cors.proto
+      - encore/daemon/v3/jobs.proto
+      - encore/daemon/v3/builds.proto
+      - encore/daemon/v3/mcp.proto
+      - encore/daemon/v3/product_telemetry.proto
+      - encore/daemon/v3/migrations.proto
+      - encore/daemon/v3/components.proto
+      - encore/daemon/v3/bug_reports.proto
+      # App metadata (meta.v2), which the daemon's API serves encoded. The
+      # dashboard renders the whole app view (nav, infra, flow, api docs) off
+      # this, replacing the old @protobuf-ts meta.v1 client. List the full dependency closure so buf
+      # emits a _pb for each.
+      - encore/parser/meta/v2/meta.proto
+      - encore/parser/meta/v2/resource.proto
+      - encore/parser/api/v1/api.proto
+      - encore/parser/schema/v2/schema.proto
+      - encore/parser/source/v1/source.proto
+      # OTLP, whose messages Telemetry.GetTrace serves.
+      - opentelemetry/proto/collector/trace/v1/trace_service.proto
+      - opentelemetry/proto/collector/logs/v1/logs_service.proto
+      - opentelemetry/proto/trace/v1/trace.proto
+      - opentelemetry/proto/logs/v1/logs.proto
+      - opentelemetry/proto/common/v1/common.proto
+      - opentelemetry/proto/resource/v1/resource.proto
+plugins:
+  # Pin the remote plugin version for reproducible output; bump deliberately.
+  - remote: buf.build/bufbuild/es:v2.12.1
+    out: gen/ts
+    opt:
+      - target=ts
+clean: true

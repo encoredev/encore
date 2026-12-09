@@ -1,0 +1,111 @@
+{
+  "resources": {
+    "contextFields": {
+      "user": {
+        "def": {
+          "doc": "User is the user a request is made for: the edge gateway's authenticate\nMiddleware sets it, and every service the request reaches reads it, as do\nthe services those call with its context."
+        },
+        "jsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"description\":\"UserInfo is the user a request is made for.\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"plan\":{\"type\":\"string\"}},\"required\":[\"id\",\"plan\"],\"additionalProperties\":false}",
+        "name": "user",
+        "pubsub": true
+      }
+    },
+    "gateways": {
+      "edge": {
+        "cors": {},
+        "name": "edge",
+        "routes": [
+          {
+            "path": "/users",
+            "service": "users"
+          },
+          {
+            "path": "/users/{*rest}",
+            "service": "users"
+          }
+        ],
+        "service": "edge"
+      }
+    },
+    "services": {
+      "billing": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "charge",
+              "prefix": "/charge"
+            }
+          }
+        ],
+        "def": {
+          "language": "GO",
+          "resourceUsage": {
+            "envVars": [
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              }
+            ]
+          }
+        },
+        "name": "billing"
+      },
+      "edge": {
+        "def": {
+          "language": "GO",
+          "resourceUsage": {}
+        },
+        "name": "edge"
+      },
+      "users": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "users",
+              "prefix": "/users"
+            }
+          }
+        ],
+        "def": {
+          "language": "GO",
+          "resourceUsage": {
+            "envVars": [
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "services": [
+              {
+                "records": [
+                  {
+                    "operations": [
+                      {
+                        "baseUrl": {}
+                      }
+                    ]
+                  },
+                  {
+                    "operations": [
+                      {
+                        "baseUrl": {}
+                      }
+                    ]
+                  }
+                ],
+                "service": "billing"
+              }
+            ]
+          }
+        },
+        "name": "users"
+      }
+    }
+  }
+}

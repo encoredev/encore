@@ -1,0 +1,14 @@
+[project]
+name = "basics"
+version = "0.1.0"
+description = "The basics service of the conformance app: a database, a bucket, a topic and a cache"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi",
+    "pydantic",
+    "encore-dev[httpx]",
+]
+
+# Use the local pure Python SDK with the separately built native runtime.
+[tool.uv.sources]
+encore-dev = { path = "../../../../../sdk/py/infra", editable = true }

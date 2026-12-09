@@ -2,7 +2,8 @@ package option
 
 import (
 	"database/sql"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"reflect"
 	"strings"
@@ -21,21 +22,22 @@ type Option[T any] struct {
 	present bool
 }
 
-func (o Option[T]) MarshalJSON() ([]byte, error) {
+func (o Option[T]) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !o.present {
-		return []byte("null"), nil
+		return enc.WriteToken(jsontext.Null)
 	}
-	return json.Marshal(o.value)
+	return json.MarshalEncode(enc, o.value)
 }
 
-func (o *Option[T]) UnmarshalJSON(data []byte) error {
-	if string(data) == "null" {
+func (o *Option[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if dec.PeekKind() == 'n' {
 		o.present = false
-		return nil
+		_, err := dec.ReadToken()
+		return err
 	}
 
 	o.present = true
-	return json.Unmarshal(data, &o.value)
+	return json.UnmarshalDecode(dec, &o.value)
 }
 
 // CmpOpts returns the options to use to compare options

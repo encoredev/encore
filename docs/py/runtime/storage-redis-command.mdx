@@ -1,0 +1,84 @@
+---
+title: "encore.storage.redis.command"
+toc: true
+---
+
+Invoke arbitrary Redis commands by name when not covered by typed families.
+
+## Classes
+
+### CommandInvocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/command.py#L13" />
+
+```python
+class CommandInvocation:
+    def __init__(
+        self,
+        get_handle: Callable[[], Any],
+        name: str,
+        *,
+        queued: Callable[[Any], Any] | None = None,
+    ) -> None: ...
+```
+
+Builder for a raw Redis command created by `command()`.
+
+Append arguments in order using `key` (for Redis keys) and `arg`
+(for non-key arguments), then run it with `invoke` or queue it on a
+pipeline or transaction with `queue`.
+
+Before sending, the runtime validates the command against Redis's command
+table and raises `CommandRefused` if a key argument was not passed
+via `key()` (which applies Encore's key prefix) or if the command breaks
+database isolation, mutates shared connection state, or has a dedicated SDK
+API (such as `MULTI`, `SUBSCRIBE`, `EVAL`, `SCAN`, or
+`FLUSHALL`). Read-only handles only allow commands Redis marks as
+non-writing. Unknown commands (such as Redis modules) are sent with keys
+prefixed as marked.
+
+#### CommandInvocation.__init__
+
+Initialize a command builder for `name`, optionally bound to a batch.
+
+#### CommandInvocation.key
+
+```python
+def key(self, key: str, /) -> CommandInvocation
+```
+
+Append a key argument (prefixed automatically with the database's Encore prefix).
+
+#### CommandInvocation.arg
+
+```python
+def arg(self, arg: Value, /) -> CommandInvocation
+```
+
+Append a non-key argument (encoded and sent without prefixing).
+
+#### CommandInvocation.invoke
+
+```python
+async def invoke(self) -> Any
+```
+
+Send the command and return its reply as Python values.
+
+Replies are decoded as `bytes`, `int`, `float`, `list`,
+`dict`, or `None`. Keys returned by pop and stream commands have
+their Encore prefix stripped.
+
+**Raises**
+
+- `CommandRefused`: If the runtime refuses to send the command.
+- `ServerError`: If the Redis server rejects the command.
+
+#### CommandInvocation.queue
+
+```python
+def queue(self) -> Any
+```
+
+Queue this command on its pipeline or transaction and return a `Queued`.
+
+Blocking commands cannot be queued.

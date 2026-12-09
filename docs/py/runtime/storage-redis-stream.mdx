@@ -1,0 +1,362 @@
+---
+title: "encore.storage.redis.stream"
+toc: true
+---
+
+Redis stream commands.
+
+Keys are strings without Encore prefixes. Values accept bytes, str, int, float,
+or
+RedisValue implementations; value reads default to bytes. Use command[T](...) to
+decode values as T. Custom encoding and decoding errors propagate to the caller.
+Repeated arguments are variadic. Individual commands document their reply
+shapes and any option-dependent behavior.
+
+## Classes
+
+### Interface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/stream.py#L570" />
+
+```python
+class Interface(ReadOnlyInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Read and write commands.
+
+#### Interface.xack
+
+```python
+async def xack(self, key: str, group: str, id: str, *ids: str) -> int
+```
+
+Acknowledge pending stream entries for a consumer group.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `group` (`str`): The consumer-group name.
+- `id` (`str`): The first stream entry ID.
+- `*ids` (`str`): Additional stream entry IDs, in order.
+
+**Returns**
+
+- `int`: The number of entries removed from the group's pending list. Entries
+  remain in the stream.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.xadd
+
+```python
+async def xadd(
+    self,
+    key: str,
+    item: tuple[str, Value],
+    *items: tuple[str, Value],
+    id: str = "*",
+    nomkstream: bool = False,
+    maxlen: int | None = None,
+    minid: str | None = None,
+    approximate: bool = False,
+    limit: int | None = None,
+) -> Optional[bytes]
+```
+
+Append an entry to a stream and optionally trim older entries.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `item` (`tuple[str, Value]`): The first (field name, value) pair.
+- `*items` (`tuple[str, Value]`): Additional tuples of the same shape, in order.
+- `id` (`str`): The new entry ID; "*" lets Redis generate one.
+- `nomkstream` (`bool`): Whether to skip insertion when the stream does not
+  exist.
+- `maxlen` (`int | None`): The target maximum stream length; incompatible with minid.
+- `minid` (`str | None`): Trim entries with IDs below this threshold; incompatible with
+  maxlen.
+- `approximate` (`bool`): Whether to trim in efficient chunks, potentially
+  retaining extra entries. Requires maxlen or minid.
+- `limit` (`int | None`): The maximum entries to examine while trimming; zero means
+  unlimited. Requires approximate=True and a trimming threshold.
+
+**Returns**
+
+- `Optional[bytes]`: The new entry ID as bytes, or None if nomkstream=True and the stream
+  does not exist.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.xautoclaim
+
+```python
+@property
+def xautoclaim(self) -> _XautoclaimCommand[bytes]
+```
+
+The callable XAUTOCLAIM command.
+
+Use xautoclaim[T](...) to select the decoded value type. Plain calls
+keep stored values as bytes; keys and command metadata are unchanged.
+
+#### Interface.xclaim
+
+```python
+@property
+def xclaim(self) -> _XclaimCommand[bytes]
+```
+
+The callable XCLAIM command.
+
+Use xclaim[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### Interface.xdel
+
+```python
+async def xdel(self, key: str, id: str, *ids: str) -> int
+```
+
+Delete entries from a stream by ID.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `id` (`str`): The first stream entry ID.
+- `*ids` (`str`): Additional stream entry IDs, in order.
+
+**Returns**
+
+- `int`: The number of entries deleted; missing IDs are ignored.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.xgroup_create
+
+```python
+async def xgroup_create(
+    self,
+    key: str,
+    group: str,
+    *,
+    id: str = "$",
+    mkstream: bool = False,
+    entries_read: int | None = None,
+) -> None
+```
+
+Create a consumer group on a stream.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `group` (`str`): The consumer-group name.
+- `id` (`str`): The last-delivered ID for the group. "$" starts after existing
+  entries; "0-0" includes existing entries.
+- `mkstream` (`bool`): Whether to create an empty stream if it does not exist.
+- `entries_read` (`int | None`): The group's logical read counter for lag tracking, or
+  None to let Redis choose it.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.xgroup_destroy
+
+```python
+async def xgroup_destroy(self, key: str, group: str) -> bool
+```
+
+Delete a consumer group and its pending-entry tracking.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `group` (`str`): The consumer-group name.
+
+**Returns**
+
+- `bool`: True if the group existed and was removed, otherwise False. The
+  stream's entries are retained.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.xreadgroup
+
+```python
+@property
+def xreadgroup(self) -> _XreadgroupCommand[bytes]
+```
+
+The callable XREADGROUP command.
+
+Use xreadgroup[T](...) to select the decoded value type. Plain calls
+keep stored values as bytes; keys and command metadata are unchanged.
+
+#### Interface.xtrim
+
+```python
+async def xtrim(
+    self,
+    key: str,
+    *,
+    maxlen: int | None = None,
+    minid: str | None = None,
+    approximate: bool = False,
+    limit: int | None = None,
+) -> int
+```
+
+Remove stream entries older than a trimming threshold.
+
+Supply exactly one of maxlen and minid.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `maxlen` (`int | None`): The target maximum stream length; incompatible with minid.
+- `minid` (`str | None`): Trim entries with IDs below this threshold; incompatible with
+  maxlen.
+- `approximate` (`bool`): Whether to trim in efficient chunks, potentially
+  retaining extra entries. Requires maxlen or minid.
+- `limit` (`int | None`): The maximum entries to examine while trimming; zero means
+  unlimited. Requires approximate=True and a trimming threshold.
+
+**Returns**
+
+- `int`: The number of entries removed.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+### ReadOnlyInterface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/stream.py#L469" />
+
+```python
+class ReadOnlyInterface(CommandInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Commands available through a read-only database handle.
+
+#### ReadOnlyInterface.xinfo_stream
+
+```python
+@property
+def xinfo_stream(self) -> _XinfoStreamCommand[bytes]
+```
+
+The callable XINFO_STREAM command.
+
+Use xinfo_stream[T](...) to select the decoded value type. Plain calls
+keep stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.xlen
+
+```python
+async def xlen(self, key: str) -> int
+```
+
+Return the number of entries in a stream.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `int`: The entry count, or zero if the key is missing.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.xpending
+
+```python
+async def xpending(
+    self,
+    key: str,
+    group: str,
+    *,
+    start: str | None = None,
+    end: str | None = None,
+    count: int | None = None,
+    consumer: str | None = None,
+    idle_ms: int | None = None,
+) -> Any
+```
+
+Inspect entries delivered to a group but not yet acknowledged.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `group` (`str`): The consumer-group name.
+- `start` (`str | None`): An inclusive stream ID bound; use "-" or "+" for an unbounded
+  end, or prefix an ID with "(" for an exclusive bound.
+- `end` (`str | None`): An inclusive stream ID bound; use "-" or "+" for an unbounded
+  end, or prefix an ID with "(" for an exclusive bound.
+- `count` (`int | None`): The maximum entries to return; supply together with start and
+  end.
+- `consumer` (`str | None`): Only include pending entries owned by this consumer;
+  requires start, end, and count.
+- `idle_ms` (`int | None`): Only include entries idle for at least this many
+  milliseconds; requires start, end, and count.
+
+**Returns**
+
+- `Any`: Without a range, [total, smallest ID, largest ID, consumer counts].
+  With a range, rows of [ID, consumer, idle milliseconds, delivery
+  count]. IDs and consumer names are bytes; empty-summary ID fields
+  are None.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.xrange
+
+```python
+@property
+def xrange(self) -> _XrangeCommand[bytes]
+```
+
+The callable XRANGE command.
+
+Use xrange[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.xread
+
+```python
+@property
+def xread(self) -> _XreadCommand[bytes]
+```
+
+The callable XREAD command.
+
+Use xread[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.xrevrange
+
+```python
+@property
+def xrevrange(self) -> _XrevrangeCommand[bytes]
+```
+
+The callable XREVRANGE command.
+
+Use xrevrange[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.

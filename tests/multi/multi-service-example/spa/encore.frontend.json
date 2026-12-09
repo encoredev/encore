@@ -1,0 +1,5 @@
+{
+  "name": "spa",
+  "lang": "typescript",
+  "gateways": ["api"]
+}

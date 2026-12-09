@@ -1,0 +1,119 @@
+---
+source: crates/encore_goparser/tests/golden.rs
+expression: rust_json
+---
+{
+  "tokens": [
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 0,
+        "line": 1,
+        "column": 1
+      },
+      "token": "package",
+      "literal": "package"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 8,
+        "line": 1,
+        "column": 9
+      },
+      "token": "IDENT",
+      "literal": "p"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 9,
+        "line": 1,
+        "column": 10
+      },
+      "token": ";",
+      "literal": "\n"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 10,
+        "line": 2,
+        "column": 1
+      },
+      "token": "COMMENT",
+      "literal": "// doc"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 17,
+        "line": 3,
+        "column": 1
+      },
+      "token": "var",
+      "literal": "var"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 21,
+        "line": 3,
+        "column": 5
+      },
+      "token": "IDENT",
+      "literal": "x"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 23,
+        "line": 3,
+        "column": 7
+      },
+      "token": "=",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 25,
+        "line": 3,
+        "column": 9
+      },
+      "token": "INT",
+      "literal": "1"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 27,
+        "line": 3,
+        "column": 11
+      },
+      "token": "COMMENT",
+      "literal": "/* block */"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 38,
+        "line": 3,
+        "column": 22
+      },
+      "token": ";",
+      "literal": "\n"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 39,
+        "line": 3,
+        "column": 23
+      },
+      "token": "EOF",
+      "literal": ""
+    }
+  ],
+  "errors": []
+}

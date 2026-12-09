@@ -1,0 +1,603 @@
+---
+title: "@encore.dev/sdk/reqctx"
+toc: true
+---
+
+Request Context: typed fields that propagate with a request across every
+service it reaches, such as the authenticated user.
+
+Declare each field once in the app as a module-level `const` with a
+string-literal name and a value type so Encore's parser can inspect it:
+
+```ts
+import {Field} from '@encore.dev/sdk/reqctx';
+
+export interface User {
+  id: string;
+  email: string;
+}
+
+export const currentUser = new Field<User>('user', {pubsub: true});
+```
+
+Gateway middleware populates fields on incoming requests using
+`req.set(currentUser, user)` (`@encore.dev/sdk/gateway`), and services read
+them while handling requests:
+
+```ts
+const user = currentUser.get();
+if (user === undefined) throw new Error('not signed in');
+```
+
+Services can also set or clear fields for a scoped block and any downstream
+calls it makes:
+
+`await currentUser.with({id: 'system', email: ''}, () => fetchInvoices())`
+
+Other services (including those written in another language) can bind to a
+field by name with `Field.named<User>('user')`.
+
+## Propagation
+
+Fields are stored in the OpenTelemetry context alongside trace state, so they
+automatically follow async execution across `await`, timers, and callbacks
+(even without a global OpenTelemetry context manager).
+
+## Security
+
+External clients cannot forge Request Context fields: Encore strips these
+headers at application ingress and signs them between services, so services
+can trust values they read as much as they trust other services in the app.
+
+## Receiving and sending fields
+
+[extract](#extract-1) reads Request Context headers from an incoming request into a
+context, and [Propagator](#propagator) (composed into the global propagator) handles
+this automatically for instrumented servers. [inject](#inject-1) writes context
+fields onto outgoing request headers — use it only for calls to other Encore
+services so internal context is never leaked to third parties. Pub/Sub
+messages automatically carry any set fields declared with `pubsub: true` into
+subscriber handlers.
+
+## Size limits
+
+Each field is serialized as base64url-encoded JSON in its own header and must
+stay small: at most 4 KiB per field (1 KiB for fields with `pubsub: true`)
+and 8 KiB across all fields on a request. Exceeding these limits throws
+immediately when setting the value rather than failing downstream.
+
+## Classes
+
+<!-- symbol-start: Field -->
+### Field
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L116" />
+
+A typed Request Context field holding a JSON-serializable value of type `T`.
+
+Declare fields at module level (`new Field<User>("user")`). Encore extracts a
+schema from `T` and validates cross-service `Field.named` bindings against
+it. At runtime, values are decoded directly from JSON without custom
+deserializers.
+
+#### Type Parameters
+
+##### T
+
+`T`
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L128" />
+
+`new Field<T>(name, cfg?): Field<T>`
+
+Declares a Request Context field.
+
+###### Parameters
+
+###### name
+
+`string`
+
+Unique kebab-case field name (lowercase letters, digits, and
+hyphens, starting with a letter and ending with a letter or digit). Must be
+a string literal for Encore's parser.
+
+###### cfg?
+
+[`FieldConfig`](#fieldconfig)
+
+Propagation and classification options.
+
+###### Returns
+
+[`Field`](#field)\<`T`\>
+
+#### Properties
+
+##### name
+
+`readonly name: string`
+
+The name this field was declared with.
+
+#### Methods
+
+##### context()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L192" />
+
+`context(value, ctx?): Context`
+
+Returns a copy of `ctx` (or the active context) with this field set to
+`value`, for code passing OpenTelemetry contexts explicitly. Throws the
+same errors as [Field.with](#with).
+
+###### Parameters
+
+###### value
+
+`T`
+
+###### ctx?
+
+`Context`
+
+###### Returns
+
+`Context`
+
+##### contextWithout()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L213" />
+
+`contextWithout(ctx?): Context`
+
+Returns a copy of `ctx` (or the active context) with this field removed.
+
+###### Parameters
+
+###### ctx?
+
+`Context`
+
+###### Returns
+
+`Context`
+
+##### get()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L157" />
+
+`get(ctx?): T | undefined`
+
+Returns this field's value from `ctx` (or the active context if omitted),
+or `undefined` if unset.
+
+Each call returns a freshly decoded value that the caller may safely
+mutate. Invalid JSON values are treated as unset and logged once.
+
+###### Parameters
+
+###### ctx?
+
+`Context`
+
+###### Returns
+
+`T` \| `undefined`
+
+##### toString()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L218" />
+
+`toString(): string`
+
+Returns `Field("name")`.
+
+###### Returns
+
+`string`
+
+##### with()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L178" />
+
+`with<R>(value, fn): R`
+
+Runs `fn` with this field set to `value` in the active context and returns
+its result (or promise for async functions).
+
+###### Type Parameters
+
+###### R
+
+`R`
+
+###### Parameters
+
+###### value
+
+`T`
+
+###### fn
+
+() => `R`
+
+###### Returns
+
+`R`
+
+###### Throws
+
+TypeError If `value` cannot be serialized to JSON (e.g. contains a
+`bigint`, circular reference, or is `undefined`).
+
+###### Throws
+
+RangeError If the encoded value exceeds the per-field limit (4 KiB,
+or 1 KiB when `pubsub` is enabled) or pushes total request fields past
+8 KiB.
+
+##### without()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L183" />
+
+`without<R>(fn): R`
+
+Runs `fn` with this field cleared from the active context.
+
+###### Type Parameters
+
+###### R
+
+`R`
+
+###### Parameters
+
+###### fn
+
+() => `R`
+
+###### Returns
+
+`R`
+
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L141" />
+
+`static named<T>(name): Field<T>`
+
+Binds to a field declared elsewhere in the app (including in another
+language). Encore validates `T` against the declaration, and the bound
+field inherits the declaration's `pubsub` and `trace` settings.
+
+###### Type Parameters
+
+###### T
+
+`T`
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+[`Field`](#field)\<`T`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Propagator -->
+### Propagator
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L419" />
+
+An OpenTelemetry propagator that extracts the fields a request carries into
+its context, and injects none. The propagator `run` and `start` register
+as the global one, when the app has registered none, includes it. Compose it
+into a global propagator of the app's own, so a server instrumented for
+tracing has them:
+
+```ts
+propagation.setGlobalPropagator(
+  new CompositePropagator({
+    propagators: [new W3CTraceContextPropagator(), new reqctx.Propagator()],
+  }),
+);
+```
+
+It never injects: an instrumented client sends whatever the global
+propagator injects to whatever it calls, the app's own services or not, so
+fields are sent only where the app asks. Send them to the app's services
+with `reqctx.inject`.
+
+#### Implements
+
+- `TextMapPropagator`
+
+#### Constructors
+
+##### Constructor
+
+`new Propagator(): Propagator`
+
+###### Returns
+
+[`Propagator`](#propagator)
+
+#### Methods
+
+##### extract()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L424" />
+
+```ts
+extract(
+   ctx, 
+   carrier, 
+   getter): Context;
+```
+
+`ctx` with each field `carrier` carries set, over the value `ctx` had for
+it. The fields `ctx` has and `carrier` does not carry are kept.
+
+###### Parameters
+
+###### ctx
+
+`Context`
+
+###### carrier
+
+`unknown`
+
+###### getter
+
+`TextMapGetter`
+
+###### Returns
+
+`Context`
+
+###### Implementation of
+
+`TextMapPropagator.extract`
+
+##### fields()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L440" />
+
+`fields(): string[]`
+
+None: [inject](#inject) sets nothing.
+
+###### Returns
+
+`string`[]
+
+###### Implementation of
+
+`TextMapPropagator.fields`
+
+##### inject()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L437" />
+
+`inject(): void`
+
+Injects nothing: see the class's documentation.
+
+###### Returns
+
+`void`
+
+###### Implementation of
+
+`TextMapPropagator.inject`
+
+<!-- symbol-end -->
+
+## Interfaces
+
+<!-- symbol-start: FieldConfig -->
+### FieldConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L86" />
+
+Propagation and metadata options for a [Field](#field). Boolean and tag values
+must be literals so Encore's parser can inspect them statically.
+
+#### Properties
+
+##### pubsub?
+
+`optional pubsub?: boolean`
+
+Propagate this field on Pub/Sub messages published while it is set, making
+it available in subscriber handlers. Limits the encoded value to 1 KiB
+(matching GCP Pub/Sub attribute limits).
+
+##### tags?
+
+`optional tags?: Record<string, string>`
+
+Static string-literal tags that classify the field for policy checks
+(e.g. `{data: "pci"}`). Keys and values may contain lowercase letters,
+digits, `_`, and `-`, up to 63 characters. Keys must start with a letter
+and cannot start with the reserved prefix `encore`. At most 32 tags.
+
+##### trace?
+
+`optional trace?: boolean`
+
+Attach this field's JSON value to spans started while it is set, under the
+attribute `encore.ctx.<name>`. Useful for searchable identifiers such as
+tenant IDs — never enable this for secrets.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: HeadersLike -->
+### HeadersLike
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L246" />
+
+A fetch `Headers`, or anything with its methods.
+
+#### Methods
+
+##### delete()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L249" />
+
+`delete(name): void`
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`void`
+
+##### forEach()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L250" />
+
+`forEach(fn): void`
+
+###### Parameters
+
+###### fn
+
+(`value`, `name`) => `void`
+
+###### Returns
+
+`void`
+
+##### get()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L247" />
+
+`get(name): string | null`
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`string` \| `null`
+
+##### set()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L248" />
+
+`set(name, value): void`
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### value
+
+`string`
+
+###### Returns
+
+`void`
+
+<!-- symbol-end -->
+
+## Type Aliases
+
+<!-- symbol-start: HeaderSink -->
+### HeaderSink
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L260" />
+
+```ts
+type HeaderSink = 
+  | HeadersLike
+| Record<string, string | string[]>;
+```
+
+An outbound request's headers: a fetch `Headers`, or a plain record.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: HeaderSource -->
+### HeaderSource
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L255" />
+
+```ts
+type HeaderSource = 
+  | HeadersLike
+| Readonly<Record<string, string | readonly string[] | undefined>>;
+```
+
+A request's headers: a fetch `Headers`, Node's `IncomingHttpHeaders`, or
+a plain record.
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: extract() -->
+### extract()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L231" />
+
+`function extract(headers, ctx?): Context`
+
+Extracts Request Context fields from incoming request `headers` into a copy
+of `ctx` (or the active context). Each field the headers carry replaces the
+value the context held for it; fields the context holds and the headers do
+not carry are kept. Reads the first value of each field header
+case-insensitively. Returns the base context unchanged if no fields are
+present.
+
+#### Parameters
+
+##### headers
+
+[`HeaderSource`](#headersource)
+
+##### ctx?
+
+`Context`
+
+#### Returns
+
+`Context`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: inject() -->
+### inject()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L248" />
+
+`function inject(headers, ctx?): void`
+
+Writes the Request Context fields from `ctx` (or the active context) onto
+outgoing request `headers`, replacing any existing field headers.
+
+Only call this for requests to other Encore services in the same app so
+internal context is not sent to third parties.
+
+#### Parameters
+
+##### headers
+
+[`HeaderSink`](#headersink)
+
+##### ctx?
+
+`Context`
+
+#### Returns
+
+`void`
+
+
+<!-- symbol-end -->

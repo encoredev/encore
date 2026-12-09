@@ -1,0 +1,24 @@
+---
+source: crates/encore_clientgen/tests/graphql.rs
+expression: doc
+---
+query Me {
+  me {
+    ...UserFields
+    posts {
+      id
+      title
+      body
+      tags
+      publishedAt
+    }
+  }
+}
+
+fragment UserFields on User {
+  id
+  name
+  email
+  role
+  joinedAt
+}

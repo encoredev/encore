@@ -1,0 +1,18 @@
+=== [1/6] curl /checkout/alice -f -s ===
+{"orders_saw":{"span_id":"[span 1]","tenant":"acme","trace_id":"[trace 1]","user":{"admin":false,"id":"alice"}},"trace_id":"[trace 1]"}
+--- exit: 0 ---
+=== [2/6] curl /checkout/root?tenant_id=globex -f -s ===
+{"orders_saw":{"span_id":"[span 2]","tenant":"globex","trace_id":"[trace 2]","user":{"admin":true,"id":"root"}},"trace_id":"[trace 2]"}
+--- exit: 0 ---
+=== [3/6] curl /billing/carol -f -s ===
+{"billing_saw":{"orders_saw":{"span_id":"[span 3]","tenant":"initech","trace_id":"[trace 3]","user":{"admin":false,"id":"carol"}},"span_id":"[span 4]","tenant":"initech","trace_id":"[trace 3]","user":{"admin":false,"id":"carol"}},"trace_id":"[trace 3]"}
+--- exit: 0 ---
+=== [4/6] curl /unset -f -s ===
+{"span_id":"[span 5]","tenant":null,"trace_id":"[trace 4]","user":{"admin":false,"id":"u2"}}
+--- exit: 0 ---
+=== [5/6] curl /forged -f -s -H x-encore-meta-ctx-user: eyJpZCI6Im1hbGxvcnkifQ ===
+{"user":null}
+--- exit: 0 ---
+=== [6/6] curl /plain -f -s ===
+{"span_id":"[span 6]","tenant":null,"trace_id":"[trace 5]","user":null}
+--- exit: 0 ---

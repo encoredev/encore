@@ -1,0 +1,1446 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://encore.dev/schemas/v2/infra.schema.json",
+  "title": "InfraConfig",
+  "description": "Configuration schema for infrastructure resources of an Encore app",
+  "type": "object",
+  "properties": {
+    "metadata": {
+      "type": "object",
+      "description": "Environment metadata.",
+      "properties": {
+        "app_id": {
+          "type": "string",
+          "description": "The ID of the application. Accessible during runtime using the Encore SDK."
+        },
+        "env_name": {
+          "type": "string",
+          "description": "The name of the environment (e.g., production, staging, development)."
+        },
+        "env_type": {
+          "type": "string",
+          "enum": [
+            "production",
+            "test",
+            "development",
+            "ephemeral"
+          ],
+          "description": "Type of environment, defining its operational purpose (production, test, or development)."
+        },
+        "cloud": {
+          "type": "string",
+          "description": "Cloud provider name (e.g., AWS, GCP, Azure) where the infrastructure is hosted."
+        }
+      }
+    },
+    "log_config": {
+      "type": "string",
+      "description": "Configuration for logging in the environment. If empty it defaults to 'trace'"
+    },
+    "worker_threads": {
+      "type": "integer",
+      "description": "Number of worker threads to use for processing requests in your TS app. Defaults to 1. If set to 0 it defaults to the number of CPUs"
+    },
+    "graceful_shutdown": {
+      "type": "object",
+      "description": "Configuration for handling graceful shutdown of services.",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "description": "Total time allowed for the shutdown process, in seconds."
+        },
+        "shutdown_hooks": {
+          "type": "integer",
+          "description": "Time allowed for running shutdown hooks before forcefully terminating."
+        },
+        "handlers": {
+          "type": "integer",
+          "description": "Time allowed for processing request handlers during shutdown."
+        }
+      }
+    },
+    "auth": {
+      "type": "array",
+      "description": "Authentication methods used for accessing different services within the environment.",
+      "items": {
+        "$ref": "#/$defs/service_auth"
+      }
+    },
+    "service_discovery": {
+      "type": "object",
+      "description": "Configuration for discovering services and their respective endpoints.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "description": "Base URL for the service."
+          },
+          "auth": {
+            "type": "array",
+            "description": "Authentication methods used for accessing the service.",
+            "items": {
+              "$ref": "#/$defs/service_auth"
+            }
+          }
+        }
+      }
+    },
+    "sql_servers": {
+      "type": "array",
+      "description": "List of SQL servers used in the environment.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9.-]+(:[0-9]+){0,1}$",
+            "description": "Host address of the SQL server, optionally including a port."
+          },
+          "tls_config": {
+            "$ref": "#/$defs/tls_config",
+            "description": "TLS configuration for secure connections to the SQL server."
+          },
+          "databases": {
+            "type": "object",
+            "description": "Databases hosted on the SQL server.",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "The name of the database on the database server. Defaults to the name you defined in code ."
+                },
+                "max_connections": {
+                  "type": "integer",
+                  "description": "Maximum number of allowed connections to the database."
+                },
+                "min_connections": {
+                  "type": "integer",
+                  "description": "Minimum number of maintained connections to the database."
+                },
+                "username": {
+                  "type": "string",
+                  "description": "Username for accessing the database."
+                },
+                "password": {
+                  "$ref": "#/$defs/env_string",
+                  "description": "Password for accessing the database. Required unless auth_method is \"gcp_iam\"."
+                },
+                "auth_method": {
+                  "type": "string",
+                  "enum": ["password", "gcp_iam"],
+                  "default": "password",
+                  "description": "How the user authenticates. \"gcp_iam\" logs in with an access token of the Google Cloud identity the app runs as (Cloud SQL IAM database authentication): the username is that identity's IAM database user, there is no password, and the server must use TLS. Its certificate is verified against the CA in its tls_config, or against the system's roots without one."
+                },
+                "client_cert": {
+                  "$ref": "#/$defs/client_cert",
+                  "description": "Client certificate configuration for securing SQL connections."
+                }
+              },
+              "required": ["username"],
+              "if": {
+                "not": {
+                  "properties": {"auth_method": {"const": "gcp_iam"}},
+                  "required": ["auth_method"]
+                }
+              },
+              "then": {"required": ["password"]}
+            }
+          }
+        }
+      }
+    },
+    "clickhouse_servers": {
+      "type": "array",
+      "description": "ClickHouse servers used in the environment, reached over their HTTP interface.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "pattern": "^https?://",
+            "description": "The base URL of the server's HTTP interface, such as https://host:8443."
+          },
+          "tls_config": {
+            "$ref": "#/$defs/tls_config",
+            "description": "TLS configuration for an https URL."
+          },
+          "databases": {
+            "type": "object",
+            "description": "ClickHouse databases on the server, by the name defined in code.",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "The name of the database on the server. Defaults to the name defined in code."
+                },
+                "read_user": {
+                  "$ref": "#/$defs/clickhouse_user",
+                  "description": "The user reads are made as. Defaults to the write user."
+                },
+                "write_user": {
+                  "$ref": "#/$defs/clickhouse_user",
+                  "description": "The user writes are made as. Defaults to the admin user."
+                },
+                "admin_user": {
+                  "$ref": "#/$defs/clickhouse_user",
+                  "description": "The user schema changes are made as."
+                },
+                "max_connections": {
+                  "type": "integer",
+                  "description": "The most requests in flight to the database at once."
+                },
+                "service_roles": {
+                  "type": "object",
+                  "description": "The ClickHouse role each service's requests act as, by service name. The users must have been granted each.",
+                  "additionalProperties": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "required": ["url", "databases"]
+      }
+    },
+    "object_storage": {
+      "description": "Configuration for cloud storage buckets.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "gcs"
+                ],
+                "description": "Type of cloud storage"
+              },
+              "endpoint": {
+                "type": "string",
+                "description": "The endpoint of the GCS bucket. If not provided, the default endpoint will be used."
+              },
+              "buckets": {
+                "type": "object",
+                "description": "The buckets by encore name",
+                "additionalProperties": {
+                  "$ref": "#/$defs/bucket"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "buckets"
+            ],
+            "description": "An encore bucket name"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "s3"
+                ],
+                "description": "Type of cloud storage."
+              },
+              "access_key_id": {
+                "$ref": "#/$defs/env_string",
+                "description": "Access key ID for the S3 bucket."
+              },
+              "secret_access_key": {
+                "$ref": "#/$defs/env_string",
+                "description": "Secret access key for the S3 bucket."
+              },
+              "region": {
+                "type": "string",
+                "description": "The region of the S3 bucket."
+              },
+              "endpoint": {
+                "type": "string",
+                "description": "The endpoint of the S3 bucket. If not provided, the default endpoint for the region will be used."
+              },
+              "force_path_style": {
+                "type": "boolean",
+                "description": "Address buckets by path (https://<endpoint>/<bucket>) rather than by host name (https://<bucket>.<endpoint>). Set it for MinIO and other S3-compatible servers whose endpoint is a host name, such as a Docker Compose service's. Defaults to false."
+              },
+              "buckets": {
+                "type": "object",
+                "description": "The buckets by encore name.",
+                "additionalProperties": {
+                  "$ref": "#/$defs/bucket"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "buckets",
+              "region"
+            ],
+            "description": "An encore bucket name."
+          }
+        ]
+      }
+    },
+    "secrets": {
+      "description": "Secrets for the environment. Either a map of strings or an environment reference to a json object containing secrets.",
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "Secrets for the environment.",
+          "additionalProperties": {
+            "$ref": "#/$defs/env_string",
+            "description": "Secret value, either as a string or an environment reference."
+          }
+        },
+        {
+          "$ref": "#/$defs/env_ref"
+        }
+      ]
+    },
+    "redis": {
+      "type": "object",
+      "description": "Redis server configurations for the environment.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9.-]+(:[0-9]+){0,1}$",
+            "description": "Host address of the Redis server, optionally including a port."
+          },
+          "database_index": {
+            "type": "integer",
+            "default": 0,
+            "description": "Index of the Redis database to use (default is 0)."
+          },
+          "in_memory": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether to run an in-memory Redis instead of connecting to the server (default is false)."
+          },
+          "auth": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "acl"
+                    ],
+                    "description": "Type of authentication method (e.g., ACL)."
+                  },
+                  "username": {
+                    "type": "string",
+                    "description": "Username for Redis ACL authentication."
+                  },
+                  "password": {
+                    "$ref": "#/$defs/env_string",
+                    "description": "Password for Redis ACL authentication."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "auth_string"
+                    ],
+                    "description": "Basic Redis authentication method."
+                  },
+                  "auth_string": {
+                    "$ref": "#/$defs/env_string",
+                    "description": "Authentication string for Redis."
+                  }
+                }
+              }
+            ]
+          },
+          "key_prefix": {
+            "type": "string",
+            "description": "Prefix applied to all Redis keys for namespacing."
+          },
+          "tls_config": {
+            "$ref": "#/$defs/tls_config",
+            "description": "TLS configuration for secure Redis connections."
+          },
+          "max_connections": {
+            "type": "integer",
+            "description": "Maximum number of allowed connections to the Redis server."
+          },
+          "min_connections": {
+            "type": "integer",
+            "description": "Minimum number of maintained connections to the Redis server."
+          }
+        }
+      }
+    },
+    "pubsub": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "gcp_pubsub"
+                ],
+                "description": "Type of Pub/Sub service used (e.g., GCP Pub/Sub)."
+              },
+              "project_id": {
+                "type": "string",
+                "description": "Default GCP project ID for all topics and subscriptions."
+              },
+              "topics": {
+                "type": "object",
+                "description": "List of topics for publishing and subscribing.",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "description": "Name of the topic."
+                    },
+                    "project_id": {
+                      "type": "string",
+                      "description": "GCP project ID associated with the topic."
+                    },
+                    "subscriptions": {
+                      "type": "object",
+                      "description": "List of subscriptions for this topic.",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "description": "Name of the subscription."
+                          },
+                          "project_id": {
+                            "type": "string",
+                            "description": "GCP project ID for the subscription."
+                          },
+                          "push_config": {
+                            "type": "object",
+                            "description": "Push configuration for the subscription.",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "description": "The ID of the push url path for the subscription. e.g. /__encore/pubsub/push/<id>"
+                              },
+                              "service_account": {
+                                "type": "string",
+                                "description": "Service account used for push subscriptions."
+                              },
+                              "jwt_audience": {
+                                "type": "string",
+                                "description": "Audience claim for JWT authentication."
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "aws_sns_sqs"
+                ],
+                "description": "Type of Pub/Sub service used (e.g., AWS SNS/SQS)."
+              },
+              "topics": {
+                "type": "object",
+                "description": "List of topics for SNS/SQS communication.",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "arn": {
+                      "type": "string",
+                      "description": "Amazon Resource Name (ARN) for the SNS topic."
+                    },
+                    "subscriptions": {
+                      "type": "object",
+                      "description": "List of subscriptions for this SNS topic.",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "url": {
+                            "type": "string",
+                            "description": "URL of the SQS queue."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "nsq"
+                ],
+                "description": "Type of Pub/Sub service used (e.g., NSQ)."
+              },
+              "hosts": {
+                "description": "Where the nsqd servers are: one address, or a list. An address is an nsqd's TCP address, host:port, or an nsqlookupd's HTTP address, http://host:port, which stands for every nsqd that nsqlookupd knows of. Messages are published to any of the nsqds, and subscriptions receive from all of them.",
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(https?://)?[a-zA-Z0-9.-]+(:[0-9]+)?/?$"
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(https?://)?[a-zA-Z0-9.-]+(:[0-9]+)?/?$"
+                    }
+                  }
+                ]
+              },
+              "topics": {
+                "type": "object",
+                "description": "List of topics for NSQ communication.",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "description": "Topic name."
+                    },
+                    "subscriptions": {
+                      "type": "object",
+                      "description": "List of subscriptions for this topic.",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "description": "Subscription name."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "hosted_services": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The services this process or container runs."
+    },
+    "services": {
+      "type": "object",
+      "description": "Each hosted service's settings, by name. A hosted service not listed here has no routes.",
+      "additionalProperties": {
+        "$ref": "#/$defs/service"
+      }
+    },
+    "hosted_gateways": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The gateways this process or container runs."
+    },
+    "gateways": {
+      "type": "object",
+      "description": "Each gateway's settings, by name. Every gateway the config names needs its origins here: a hosted gateway not listed here gets the top-level cors and no routes, and does not load, having no origins.",
+      "additionalProperties": {
+        "$ref": "#/$defs/gateway"
+      }
+    },
+    "frontends": {
+      "type": "object",
+      "description": "Each frontend's settings, by name: an encore.frontend.json frontend's, or that of a service hosting one. A frontend not listed here has no origins: it has no URL, and no gateway allows it for CORS.",
+      "additionalProperties": {
+        "$ref": "#/$defs/frontend"
+      }
+    },
+    "cors": {
+      "$ref": "#/$defs/cors",
+      "description": "The CORS policy of every gateway without its own."
+    },
+    "tracing": {
+      "type": "object",
+      "description": "Tracing: where spans go, and the share of traces recorded. Without destinations nothing is exported, though trace context still propagates, so log records stay correlated.",
+      "additionalProperties": false,
+      "properties": {
+        "sampling": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ratio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "The share of new traces recorded, decided where each trace starts (head sampling), for traces no rule matches. Defaults to 1."
+            },
+            "rules": {
+              "type": "array",
+              "description": "Ratios for the traces starting at one service, endpoint, topic or subscription, at most one per scope. The most specific rule matching a trace's root wins: an endpoint's over its service's, a subscription's over its topic's.",
+              "items": {
+                "$ref": "#/$defs/sampling_rule"
+              }
+            }
+          }
+        },
+        "destinations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/telemetry_destination"
+          },
+          "description": "The OTLP receivers every service and gateway sends finished spans and payload events to, each sent all of them."
+        },
+        "redacted_headers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Headers gateways record as [REDACTED], besides credentials (authorization, cookies) and Encore's call metadata, which always are. Case-insensitive."
+        },
+        "capture_cache_keys": {
+          "type": "boolean",
+          "description": "Whether cache calls' spans record the keys they were made on. Keys often hold user data. Defaults to false."
+        }
+      }
+    },
+    "logs": {
+      "type": "object",
+      "description": "Logs: every log record is printed on the container's output, and sent to each destination.",
+      "additionalProperties": false,
+      "properties": {
+        "destinations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/telemetry_destination"
+          },
+          "description": "The OTLP receivers each container's supervisor sends log records to, each sent all of them."
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "description": "Metrics: each process exports them straight to each destination. Without destinations none are exported.",
+      "additionalProperties": false,
+      "properties": {
+        "destinations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/metrics_destination"
+          },
+          "description": "The OTLP receivers metrics are sent to, each sent all of them."
+        }
+      }
+    },
+    "app_configs": {
+      "type": "array",
+      "description": "The values of the configs the app declares in code. Each is checked at startup against the schema the image declares for it, and a value for a config the app does not declare is refused. A declared config not listed here is read with its code defaults. `encore build infracfg` lists every declared config, resolved from the app's config files.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The config's name, as declared in code."
+          },
+          "service": {
+            "type": "string",
+            "description": "The service whose own config it is. Left out for a shared or global config."
+          },
+          "value": {
+            "description": "The config's value, as JSON. A field that reads a secret is left out: the runtime reads the secret it names."
+          }
+        }
+      }
+    },
+    "$schema": {
+      "type": "string",
+      "description": "The schema this file follows."
+    }
+  },
+  "$defs": {
+    "service_auth": {
+      "type": "object",
+      "description": "How calls between services are authenticated.",
+      "required": [
+        "type"
+      ],
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "const": "key",
+              "description": "Calls are signed with a shared key."
+            },
+            "id": {
+              "type": "integer",
+              "description": "ID associated with the key."
+            },
+            "key": {
+              "$ref": "#/$defs/env_string",
+              "description": "The key used for signing calls."
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "key"
+          ]
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "noop",
+              "description": "Calls are not signed, and are accepted unsigned. Only for services on a private network."
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "tls_config": {
+      "type": "object",
+      "description": "TLS configuration for secure connections to the server.",
+      "properties": {
+        "disabled": {
+          "type": "boolean",
+          "description": "Whether TLS is disabled."
+        },
+        "ca": {
+          "type": "string",
+          "description": "CA certificate for validating the server."
+        },
+        "client_cert": {
+          "$ref": "#/$defs/client_cert",
+          "description": "Client certificate for authenticating to the server."
+        },
+        "disable_tls_hostname_verification": {
+          "type": "boolean",
+          "description": "Whether to disable TLS hostname verification."
+        },
+        "disable_ca_validation": {
+          "type": "boolean",
+          "description": "Whether to disable CA validation."
+        }
+      }
+    },
+    "client_cert": {
+      "type": "object",
+      "description": "Client certificate configuration for securing client connections.",
+      "properties": {
+        "cert": {
+          "type": "string",
+          "description": "Client certificate."
+        },
+        "key": {
+          "$ref": "#/$defs/env_string",
+          "description": "Private key for the client certificate."
+        }
+      }
+    },
+    "bucket": {
+      "type": "object",
+      "description": "Object storage bucket configuration.",
+      "properties": {
+        "public_base_url": {
+          "type": "string",
+          "description": "Public base URL for accessing objects in the bucket."
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the bucket."
+        },
+        "key_prefix": {
+          "type": "string",
+          "description": "Optional prefix to prepend to all object names in the bucket."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "env_ref": {
+      "type": "object",
+      "properties": {
+        "$env": {
+          "type": "string",
+          "description": "Environment variable name."
+        }
+      }
+    },
+    "clickhouse_user": {
+      "type": "object",
+      "properties": {
+        "username": { "type": "string" },
+        "password": { "$ref": "#/$defs/env_string" }
+      },
+      "required": ["username", "password"]
+    },
+    "env_string": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/env_ref"
+        }
+      ]
+    },
+    "env_int": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "$ref": "#/$defs/env_ref"
+        }
+      ]
+    },
+    "cors": {
+      "type": "object",
+      "description": "CORS policy for public requests.",
+      "properties": {
+        "allow_headers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Extra request headers to allow, beyond the ones the app uses."
+        },
+        "expose_headers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Extra response headers to expose, beyond the ones the app uses."
+        },
+        "allow_origins_without_credentials": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Origins allowed to make requests without credentials. Defaults to all origins."
+        },
+        "allow_origins_with_credentials": {
+          "description": "Origins allowed to make requests with credentials, each of which may contain a wildcard (\"https://*.example.com\"). \"*\" is refused, as every site a user visits could then make requests with their credentials and read the answers. The origins of the frontends the app's gateway allows are allowed besides.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "not": {
+              "const": "*"
+            }
+          }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "description": "One hosted service's settings.",
+      "properties": {
+        "routes": {
+          "type": "array",
+          "description": "The routes of every endpoint the service declares, which a gateway names, and captures, the requests it hands the service by. encore build infracfg writes them from the images' metadata.",
+          "items": {
+            "$ref": "#/$defs/service_route"
+          }
+        },
+        "env": {
+          "type": "object",
+          "description": "The environment variables of the service's processes (its main process, its gateway program and its Workers), by name, set over the container's own. encore build infracfg writes what the app's .env files set for the service: the app root's, then the service's own. A name is ASCII letters, digits, _ and ., not starting with a digit or .; names starting with ENCORE_, and PORT, are Encore's own and refused. A text value reads a secret where it writes ${secret:<name>}, which gets the value of the secret of that name (see secrets), as an .env file's does: \\${secret: is that text itself.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$",
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "^ENCORE_"
+                },
+                {
+                  "const": "PORT"
+                }
+              ]
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/env_string"
+          }
+        }
+      }
+    },
+    "service_route": {
+      "type": "object",
+      "description": "A route of an endpoint a service declares.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The path template: /users/{id}, /assets/{*rest}, or /pkg.Service/Method."
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The uppercase methods it answers. Empty or absent answers all of them."
+        },
+        "endpoint": {
+          "$ref": "#/$defs/endpoint"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "endpoint": {
+      "type": "object",
+      "description": "The endpoint a route belongs to, as telemetry records its requests. Absent: unknown; nothing of its requests beyond the route is recorded. With neither sensitive nor redaction: headers and URLs as for any request, no bodies.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The Endpoint Name."
+        },
+        "sensitive": {
+          "type": "object",
+          "description": "A Sensitive Endpoint: none of its bodies, headers, query string, or path parameter values are recorded.",
+          "properties": {}
+        },
+        "redaction": {
+          "$ref": "#/$defs/redaction"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "not": {
+        "required": [
+          "sensitive",
+          "redaction"
+        ]
+      }
+    },
+    "redaction": {
+      "type": "object",
+      "description": "Recorded, with what is sensitive in it redacted.",
+      "properties": {
+        "request": {
+          "type": "array",
+          "description": "Its request's body, by format, at most one entry per format: one in a format listed is redacted by its rules, one in another withheld. A body is read as each listed format in turn, strictest first (json before protobuf), its content type ignored. Empty or absent: recorded as sent, whatever its format.",
+          "items": {
+            "$ref": "#/$defs/redaction_rules"
+          }
+        },
+        "response": {
+          "type": "array",
+          "description": "Its response's body, as request says of its request's.",
+          "items": {
+            "$ref": "#/$defs/redaction_rules"
+          }
+        },
+        "request_headers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The request headers holding Sensitive Values, lowercase: recorded as [REDACTED]."
+        },
+        "response_headers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The response headers holding Sensitive Values, lowercase: recorded as [REDACTED]."
+        },
+        "query": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The query parameters holding Sensitive Values: recorded as REDACTED, a name matching its deep-object form too (card matches card[number])."
+        },
+        "path_params": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The path parameters holding Sensitive Values, named as in the path template: their segments recorded as REDACTED."
+        },
+        "cookies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The cookies holding Sensitive Values: recorded as [REDACTED] within cookie and set-cookie."
+        }
+      }
+    },
+    "redaction_rules": {
+      "type": "object",
+      "description": "A body recording rule: redaction by protobuf, json, or form, or omit. Omit takes precedence over format rules.",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "omit": {
+          "type": "object",
+          "maxProperties": 0,
+          "description": "Omit the body, taking precedence over format rules."
+        },
+        "protobuf": {
+          "type": "object",
+          "description": "Redacted if a protobuf message, binary format.",
+          "properties": {
+            "paths": {
+              "type": "array",
+              "description": "Paths into the message, each the fields stepped through; the last is redacted whole.",
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/field_path_element"
+                }
+              }
+            }
+          }
+        },
+        "json": {
+          "type": "object",
+          "description": "Redacted if a JSON document, its Sensitive Values as \"[REDACTED]\".",
+          "properties": {
+            "paths": {
+              "type": "array",
+              "description": "Typed scrub paths. Arrays are traversed implicitly; an empty path selects the root.",
+              "items": {
+                "$ref": "#/$defs/scrub_path"
+              }
+            }
+          }
+        },
+        "form": {
+          "type": "object",
+          "description": "Redacted if a form (application/x-www-form-urlencoded), the values of its Sensitive fields as REDACTED.",
+          "properties": {
+            "whole": {
+              "type": "boolean",
+              "description": "Redact the entire form, including field names, as REDACTED.",
+              "default": false
+            },
+            "fields": {
+              "type": "array",
+              "description": "Field names, matched percent-decoded, + a space; card also matches its deep-object forms, card[number].",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "field_path_element": {
+      "type": "object",
+      "description": "One field of a path to a Sensitive Value in a protobuf message.",
+      "properties": {
+        "field_number": {
+          "type": "integer",
+          "description": "Its tag."
+        },
+        "field_type": {
+          "enum": [
+            "string",
+            "bytes"
+          ],
+          "description": "Its type, as far as redacting it needs: a string or bytes value is redacted as [REDACTED]; any other length-delimited value is left out, numbers zeroed. Absent: neither."
+        },
+        "value_type": {
+          "enum": [
+            "string",
+            "bytes",
+            "other"
+          ],
+          "description": "For a map field, the type of its values, as far as redacting them needs. An element followed by others steps into every value; as the last, the whole map. Absent: no map."
+        }
+      },
+      "required": [
+        "field_number"
+      ]
+    },
+    "frontend": {
+      "type": "object",
+      "description": "One frontend's settings.",
+      "properties": {
+        "origins": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "Where the frontend is reached: origins, scheme://host[:port], the first its URL, the rest possibly patterns of one (https://*.example.com). Never \"*\". They are its URL and what the gateways it calls allow for CORS, and route nothing, so a host may be a gateway's or another frontend's. A frontend a service hosts is reached through the gateways that route its service, and is listed at their origins; a static one is served from elsewhere."
+        }
+      }
+    },
+    "gateway": {
+      "type": "object",
+      "description": "One gateway's settings.",
+      "properties": {
+        "origins": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "Where the gateway is reached: origins, scheme://host[:port], the first its URL (what the metadata APIs give), the rest possibly patterns of one (https://*.example.com). Requests are routed by their hosts: an exact host first, then the most specific pattern. \"*\", after the first, makes the gateway the catch-all, which serves the requests no gateway's origins match; an app has one at most, and without one such a request is refused (421). No host may be one another gateway has; a frontend's may be."
+        },
+        "cors": {
+          "$ref": "#/$defs/cors",
+          "description": "The gateway's CORS policy. Defaults to the top-level cors."
+        },
+        "paths": {
+          "type": "object",
+          "description": "How the gateway handles a public request path its services could split or resolve differently. Absent: as the app declares for the gateway, in its encore.gateway.json or its service's gateway section.",
+          "additionalProperties": false,
+          "properties": {
+            "encoded_slashes": {
+              "type": "string",
+              "enum": [
+                "reject",
+                "normalize"
+              ],
+              "description": "What becomes of a path with an encoded slash (%2F): reject refuses the request (400), normalize decodes it to / before routing, middleware and forwarding. Defaults to reject."
+            },
+            "duplicate_slashes": {
+              "type": "string",
+              "enum": [
+                "reject",
+                "normalize"
+              ],
+              "description": "What becomes of a path with consecutive slashes (//): reject refuses the request (400), normalize merges them into one before routing, middleware and forwarding. Defaults to reject."
+            }
+          }
+        },
+        "csrf": {
+          "description": "The gateway's check of where a browser's unsafe request (not GET, HEAD or OPTIONS) comes from: a page of another origin is refused (403) unless the gateway's CORS policy allows its origin, the origin is trusted here, or the path is exempt. false turns it off. Absent: as the app declares for the gateway, in its encore.gateway.json or its service's gateway section, and otherwise on.",
+          "oneOf": [
+            {
+              "const": false
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "trusted_origins": {
+                  "type": "array",
+                  "description": "Origins that may send unsafe requests though the CORS policy does not let them read the answers, each exactly as a browser sends Origin: http or https, a lowercase host, and a port only if it is not the scheme's (https://www.example.com).",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "insecure_bypass_patterns": {
+                  "type": "array",
+                  "description": "Paths exempt from the check, for flows in which a page of another site posts on purpose (a SAML assertion consumer, Sign in with Apple's form_post). Written decoded: an exact path, or every path under one ending in /.",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^/[^{}]*$"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "routes": {
+          "type": "array",
+          "description": "The routes the gateway serves. encore build infracfg writes them from the images' build manifests.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "The path template: /users/{id}, or /assets/{*rest}."
+              },
+              "methods": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The uppercase methods it answers. Empty or absent answers all of them."
+              },
+              "service": {
+                "type": "string",
+                "description": "The service that serves it."
+              },
+              "service_path": {
+                "type": "string",
+                "description": "Where on the service a request matching path is sent: a template filled from the parameters path binds. Absent: at its own path."
+              }
+            },
+            "required": [
+              "path",
+              "service"
+            ]
+          }
+        }
+      }
+    },
+    "sampling_rule": {
+      "type": "object",
+      "description": "A head-sampling ratio for one scope: service alone, service and endpoint, topic alone, or topic and subscription.",
+      "additionalProperties": false,
+      "required": [
+        "ratio"
+      ],
+      "properties": {
+        "ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The share of the scope's new traces recorded."
+        },
+        "service": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The service whose endpoints the rule covers."
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "description": "One endpoint of the service, over the service's rule."
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The topic whose subscriptions the rule covers."
+        },
+        "subscription": {
+          "type": "string",
+          "minLength": 1,
+          "description": "One subscription of the topic, over the topic's rule."
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["service"],
+          "not": {"anyOf": [{"required": ["topic"]}, {"required": ["subscription"]}]}
+        },
+        {
+          "required": ["topic"],
+          "not": {"anyOf": [{"required": ["service"]}, {"required": ["endpoint"]}]}
+        }
+      ]
+    },
+    "request_auth": {
+      "description": "One request authentication method; dynamic credentials use the workload/default credential chain.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "name", "value"],
+          "properties": {
+            "type": {"const": "header"},
+            "name": {"type": "string", "minLength": 1},
+            "value": {"$ref": "#/$defs/env_string"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "headers"],
+          "properties": {
+            "type": {"const": "header"},
+            "headers": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {"$ref": "#/$defs/env_string"},
+              "description": "Secret header values, including any scheme prefix."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "region", "service"],
+          "properties": {
+            "type": {"const": "aws_sigv4"},
+            "region": {"type": "string", "minLength": 1},
+            "service": {"type": "string", "enum": ["logs", "monitoring", "xray", "aps"]}
+          },
+          "description": "AWS SigV4 using workload/default credentials. HTTP only."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": {"type": {"const": "google_access_token"}},
+          "description": "Google ADC/workload access token with cloud-platform scope."
+        }
+      ]
+    },
+    "otlp_receiver": {
+      "type": "object",
+      "if": {
+        "required": ["auth"],
+        "properties": {"endpoint": {"pattern": "^[A-Za-z][A-Za-z0-9+.-]*://"}}
+      },
+      "then": {"properties": {"endpoint": {"pattern": "^[hH][tT][tT][pP][sS]://"}}},
+      "description": "An OTLP receiver.",
+      "required": [
+        "type",
+        "endpoint"
+      ],
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "The receiver's URL."
+        },
+        "auth": {
+          "$ref": "#/$defs/request_auth",
+          "description": "Explicit request auth. Requires HTTPS; workload credentials are restricted to approved cloud telemetry endpoints."
+        },
+        "headers": {
+          "type": "object",
+          "description": "Legacy sensitive headers. Literal strings or environment references; HTTP remains supported.",
+          "additionalProperties": {"$ref": "#/$defs/env_string"}
+        },
+        "public_headers": {
+          "type": "object",
+          "description": "Visible non-secret literal values, never environment references.",
+          "additionalProperties": {"type": "string"}
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "const": "otlp_grpc",
+              "description": "OTLP over gRPC: `http(s)://host:port`, `https` without a scheme."
+            }
+          },
+          "not": {"required": ["auth"], "properties": {"auth": {"properties": {"type": {"const": "aws_sigv4"}}, "required": ["type"]}}}
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "otlp_http",
+              "description": "OTLP over HTTP (protobuf). Without a path, `/v1/traces`, `/v1/logs` or `/v1/metrics` is appended."
+            }
+          },
+          "if": {"required": ["auth"]},
+          "then": {"properties": {"endpoint": {"pattern": "^[hH][tT][tT][pP][sS]://"}}}
+        }
+      ]
+    },
+    "telemetry_destination": {
+      "description": "An OTLP receiver.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/otlp_receiver"
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "metrics_destination": {
+      "description": "An OTLP receiver metrics are sent to, and their temporality.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/otlp_receiver"
+        }
+      ],
+      "properties": {
+        "temporality": {
+          "type": "string",
+          "enum": [
+            "cumulative",
+            "delta"
+          ],
+          "description": "How sums and histograms report: totals since start (`cumulative`, the default), or changes since the last export (`delta`; up-down counters and gauges stay cumulative)."
+        },
+        "export_interval": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Seconds between exports. Defaults to 60."
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "scrub_path": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scrub_entry"
+          },
+          "default": []
+        }
+      }
+    },
+    "scrub_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "object_field": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field_name": {
+                  "type": "string",
+                  "description": "Exact, case-sensitive member name.",
+                  "default": ""
+                }
+              }
+            },
+            "map_key": {
+              "type": "object",
+              "maxProperties": 0,
+              "description": "Every member name. Must be the last entry."
+            },
+            "map_value": {
+              "type": "object",
+              "maxProperties": 0,
+              "description": "Every member value."
+            }
+          }
+        }
+      }
+    }
+  }
+}

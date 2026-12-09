@@ -1,0 +1,2699 @@
+---
+title: "@encore.dev/sdk/storage/postgres"
+toc: true
+---
+
+## Classes
+
+<!-- symbol-start: Connection -->
+### Connection
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L555" />
+
+Represents a dedicated PostgreSQL connection acquired from the pool.
+
+#### Extends
+
+- [`Queryable`](#abstract-queryable)\<`runtime.SQLConn`\>
+
+#### Implements
+
+- `AsyncDisposable`
+
+#### Methods
+
+##### \[asyncDispose\]()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L573" />
+
+`asyncDispose: Promise<void>`
+
+###### Returns
+
+`Promise`\<`void`\>
+
+###### Implementation of
+
+`AsyncDisposable.[asyncDispose]`
+
+##### begin()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L569" />
+
+`begin(options?): Promise<Transaction>`
+
+Begins a transaction that exclusively borrows this connection until it
+completes (always read-only on connections acquired from a read handle).
+See [Database.begin](#begin-1).
+
+###### Parameters
+
+###### options?
+
+[`TransactionOptions`](#transactionoptions)
+
+###### Returns
+
+`Promise`\<[`Transaction`](#transaction)\>
+
+##### close()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L580" />
+
+`close(): Promise<void>`
+
+Returns the connection to the database pool.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+##### exec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L220" />
+
+`exec(strings, ...params): Promise<ExecResult>`
+
+Executes a parameterized tagged-template statement and returns the
+affected row count.
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const result = await database.exec`DELETE FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`exec`](#exec-3)
+
+##### query()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L98" />
+
+`query<T>(strings, ...params): AsyncGenerator<T>`
+
+Streams rows from a parameterized tagged-template SQL query, replacing
+`${value}` placeholders with `$1`, `$2`, ... to prevent SQL injection.
+Iterate over results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const result = database.query`SELECT id FROM users WHERE email=${email}`;
+// Executes: "SELECT id FROM users WHERE email=$1"
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`query`](#query-3)
+
+##### queryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L146" />
+
+`queryAll<T>(strings, ...params): Promise<T[]>`
+
+Executes a parameterized tagged-template SQL query and collects all rows
+into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const rows = await database.queryAll`SELECT id FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`queryAll`](#queryall-3)
+
+##### queryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L179" />
+
+`queryRow<T>(strings, ...params): Promise<T | null>`
+
+Executes a parameterized tagged-template SQL query expecting at most one
+row. Returns `null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror)
+if more than one row matches.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const row = await database.queryRow`SELECT id FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`queryRow`](#queryrow-3)
+
+##### rawExec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L239" />
+
+`rawExec(query, ...params): Promise<ExecResult>`
+
+Executes a raw parameterized statement and returns the affected row count.
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the statement.
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+The affected row count after the statement completes.
+
+###### Example
+
+```ts
+const query = "DELETE FROM users WHERE email=$1";
+const email = "foo@example.com";
+await database.rawExec(query, email);
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawExec`](#rawexec-3)
+
+##### rawQuery()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L120" />
+
+`rawQuery<T>(query, ...params): AsyncGenerator<T>`
+
+Streams rows from a raw parameterized SQL query using `$1`, `$2`, ...
+placeholders. Iterate over results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the query.
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+An async generator yielding rows from the query result.
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+for await (const row of database.rawQuery(query, email)) {
+  console.log(row);
+}
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawQuery`](#rawquery-3)
+
+##### rawQueryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L161" />
+
+`rawQueryAll<T>(query, ...params): Promise<T[]>`
+
+Executes a raw parameterized SQL query and collects all rows into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+const rows = await database.rawQueryAll(query, email);
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawQueryAll`](#rawqueryall-3)
+
+##### rawQueryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L200" />
+
+`rawQueryRow<T>(query, ...params): Promise<T | null>`
+
+Executes a raw parameterized SQL query expecting at most one row. Returns
+`null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror) if more than
+one row matches.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the query.
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+A promise resolving to the single matching row or `null`.
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+const result = await database.rawQueryRow(query, email);
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawQueryRow`](#rawqueryrow-3)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Database -->
+### Database
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L395" />
+
+Declares a PostgreSQL database. Encore provisions the database, runs its
+migrations, and returns this handle.
+
+To reference an existing database without declaring a duplicate, use
+[Database.named](#named).
+
+#### Extends
+
+- `BaseQueryExecutor`\<`runtime.SQLDatabase`\>
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L401" />
+
+`new Database(name, _cfg?): Database`
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### \_cfg?
+
+[`DatabaseConfig`](#databaseconfig)
+
+###### Returns
+
+[`Database`](#database)
+
+###### Overrides
+
+`BaseQueryExecutor<runtime.SQLDatabase>.constructor`
+
+#### Accessors
+
+##### connectionString
+
+###### Get Signature
+
+`get connectionString(): string`
+
+Returns a read-write PostgreSQL connection string for external clients.
+For a read-only connection string, use [DatabaseRef.connectionString](#connectionstring-1).
+
+###### Returns
+
+`string`
+
+#### Methods
+
+##### acquire()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L467" />
+
+`acquire(): Promise<Connection>`
+
+Acquires a dedicated connection from the pool.
+
+When closed or garbage-collected, the connection is returned to the pool.
+Session settings and roles changed directly via `SET`, `set_config`, or
+`SET ROLE` are reset before reuse (changes made inside stored functions or
+procedures are not tracked automatically). To scope a setting such as a
+tenant ID for row-level security to one unit of work, use
+`set_config(name, value, true)` inside a transaction.
+
+###### Returns
+
+`Promise`\<[`Connection`](#connection)\>
+
+A dedicated [Connection](#connection) implementing `AsyncDisposable`.
+
+##### admin()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L432" />
+
+`admin(): DatabaseRef`
+
+Returns an admin handle with read, write, and admin access.
+
+###### Returns
+
+[`DatabaseRef`](#databaseref)
+
+##### begin()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L494" />
+
+`begin(options?): Promise<Transaction>`
+
+Begins a database transaction.
+
+Prefer `await using`, which automatically rolls back the transaction if
+neither `commit()` nor `rollback()` is called before leaving the scope:
+
+```ts
+await using tx = await db.begin();
+await tx.exec`INSERT INTO ...`;
+await tx.commit();
+```
+
+Otherwise, always call `commit()` or `rollback()` explicitly to avoid
+leaked transactions. Pass `options` to configure isolation level,
+read-only mode, or deferrability:
+
+`await using tx = await db.begin({isolation: 'serializable'})`
+
+###### Parameters
+
+###### options?
+
+[`TransactionOptions`](#transactionoptions)
+
+###### Returns
+
+`Promise`\<[`Transaction`](#transaction)\>
+
+A [Transaction](#transaction) implementing `AsyncDisposable`.
+
+##### exec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L220" />
+
+`exec(strings, ...params): Promise<ExecResult>`
+
+Executes a parameterized tagged-template statement and returns the
+affected row count.
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const result = await database.exec`DELETE FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.exec`
+
+##### query()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L98" />
+
+`query<T>(strings, ...params): AsyncGenerator<T>`
+
+Streams rows from a parameterized tagged-template SQL query, replacing
+`${value}` placeholders with `$1`, `$2`, ... to prevent SQL injection.
+Iterate over results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const result = database.query`SELECT id FROM users WHERE email=${email}`;
+// Executes: "SELECT id FROM users WHERE email=$1"
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.query`
+
+##### queryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L146" />
+
+`queryAll<T>(strings, ...params): Promise<T[]>`
+
+Executes a parameterized tagged-template SQL query and collects all rows
+into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const rows = await database.queryAll`SELECT id FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.queryAll`
+
+##### queryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L179" />
+
+`queryRow<T>(strings, ...params): Promise<T | null>`
+
+Executes a parameterized tagged-template SQL query expecting at most one
+row. Returns `null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror)
+if more than one row matches.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const row = await database.queryRow`SELECT id FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.queryRow`
+
+##### rawExec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L239" />
+
+`rawExec(query, ...params): Promise<ExecResult>`
+
+Executes a raw parameterized statement and returns the affected row count.
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the statement.
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+The affected row count after the statement completes.
+
+###### Example
+
+```ts
+const query = "DELETE FROM users WHERE email=$1";
+const email = "foo@example.com";
+await database.rawExec(query, email);
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.rawExec`
+
+##### rawQuery()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L120" />
+
+`rawQuery<T>(query, ...params): AsyncGenerator<T>`
+
+Streams rows from a raw parameterized SQL query using `$1`, `$2`, ...
+placeholders. Iterate over results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the query.
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+An async generator yielding rows from the query result.
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+for await (const row of database.rawQuery(query, email)) {
+  console.log(row);
+}
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.rawQuery`
+
+##### rawQueryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L161" />
+
+`rawQueryAll<T>(query, ...params): Promise<T[]>`
+
+Executes a raw parameterized SQL query and collects all rows into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+const rows = await database.rawQueryAll(query, email);
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.rawQueryAll`
+
+##### rawQueryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L200" />
+
+`rawQueryRow<T>(query, ...params): Promise<T | null>`
+
+Executes a raw parameterized SQL query expecting at most one row. Returns
+`null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror) if more than
+one row matches.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the query.
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+A promise resolving to the single matching row or `null`.
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+const result = await database.rawQueryRow(query, email);
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.rawQueryRow`
+
+##### read()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L419" />
+
+`read(options?): DatabaseRef`
+
+Returns a read-only handle. Queries run on read-only connections (routed
+to a read replica when available unless `options.primary` is `true`), and
+write statements fail.
+
+###### Parameters
+
+###### options?
+
+[`ReadOptions`](#readoptions) = `{}`
+
+###### Returns
+
+[`DatabaseRef`](#databaseref)
+
+##### write()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L427" />
+
+`write(): DatabaseRef`
+
+Returns a read-write handle.
+
+###### Returns
+
+[`DatabaseRef`](#databaseref)
+
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L410" />
+
+`static named<name>(name): Database`
+
+References an existing database by name. Use `new Database(name)` to
+declare a new database.
+
+###### Type Parameters
+
+###### name
+
+`name` *extends* `string`
+
+###### Parameters
+
+###### name
+
+`StringLiteral`\<`name`\>
+
+###### Returns
+
+[`Database`](#database)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: DatabaseError -->
+### DatabaseError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/errors.ts#L70" />
+
+Error reported by PostgreSQL or caused by a connection failure.
+
+Connection failures (which do not originate from the server) have `sqlState`
+`"08001"`, `code` `"connection_failure"`, the client error message, and no
+optional fields. Caller mistakes (such as invalid parameter types or using a
+closed handle) throw standard `Error`/`TypeError` instances instead.
+
+Optional diagnostic fields are populated only when sent by PostgreSQL (see
+https://www.postgresql.org/docs/current/protocol-error-fields.html).
+
+`message` is formatted like `ERROR: duplicate key value violates unique
+constraint "users_pkey" (Code unique_violation: SQLSTATE 23505)`.
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/errors.ts#L93" />
+
+`new DatabaseError(fields): DatabaseError`
+
+###### Parameters
+
+###### fields
+
+###### code
+
+[`ErrorCode`](#errorcode)
+
+###### columnName?
+
+`string`
+
+###### constraintName?
+
+`string`
+
+###### dataTypeName?
+
+`string`
+
+###### detail?
+
+`string`
+
+###### hint?
+
+`string`
+
+###### message
+
+`string`
+
+###### schemaName?
+
+`string`
+
+###### severity
+
+`string`
+
+###### sqlState
+
+`string`
+
+###### tableName?
+
+`string`
+
+###### Returns
+
+[`DatabaseError`](#databaseerror)
+
+###### Overrides
+
+`Error.constructor`
+
+#### Properties
+
+##### code
+
+`readonly code: ErrorCode`
+
+Normalized error category derived from `sqlState`.
+
+##### columnName?
+
+`readonly optional columnName?: string`
+
+Column name associated with the error, if provided.
+
+##### constraintName?
+
+`readonly optional constraintName?: string`
+
+Constraint or index name associated with the error, if provided.
+
+##### dataTypeName?
+
+`readonly optional dataTypeName?: string`
+
+Data type name associated with the error, if provided.
+
+##### detail?
+
+`readonly optional detail?: string`
+
+Optional secondary detail message (e.g. the conflicting key in a unique violation).
+
+##### hint?
+
+`readonly optional hint?: string`
+
+Optional PostgreSQL hint suggesting how to resolve the error.
+
+##### name
+
+`readonly name: "DatabaseError"`
+
+###### Overrides
+
+`Error.name`
+
+##### schemaName?
+
+`readonly optional schemaName?: string`
+
+Schema name associated with the error, if provided.
+
+##### severity
+
+`readonly severity: string`
+
+PostgreSQL severity (`ERROR`, `FATAL`, or `PANIC`).
+
+##### sqlState
+
+`readonly sqlState: string`
+
+Five-character PostgreSQL SQLSTATE code (e.g. `"23505"`).
+
+##### tableName?
+
+`readonly optional tableName?: string`
+
+Table name associated with the error, if provided.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: DatabaseRef -->
+### DatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L355" />
+
+A database handle with an access level recorded statically by Encore at its
+creation site (`read()`, `write()`, or `admin()`).
+
+Read handles execute on read-only connections where writes fail with a
+`DatabaseError` (`code: "read_only_transaction"`, SQLSTATE 25006), and any
+transactions or connections they create are also read-only. Write and admin
+handles execute read-write.
+
+When no dedicated read-only pool is configured, read handles share the
+primary pool with `default_transaction_read_only = on` (which guards against
+accidental writes, though explicit `SET default_transaction_read_only = off`
+would lift it); with a dedicated read-only pool, the database role itself
+enforces read-only permissions.
+
+#### Extends
+
+- [`Queryable`](#abstract-queryable)\<`runtime.SQLDatabase`\>
+
+#### Accessors
+
+##### connectionString
+
+###### Get Signature
+
+`get connectionString(): string`
+
+PostgreSQL connection string for connecting with an external client using
+this handle's access level. Write/admin handles connect read-write; read
+handles connect to the read-only replica pool if configured (unless
+`primary: true` was passed) with `default_transaction_read_only` enabled.
+
+###### Returns
+
+`string`
+
+#### Methods
+
+##### acquire()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L375" />
+
+`acquire(): Promise<Connection>`
+
+Acquires a dedicated connection from the pool with this handle's access
+level. See [Database.acquire](#acquire).
+
+###### Returns
+
+`Promise`\<[`Connection`](#connection)\>
+
+##### begin()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L383" />
+
+`begin(options?): Promise<Transaction>`
+
+Begins a transaction with this handle's access level (always read-only for
+read handles). See [Database.begin](#begin-1).
+
+###### Parameters
+
+###### options?
+
+[`TransactionOptions`](#transactionoptions)
+
+###### Returns
+
+`Promise`\<[`Transaction`](#transaction)\>
+
+##### exec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L220" />
+
+`exec(strings, ...params): Promise<ExecResult>`
+
+Executes a parameterized tagged-template statement and returns the
+affected row count.
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const result = await database.exec`DELETE FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`exec`](#exec-3)
+
+##### query()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L98" />
+
+`query<T>(strings, ...params): AsyncGenerator<T>`
+
+Streams rows from a parameterized tagged-template SQL query, replacing
+`${value}` placeholders with `$1`, `$2`, ... to prevent SQL injection.
+Iterate over results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const result = database.query`SELECT id FROM users WHERE email=${email}`;
+// Executes: "SELECT id FROM users WHERE email=$1"
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`query`](#query-3)
+
+##### queryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L146" />
+
+`queryAll<T>(strings, ...params): Promise<T[]>`
+
+Executes a parameterized tagged-template SQL query and collects all rows
+into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const rows = await database.queryAll`SELECT id FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`queryAll`](#queryall-3)
+
+##### queryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L179" />
+
+`queryRow<T>(strings, ...params): Promise<T | null>`
+
+Executes a parameterized tagged-template SQL query expecting at most one
+row. Returns `null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror)
+if more than one row matches.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const row = await database.queryRow`SELECT id FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`queryRow`](#queryrow-3)
+
+##### rawExec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L239" />
+
+`rawExec(query, ...params): Promise<ExecResult>`
+
+Executes a raw parameterized statement and returns the affected row count.
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the statement.
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+The affected row count after the statement completes.
+
+###### Example
+
+```ts
+const query = "DELETE FROM users WHERE email=$1";
+const email = "foo@example.com";
+await database.rawExec(query, email);
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawExec`](#rawexec-3)
+
+##### rawQuery()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L120" />
+
+`rawQuery<T>(query, ...params): AsyncGenerator<T>`
+
+Streams rows from a raw parameterized SQL query using `$1`, `$2`, ...
+placeholders. Iterate over results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the query.
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+An async generator yielding rows from the query result.
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+for await (const row of database.rawQuery(query, email)) {
+  console.log(row);
+}
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawQuery`](#rawquery-3)
+
+##### rawQueryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L161" />
+
+`rawQueryAll<T>(query, ...params): Promise<T[]>`
+
+Executes a raw parameterized SQL query and collects all rows into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+const rows = await database.rawQueryAll(query, email);
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawQueryAll`](#rawqueryall-3)
+
+##### rawQueryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L200" />
+
+`rawQueryRow<T>(query, ...params): Promise<T | null>`
+
+Executes a raw parameterized SQL query expecting at most one row. Returns
+`null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror) if more than
+one row matches.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the query.
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+A promise resolving to the single matching row or `null`.
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+const result = await database.rawQueryRow(query, email);
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawQueryRow`](#rawqueryrow-3)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Interval -->
+### Interval
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/interval.ts#L23" />
+
+Represents a PostgreSQL `interval` with its three independent components —
+`months`, `days`, and `microseconds` — matching PostgreSQL's internal model
+(months do not have a fixed number of days, and days do not have a fixed
+number of microseconds across daylight-saving transitions).
+
+`interval` columns are returned as ISO 8601 strings (e.g.
+`'P1Y2M3DT4H5M6.5S'` or `'P1M-2D'`), which can be parsed with
+[Interval.parse](#parse). Query parameters for `interval` columns accept an
+`Interval`, a `Temporal.Duration`, or any string PostgreSQL parses (e.g.
+`'1 day 02:00:00'`, `'P1DT2H'`, `'90 minutes'`).
+
+#### Example
+
+```ts
+const row = await db.queryRow`SELECT ${new Interval(1, 0, 0)} + now() AS due`;
+const {d} = await db.queryRow`SELECT interval '1 day 2 hours' AS d`;
+Interval.parse(d); // months 0, days 1, microseconds 7_200_000_000
+```
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/interval.ts#L29" />
+
+```ts
+new Interval(
+   months, 
+   days, 
+   microseconds): Interval;
+```
+
+###### Parameters
+
+###### months
+
+`number`
+
+Whole months (signed 32-bit integer).
+
+###### days
+
+`number`
+
+Whole days (signed 32-bit integer).
+
+###### microseconds
+
+`number`
+
+Whole microseconds (safe integer).
+
+###### Returns
+
+[`Interval`](#interval)
+
+#### Properties
+
+##### days
+
+`readonly days: number`
+
+Whole days (signed 32-bit integer).
+
+##### microseconds
+
+`readonly microseconds: number`
+
+Whole microseconds (safe integer).
+
+##### months
+
+`readonly months: number`
+
+Whole months (signed 32-bit integer).
+
+#### Methods
+
+##### toJSON()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/interval.ts#L81" />
+
+`toJSON(): string`
+
+###### Returns
+
+`string`
+
+##### toString()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/interval.ts#L60" />
+
+`toString(): string`
+
+Formats the interval as an ISO 8601 duration string (e.g. `P1Y2M3DT4H5M6.5S`, `PT0S`).
+
+###### Returns
+
+`string`
+
+##### parse()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/interval.ts#L49" />
+
+`static parse(s): Interval`
+
+Parses an interval string in ISO 8601 format (`P1Y2M3DT4H5M6.5S`, `P2W`)
+or PostgreSQL's default format (`1 year 2 mons 3 days 04:05:06.5`,
+`-1 days +02:00:00`). All components except seconds must be whole numbers;
+infinite intervals (`infinity`, `-infinity`) throw. To parse other
+PostgreSQL interval syntaxes, pass the string directly as a query
+parameter instead.
+
+###### Parameters
+
+###### s
+
+`string`
+
+###### Returns
+
+[`Interval`](#interval)
+
+###### Throws
+
+If `s` is not in a supported format.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: `abstract` Queryable -->
+### `abstract` Queryable
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L325" />
+
+A scoped query handle safe to pass into application or library code. Obtain
+one with `read()`, `write()`, `admin()`, `acquire()`, or `begin()`.
+[Database](#database) deliberately does not extend `Queryable`.
+
+#### Extends
+
+- `BaseQueryExecutor`\<`I`\>
+
+#### Extended by
+
+- [`DatabaseRef`](#databaseref)
+- [`Transaction`](#transaction)
+- [`Connection`](#connection)
+
+#### Type Parameters
+
+##### I
+
+`I` *extends* `SQLQueryExecutor` = `SQLQueryExecutor`
+
+#### Methods
+
+##### exec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L220" />
+
+`exec(strings, ...params): Promise<ExecResult>`
+
+Executes a parameterized tagged-template statement and returns the
+affected row count.
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const result = await database.exec`DELETE FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.exec`
+
+##### query()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L98" />
+
+`query<T>(strings, ...params): AsyncGenerator<T>`
+
+Streams rows from a parameterized tagged-template SQL query, replacing
+`${value}` placeholders with `$1`, `$2`, ... to prevent SQL injection.
+Iterate over results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const result = database.query`SELECT id FROM users WHERE email=${email}`;
+// Executes: "SELECT id FROM users WHERE email=$1"
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.query`
+
+##### queryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L146" />
+
+`queryAll<T>(strings, ...params): Promise<T[]>`
+
+Executes a parameterized tagged-template SQL query and collects all rows
+into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const rows = await database.queryAll`SELECT id FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.queryAll`
+
+##### queryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L179" />
+
+`queryRow<T>(strings, ...params): Promise<T | null>`
+
+Executes a parameterized tagged-template SQL query expecting at most one
+row. Returns `null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror)
+if more than one row matches.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const row = await database.queryRow`SELECT id FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.queryRow`
+
+##### rawExec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L239" />
+
+`rawExec(query, ...params): Promise<ExecResult>`
+
+Executes a raw parameterized statement and returns the affected row count.
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the statement.
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+The affected row count after the statement completes.
+
+###### Example
+
+```ts
+const query = "DELETE FROM users WHERE email=$1";
+const email = "foo@example.com";
+await database.rawExec(query, email);
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.rawExec`
+
+##### rawQuery()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L120" />
+
+`rawQuery<T>(query, ...params): AsyncGenerator<T>`
+
+Streams rows from a raw parameterized SQL query using `$1`, `$2`, ...
+placeholders. Iterate over results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the query.
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+An async generator yielding rows from the query result.
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+for await (const row of database.rawQuery(query, email)) {
+  console.log(row);
+}
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.rawQuery`
+
+##### rawQueryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L161" />
+
+`rawQueryAll<T>(query, ...params): Promise<T[]>`
+
+Executes a raw parameterized SQL query and collects all rows into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+const rows = await database.rawQueryAll(query, email);
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.rawQueryAll`
+
+##### rawQueryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L200" />
+
+`rawQueryRow<T>(query, ...params): Promise<T | null>`
+
+Executes a raw parameterized SQL query expecting at most one row. Returns
+`null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror) if more than
+one row matches.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the query.
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+A promise resolving to the single matching row or `null`.
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+const result = await database.rawQueryRow(query, email);
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.rawQueryRow`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: TooManyRowsError -->
+### TooManyRowsError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/errors.ts#L126" />
+
+Thrown by `queryRow` and `rawQueryRow` when a query returns more than one row.
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/errors.ts#L129" />
+
+`new TooManyRowsError(): TooManyRowsError`
+
+###### Returns
+
+[`TooManyRowsError`](#toomanyrowserror)
+
+###### Overrides
+
+`Error.constructor`
+
+#### Properties
+
+##### name
+
+`readonly name: "TooManyRowsError"`
+
+###### Overrides
+
+`Error.name`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Transaction -->
+### Transaction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L512" />
+
+Represents an active database transaction.
+
+Implements `AsyncDisposable` for use with `await using`, automatically
+rolling back if neither `commit()` nor `rollback()` is called before leaving
+the scope:
+
+```ts
+await using tx = await db.begin();
+await tx.exec`INSERT INTO ...`;
+await tx.commit();
+```
+
+#### Extends
+
+- [`Queryable`](#abstract-queryable)\<`runtime.Transaction`\>
+
+#### Implements
+
+- `AsyncDisposable`
+
+#### Methods
+
+##### \[asyncDispose\]()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L545" />
+
+`asyncDispose: Promise<void>`
+
+###### Returns
+
+`Promise`\<`void`\>
+
+###### Implementation of
+
+`AsyncDisposable.[asyncDispose]`
+
+##### commit()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L526" />
+
+`commit(): Promise<void>`
+
+Commits the transaction.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+##### exec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L220" />
+
+`exec(strings, ...params): Promise<ExecResult>`
+
+Executes a parameterized tagged-template statement and returns the
+affected row count.
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const result = await database.exec`DELETE FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`exec`](#exec-3)
+
+##### query()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L98" />
+
+`query<T>(strings, ...params): AsyncGenerator<T>`
+
+Streams rows from a parameterized tagged-template SQL query, replacing
+`${value}` placeholders with `$1`, `$2`, ... to prevent SQL injection.
+Iterate over results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const result = database.query`SELECT id FROM users WHERE email=${email}`;
+// Executes: "SELECT id FROM users WHERE email=$1"
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`query`](#query-3)
+
+##### queryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L146" />
+
+`queryAll<T>(strings, ...params): Promise<T[]>`
+
+Executes a parameterized tagged-template SQL query and collects all rows
+into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const rows = await database.queryAll`SELECT id FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`queryAll`](#queryall-3)
+
+##### queryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L179" />
+
+`queryRow<T>(strings, ...params): Promise<T | null>`
+
+Executes a parameterized tagged-template SQL query expecting at most one
+row. Returns `null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror)
+if more than one row matches.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+###### Example
+
+```ts
+const email = "foo@example.com";
+const row = await database.queryRow`SELECT id FROM users WHERE email=${email}`;
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`queryRow`](#queryrow-3)
+
+##### rawExec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L239" />
+
+`rawExec(query, ...params): Promise<ExecResult>`
+
+Executes a raw parameterized statement and returns the affected row count.
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the statement.
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+The affected row count after the statement completes.
+
+###### Example
+
+```ts
+const query = "DELETE FROM users WHERE email=$1";
+const email = "foo@example.com";
+await database.rawExec(query, email);
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawExec`](#rawexec-3)
+
+##### rawQuery()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L120" />
+
+`rawQuery<T>(query, ...params): AsyncGenerator<T>`
+
+Streams rows from a raw parameterized SQL query using `$1`, `$2`, ...
+placeholders. Iterate over results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the query.
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+An async generator yielding rows from the query result.
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+for await (const row of database.rawQuery(query, email)) {
+  console.log(row);
+}
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawQuery`](#rawquery-3)
+
+##### rawQueryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L161" />
+
+`rawQueryAll<T>(query, ...params): Promise<T[]>`
+
+Executes a raw parameterized SQL query and collects all rows into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+const rows = await database.rawQueryAll(query, email);
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawQueryAll`](#rawqueryall-3)
+
+##### rawQueryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L200" />
+
+`rawQueryRow<T>(query, ...params): Promise<T | null>`
+
+Executes a raw parameterized SQL query expecting at most one row. Returns
+`null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror) if more than
+one row matches.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`ResultRow`](#resultrow) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### query
+
+`string`
+
+The raw SQL query string.
+
+###### params
+
+...[`Primitive`](#primitive)[]
+
+Positional parameters for the query.
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+A promise resolving to the single matching row or `null`.
+
+###### Example
+
+```ts
+const query = "SELECT id FROM users WHERE email=$1";
+const email = "foo@example.com";
+const result = await database.rawQueryRow(query, email);
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawQueryRow`](#rawqueryrow-3)
+
+##### rollback()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L537" />
+
+`rollback(): Promise<void>`
+
+Rolls back the transaction.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<!-- symbol-end -->
+
+## Interfaces
+
+<!-- symbol-start: DatabaseConfig -->
+### DatabaseConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L19" />
+
+Configuration options for declaring a PostgreSQL [Database](#database).
+
+#### Properties
+
+##### migrations?
+
+`optional migrations?: string | MigrationsConfig`
+
+##### tags?
+
+`optional tags?: Record<string, string>`
+
+Static string-literal tags that classify the database for policy checks
+(e.g. `{data: "pci"}`). Keys and values may contain lowercase letters,
+digits, `_`, and `-`, up to 63 characters. Keys must start with a letter
+and cannot start with the reserved prefix `encore`. At most 32 tags.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ExecResult -->
+### ExecResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L74" />
+
+Result of an `exec` statement, with an exact affected-row count even beyond `Number.MAX_SAFE_INTEGER`.
+
+#### Properties
+
+##### rowsAffected
+
+`rowsAffected: bigint`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MigrationsConfig -->
+### MigrationsConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L11" />
+
+Configures how database migrations are managed for a [Database](#database).
+
+#### Properties
+
+##### path
+
+`path: string`
+
+##### source?
+
+`optional source?: "prisma" | "drizzle" | "drizzle/v1"`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ReadOptions -->
+### ReadOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L332" />
+
+Options for [Database.read](#read).
+
+#### Properties
+
+##### primary?
+
+`optional primary?: boolean`
+
+Route reads to the primary instance instead of a read replica. When
+omitted, Encore uses a read-replica pool if one is configured.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: TransactionOptions -->
+### TransactionOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L263" />
+
+Options for starting a PostgreSQL transaction. Unspecified options use the
+database defaults (`read_committed`, read-write — or read-only on a read
+handle — and non-deferrable).
+
+#### Properties
+
+##### deferrable?
+
+`optional deferrable?: boolean`
+
+Starts the transaction as `DEFERRABLE` (`true`) or `NOT DEFERRABLE`
+(`false`). Applies only to serializable read-only transactions, allowing
+them to wait for a safe snapshot instead of failing with serialization
+errors.
+
+##### isolation?
+
+`optional isolation?: IsolationLevel`
+
+##### readOnly?
+
+`optional readOnly?: boolean`
+
+Starts the transaction as `READ ONLY` (`true`) or `READ WRITE` (`false`).
+Passing `false` on a read handle throws a `TypeError`.
+
+<!-- symbol-end -->
+
+## Type Aliases
+
+<!-- symbol-start: ErrorCode -->
+### ErrorCode
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/errors.ts#L16" />
+
+`type ErrorCode = typeof ErrorCode[keyof typeof ErrorCode]`
+
+Union of [ErrorCode](#errorcode-1) string values (e.g. `'unique_violation'`).
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: IsolationLevel -->
+### IsolationLevel
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L255" />
+
+`type IsolationLevel = "read_committed" | "repeatable_read" | "serializable"`
+
+PostgreSQL transaction isolation level.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Primitive -->
+### Primitive
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L48" />
+
+```ts
+type Primitive = 
+  | string
+  | string[]
+  | number
+  | number[]
+  | boolean
+  | boolean[]
+  | Buffer
+  | Date
+  | Date[]
+  | Interval
+  | Interval[]
+  | Record<string, any>
+  | Record<string, any>[]
+  | BigInt
+  | BigInt[]
+  | null
+  | undefined;
+```
+
+Parameter value accepted in query template literals and raw queries.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ResultRow -->
+### ResultRow
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L45" />
+
+`type ResultRow = Record<string, any>`
+
+A single query result row, keyed by column name.
+
+Column types map to JavaScript values as follows:
+- Integers and floats decode to `number`, except `int8` values outside the
+  safe integer range (±(2^53−1)), which decode to `bigint` to avoid
+  precision loss.
+- `numeric` decodes to `Decimal`, `interval` to an ISO 8601 string (e.g.
+  `'P1Y2M3DT4H5M6.5S'`; see [Interval](#interval)), `timestamp`/`timestamptz` to
+  `Date`, and `bytea` to `ArrayBuffer`.
+- Types without a dedicated decoder (`money`, `timetz`, ranges, `bit`,
+  `xml`, `tsvector`, and extension types) decode to PostgreSQL text strings
+  (or string arrays for array columns) and accept string parameters.
+
+<!-- symbol-end -->
+
+## Variables
+
+<!-- symbol-start: ErrorCode -->
+### ErrorCode
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/errors.ts#L16" />
+
+```ts
+const ErrorCode: {
+  CheckViolation: "check_violation";
+  ConnectionFailure: "connection_failure";
+  DeadlockDetected: "deadlock_detected";
+  ExcludeViolation: "exclude_violation";
+  ForeignKeyViolation: "foreign_key_violation";
+  LockNotAvailable: "lock_not_available";
+  NotNullViolation: "not_null_violation";
+  Other: "other";
+  QueryCanceled: "query_canceled";
+  ReadOnlyTransaction: "read_only_transaction";
+  SerializationFailure: "serialization_failure";
+  TooManyConnections: "too_many_connections";
+  TransactionFailed: "transaction_failed";
+  UniqueViolation: "unique_violation";
+};
+```
+
+Normalized PostgreSQL error categories mapped from SQLSTATE codes for common
+application error handling. Unmapped SQLSTATEs use `other` (inspect
+[DatabaseError.sqlState](#sqlstate) for the exact code).
+
+#### Type Declaration
+
+##### CheckViolation
+
+`readonly CheckViolation: "check_violation" = 'check_violation'`
+
+A check constraint was violated (SQLSTATE 23514).
+
+##### ConnectionFailure
+
+`readonly ConnectionFailure: "connection_failure" = 'connection_failure'`
+
+The database could not be reached or the connection was lost (SQLSTATE class 08).
+
+##### DeadlockDetected
+
+`readonly DeadlockDetected: "deadlock_detected" = 'deadlock_detected'`
+
+A deadlock was detected (SQLSTATE 40P01).
+
+##### ExcludeViolation
+
+`readonly ExcludeViolation: "exclude_violation" = 'exclude_violation'`
+
+An exclusion constraint was violated (SQLSTATE 23P01).
+
+##### ForeignKeyViolation
+
+`readonly ForeignKeyViolation: "foreign_key_violation" = 'foreign_key_violation'`
+
+A foreign key constraint was violated (SQLSTATE 23503).
+
+##### LockNotAvailable
+
+`readonly LockNotAvailable: "lock_not_available" = 'lock_not_available'`
+
+A lock could not be acquired without waiting (SQLSTATE 55P03), such as
+with `FOR UPDATE NOWAIT` or `lock_timeout`.
+
+##### NotNullViolation
+
+`readonly NotNullViolation: "not_null_violation" = 'not_null_violation'`
+
+A `NOT NULL` constraint was violated (SQLSTATE 23502).
+
+##### Other
+
+`readonly Other: "other" = 'other'`
+
+Any other SQLSTATE; see `DatabaseError.sqlState` for details.
+
+##### QueryCanceled
+
+`readonly QueryCanceled: "query_canceled" = 'query_canceled'`
+
+The statement was canceled by timeout or explicit request (SQLSTATE 57014).
+
+##### ReadOnlyTransaction
+
+`readonly ReadOnlyTransaction: "read_only_transaction" = 'read_only_transaction'`
+
+A write was attempted in a read-only transaction (SQLSTATE 25006), such as via a read handle.
+
+##### SerializationFailure
+
+`readonly SerializationFailure: "serialization_failure" = 'serialization_failure'`
+
+A serializable or repeatable-read transaction conflicted with a concurrent
+transaction (SQLSTATE 40001); retrying the transaction may succeed.
+
+##### TooManyConnections
+
+`readonly TooManyConnections: "too_many_connections" = 'too_many_connections'`
+
+The server rejected the connection due to its connection limit (SQLSTATE 53300).
+
+##### TransactionFailed
+
+`readonly TransactionFailed: "transaction_failed" = 'transaction_failed'`
+
+A statement ran in a transaction aborted by an earlier error (SQLSTATE 25P02).
+
+##### UniqueViolation
+
+`readonly UniqueViolation: "unique_violation" = 'unique_violation'`
+
+A unique constraint was violated (SQLSTATE 23505).
+
+#### Example
+
+```ts
+try {
+  await db.exec`INSERT INTO users (email) VALUES (${email})`;
+} catch (err) {
+  if (err instanceof DatabaseError && err.code === ErrorCode.UniqueViolation) {
+    return {taken: true};
+  }
+  throw err;
+}
+```
+
+
+<!-- symbol-end -->

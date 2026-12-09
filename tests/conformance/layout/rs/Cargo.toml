@@ -1,0 +1,6 @@
+# Its own workspace, as the app is copied out of the repository to be run.
+# "shared lib" is the app's own crate, which its services share, in a
+# directory whose name has a space.
+[workspace]
+members = ["hello", "shared lib"]
+resolver = "3"

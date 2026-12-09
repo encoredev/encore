@@ -1,0 +1,748 @@
+---
+title: "encore::storage::redis::sorted_set"
+toc: true
+---
+
+Commands on sorted sets: members ordered by a score.
+
+## Structs
+
+### Commands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L622" />
+
+```rust
+pub struct Commands<'a> { /* private fields */ }
+```
+
+The group's commands, run as they are called.
+
+Implements `Clone`, `Copy`.
+
+#### Commands::zrange
+
+```rust
+pub async fn zrange<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    stop: isize,
+) -> Result<RV, Error>
+```
+
+The members ranked `start` to `stop`, inclusive, lowest score first.
+Negative ranks count from the highest: `0, -1` is every member.
+
+#### Commands::zrange_withscores
+
+```rust
+pub async fn zrange_withscores<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    stop: isize,
+) -> Result<RV, Error>
+```
+
+[`Commands::zrange`](#commandszrange), each member with its score.
+
+#### Commands::zrevrange
+
+```rust
+pub async fn zrevrange<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    stop: isize,
+) -> Result<RV, Error>
+```
+
+The members ranked `start` to `stop`, inclusive, highest score first.
+
+#### Commands::zrevrange_withscores
+
+```rust
+pub async fn zrevrange_withscores<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    stop: isize,
+) -> Result<RV, Error>
+```
+
+[`Commands::zrevrange`](#commandszrevrange), each member with its score.
+
+#### Commands::zrangebyscore
+
+```rust
+pub async fn zrangebyscore<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    min: impl ToRedisArgs,
+    max: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The members with a score from `min` to `max`, lowest first. A bound is
+a number, `"-inf"` or `"+inf"`, or exclusive as `"(1.5"`.
+
+#### Commands::zrangebyscore_withscores
+
+```rust
+pub async fn zrangebyscore_withscores<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    min: impl ToRedisArgs,
+    max: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+[`Commands::zrangebyscore`](#commandszrangebyscore), each member with its score.
+
+#### Commands::zscore
+
+```rust
+pub async fn zscore(
+    &self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+) -> Result<Option<f64>, Error>
+```
+
+A member's score.
+
+#### Commands::zrank
+
+```rust
+pub async fn zrank(
+    &self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+) -> Result<Option<u64>, Error>
+```
+
+A member's rank, lowest score first, from 0.
+
+#### Commands::zrevrank
+
+```rust
+pub async fn zrevrank(
+    &self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+) -> Result<Option<u64>, Error>
+```
+
+A member's rank, highest score first, from 0.
+
+#### Commands::zcard
+
+```rust
+pub async fn zcard(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+How many members the set has.
+
+#### Commands::zcount
+
+```rust
+pub async fn zcount(
+    &self,
+    key: impl ToRedisArgs,
+    min: impl ToRedisArgs,
+    max: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+How many members have a score from `min` to `max`.
+
+#### Commands::zrandmember
+
+```rust
+pub async fn zrandmember<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+A member chosen at random.
+
+#### Commands::zadd
+
+```rust
+pub async fn zadd(
+    &self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+    score: f64,
+) -> Result<u64, Error>
+```
+
+Adds a member with a score, or updates its score. Returns 1 if it is
+new.
+
+#### Commands::zadd_multiple
+
+```rust
+pub async fn zadd_multiple(
+    &self,
+    key: impl ToRedisArgs,
+    items: &[(f64, impl ToRedisArgs)],
+) -> Result<u64, Error>
+```
+
+Adds several members, each given as `(score, member)`, returning how
+many are new.
+
+#### Commands::zrem
+
+```rust
+pub async fn zrem(&self, key: impl ToRedisArgs, members: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+Removes the members, returning how many there were.
+
+#### Commands::zincr
+
+```rust
+pub async fn zincr(
+    &self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+    delta: impl Increment,
+) -> Result<f64, Error>
+```
+
+Adds `delta` to a member's score, returning the result.
+
+#### Commands::zpopmin
+
+```rust
+pub async fn zpopmin<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    count: usize,
+) -> Result<RV, Error>
+```
+
+Removes and returns the `count` members with the lowest scores, each
+with its score.
+
+#### Commands::zpopmax
+
+```rust
+pub async fn zpopmax<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    count: usize,
+) -> Result<RV, Error>
+```
+
+Removes and returns the `count` members with the highest scores, each
+with its score.
+
+#### Commands::zrembyscore
+
+```rust
+pub async fn zrembyscore(
+    &self,
+    key: impl ToRedisArgs,
+    min: impl ToRedisArgs,
+    max: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Removes the members with a score from `min` to `max`, returning how
+many.
+
+#### Commands::zremrangebyrank
+
+```rust
+pub async fn zremrangebyrank(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    stop: isize,
+) -> Result<u64, Error>
+```
+
+Removes the members ranked `start` to `stop`, returning how many.
+
+#### Commands::zinterstore
+
+```rust
+pub async fn zinterstore(
+    &self,
+    destination: impl ToRedisArgs,
+    keys: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Stores at `destination` the members in every one of the sets, their
+scores summed. Returns its size.
+
+#### Commands::zunionstore
+
+```rust
+pub async fn zunionstore(
+    &self,
+    destination: impl ToRedisArgs,
+    keys: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Stores at `destination` the members in any of the sets, their scores
+summed. Returns its size.
+
+#### Commands::bzpopmin
+
+```rust
+pub async fn bzpopmin<M: FromRedisValue>(
+    &self,
+    keys: impl ToRedisArgs,
+    timeout: f64,
+) -> Result<Option<PoppedScored<M>>, Error>
+```
+
+Removes and returns the lowest scored member of the first of `keys`
+that has one, with its key and score, waiting up to `timeout`
+seconds for one to be added: 0 waits for ever. `None` once the timeout
+passes.
+
+#### Commands::bzpopmax
+
+```rust
+pub async fn bzpopmax<M: FromRedisValue>(
+    &self,
+    keys: impl ToRedisArgs,
+    timeout: f64,
+) -> Result<Option<PoppedScored<M>>, Error>
+```
+
+[`Commands::bzpopmin`](#commandsbzpopmin), the highest scored member.
+
+#### Commands::bzmpop_min
+
+```rust
+pub async fn bzmpop_min<M: FromRedisValue>(
+    &self,
+    timeout: f64,
+    keys: impl ToRedisArgs,
+    count: usize,
+) -> Result<Option<PoppedScoredMany<M>>, Error>
+```
+
+Removes and returns up to `count` of the lowest scored members of the
+first of `keys` that has any, with its key and their scores, waiting up
+to `timeout` seconds for one: 0 waits for ever. `None` once the timeout
+passes.
+
+#### Commands::bzmpop_max
+
+```rust
+pub async fn bzmpop_max<M: FromRedisValue>(
+    &self,
+    timeout: f64,
+    keys: impl ToRedisArgs,
+    count: usize,
+) -> Result<Option<PoppedScoredMany<M>>, Error>
+```
+
+[`Commands::bzmpop_min`](#commandsbzmpop_min), the highest scored members.
+
+#### Commands::zscan
+
+```rust
+pub fn zscan<T: FromRedisValue>(&self, key: impl ToRedisArgs, options: ScanOptions) -> Scan<'a, T>
+```
+
+Iterates over the sorted set's members, each a `(member, score)` pair.
+
+### ReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L622" />
+
+```rust
+pub struct ReadCommands<'a> { /* private fields */ }
+```
+
+The group's commands that only read.
+
+Implements `Clone`, `Copy`.
+
+#### ReadCommands::zrange
+
+```rust
+pub async fn zrange<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    stop: isize,
+) -> Result<RV, Error>
+```
+
+The members ranked `start` to `stop`, inclusive, lowest score first.
+Negative ranks count from the highest: `0, -1` is every member.
+
+#### ReadCommands::zrange_withscores
+
+```rust
+pub async fn zrange_withscores<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    stop: isize,
+) -> Result<RV, Error>
+```
+
+[`Commands::zrange`](#commandszrange), each member with its score.
+
+#### ReadCommands::zrevrange
+
+```rust
+pub async fn zrevrange<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    stop: isize,
+) -> Result<RV, Error>
+```
+
+The members ranked `start` to `stop`, inclusive, highest score first.
+
+#### ReadCommands::zrevrange_withscores
+
+```rust
+pub async fn zrevrange_withscores<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    stop: isize,
+) -> Result<RV, Error>
+```
+
+[`Commands::zrevrange`](#commandszrevrange), each member with its score.
+
+#### ReadCommands::zrangebyscore
+
+```rust
+pub async fn zrangebyscore<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    min: impl ToRedisArgs,
+    max: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The members with a score from `min` to `max`, lowest first. A bound is
+a number, `"-inf"` or `"+inf"`, or exclusive as `"(1.5"`.
+
+#### ReadCommands::zrangebyscore_withscores
+
+```rust
+pub async fn zrangebyscore_withscores<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    min: impl ToRedisArgs,
+    max: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+[`Commands::zrangebyscore`](#commandszrangebyscore), each member with its score.
+
+#### ReadCommands::zscore
+
+```rust
+pub async fn zscore(
+    &self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+) -> Result<Option<f64>, Error>
+```
+
+A member's score.
+
+#### ReadCommands::zrank
+
+```rust
+pub async fn zrank(
+    &self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+) -> Result<Option<u64>, Error>
+```
+
+A member's rank, lowest score first, from 0.
+
+#### ReadCommands::zrevrank
+
+```rust
+pub async fn zrevrank(
+    &self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+) -> Result<Option<u64>, Error>
+```
+
+A member's rank, highest score first, from 0.
+
+#### ReadCommands::zcard
+
+```rust
+pub async fn zcard(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+How many members the set has.
+
+#### ReadCommands::zcount
+
+```rust
+pub async fn zcount(
+    &self,
+    key: impl ToRedisArgs,
+    min: impl ToRedisArgs,
+    max: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+How many members have a score from `min` to `max`.
+
+#### ReadCommands::zrandmember
+
+```rust
+pub async fn zrandmember<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+A member chosen at random.
+
+#### ReadCommands::zscan
+
+```rust
+pub fn zscan<T: FromRedisValue>(&self, key: impl ToRedisArgs, options: ScanOptions) -> Scan<'a, T>
+```
+
+Iterates over the sorted set's members, each a `(member, score)` pair.
+
+### Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L622" />
+
+```rust
+pub struct Queue<'a> { /* private fields */ }
+```
+
+The group's commands, queued on a pipeline or a transaction.
+What each replies is read from `exec`, in the order queued.
+
+#### Queue::zrange
+
+```rust
+pub fn zrange(&mut self, key: impl ToRedisArgs, start: isize, stop: isize) -> &mut Self
+```
+
+The members ranked `start` to `stop`, inclusive, lowest score first.
+Negative ranks count from the highest: `0, -1` is every member.
+
+#### Queue::zrange_withscores
+
+```rust
+pub fn zrange_withscores(&mut self, key: impl ToRedisArgs, start: isize, stop: isize) -> &mut Self
+```
+
+[`Commands::zrange`](#commandszrange), each member with its score.
+
+#### Queue::zrevrange
+
+```rust
+pub fn zrevrange(&mut self, key: impl ToRedisArgs, start: isize, stop: isize) -> &mut Self
+```
+
+The members ranked `start` to `stop`, inclusive, highest score first.
+
+#### Queue::zrevrange_withscores
+
+```rust
+pub fn zrevrange_withscores(
+    &mut self,
+    key: impl ToRedisArgs,
+    start: isize,
+    stop: isize,
+) -> &mut Self
+```
+
+[`Commands::zrevrange`](#commandszrevrange), each member with its score.
+
+#### Queue::zrangebyscore
+
+```rust
+pub fn zrangebyscore(
+    &mut self,
+    key: impl ToRedisArgs,
+    min: impl ToRedisArgs,
+    max: impl ToRedisArgs,
+) -> &mut Self
+```
+
+The members with a score from `min` to `max`, lowest first. A bound is
+a number, `"-inf"` or `"+inf"`, or exclusive as `"(1.5"`.
+
+#### Queue::zrangebyscore_withscores
+
+```rust
+pub fn zrangebyscore_withscores(
+    &mut self,
+    key: impl ToRedisArgs,
+    min: impl ToRedisArgs,
+    max: impl ToRedisArgs,
+) -> &mut Self
+```
+
+[`Commands::zrangebyscore`](#commandszrangebyscore), each member with its score.
+
+#### Queue::zscore
+
+```rust
+pub fn zscore(&mut self, key: impl ToRedisArgs, member: impl ToRedisArgs) -> &mut Self
+```
+
+A member's score.
+
+#### Queue::zrank
+
+```rust
+pub fn zrank(&mut self, key: impl ToRedisArgs, member: impl ToRedisArgs) -> &mut Self
+```
+
+A member's rank, lowest score first, from 0.
+
+#### Queue::zrevrank
+
+```rust
+pub fn zrevrank(&mut self, key: impl ToRedisArgs, member: impl ToRedisArgs) -> &mut Self
+```
+
+A member's rank, highest score first, from 0.
+
+#### Queue::zcard
+
+```rust
+pub fn zcard(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+How many members the set has.
+
+#### Queue::zcount
+
+```rust
+pub fn zcount(
+    &mut self,
+    key: impl ToRedisArgs,
+    min: impl ToRedisArgs,
+    max: impl ToRedisArgs,
+) -> &mut Self
+```
+
+How many members have a score from `min` to `max`.
+
+#### Queue::zrandmember
+
+```rust
+pub fn zrandmember(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+A member chosen at random.
+
+#### Queue::zadd
+
+```rust
+pub fn zadd(&mut self, key: impl ToRedisArgs, member: impl ToRedisArgs, score: f64) -> &mut Self
+```
+
+Adds a member with a score, or updates its score. Returns 1 if it is
+new.
+
+#### Queue::zadd_multiple
+
+```rust
+pub fn zadd_multiple(
+    &mut self,
+    key: impl ToRedisArgs,
+    items: &[(f64, impl ToRedisArgs)],
+) -> &mut Self
+```
+
+Adds several members, each given as `(score, member)`, returning how
+many are new.
+
+#### Queue::zrem
+
+```rust
+pub fn zrem(&mut self, key: impl ToRedisArgs, members: impl ToRedisArgs) -> &mut Self
+```
+
+Removes the members, returning how many there were.
+
+#### Queue::zincr
+
+```rust
+pub fn zincr(
+    &mut self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+    delta: impl Increment,
+) -> &mut Self
+```
+
+Adds `delta` to a member's score, returning the result.
+
+#### Queue::zpopmin
+
+```rust
+pub fn zpopmin(&mut self, key: impl ToRedisArgs, count: usize) -> &mut Self
+```
+
+Removes and returns the `count` members with the lowest scores, each
+with its score.
+
+#### Queue::zpopmax
+
+```rust
+pub fn zpopmax(&mut self, key: impl ToRedisArgs, count: usize) -> &mut Self
+```
+
+Removes and returns the `count` members with the highest scores, each
+with its score.
+
+#### Queue::zrembyscore
+
+```rust
+pub fn zrembyscore(
+    &mut self,
+    key: impl ToRedisArgs,
+    min: impl ToRedisArgs,
+    max: impl ToRedisArgs,
+) -> &mut Self
+```
+
+Removes the members with a score from `min` to `max`, returning how
+many.
+
+#### Queue::zremrangebyrank
+
+```rust
+pub fn zremrangebyrank(&mut self, key: impl ToRedisArgs, start: isize, stop: isize) -> &mut Self
+```
+
+Removes the members ranked `start` to `stop`, returning how many.
+
+#### Queue::zinterstore
+
+```rust
+pub fn zinterstore(&mut self, destination: impl ToRedisArgs, keys: impl ToRedisArgs) -> &mut Self
+```
+
+Stores at `destination` the members in every one of the sets, their
+scores summed. Returns its size.
+
+#### Queue::zunionstore
+
+```rust
+pub fn zunionstore(&mut self, destination: impl ToRedisArgs, keys: impl ToRedisArgs) -> &mut Self
+```
+
+Stores at `destination` the members in any of the sets, their scores
+summed. Returns its size.

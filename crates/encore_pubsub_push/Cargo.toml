@@ -1,0 +1,60 @@
+[package]
+name = "encore-pubsub-push"
+version = "0.1.0"
+description = "Taking GCP Pub/Sub pushes in an Encore container"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+# Taking a GCP Pub/Sub push in a container: verifying its token, reading its
+# message, delivering it to the process of its subscription's service over
+# that process's push socket, and answering the provider. Shared by the
+# gateway, which takes pushes in a container that runs it, and the
+# supervisor, which takes them in one that does not, so that both verify and
+# answer alike. The supervisor ships in every image: everything here but
+# jsonwebtoken is already in its dependency tree, through the telemetry
+# exporters.
+
+[lib]
+name = "encore_pubsub_push"
+path = "src/lib.rs"
+
+[features]
+# `testing`: a stand-in for Google's key sets, signing push tokens with a key
+# generated at run time, and for a process's push socket, for the gateway's
+# and the supervisor's tests.
+testing = ["dep:ring", "dep:tokio-stream", "tokio/net", "tokio/io-util", "tokio/rt"]
+
+[dependencies]
+encore-os = { path = "../encore_os", version = "0.1.0" }
+# The runtime config's push subscriptions, and the gRPC service a process
+# takes their messages on.
+encore-runtimecfg = { path = "../encore_runtimecfg", version = "0.1.0", features = ["push"] }
+encore-telemetry = { path = "../encore_telemetry", version = "0.1.0", features = ["pipeline"] }
+anyhow = "1"
+base64 = "0.22"
+http = "1.0"
+# Verifying a push's token, a Google-signed OIDC token, with a key from a
+# JWK set: no PEM keys.
+jsonwebtoken = { version = "9.2.0", default-features = false }
+prost-types = "0.14"
+# Fetching Google's key sets, with rustls and the webpki roots.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+webpki-roots = "1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.38", features = ["net", "sync", "time"] }
+# The client of a process's push socket, over a unix socket.
+tonic = "0.14"
+tower = { version = "0.4", default-features = false, features = ["util"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tracing = "0.1"
+
+ring = { version = "0.17", optional = true }
+tokio-stream = { version = "0.1", features = ["net"], optional = true }
+
+[dev-dependencies]
+encore-pubsub-push = { path = ".", features = ["testing"] }
+tempfile = "3"
+tokio = { version = "1.38", features = ["macros", "rt-multi-thread"] }

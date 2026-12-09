@@ -1,0 +1,48 @@
+[package]
+name = "encore-runtimecfg"
+version = "0.1.0"
+description = "Runtime configuration types and loading for Encore"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+[lib]
+name = "encore_runtimecfg"
+path = "src/lib.rs"
+
+[features]
+# `push`: the gRPC service a process takes Pub/Sub push messages on, at the
+# socket its runtime config names. For the SDK core, which serves it, and
+# encore-pubsub-push, which calls it for the gateway and the supervisor.
+push = ["dep:tonic", "dep:tonic-prost"]
+# `signing`: the gRPC service a gateway program has its calls signed and
+# verified on, by its supervisor. For encore-call-signing, which serves and
+# calls it.
+signing = ["dep:tonic", "dep:tonic-prost"]
+
+[dependencies]
+matchit = { workspace = true }
+# The generated `encore.runtime.v1` types, and the well-known types
+# (`Duration`, `Timestamp`) their fields use.
+prost = "0.14"
+prost-types = "0.14"
+# `ENCORE_RUNTIME_CONFIG` is base64, optionally of gzipped bytes.
+base64 = "0.21.5"
+flate2 = "1.0.30"
+# A secret's `json_key` sub-path.
+gjson = "0.8.1"
+# The user-facing infra config is JSON.
+serde = { version = "1.0", features = ["derive"] }
+# `raw_value`: rewriting a secrets variable keeps the values it keeps byte for
+# byte (`secretdata::without_keys`).
+serde_json = { version = "1.0", features = ["raw_value"] }
+log = "0.4"
+thiserror = "1.0"
+tonic = { version = "0.14", optional = true }
+# The codec the generated `push` and `signing` services encode with.
+tonic-prost = { version = "0.14", optional = true }
+
+[dev-dependencies]
+prost-reflect = { version = "0.16", features = ["serde"] }
+protox = "0.9"
+tempfile = "3"

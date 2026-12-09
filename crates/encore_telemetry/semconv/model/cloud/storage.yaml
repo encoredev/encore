@@ -1,0 +1,207 @@
+file_format: definition/2
+attributes:
+  - key: encore.cache.database
+    type: string
+    stability: development
+    brief: Declared name of the Redis database.
+    examples: ["sessions"]
+  - key: encore.cache.key
+    type: string[]
+    stability: development
+    brief: >
+      Keys operated on, as the client sent them, with their database's prefix,
+      in order. Keys often hold user data, so they are recorded only where the
+      runtime config's `capture_cache_keys` says to: locally, by default.
+    examples: [["sessions/user/42"], ["sessions/cart/1", "sessions/cart/2"]]
+  - key: encore.cache.operation
+    type: string
+    stability: development
+    brief: Cache operation performed.
+    examples: ["get", "set", "incr"]
+  - key: encore.cache.provider
+    type:
+      members:
+        - id: redis
+          value: redis
+          stability: development
+    stability: development
+    brief: Infra provider implementing the cache.
+  - key: encore.bucket.name
+    type: string
+    stability: development
+    brief: Declared name of the bucket.
+    examples: ["avatars"]
+  - key: encore.bucket.object.key
+    type: string
+    stability: development
+    brief: Key of the object operated on; unset for list and multi-object delete.
+    examples: ["users/42.png"]
+  - key: encore.bucket.operation
+    type:
+      members:
+        - id: upload
+          value: upload
+          stability: development
+        - id: download
+          value: download
+          stability: development
+        - id: get_attrs
+          value: get_attrs
+          stability: development
+        - id: list
+          value: list
+          stability: development
+        - id: delete
+          value: delete
+          stability: development
+        - id: list_versions
+          value: list_versions
+          stability: development
+        - id: update_attrs
+          value: update_attrs
+          stability: development
+        - id: extend_retention
+          value: extend_retention
+          stability: development
+    stability: development
+    brief: Bucket operation performed.
+  - key: encore.bucket.provider
+    type:
+      members:
+        - id: gcs
+          value: gcs
+          stability: development
+        - id: s3
+          value: s3
+          stability: development
+    stability: development
+    brief: Infra provider implementing the bucket.
+
+  - key: encore.cache.result
+    type:
+      members:
+        - id: ok
+          value: ok
+          stability: development
+        - id: miss
+          value: miss
+          stability: development
+          brief: The key does not exist.
+        - id: conflict
+          value: conflict
+          stability: development
+          brief: The key exists and the operation applies only to missing keys.
+        - id: error
+          value: error
+          stability: development
+    stability: development
+    brief: Outcome of a cache operation.
+    note: "`miss` and `conflict` are expected outcomes and do not set the span status to error."
+  - key: encore.db.transaction.completion
+    type:
+      members:
+        - id: commit
+          value: commit
+          stability: development
+        - id: rollback
+          value: rollback
+          stability: development
+    stability: development
+    brief: How a database transaction ended.
+  - key: encore.db.transaction.implicit_rollback
+    type: boolean
+    stability: development
+    brief: Set when the transaction was abandoned without commit or rollback and rolled back.
+
+spans:
+  - type: encore.cache.operation
+    annotations:
+      encore.scope.name: encore.sdk
+    kind: client
+    requirement_level: recommended
+    stability: development
+    brief: An operation on a Redis database.
+    name:
+      note: "{encore.cache.operation} {encore.cache.database}"
+    attributes:
+      - ref: encore.cache.database
+        requirement_level: required
+      - ref: encore.cache.key
+        requirement_level:
+          conditionally_required: If the operation names a key and keys are captured.
+      - ref: encore.cache.operation
+        requirement_level: required
+      - ref: encore.cache.provider
+        requirement_level: required
+      - ref: encore.cache.result
+        requirement_level: required
+  - type: encore.bucket.operation
+    annotations:
+      encore.scope.name: encore.sdk
+    kind: client
+    requirement_level: recommended
+    stability: development
+    brief: An operation on an object storage bucket.
+    name:
+      note: "{encore.bucket.operation} {encore.bucket.name}"
+    attributes:
+      - ref: encore.bucket.name
+        requirement_level: required
+      - ref: encore.bucket.operation
+        requirement_level: required
+      - ref: encore.bucket.object.key
+        requirement_level:
+          conditionally_required: If the operation targets a single object.
+      - ref: encore.bucket.provider
+        requirement_level:
+          conditionally_required: If the bucket has a configured provider.
+  - type: encore.db.transaction
+    annotations:
+      encore.scope.name: encore.sdk
+    kind: client
+    requirement_level: recommended
+    stability: development
+    brief: A database transaction, from begin to commit or rollback.
+    name:
+      note: "transaction {db.namespace}"
+    attributes:
+      - ref: db.system.name
+        brief: The database management system; `postgresql` for Encore SQL databases.
+        requirement_level: required
+      - ref: db.namespace
+        requirement_level: required
+      - ref: encore.db.transaction.completion
+        requirement_level:
+          conditionally_required: If the transaction ended.
+      - ref: encore.db.transaction.implicit_rollback
+        requirement_level:
+          conditionally_required: If the transaction was abandoned.
+      - ref: error.type
+        requirement_level:
+          conditionally_required: If the transaction failed.
+      - ref: db.response.status_code
+        requirement_level:
+          conditionally_required: If the database returned a SQLSTATE.
+
+  - type: encore.db.connect
+    annotations:
+      encore.scope.name: encore.sdk
+    kind: client
+    requirement_level: recommended
+    stability: development
+    brief: Waiting for the connection pool to open a PostgreSQL connection.
+    name:
+      note: "connect {db.namespace}"
+    attributes:
+      - ref: db.system.name
+        requirement_level: required
+      - ref: db.namespace
+        requirement_level: required
+
+# Queries are the stable upstream PostgreSQL client span, their durations
+# the stable upstream metric.
+imports:
+  spans:
+    - span.db.postgresql.client
+  metrics:
+    - db.client.operation.duration

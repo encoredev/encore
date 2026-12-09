@@ -1,0 +1,43 @@
+{
+  "resources": {
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "hello"
+          }
+        ]
+      }
+    },
+    "services": {
+      "hello": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "hello",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {
+            "envVars": [
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              }
+            ]
+          }
+        },
+        "name": "hello"
+      }
+    }
+  }
+}

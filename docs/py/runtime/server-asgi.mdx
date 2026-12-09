@@ -1,0 +1,79 @@
+---
+title: "encore.server.asgi"
+toc: true
+---
+
+ASGI middleware for apps served outside [`encore.run`](/py/runtime/encore-dev#run).
+
+[`encore.run`](/py/runtime/encore-dev#run) provides Request Context propagation and request tracing
+automatically. If you serve your ASGI app with another server (such as
+Uvicorn), add this middleware instead:
+
+```python
+from encore.server import asgi
+
+app = FastAPI()
+app.add_middleware(asgi.Middleware)
+```
+
+For each request, the middleware:
+
+- Extracts incoming Request Context fields (see [`encore.reqctx`](/py/runtime/reqctx)) so handlers
+  can read them and [`encore.clients`](/py/runtime/clients) clients propagate them downstream.
+- When `tracing=True` (the default), continues the incoming trace with a
+  `SERVER` span named after the deployed route when available, recorded
+  through Encore's tracer provider. FastAPI's own request spans are turned
+  off for the request, as under [`encore.run`](/py/runtime/encore-dev#run), so it has one server span;
+  pass `tracing=False` to leave the request's spans to FastAPI.
+
+The middleware registers no OpenTelemetry global; [`encore.start()`](/py/runtime/encore-dev#start) registers
+Encore's tracer provider as the global one and adds Request Context extraction
+to the global propagator.
+
+Coexists with OpenTelemetry's own ASGI middleware (such as
+`FastAPIInstrumentor`): when wrapped inside it, the outer middleware owns the
+request span and Encore only attaches Request Context fields; when wrapped
+outside it, Encore records the `SERVER` span and the inner middleware records
+a child span beneath it.
+
+## Classes
+
+### Middleware
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/server/asgi.py#L51" />
+
+```python
+class Middleware:
+    def __init__(self, app: ASGIApp, *, tracing: bool = True) -> None: ...
+```
+
+ASGI middleware that attaches Request Context and records request spans.
+
+#### Middleware.__init__
+
+Wrap an ASGI application.
+
+**Args**
+
+- `app` (`ASGIApp`): The ASGI application to wrap.
+- `tracing` (`bool`): Whether to record a `SERVER` span for each HTTP request
+  using Encore's tracer provider.
+
+#### Middleware.app
+
+```python
+app = app
+```
+
+#### Middleware.tracing
+
+```python
+tracing = tracing
+```
+
+#### Middleware.__call__
+
+```python
+async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None
+```
+
+Handle an ASGI connection.

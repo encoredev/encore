@@ -1,0 +1,237 @@
+[package]
+name = "encore-sdk-core"
+version = "0.1.0"
+description = "Shared runtime core for the Encore SDKs"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+[lib]
+name = "encore_sdk_core"
+path = "src/lib.rs"
+# The Rust rlib, for the crates that depend on the core (the Rust, TypeScript
+# and Python SDKs). The C-linkable artifacts consumed over the C ABI (see the
+# `ffi` feature and src/ffi), the static library, is built on its own with
+# `cargo rustc --crate-type staticlib`, as `cargo xtask build-go-runtime` builds
+# the gateway variant's the Go SDK links: in an invocation that also builds the
+# rlib, rustc embeds LLVM bitcode in the crate's objects and cargo in its
+# dependencies', for the rlib's consumers to optimize across, and the static
+# library carries it all, most of its size, which no Go link uses and the go
+# command refuses in an archive in the module cache or the working directory.
+crate-type = ["lib"]
+
+[features]
+# Tracing of the Encore runtime itself.
+rttrace = []
+# Compiles the C ABI (src/ffi) and, at build time, regenerates the
+# include/encore_sdk_core.h header via cbindgen. Required when building the
+# staticlib for consumption from Go (or any C FFI).
+ffi = ["dep:cbindgen"]
+# Compiles the gRPC client for the daemon's TestOrchestration stream, backing
+# `encore test` test mode. Enabled by default so all language SDKs get it.
+test-orchestration = ["dep:encore-pubsub-filter"]
+# The infrastructure providers, each the clients of one cloud. Most of the
+# crate's build time is theirs, so a build that knows where it runs (the Rust
+# SDK's) takes only those it needs; the rest take them all by default. A
+# provider the runtime config names that is not compiled in is logged as an
+# error, and its resources behave as unconfigured ones.
+#
+# AWS: S3 buckets and SNS/SQS Pub/Sub.
+aws = [
+    "dep:aws-config",
+    "dep:aws-credential-types",
+    "dep:aws-sdk-s3",
+    "dep:aws-sdk-sns",
+    "dep:aws-sdk-sqs",
+    "dep:aws-smithy-http-client",
+    "dep:aws-smithy-types",
+]
+# GCP: GCS buckets and Pub/Sub, with the server push subscriptions' messages
+# are delivered to (`pubsub::push_server`).
+gcp = [
+    "gcs",
+    "dep:google-cloud-pubsub",
+    "encore-runtimecfg/push",
+]
+# What `encore run` and `encore test` provide: buckets on a GCS emulator and
+# Pub/Sub on an NSQ broker.
+local = ["gcs", "dep:encore-nsq"]
+# The GCS client, for GCP and for the local emulator.
+gcs = [
+    "dep:gcloud-storage",
+    "dep:reqwest-middleware",
+    "dep:rustls-native-certs",
+    "dep:token-source",
+    "dep:webpki-roots",
+]
+default = ["ffi", "test-orchestration", "aws", "gcp", "local"]
+
+[dependencies]
+anyhow = "1.0.76"
+async-trait = "0.1"
+base64 = "0.21.5"
+encore-os = { path = "../encore_os", version = "0.1.0" }
+# App config: validating values against their schemas, and the live file new
+# values arrive in. Without its `files` feature, which is the daemon's.
+encore-appconfig = { path = "../encore_appconfig", version = "0.1.0" }
+encore-telemetry = { path = "../encore_telemetry", version = "0.1.0", features = ["pipeline", "console-tracing", "redaction"] }
+opentelemetry = { version = "0.33", default-features = false, features = ["trace", "logs", "metrics"] }
+prost = "0.14"
+# The runtime config types, config loading and the infra config conversion.
+encore-runtimecfg = { path = "../encore_runtimecfg", version = "0.1.0" }
+# Redis's command table, which a raw command's marked keys are checked against.
+encore-redis-commands = { path = "../encore_redis_commands", version = "0.1.0" }
+# A subscription's filter, which a test's delivery honors.
+# Without `parse`: the core evaluates the filter trees the daemon sends, and
+# leaves reading filters, and the CEL parser that takes, to the parser.
+encore-pubsub-filter = { path = "../encore_pubsub_filter", version = "0.1.0", optional = true, default-features = false }
+encore-sqlproxy = { path = "../encore_sqlproxy", version = "0.1.0" }
+# ClickHouse over its HTTP interface: the `clickhouse` module.
+encore-clickhouse = { path = "../encore_clickhouse", version = "0.1.0" }
+prost-types = "0.14"
+tonic = "0.14"
+# The codec the generated daemon client encodes with.
+tonic-prost = "0.14"
+tower = { version = "0.4", default-features = false, features = ["util"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+dirs = "5"
+serde = "1.0.193"
+serde_json = { version = "1.0.108", features = ["raw_value"] }
+tokio = { version = "1.35.1", features = ["signal", "sync", "rt", "io-util", "macros", "net", "time"] }
+# `UnixListenerStream`: the Pub/Sub push socket.
+tokio-stream = { version = "0.1.17", features = ["net"] }
+# Pub/Sub on NSQ: the local broker, nsqds and nsqlookupd.
+encore-nsq = { path = "../encore_nsq", version = "0.1.0", optional = true }
+xid = "1.0.3"
+log = { version = "0.4.20", features = ["kv_unstable", "kv_unstable_serde"] }
+bytes = { version = "1.5.0", features = [] }
+postgres-protocol = { workspace = true }
+pgvector = { version = "0.4", features = ["postgres", "serde"] }
+tokio-postgres = { workspace = true, features = [
+    "array-impls",
+    "with-serde_json-1",
+    "with-geo-types-0_7",
+    "with-uuid-1",
+    "with-chrono-0_4",
+    "with-cidr-0_3",
+] }
+cidr = "0.3.1"
+tokio-util = { version = "0.7.10", features = ["rt", "io"] }
+futures-util = "0.3.31"
+rand = "0.8.5"
+env_logger = "0.10.1"
+# Google's Pub/Sub client, which extends the leases of the messages it pulls.
+# Without its default features: it uses the rustls provider installed.
+google-cloud-pubsub = { version = "1.7", default-features = false, optional = true }
+http = "1.0.0"
+chrono = { version = "0.4.31", features = ["serde"] }
+once_cell = "1.19.0"
+colored = "2.1.0"
+backtrace = "0.3.69"
+serde_with = "3.4.0"
+futures = "0.3.30"
+postgres-rustls = { workspace = true }
+# rustls rather than native-tls: no OpenSSL. The TLS configuration is `tls`'s,
+# `aws-lc-rs` and the system's roots; `rustls` has `aws-lc-rs` too, for a
+# client built with none.
+reqwest = { version = "0.13", default-features = false, features = [
+    "charset",
+    "http2",
+    "json",
+    "query",
+    "rustls",
+    "stream",
+    "system-proxy",
+] }
+url = "2.5.0"
+
+bb8 = "0.9"
+bb8-redis = "0.26"
+redis = { version = "1.0", features = [
+    "tokio-rustls-comp",
+    "tls-rustls-insecure",
+    "connection-manager",
+] }
+uuid = "1.7.0"
+# The process-wide rustls provider, `aws-lc-rs`, installed in `Runtime::new`:
+# it has the post-quantum key exchange `ring` lacks, and naming one keeps
+# rustls from having to pick between the two. See DEVELOPING.md.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+openssl-probe = "0.1.5"
+# The AWS crates without their default HTTPS client: every config names
+# `tls::aws_config`, rustls with `aws-lc-rs`.
+aws-sdk-sns = { version = "1.20.0", default-features = false, features = ["rt-tokio"], optional = true }
+aws-config = { version = "1.1.10", default-features = false, features = [
+    "credentials-process",
+    "rt-tokio",
+    "sso",
+], optional = true }
+aws-sdk-sqs = { version = "1.19.0", default-features = false, features = ["rt-tokio"], optional = true }
+aws-smithy-http-client = { version = "1.1", features = ["rustls-aws-lc"], optional = true }
+tokio-retry = "0.3.0"
+urlencoding = "2.1.3"
+# The JWT a service account signs with `aws-lc-rs`, as its TLS has it.
+gcloud-storage = { version = "1.3.1", default-features = false, features = ["auth", "jwt-aws-lc-rs", "rustls-tls"], optional = true }
+# The token source the GCS client authenticates with, for the JSON API calls it
+# lacks (see objects/gcs/raw.rs).
+token-source = { version = "1", optional = true }
+# The GCS client's HTTP client, which it takes wrapped in this: one with
+# `tls::http_client_config`, as the core's other clients.
+reqwest-middleware = { version = "0.5", default-features = false, optional = true }
+# The roots the GCS clients trust (`tls::gcs_client_config`): the webpki
+# roots, which the GCS client carried before, and the system's.
+rustls-native-certs = { version = "0.8", optional = true }
+webpki-roots = { version = "1", optional = true }
+tracing = "0.1.40"
+tracing-subscriber = { version = "0.3.18", features = [
+    "alloc",
+    "ansi",
+    "env-filter",
+    "fmt",
+    "matchers",
+    "nu-ansi-term",
+    "once_cell",
+    "regex",
+    "registry",
+    "sharded-slab",
+    "smallvec",
+    "std",
+    "thread_local",
+    "tracing",
+], default-features = false }
+thiserror = "1.0.64"
+async-stream = "0.3.6"
+md5 = "0.7.0"
+aws-sdk-s3 = { version = "1.58.0", default-features = false, features = [
+    "http-1x",
+    "rt-tokio",
+    "sigv4a",
+], optional = true }
+aws-smithy-types = { version = "1.2.8", features = [
+    "byte-stream-poll-next",
+    "rt-tokio",
+], optional = true }
+percent-encoding = "2.3.1"
+aws-credential-types = { version = "1.2.1", optional = true }
+malachite = "0.6.1"
+byteorder = "1.5.0"
+dashmap = "6.1.0"
+
+[build-dependencies]
+cbindgen = { version = "0.29", optional = true }
+
+[dev-dependencies]
+# Servers for the S3 client's tests to talk to.
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "matched-path", "original-uri", "query", "tokio", "tracing"] }
+# The Redis server the cache tests run against.
+encore-miniredis = { path = "../encore_miniredis" }
+# The local Pub/Sub broker, which the NSQ publisher and subscriber are tested
+# against end to end.
+encore-infra-emu = { path = "../encore_infra_emu" }
+assert_matches = "1.5.0"
+insta = { version = "1.38.0", features = ["yaml"] }
+quickcheck = "1.0.3"
+proptest = "1.7.0"
+# The Pub/Sub push socket's directory.
+tempfile = "3"
+tokio = { version = "1.35.1", features = ["full", "test-util"] }

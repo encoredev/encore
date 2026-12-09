@@ -1,0 +1,378 @@
+---
+title: "encore::storage::redis::string"
+toc: true
+---
+
+Commands on strings, which is what a plain value is.
+
+## Structs
+
+### Commands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L328" />
+
+```rust
+pub struct Commands<'a> { /* private fields */ }
+```
+
+The group's commands, run as they are called.
+
+Implements `Clone`, `Copy`.
+
+#### Commands::get
+
+```rust
+pub async fn get<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The value at the key. Read as an `Option` to tell a missing key apart.
+
+#### Commands::mget
+
+```rust
+pub async fn mget<RV: FromRedisValue>(&self, keys: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The values at the keys, in order, each missing one as `None`.
+
+#### Commands::strlen
+
+```rust
+pub async fn strlen(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+The length of the value at the key, in bytes.
+
+#### Commands::getrange
+
+```rust
+pub async fn getrange<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    from: isize,
+    to: isize,
+) -> Result<RV, Error>
+```
+
+The part of the value from byte `from` to byte `to`, inclusive.
+Negative offsets count from the end.
+
+#### Commands::set
+
+```rust
+pub async fn set(&self, key: impl ToRedisArgs, value: impl ToRedisArgs) -> Result<(), Error>
+```
+
+Sets the key to the value.
+
+#### Commands::set_ex
+
+```rust
+pub async fn set_ex(
+    &self,
+    key: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+    seconds: u64,
+) -> Result<(), Error>
+```
+
+Sets the key to the value, expiring in `seconds`.
+
+#### Commands::set_nx
+
+```rust
+pub async fn set_nx(&self, key: impl ToRedisArgs, value: impl ToRedisArgs) -> Result<bool, Error>
+```
+
+Sets the key to the value unless the key exists. `false` if it does.
+
+#### Commands::set_options
+
+```rust
+pub async fn set_options<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+    options: SetOptions,
+) -> Result<RV, Error>
+```
+
+Sets the key to the value as `options` say: only if it exists or does
+not, with an expiry, returning the old value.
+
+#### Commands::mset
+
+```rust
+pub async fn mset(&self, items: &[(impl ToRedisArgs, impl ToRedisArgs)]) -> Result<(), Error>
+```
+
+Sets each key to its value, all at once.
+
+#### Commands::mset_nx
+
+```rust
+pub async fn mset_nx(&self, items: &[(impl ToRedisArgs, impl ToRedisArgs)]) -> Result<bool, Error>
+```
+
+Sets each key to its value unless any of the keys exists. `false` if
+one does, in which case none is set.
+
+#### Commands::get_del
+
+```rust
+pub async fn get_del<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The value at the key, which is deleted.
+
+#### Commands::get_ex
+
+```rust
+pub async fn get_ex<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    expiry: Expiry,
+) -> Result<RV, Error>
+```
+
+The value at the key, whose expiry is set as `expiry` says.
+
+#### Commands::append
+
+```rust
+pub async fn append(&self, key: impl ToRedisArgs, value: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+Appends to the value at the key, returning its new length.
+
+#### Commands::setrange
+
+```rust
+pub async fn setrange(
+    &self,
+    key: impl ToRedisArgs,
+    offset: usize,
+    value: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Overwrites the value from byte `offset`, returning its new length.
+
+#### Commands::incr
+
+```rust
+pub async fn incr<D: Increment>(&self, key: impl ToRedisArgs, delta: D) -> Result<D::Reply, Error>
+```
+
+Adds `delta` to the number at the key, returning the result. A missing
+key counts as 0. An integer `delta` is `INCRBY`, replying an `i64`; a
+float is `INCRBYFLOAT`, replying an `f64`.
+
+#### Commands::decr
+
+```rust
+pub async fn decr(&self, key: impl ToRedisArgs, delta: i64) -> Result<i64, Error>
+```
+
+Subtracts `delta` from the integer at the key, returning the result.
+
+### ReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L328" />
+
+```rust
+pub struct ReadCommands<'a> { /* private fields */ }
+```
+
+The group's commands that only read.
+
+Implements `Clone`, `Copy`.
+
+#### ReadCommands::get
+
+```rust
+pub async fn get<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The value at the key. Read as an `Option` to tell a missing key apart.
+
+#### ReadCommands::mget
+
+```rust
+pub async fn mget<RV: FromRedisValue>(&self, keys: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The values at the keys, in order, each missing one as `None`.
+
+#### ReadCommands::strlen
+
+```rust
+pub async fn strlen(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+The length of the value at the key, in bytes.
+
+#### ReadCommands::getrange
+
+```rust
+pub async fn getrange<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    from: isize,
+    to: isize,
+) -> Result<RV, Error>
+```
+
+The part of the value from byte `from` to byte `to`, inclusive.
+Negative offsets count from the end.
+
+### Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L328" />
+
+```rust
+pub struct Queue<'a> { /* private fields */ }
+```
+
+The group's commands, queued on a pipeline or a transaction.
+What each replies is read from `exec`, in the order queued.
+
+#### Queue::get
+
+```rust
+pub fn get(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+The value at the key. Read as an `Option` to tell a missing key apart.
+
+#### Queue::mget
+
+```rust
+pub fn mget(&mut self, keys: impl ToRedisArgs) -> &mut Self
+```
+
+The values at the keys, in order, each missing one as `None`.
+
+#### Queue::strlen
+
+```rust
+pub fn strlen(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+The length of the value at the key, in bytes.
+
+#### Queue::getrange
+
+```rust
+pub fn getrange(&mut self, key: impl ToRedisArgs, from: isize, to: isize) -> &mut Self
+```
+
+The part of the value from byte `from` to byte `to`, inclusive.
+Negative offsets count from the end.
+
+#### Queue::set
+
+```rust
+pub fn set(&mut self, key: impl ToRedisArgs, value: impl ToRedisArgs) -> &mut Self
+```
+
+Sets the key to the value.
+
+#### Queue::set_ex
+
+```rust
+pub fn set_ex(&mut self, key: impl ToRedisArgs, value: impl ToRedisArgs, seconds: u64) -> &mut Self
+```
+
+Sets the key to the value, expiring in `seconds`.
+
+#### Queue::set_nx
+
+```rust
+pub fn set_nx(&mut self, key: impl ToRedisArgs, value: impl ToRedisArgs) -> &mut Self
+```
+
+Sets the key to the value unless the key exists. `false` if it does.
+
+#### Queue::set_options
+
+```rust
+pub fn set_options(
+    &mut self,
+    key: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+    options: SetOptions,
+) -> &mut Self
+```
+
+Sets the key to the value as `options` say: only if it exists or does
+not, with an expiry, returning the old value.
+
+#### Queue::mset
+
+```rust
+pub fn mset(&mut self, items: &[(impl ToRedisArgs, impl ToRedisArgs)]) -> &mut Self
+```
+
+Sets each key to its value, all at once.
+
+#### Queue::mset_nx
+
+```rust
+pub fn mset_nx(&mut self, items: &[(impl ToRedisArgs, impl ToRedisArgs)]) -> &mut Self
+```
+
+Sets each key to its value unless any of the keys exists. `false` if
+one does, in which case none is set.
+
+#### Queue::get_del
+
+```rust
+pub fn get_del(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+The value at the key, which is deleted.
+
+#### Queue::get_ex
+
+```rust
+pub fn get_ex(&mut self, key: impl ToRedisArgs, expiry: Expiry) -> &mut Self
+```
+
+The value at the key, whose expiry is set as `expiry` says.
+
+#### Queue::append
+
+```rust
+pub fn append(&mut self, key: impl ToRedisArgs, value: impl ToRedisArgs) -> &mut Self
+```
+
+Appends to the value at the key, returning its new length.
+
+#### Queue::setrange
+
+```rust
+pub fn setrange(
+    &mut self,
+    key: impl ToRedisArgs,
+    offset: usize,
+    value: impl ToRedisArgs,
+) -> &mut Self
+```
+
+Overwrites the value from byte `offset`, returning its new length.
+
+#### Queue::incr
+
+```rust
+pub fn incr<D: Increment>(&mut self, key: impl ToRedisArgs, delta: D) -> &mut Self
+```
+
+Adds `delta` to the number at the key, returning the result. A missing
+key counts as 0. An integer `delta` is `INCRBY`, replying an `i64`; a
+float is `INCRBYFLOAT`, replying an `f64`.
+
+#### Queue::decr
+
+```rust
+pub fn decr(&mut self, key: impl ToRedisArgs, delta: i64) -> &mut Self
+```
+
+Subtracts `delta` from the integer at the key, returning the result.

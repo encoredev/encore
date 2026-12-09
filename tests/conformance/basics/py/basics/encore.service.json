@@ -1,0 +1,8 @@
+{
+  "name": "basics",
+  "lang": "python",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "basics" }],
+    "expose": [{ "gateway": "api", "path": "/{*rest}" }]
+  }
+}

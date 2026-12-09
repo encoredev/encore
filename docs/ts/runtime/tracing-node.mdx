@@ -1,0 +1,52 @@
+---
+title: "@encore.dev/sdk/tracing/node"
+toc: true
+---
+
+## Functions
+
+<!-- symbol-start: instrumentHTTP() -->
+### instrumentHTTP()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/tracing/node.ts#L33" />
+
+`function instrumentHTTP<This, Req, Res, Result>(handler): (this, request, response) => Result extends PromiseLike<unknown> ? Promise<Awaited<Result>> : Result`
+
+Traces a native Node HTTP/1.1 or HTTP/2 listener through response
+completion. Preserves the receiver, request and response without consuming
+bodies. Synchronous results stay synchronous; PromiseLike results become
+Promises. The application owns error handling and error responses.
+
+#### Type Parameters
+
+##### This
+
+`This` = 
+  \| `Server`\<*typeof* `IncomingMessage`, *typeof* `ServerResponse`\>
+  \| `Http2Server`\<*typeof* `IncomingMessage`, *typeof* `ServerResponse`, *typeof* `Http2ServerRequest`, *typeof* `Http2ServerResponse`\>
+
+##### Req
+
+`Req` *extends* `IncomingMessage` \| `Http2ServerRequest` = `IncomingMessage`
+
+##### Res
+
+`Res` *extends* 
+  \| `ServerResponse`\<`IncomingMessage`\>
+  \| `Http2ServerResponse`\<`Http2ServerRequest`\> = `ServerResponse`\<`IncomingMessage`\>
+
+##### Result
+
+`Result` = `void`
+
+#### Parameters
+
+##### handler
+
+(`this`, `request`, `response`) => `Result`
+
+#### Returns
+
+(`this`, `request`, `response`) => `Result` *extends* `PromiseLike`\<`unknown`\> ? `Promise`\<`Awaited`\<`Result`\>\> : `Result`
+
+
+<!-- symbol-end -->

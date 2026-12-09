@@ -1,0 +1,15 @@
+# Derive macro generating `encore_litparser::LitParser` impls for config
+# structs (decoding a TypeScript object literal with one field per struct
+# field) — the oxc port of the legacy `tsparser/litparser-derive`.
+[package]
+name = "encore-litparser-derive"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2.0", features = ["extra-traits"] }
+quote = "1.0"
+proc-macro2 = "1.0"

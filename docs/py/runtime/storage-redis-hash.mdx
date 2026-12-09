@@ -1,0 +1,289 @@
+---
+title: "encore.storage.redis.hash"
+toc: true
+---
+
+Redis hash commands.
+
+Keys are strings without Encore prefixes. Values accept bytes, str, int, float,
+or
+RedisValue implementations; value reads default to bytes. Use command[T](...) to
+decode values as T. A command that returns field names alone, such as hkeys,
+decodes them as its values; field names returned beside their values stay
+bytes. Custom encoding and decoding errors propagate to the caller.
+Repeated arguments are variadic. Individual commands document their reply
+shapes and any option-dependent behavior.
+
+## Classes
+
+### Interface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/hash.py#L458" />
+
+```python
+class Interface(ReadOnlyInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Read and write commands.
+
+#### Interface.hdel
+
+```python
+async def hdel(self, key: str, field: str, *fields: str) -> int
+```
+
+Delete fields from a hash.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `field` (`str`): The first hash field name.
+- `*fields` (`str`): Additional hash field names, in order.
+
+**Returns**
+
+- `int`: The number of fields removed; missing fields are ignored.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.hincrby
+
+```python
+async def hincrby(self, key: str, field: str, amount: int) -> int
+```
+
+Add an integer to a hash field, starting from zero if missing.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `field` (`str`): The hash field name.
+- `amount` (`int`): The amount to add; negative values subtract.
+
+**Returns**
+
+- `int`: The integer value after the increment.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.hincrbyfloat
+
+```python
+async def hincrbyfloat(self, key: str, field: str, amount: float) -> float
+```
+
+Add a number to a hash field, starting from zero if missing.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `field` (`str`): The hash field name.
+- `amount` (`float`): The amount to add; negative values subtract.
+
+**Returns**
+
+- `float`: The numeric value after the increment.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.hset
+
+```python
+async def hset(
+    self,
+    key: str,
+    item: tuple[str, Value],
+    *items: tuple[str, Value],
+) -> int
+```
+
+Set hash fields, replacing existing values.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `item` (`tuple[str, Value]`): The first (field name, value) pair.
+- `*items` (`tuple[str, Value]`): Additional tuples of the same shape, in order.
+
+**Returns**
+
+- `int`: The number of newly added fields, excluding updated fields.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.hsetnx
+
+```python
+async def hsetnx(self, key: str, field: str, value: Value) -> bool
+```
+
+Set a hash field only if it does not already exist.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `field` (`str`): The hash field name.
+- `value` (`Value`): The value to encode and store.
+
+**Returns**
+
+- `bool`: True if the field was added, otherwise False.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+### ReadOnlyInterface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/hash.py#L351" />
+
+```python
+class ReadOnlyInterface(CommandInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Commands available through a read-only database handle.
+
+#### ReadOnlyInterface.hscan_iter
+
+```python
+@property
+def hscan_iter(self) -> ScanIter[bytes]
+```
+
+Iterate over `(field, value)` pairs in a hash using `HSCAN`.
+
+Call as `hscan_iter(key, *, pattern=None, count=None)`, or
+`hscan_iter[T](...)` to decode values as `T`.
+
+#### ReadOnlyInterface.hexists
+
+```python
+async def hexists(self, key: str, field: str) -> bool
+```
+
+Check whether a hash contains a field.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `field` (`str`): The hash field name.
+
+**Returns**
+
+- `bool`: True if the field exists, otherwise False.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.hget
+
+```python
+@property
+def hget(self) -> _HgetCommand[bytes]
+```
+
+The callable HGET command.
+
+Use hget[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.hgetall
+
+```python
+@property
+def hgetall(self) -> _HgetallCommand[bytes]
+```
+
+The callable HGETALL command.
+
+Use hgetall[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.hkeys
+
+```python
+@property
+def hkeys(self) -> _HkeysCommand[bytes]
+```
+
+The callable HKEYS command.
+
+Use hkeys[T](...) to decode the field names, the values HKEYS returns,
+as T. Plain calls keep them as bytes.
+
+#### ReadOnlyInterface.hlen
+
+```python
+async def hlen(self, key: str) -> int
+```
+
+Return the number of fields in a hash.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `int`: The number of fields, or zero if the key is missing.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.hmget
+
+```python
+@property
+def hmget(self) -> _HmgetCommand[bytes]
+```
+
+The callable HMGET command.
+
+Use hmget[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.hrandfield
+
+```python
+@property
+def hrandfield(self) -> _HrandfieldCommand[bytes]
+```
+
+The callable HRANDFIELD command.
+
+Use hrandfield[T](...) to select the decoded type: of the field names,
+or with withvalues=True of the values. Plain calls keep both as bytes.
+
+#### ReadOnlyInterface.hscan
+
+```python
+@property
+def hscan(self) -> _HscanCommand[bytes]
+```
+
+The callable HSCAN command.
+
+Use hscan[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.hvals
+
+```python
+@property
+def hvals(self) -> _HvalsCommand[bytes]
+```
+
+The callable HVALS command.
+
+Use hvals[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.

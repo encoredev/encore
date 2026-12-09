@@ -1,0 +1,29 @@
+[package]
+name = "encore-clients-fixture"
+version = "0.0.0"
+description = "Compiles Encore's generated service clients with only encore-dev"
+edition = "2024"
+publish = false
+
+[dependencies]
+# All the generated clients need.
+encore-dev = { path = "../../../sdk/rs/encore" }
+
+[dev-dependencies]
+# The services `tests/calls.rs` calls: one server answering HTTP/1.1, as the
+# OpenAPI and GraphQL clients send, and HTTP/2, as the gRPC ones do, with
+# tonic's server side of gRPC; with the SDK's versions of each.
+axum = { version = "0.8", features = ["http2"] }
+# The certificate of the service the gRPC calls reach with TLS.
+rcgen = "0.14"
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tokio-stream = { version = "0.1", features = ["net", "time"] }
+tonic = { version = "0.14", features = ["tls-aws-lc"] }
+# rustls with ring beside aws-lc-rs, as an app with a dependency on it has, and
+# as the workspace's other crates turn it on in a build of them all: rustls
+# then picks no crypto provider itself, and the runtime must install one
+# before a gRPC call's TLS needs it.
+rustls = { version = "0.23", features = ["aws-lc-rs", "ring"] }
+tonic-prost = "0.14"
+tower = { version = "0.5", features = ["util"] }

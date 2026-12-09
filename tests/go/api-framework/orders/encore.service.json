@@ -1,0 +1,6 @@
+{
+  "name": "orders",
+  "lang": "go",
+  "type": "encore-api",
+  "clients": ["users"]
+}

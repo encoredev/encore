@@ -1,0 +1,272 @@
+---
+title: "encore::redaction"
+toc: true
+---
+
+Redact telemetry copies using the service's deployed policy.
+
+## Structs
+
+### RequestUrl
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_telemetry/src/redaction/mod.rs#L305" />
+
+```rust
+pub struct RequestUrl {
+    pub route: Option<String>,
+    pub path: Option<String>,
+    pub query: Option<String>,
+}
+```
+
+Implements `Debug`, `Eq`, `PartialEq`.
+
+### TopicRedactor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_telemetry/src/redaction/mod.rs#L441" />
+
+```rust
+pub struct TopicRedactor<'a> { /* private fields */ }
+```
+
+#### TopicRedactor::publish
+
+```rust
+pub fn publish(&self, bytes: &[u8]) -> Payload
+```
+
+Redact using only the topic's publish policy.
+
+#### TopicRedactor::delivery
+
+```rust
+pub fn delivery(&self, subscription: &str, bytes: &[u8]) -> Payload
+```
+
+Redact using only the named subscription's delivery policy.
+
+### Redactor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L34" />
+
+```rust
+pub struct Redactor<'a>(/* private field */);
+```
+
+#### Redactor::http
+
+```rust
+pub fn http(&self, method: &Method, path_and_query: &PathAndQuery) -> HttpRedactor<'_>
+```
+
+#### Redactor::grpc
+
+```rust
+pub fn grpc(&self, method: &MethodDescriptor) -> GrpcRedactor<'_>
+```
+
+#### Redactor::topic
+
+```rust
+pub fn topic(&self, name: &str) -> TopicRedactor<'_>
+```
+
+### HttpInput
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L50" />
+
+```rust
+pub struct HttpInput<'a> {
+    pub headers: HeaderPairs<'a>,
+    pub body: Option<&'a [u8]>,
+}
+```
+
+### HttpOutput
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L55" />
+
+```rust
+pub struct HttpOutput {
+    pub headers: Headers,
+    pub body: Option<Payload>,
+}
+```
+
+### HttpRedactor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L60" />
+
+```rust
+pub struct HttpRedactor<'a>(/* private field */);
+```
+
+#### HttpRedactor::request_url
+
+```rust
+pub fn request_url(&self) -> RequestUrl
+```
+
+#### HttpRedactor::request
+
+```rust
+pub fn request(&self, input: HttpInput<'_>) -> Result<HttpOutput, &'static str>
+```
+
+#### HttpRedactor::response
+
+```rust
+pub fn response(&self, input: HttpInput<'_>) -> Result<HttpOutput, &'static str>
+```
+
+### GrpcInput
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L93" />
+
+```rust
+pub struct GrpcInput<'a> {
+    pub metadata: HeaderPairs<'a>,
+    pub message: Option<&'a [u8]>,
+}
+```
+
+### GrpcResponseInput
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L98" />
+
+```rust
+pub struct GrpcResponseInput<'a> {
+    pub metadata: HeaderPairs<'a>,
+    pub message: Option<&'a [u8]>,
+    pub trailers: Option<HeaderPairs<'a>>,
+}
+```
+
+### GrpcOutput
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L104" />
+
+```rust
+pub struct GrpcOutput {
+    pub metadata: Headers,
+    pub message: Option<Payload>,
+}
+```
+
+### GrpcResponse
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L109" />
+
+```rust
+pub struct GrpcResponse {
+    pub metadata: Headers,
+    pub message: Option<Payload>,
+    pub trailers: Headers,
+}
+```
+
+### GrpcRedactor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L115" />
+
+```rust
+pub struct GrpcRedactor<'a>(/* private field */);
+```
+
+#### GrpcRedactor::request
+
+```rust
+pub fn request(&self, input: GrpcInput<'_>) -> Result<GrpcOutput, &'static str>
+```
+
+#### GrpcRedactor::response
+
+```rust
+pub fn response(&self, input: GrpcResponseInput<'_>) -> Result<GrpcResponse, &'static str>
+```
+
+## Enums
+
+### Payload
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_telemetry/src/redaction/wire.rs#L86" />
+
+```rust
+pub enum Payload {
+    Nothing,
+    Content { body: Vec<u8>, truncated: bool },
+    Withheld(Withheld),
+}
+```
+
+What a body is recorded as.
+
+Implements `Clone`, `Debug`, `Eq`, `PartialEq`.
+
+#### Payload::Nothing
+
+Nothing: no payload event.
+
+#### Payload::Content
+
+Its recorded copy, and whether the body had more.
+
+#### Payload::Withheld
+
+Why its payload event carries no content.
+
+### WithholdReason
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_telemetry/src/redaction/wire.rs#L55" />
+
+```rust
+pub enum WithholdReason {
+    Compressed,
+    Malformed,
+    Unrecognized,
+    TooLarge,
+    Streaming,
+}
+```
+
+Why a payload event carries no content.
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `From<Unreadable>`, `PartialEq`.
+
+#### WithholdReason::as_str
+
+```rust
+pub fn as_str(self) -> &'static str
+```
+
+## Functions
+
+### redactor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L30" />
+
+```rust
+pub fn redactor() -> Redactor<'static>
+```
+
+The current service's deployed policy.
+
+```rust
+use encore::redaction::{redactor, HttpInput};
+use http::Method;
+
+let redact = redactor();
+let target = "/jobs".parse().unwrap();
+let http = redact.http(&Method::POST, &target);
+let safe = http.request(HttpInput {
+    headers: &[("content-type", "application/json")],
+    body: Some(br#"{"text":"private draft"}"#),
+}).unwrap();
+```
+
+## Type Aliases
+
+### HeaderPairs
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L12" />
+
+```rust
+pub type HeaderPairs<'a> = &'a [(&'a str, &'a str)];
+```
+
+Original header or metadata names and values. Binary gRPC metadata uses its
+base64 wire representation.
+
+### Headers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L14" />
+
+```rust
+pub type Headers = Vec<(String, String)>;
+```
+
+Safe header or metadata names and values.

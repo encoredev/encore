@@ -1,0 +1,375 @@
+//! `encore check`: boots a fresh instance of the application and runs a spec
+//! of HTTP requests against it, printing each result. Designed for
+//! non-interactive agents: command results go to stdout, framed so they are
+//! machine-separable; everything else (daemon narration, app logs) goes to
+//! stderr.
+//!
+//! The spec format is one command per line; multiple commands on a line are
+//! separated by a top-level `;`. Blank lines and lines starting with `#` are
+//! ignored. Only `curl <path> [args...]` is supported — the path must start
+//! with `/`, and the remaining tokens are passed to curl verbatim. A response
+//! with a status of 400 or above fails its command unless it passes
+//! `--no-fail` (see the daemon's `run_curl`).
+
+use std::io::{IsTerminal, Read, Write};
+
+use anyhow::Context;
+
+use crate::daemon::api;
+use crate::daemon::pb::{
+    CheckMessage, CurlCommand, SpecCommand, SpecCommandResult, SpecComplete, check_message,
+    spec_command,
+};
+use encore_daemon_api as v3;
+
+/// Runs `encore check` and returns the process exit code: 0 when every command
+/// exited 0, 1 when the app failed to start or any command failed, 130 on
+/// interrupt. A malformed spec exits 2 before contacting the daemon.
+pub fn run(spec: Option<String>, timeout: u32) -> anyhow::Result<i32> {
+    // The spec comes from the positional argument if given, from stdin when it
+    // is piped/redirected, and is empty otherwise — a bare `encore check` is a
+    // "does the app boot?" smoke test.
+    let (input, source) = match spec {
+        Some(spec) => (spec, "<spec>"),
+        None if !std::io::stdin().is_terminal() => {
+            let mut buf = String::new();
+            std::io::stdin()
+                .read_to_string(&mut buf)
+                .context("read spec from stdin")?;
+            (buf, "<stdin>")
+        }
+        None => (String::new(), "<spec>"),
+    };
+    let commands = match parse_spec(&input, source) {
+        Ok(commands) => commands,
+        Err(err) => {
+            eprintln!("{err}");
+            return Ok(2);
+        }
+    };
+
+    let socket_path = crate::daemon::default_socket_path()?;
+    let app_root = crate::find_app_root()?;
+
+    crate::runtime()?.block_on(async {
+        let api = crate::daemon_api(&socket_path).await?;
+        let mut stream = api
+            .builds
+            .check(v3::CheckRequest {
+                workspace: crate::workspace(&app_root, None),
+                // The spec is parsed into the daemon's own commands, which
+                // these are on the wire.
+                commands: commands.iter().map(api::up).collect(),
+                ready_timeout_seconds: timeout,
+                // The daemon renders diagnostics, so it can't see our terminal;
+                // tell it whether to use ANSI color based on ours.
+                color: crate::term::colors_enabled_stderr(),
+                // Our environment, for the daemon to start the instance in
+                // (see BuildRequest.environ).
+                environ: std::env::vars().map(|(k, v)| format!("{k}={v}")).collect(),
+                ..Default::default()
+            })
+            .await
+            .map_err(|err| crate::api_error("Builds.Check", err))?;
+
+        let mut stdout = std::io::stdout();
+        let mut stderr = std::io::stderr();
+        loop {
+            tokio::select! {
+                // Interrupt: returning drops the stream, which the daemon
+                // observes and shuts the app instance down.
+                _ = encore_os::signal::interrupt() => return anyhow::Ok(130), // 128 + SIGINT
+                msg = stream.message() => match msg.context("read Check output")? {
+                    Some(msg) => match api::down::<_, CheckMessage>(&msg.to_owned_message()).msg {
+                        Some(check_message::Msg::Output(out)) => {
+                            // Daemon and app log noise routes to *our* stderr —
+                            // stdout is for command results only.
+                            stderr.write_all(&out.stderr)?;
+                            stderr.write_all(&out.stdout)?;
+                            stderr.flush()?;
+                        }
+                        Some(check_message::Msg::Result(r)) => render_result(&mut stdout, &r)?,
+                        Some(check_message::Msg::Complete(c)) => return anyhow::Ok(render_complete(&c)),
+                        None => {}
+                    },
+                    None => {
+                        eprintln!("check: stream closed unexpectedly without a completion message");
+                        return anyhow::Ok(1);
+                    }
+                },
+            }
+        }
+    })
+}
+
+/// Prints one command's result to stdout, framed by `=== [i/N] ... ===` lines
+/// so multiple results are machine-separable.
+fn render_result(stdout: &mut impl Write, r: &SpecCommandResult) -> std::io::Result<()> {
+    writeln!(stdout, "=== [{}/{}] {} ===", r.index, r.total, r.display)?;
+    if !r.stdout.is_empty() {
+        stdout.write_all(&r.stdout)?;
+        if r.stdout.last() != Some(&b'\n') {
+            writeln!(stdout)?;
+        }
+    }
+    if !r.stderr.is_empty() {
+        writeln!(stdout, "--- stderr ---")?;
+        stdout.write_all(&r.stderr)?;
+        if r.stderr.last() != Some(&b'\n') {
+            writeln!(stdout)?;
+        }
+    }
+    writeln!(stdout, "--- exit: {} ---", r.exit_code)?;
+    stdout.flush()
+}
+
+/// Prints the completion summary to stderr and returns the process exit code.
+fn render_complete(c: &SpecComplete) -> i32 {
+    if !c.error.is_empty() {
+        eprintln!("check: {}", c.error);
+        return 1;
+    }
+    // Without a spec the check is that the app starts.
+    if c.total == 0 {
+        eprintln!(
+            "check: {}/{} services ready",
+            c.services_ready, c.services_total
+        );
+        return 0;
+    }
+    eprintln!("check: {}/{} commands succeeded", c.succeeded, c.total);
+    if c.succeeded == c.total { 0 } else { 1 }
+}
+
+/// Parses a check spec (see the module docs for the format). `source` names
+/// the input in error messages.
+fn parse_spec(input: &str, source: &str) -> Result<Vec<SpecCommand>, String> {
+    let mut commands = Vec::new();
+    for (idx, raw) in input.lines().enumerate() {
+        let line_no = idx + 1;
+        let raw = raw.trim();
+        if raw.is_empty() || raw.starts_with('#') {
+            continue;
+        }
+        let segments = tokenize(raw).map_err(|e| format!("{source}:{line_no}: {e}"))?;
+        for tokens in segments {
+            let Some((cmd, rest)) = tokens.split_first() else {
+                continue;
+            };
+            match cmd.as_str() {
+                "curl" => {
+                    let Some((path, args)) = rest.split_first() else {
+                        return Err(format!("{source}:{line_no}: curl requires a path argument"));
+                    };
+                    if !path.starts_with('/') {
+                        return Err(format!(
+                            "{source}:{line_no}: curl path {path:?} must be relative (start with '/')"
+                        ));
+                    }
+                    if crate::daemon::check::starts_another_transfer(args) {
+                        return Err(format!(
+                            "{source}:{line_no}: curl's --next is not supported: a command makes one request"
+                        ));
+                    }
+                    commands.push(SpecCommand {
+                        cmd: Some(spec_command::Cmd::Curl(CurlCommand {
+                            path: path.clone(),
+                            args: args.to_vec(),
+                        })),
+                    });
+                }
+                other => {
+                    return Err(format!(
+                        "{source}:{line_no}: unsupported command {other:?} (only 'curl' is supported)"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(commands)
+}
+
+/// Splits a spec line into one or more command segments, each a list of
+/// shell-style tokens. A top-level `;` (outside any quotes) ends a segment.
+/// Handles single quotes (literal), double quotes (with backslash escapes for
+/// `\"` and `\\`), and backslash escapes outside quotes — the small subset of
+/// POSIX shell tokenization curl-style argument lists need.
+fn tokenize(line: &str) -> Result<Vec<Vec<String>>, String> {
+    #[derive(PartialEq)]
+    enum Quote {
+        None,
+        Single,
+        Double,
+    }
+
+    fn flush_tok(tokens: &mut Vec<String>, cur: &mut String, in_tok: &mut bool) {
+        if *in_tok {
+            tokens.push(std::mem::take(cur));
+            *in_tok = false;
+        }
+    }
+    fn flush_seg(
+        segments: &mut Vec<Vec<String>>,
+        tokens: &mut Vec<String>,
+        cur: &mut String,
+        in_tok: &mut bool,
+    ) {
+        flush_tok(tokens, cur, in_tok);
+        if !tokens.is_empty() {
+            segments.push(std::mem::take(tokens));
+        }
+    }
+
+    let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut tokens: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_tok = false;
+    let mut quote = Quote::None;
+
+    let mut chars = line.chars().peekable();
+    while let Some(r) = chars.next() {
+        match quote {
+            Quote::Single => {
+                if r == '\'' {
+                    quote = Quote::None;
+                    continue;
+                }
+                cur.push(r);
+                in_tok = true;
+            }
+            Quote::Double => {
+                if r == '\\'
+                    && let Some(&next) = chars.peek()
+                    && (next == '"' || next == '\\')
+                {
+                    cur.push(next);
+                    in_tok = true;
+                    chars.next();
+                    continue;
+                }
+                if r == '"' {
+                    quote = Quote::None;
+                    continue;
+                }
+                cur.push(r);
+                in_tok = true;
+            }
+            Quote::None => match r {
+                ' ' | '\t' => flush_tok(&mut tokens, &mut cur, &mut in_tok),
+                ';' => flush_seg(&mut segments, &mut tokens, &mut cur, &mut in_tok),
+                '\'' => {
+                    quote = Quote::Single;
+                    in_tok = true;
+                }
+                '"' => {
+                    quote = Quote::Double;
+                    in_tok = true;
+                }
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        cur.push(next);
+                        in_tok = true;
+                    }
+                }
+                _ => {
+                    cur.push(r);
+                    in_tok = true;
+                }
+            },
+        }
+    }
+    if quote != Quote::None {
+        return Err("unterminated quote".to_string());
+    }
+    flush_seg(&mut segments, &mut tokens, &mut cur, &mut in_tok);
+    Ok(segments)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Unwraps a parsed command into its (path, args).
+    fn curl(cmd: &SpecCommand) -> (&str, Vec<&str>) {
+        match &cmd.cmd {
+            Some(spec_command::Cmd::Curl(c)) => {
+                (c.path.as_str(), c.args.iter().map(String::as_str).collect())
+            }
+            None => panic!("not a curl command"),
+        }
+    }
+
+    #[test]
+    fn parses_paths_args_and_segments() {
+        let cmds = parse_spec("curl /ping; curl /hello/world -i", "<spec>").unwrap();
+        assert_eq!(cmds.len(), 2);
+        assert_eq!(curl(&cmds[0]), ("/ping", vec![]));
+        assert_eq!(curl(&cmds[1]), ("/hello/world", vec!["-i"]));
+    }
+
+    #[test]
+    fn skips_blank_lines_and_comments() {
+        let cmds = parse_spec("# a comment\n\n  \ncurl /ping\n", "<spec>").unwrap();
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(curl(&cmds[0]), ("/ping", vec![]));
+    }
+
+    #[test]
+    fn empty_spec_is_allowed() {
+        assert!(parse_spec("", "<spec>").unwrap().is_empty());
+    }
+
+    #[test]
+    fn quotes_protect_semicolons_and_spaces() {
+        // A JSON body with both a space and a semicolon must stay one token,
+        // and must not split the line into a second command.
+        let cmds = parse_spec(
+            r#"curl /users -X POST -d '{"name": "a;b"}'; curl /ping"#,
+            "<spec>",
+        )
+        .unwrap();
+        assert_eq!(cmds.len(), 2);
+        assert_eq!(
+            curl(&cmds[0]),
+            ("/users", vec!["-X", "POST", "-d", r#"{"name": "a;b"}"#])
+        );
+        assert_eq!(curl(&cmds[1]), ("/ping", vec![]));
+    }
+
+    #[test]
+    fn double_quotes_unescape_quote_and_backslash_only() {
+        // \" and \\ unescape inside double quotes; other backslashes are kept.
+        let cmds = parse_spec(r#"curl /x -d "a \"b\" \\ c\d""#, "<spec>").unwrap();
+        assert_eq!(curl(&cmds[0]), ("/x", vec!["-d", r#"a "b" \ c\d"#]));
+    }
+
+    #[test]
+    fn backslash_escapes_outside_quotes() {
+        let cmds = parse_spec(r"curl /x a\ b \;", "<spec>").unwrap();
+        assert_eq!(curl(&cmds[0]), ("/x", vec!["a b", ";"]));
+    }
+
+    #[test]
+    fn rejects_unterminated_quotes() {
+        let err = parse_spec("curl /x 'oops", "<stdin>").unwrap_err();
+        assert_eq!(err, "<stdin>:1: unterminated quote");
+    }
+
+    #[test]
+    fn rejects_relative_paths_and_unknown_commands() {
+        let err = parse_spec("curl ping", "<spec>").unwrap_err();
+        assert!(err.contains("must be relative"), "{err}");
+        let err = parse_spec("curl", "<spec>").unwrap_err();
+        assert!(err.contains("requires a path argument"), "{err}");
+        let err = parse_spec("wget /ping", "<spec>").unwrap_err();
+        assert!(err.contains("unsupported command \"wget\""), "{err}");
+        let err = parse_spec("curl /a --next -w x", "<spec>").unwrap_err();
+        assert!(err.contains("--next is not supported"), "{err}");
+    }
+
+    #[test]
+    fn errors_name_the_source_and_line() {
+        let err = parse_spec("curl /ok\nwget /nope", "<stdin>").unwrap_err();
+        assert!(err.starts_with("<stdin>:2: "), "{err}");
+    }
+}

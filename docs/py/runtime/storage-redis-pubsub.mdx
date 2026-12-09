@@ -1,0 +1,158 @@
+---
+title: "encore.storage.redis.pubsub"
+toc: true
+---
+
+Redis channel subscriptions and publishing.
+
+These channels are separate from Encore's pubsub.Topic API. Publish bytes, UTF-8
+text, integers, floats, or RedisValue implementations. Select a payload decoder
+with db.pubsub.subscribe[T](channel, *channels) or
+psubscribe[T](pattern, *patterns). Channel names remain bytes. Use an async
+context manager to close each subscription when iteration ends early or raises
+an exception.
+
+## Classes
+
+### Interface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/pubsub.py#L257" />
+
+```python
+class Interface(ReadOnlyInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Redis publishing and subscriptions exposed by a writable handle.
+
+#### Interface.publish
+
+```python
+async def publish(self, channel: str, message: Value) -> int
+```
+
+Publish a message to a Redis channel.
+
+**Args**
+
+- `channel` (`str`): The channel name without an Encore prefix.
+- `message` (`Value`): The value to encode as the message body.
+
+**Returns**
+
+- `int`: The number of receiving subscriptions reported by Redis. This does
+  not confirm that subscribers processed the message.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+### Message
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/pubsub.py#L24" />
+
+```python
+class Message(Generic[T]):
+    def __init__(self, channel: bytes, payload: T) -> None: ...
+```
+
+A message received from a Redis channel.
+
+**Attributes**
+
+- `channel` (`bytes`): The channel name as bytes, without the Encore key prefix.
+- `payload` (`T`): The message body decoded using the subscription's type
+  argument.
+
+### ReadOnlyInterface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/pubsub.py#L235" />
+
+```python
+class ReadOnlyInterface(CommandInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Redis channel subscriptions available through a read-only handle.
+
+#### ReadOnlyInterface.subscribe
+
+```python
+@property
+def subscribe(self) -> _SubscribeCommand[bytes]
+```
+
+The callable SUBSCRIBE command.
+
+Use subscribe[T](...) to decode message payloads as T. Plain calls keep
+payloads as bytes; channel names are always bytes.
+
+#### ReadOnlyInterface.psubscribe
+
+```python
+@property
+def psubscribe(self) -> _PsubscribeCommand[bytes]
+```
+
+The callable PSUBSCRIBE command.
+
+Use psubscribe[T](...) to decode message payloads as T. Plain calls keep
+payloads as bytes; channel names are always bytes.
+
+### Subscription
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/pubsub.py#L38" />
+
+```python
+class Subscription(Generic[T]):
+    def __init__(
+        self,
+        handle: _native.RedisSubscription,
+        *,
+        value_type: type[Value] = bytes,
+    ) -> None: ...
+```
+
+An async iterator owning a dedicated Redis connection.
+
+Use `async with await db.pubsub.subscribe("events") as messages` to
+close the connection when iteration ends early or the body raises.
+
+#### Subscription.__init__
+
+Wrap an active native subscription.
+
+**Args**
+
+- `handle` (`_native.RedisSubscription`): The native subscription. Application code should obtain
+  subscriptions with subscribe() or psubscribe().
+- `value_type` (`type[Value]`): Decode payloads as this type; defaults to bytes.
+
+#### Subscription.receive
+
+```python
+async def receive(self) -> Message[T] | None
+```
+
+Wait for the next message.
+
+Custom decoding errors propagate to the caller. The message is consumed
+before decoding; a decoding error does not put it back on the
+subscription. Closing the subscription interrupts a pending receive.
+
+**Returns**
+
+- `Message[T] | None`: The received message, or None if the subscription is closed or its
+  message stream ends.
+
+**Raises**
+
+- `UnicodeDecodeError`: The payload is not UTF-8 when T is str.
+- `ValueError`: The payload cannot be parsed when T is int or float.
+- `EncoreError`: Receiving the message fails.
+
+#### Subscription.close
+
+```python
+async def close(self) -> None
+```
+
+Close the connection and interrupt pending receives.
+
+Calling this method again after closure has no effect.

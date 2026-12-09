@@ -1,0 +1,512 @@
+name: Latest v2 build
+
+on:
+  push:
+    branches: [v2]
+  workflow_dispatch:
+    inputs:
+      skip_smoke:
+        description: >-
+          Skip the smoke tests, and upload the build without them (the
+          containers test still runs)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Finish the active build; bursts of pushes may replace pending runs.
+concurrency:
+  group: latest-v2
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # Manual runs may only publish the v2 branch.
+    if: github.ref == 'refs/heads/v2'
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+      postgres_version: ${{ steps.postgres.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve build metadata
+        id: metadata
+        run: |
+          base=$(cargo metadata --locked --no-deps --format-version=1 | jq -er '.packages[] | select(.name == "encore-cli") | .version')
+          echo "version=v$base-dev.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      # Bundled as a release bundles it, so that the smoke tests run the
+      # distribution's own Postgres.
+      - name: Resolve Postgres version
+        id: postgres
+        run: |
+          version=$(gcloud storage cat gs://encore-releases2/encore-postgres/latest)
+          echo "Postgres version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/dist.yml
+    with:
+      source_sha: ${{ github.sha }}
+      version: ${{ needs.prepare.outputs.version }}
+      channel: dev
+      build_id: ${{ github.run_number }}
+      encore_postgres_version: ${{ needs.prepare.outputs.postgres_version }}
+    secrets:
+      source_token: ${{ secrets.GITHUB_TOKEN }}
+
+  # The components the build laid out (dist.yml's components job), as
+  # gs://encore-optional/v2 serves them once a release publishes them, split
+  # per platform for the smoke tests: the whole artifact, with every
+  # platform's runtimes and ClickHouse, is about 2 GB.
+  components-mirror:
+    name: Split the components per platform
+    needs: build
+    if: ${{ !inputs.skip_smoke }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: components
+          path: ${{ runner.temp }}/components
+      # Each archive is components/<name>/<version>/<os>-<arch>.<tar.gz|zip>;
+      # every platform gets the release's manifest.
+      - name: Split the components
+        run: |
+          cd "$RUNNER_TEMP/components"
+          for platform in linux-amd64 linux-arm64 darwin-arm64 windows-amd64; do
+            out="$RUNNER_TEMP/mirror/$platform"
+            find components/release -type f -name '*.json' -print > "$RUNNER_TEMP/files"
+            find components -type f \( -name "$platform.tar.gz" -o -name "$platform.zip" \) -print >> "$RUNNER_TEMP/files"
+            while read -r file; do
+              mkdir -p "$out/$(dirname "$file")"
+              ln "$file" "$out/$file"
+            done < "$RUNNER_TEMP/files"
+            echo "$platform: $(wc -l < "$RUNNER_TEMP/files") files, $(du -sh "$out" | cut -f1)"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: components-mirror-linux-amd64
+          path: ${{ runner.temp }}/mirror/linux-amd64/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: components-mirror-linux-arm64
+          path: ${{ runner.temp }}/mirror/linux-arm64/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: components-mirror-darwin-arm64
+          path: ${{ runner.temp }}/mirror/darwin-arm64/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: components-mirror-windows-amd64
+          path: ${{ runner.temp }}/mirror/windows-amd64/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  # Runs the built CLI against the fixture apps: see tests/smoke. The Intel
+  # Mac build, cross-compiled, waits on a runner that can run it.
+  smoke:
+    name: Smoke test ${{ matrix.target }}
+    needs: [build, components-mirror]
+    if: ${{ !inputs.skip_smoke }}
+    runs-on: ${{ matrix.runner }}
+    # Every test runs, failing or not; a failing one may wait out its app's
+    # timeout.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: blacksmith-16vcpu-ubuntu-2404
+            target: x86_64-unknown-linux-gnu
+            platform: linux-amd64
+          - runner: blacksmith-16vcpu-ubuntu-2404-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux-arm64
+          - runner: blacksmith-6vcpu-macos-15
+            target: aarch64-apple-darwin
+            platform: darwin-arm64
+          - runner: blacksmith-16vcpu-windows-2025
+            target: x86_64-pc-windows-msvc
+            platform: windows-amd64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      # The smoke tests' own build, which changes rarely, and what Cargo
+      # fetches to resolve the workspace before it: its git dependencies and
+      # the crates.io index. A changed key falls back to the last one, so that
+      # only what changed is built again.
+      - name: Restore the smoke tests' build
+        id: harness
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: smoke-harness-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'tests/smoke/**', 'crates/encore_os/**') }}
+          restore-keys: smoke-harness-${{ matrix.target }}-
+      - uses: ./.github/actions/setup-smoke
+      - uses: actions/download-artifact@v4
+        with:
+          name: encore-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist
+      - name: Unpack distribution
+        if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/encore"
+          tar -xzf "$RUNNER_TEMP/dist/encore-$TARGET.tar.gz" -C "$RUNNER_TEMP/encore"
+          echo "ENCORE_SMOKE_BIN=$RUNNER_TEMP/encore/bin/encore" >> "$GITHUB_ENV"
+      # Windows' own tar: Git's reads a drive letter as a remote host.
+      - name: Unpack distribution
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'encore'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          tar -xzf (Join-Path $env:RUNNER_TEMP "dist\encore-$env:TARGET.tar.gz") -C $root
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract distribution' }
+          "ENCORE_SMOKE_BIN=$root\bin\encore.exe" >> $env:GITHUB_ENV
+      # The components this build would publish, served as gs://encore-optional/v2
+      # serves them: a pinned archive gets there only once a release publishes
+      # it, so the CLI would not find a new pin's (such as a Postgres build)
+      # there before then.
+      - uses: actions/download-artifact@v4
+        with:
+          name: components-mirror-${{ matrix.platform }}
+          path: ${{ runner.temp }}/components-mirror
+      - name: Serve the components
+        if: runner.os != 'Windows'
+        run: |
+          nohup uv run --no-project --python 3.14 -- python -m http.server 8793 \
+            --bind 127.0.0.1 --directory "$RUNNER_TEMP/components-mirror" \
+            < /dev/null > "$RUNNER_TEMP/components-server.log" 2>&1 &
+          for _ in $(seq 1 100); do
+            curl -fsS -o /dev/null http://127.0.0.1:8793/components/ && break
+            sleep 0.2
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:8793/components/
+          echo "ENCORE_COMPONENTS_URL=http://127.0.0.1:8793" >> "$GITHUB_ENV"
+      # Created by WMI, outside the step's processes: on the Windows runners,
+      # a process Start-Process starts is gone once its step ends, hidden
+      # console or not, and the later steps could not reach it.
+      - name: Serve the components
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'components-mirror'
+          $log = Join-Path $env:RUNNER_TEMP 'components-server.log'
+          $python = uv python find 3.14
+          if ($LASTEXITCODE -ne 0) { throw 'Could not find Python 3.14' }
+          $cmd = "cmd.exe /c `"`"$python`" -m http.server 8793 --bind 127.0.0.1 --directory `"$dir`" > `"$log`" 2>&1`""
+          $started = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd }
+          if ($started.ReturnValue -ne 0) { throw "Could not start the components server ($($started.ReturnValue))" }
+          $up = $false
+          for ($i = 0; $i -lt 100 -and -not $up; $i++) {
+            try {
+              Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8793/components/ | Out-Null
+              $up = $true
+            } catch { Start-Sleep -Milliseconds 200 }
+          }
+          if (-not $up) { throw 'The components server did not start' }
+          "ENCORE_COMPONENTS_URL=http://127.0.0.1:8793" >> $env:GITHUB_ENV
+      # Each test has its own ENCORE_HOME, which would download Postgres again,
+      # printing that it does in whatever output a test holds it to: install it
+      # once, and point every test at it, as a developer's setup does.
+      - name: Install Postgres
+        if: runner.os != 'Windows'
+        run: |
+          root=$("$ENCORE_SMOKE_BIN" component path postgres --install)
+          echo "ENCORE_POSTGRES_ROOT=$root" >> "$GITHUB_ENV"
+      - name: Install Postgres
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $root = & $env:ENCORE_SMOKE_BIN component path postgres --install
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install Postgres' }
+          "ENCORE_POSTGRES_ROOT=$root" >> $env:GITHUB_ENV
+      # aarch64 Linux links with the system's ld, which is slow on large
+      # binaries, and the Rust apps link several each; x86_64 Linux has linked
+      # with rust-lld since Rust 1.90.
+      - name: Link with lld
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          command -v ld.lld || sudo apt-get install -y --no-install-recommends lld
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+      # Every test file, not only those before the first to fail: one run
+      # shows all that is broken.
+      - name: Run smoke tests
+        id: smoke_tests
+        run: cargo test --locked -p encore-smoke-tests --no-fail-fast
+      - name: Locate failed smoke test logs
+        if: failure() && steps.smoke_tests.outcome == 'failure'
+        id: smoke_logs
+        shell: bash
+        run: |
+          root=/tmp/encore-smoke
+          if [ "$RUNNER_OS" = Windows ]; then
+            root="$(cygpath -m "$TEMP")/encore-smoke"
+          fi
+          echo "root=$root" >> "$GITHUB_OUTPUT"
+      - name: Upload failed smoke test logs
+        if: failure() && steps.smoke_logs.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-logs-${{ matrix.target }}
+          retention-days: 7
+          path: |
+            ${{ steps.smoke_logs.outputs.root }}/*/daemon.out
+            ${{ steps.smoke_logs.outputs.root }}/*/daemon*.log
+            ${{ steps.smoke_logs.outputs.root }}/*/*.stdout.log
+            ${{ steps.smoke_logs.outputs.root }}/*/*.err
+      # Whether or not the tests passed: the build is good either way.
+      - name: Save the smoke tests' build
+        if: always() && steps.harness.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: smoke-harness-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'tests/smoke/**', 'crates/encore_os/**') }}
+      # What it served, and whether it was still up: a download that failed
+      # may have found it gone.
+      - name: Show the components server's log
+        if: failure()
+        shell: bash
+        run: |
+          for log in "$RUNNER_TEMP"/components-server*; do
+            if [ -f "$log" ]; then echo "== $log"; cat "$log"; fi
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:8793/components/ && echo "server up" || echo "server down"
+      # A process that fails fast (exit code -1073740791, 0xC0000409) prints
+      # nothing, as uv does when aws-lc aborts on Windows (astral-sh/uv#22830):
+      # Windows Error Reporting's records name the program, the module and
+      # the offset that failed.
+      - name: Show crashed processes
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $filter = @{
+            LogName = 'Application'
+            ProviderName = 'Application Error', 'Windows Error Reporting'
+            StartTime = (Get-Date).AddHours(-2)
+          }
+          Get-WinEvent -FilterHashtable $filter -ErrorAction SilentlyContinue |
+            Format-List TimeCreated, Id, ProviderName, Message
+
+  # The container runtime end to end (tests/containers/run.sh): the Linux x64
+  # distribution builds the fixture's images with the image binaries built
+  # beside it, and runs them.
+  containers:
+    name: Containers test
+    needs: build
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: encore-x86_64-unknown-linux-gnu
+          path: ${{ runner.temp }}/dist
+      # The CLI looks for them in image-bin/ beside its bin/.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-bin-*linux-amd64
+          path: ${{ runner.temp }}/encore/image-bin
+          merge-multiple: true
+      - name: Unpack distribution
+        run: tar -xzf "$RUNNER_TEMP/dist/encore-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP/encore"
+      - name: Run containers test
+        run: ENCORE="$RUNNER_TEMP/encore/bin/encore" tests/containers/run.sh
+
+  # After the smoke tests pass, or without them when a manual run skips them.
+  # A smoke job skipped for any other reason (its components-mirror job
+  # failed) holds the upload back.
+  upload:
+    needs: [prepare, build, smoke]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success'
+      && (needs.smoke.result == 'success' || inputs.skip_smoke) }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # Not `latest`: in encoredev/encore that is Encore v1's Latest Release
+    # environment, which writes latest/ from main. This one is restricted to v2.
+    environment: latest-v2
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: encore-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-packages
+          path: dist/npm
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-bin-*
+          path: dist/image-bin
+          merge-multiple: true
+      - name: Verify artifact checksums
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          cd dist
+          version=${RELEASE_VERSION#v}
+          artifacts=(
+            encore-x86_64-unknown-linux-gnu.tar.gz
+            encore-aarch64-unknown-linux-gnu.tar.gz
+            encore-x86_64-apple-darwin.tar.gz
+            encore-aarch64-apple-darwin.tar.gz
+            encore-x86_64-pc-windows-msvc.tar.gz
+            "npm/encore.dev-sdk-$version.tgz"
+            "npm/encore.dev-framework-$version.tgz"
+          )
+          for platform in linux-amd64 linux-arm64; do
+            for bin in encore-supervisor encore-gateway encore-infra-proxy \
+              encore-tail-sampler \
+              runtimes/js/encore-runtime.node runtimes/js/encore-api.node \
+              runtimes/js/encore-runtime-gateway.node \
+              runtimes/python/_encore_runtime.abi3.so \
+              runtimes/python/cp314t/_encore_runtime.so \
+              runtimes/python/cp315t/_encore_runtime.so \
+              runtimes/python/_encore_runtime_gateway.abi3.so \
+              runtimes/python/cp314t/_encore_runtime_gateway.so \
+              runtimes/python/cp315t/_encore_runtime_gateway.so; do
+              artifacts+=("image-bin/$platform/$bin")
+            done
+          done
+          for artifact in "${artifacts[@]}"; do
+            test -s "$artifact"
+            printf '%s  %s\n' "$(cat "$artifact.sha256")" "$artifact" | sha256sum --check --strict
+          done
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Upload completed build
+        run: gcloud storage rsync --recursive dist "gs://encore-releases2/latest-v2/$GITHUB_SHA"
+      - name: Update completed-build pointer
+        run: |
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/COMMIT"
+          gcloud storage cp --cache-control=no-cache "$RUNNER_TEMP/COMMIT" gs://encore-releases2/latest-v2/COMMIT
+          echo "Build available at gs://encore-releases2/latest-v2/$GITHUB_SHA/" >> "$GITHUB_STEP_SUMMARY"
+
+  # Compare fully tested builds and failures in this workflow's GitHub history.
+  notify:
+    needs: [prepare, build, components-mirror, smoke, containers, upload]
+    if: >-
+      ${{ github.ref == 'refs/heads/v2' && !cancelled() &&
+      (failure() || (needs.smoke.result == 'success' && needs.containers.result == 'success' && needs.upload.result == 'success')) }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    env:
+      BUILD_FAILED: ${{ contains(needs.*.result, 'failure') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Choose build notification
+        id: history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notice=$(python3 .github/scripts/latest-build-notice.py)
+          echo "notice=$notice" >> "$GITHUB_OUTPUT"
+      - name: Find the commit author on Slack
+        # Preserve the failure alarm if history is unavailable.
+        if: ${{ !cancelled() && env.BUILD_FAILED == 'true' && steps.history.outputs.notice != 'none' }}
+        id: author
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # GitHub login -> Slack member ID. People without one are named but not pinged.
+          TEAM: |
+            {
+              "alexchopin": "U0BU6P85SGL",
+              "eandre": "U01H1LLGGQK",
+              "ekerfelt": "U033P12420Z",
+              "fredr": "U075W0YUQGP",
+              "ivancernja": "U08U9CR4B9S",
+              "jaglyserx": "U0C0FJH6H4Y",
+              "lennartp": "U0C1NC3P71Q",
+              "marcuskohlberg": "U02TPM7MN67",
+              "ngalaiko": "U0BQKM5KK6H",
+              "simon-johansson": "U03RV7EADGU"
+            }
+        run: |
+          # Alert even if we can't tell who it was.
+          login=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.author.login // empty') || login=""
+          id=$(jq -r --arg l "$login" '.[$l] // empty' <<<"$TEAM")
+          if [ -n "$id" ]; then by="<@$id>"; else by=${login:-unknown}; fi
+          echo "by=$by" >> "$GITHUB_OUTPUT"
+      - name: Report build failure
+        if: ${{ !cancelled() && steps.author.outcome == 'success' }}
+        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+        with:
+          webhook: ${{ secrets.SLACK_DEPLOY_INCOMING_WEBHOOK }}
+          webhook-type: incoming-webhook
+          errors: true
+          payload: |
+            text: ":rotating_light: <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Latest v2 build #${{ github.run_number }}> failed on `${{ github.ref_name }}`, broken by ${{ steps.author.outputs.by }}"
+      - name: Report build recovery
+        if: steps.history.outputs.notice == 'recovery'
+        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+        with:
+          webhook: ${{ secrets.SLACK_DEPLOY_INCOMING_WEBHOOK }}
+          webhook-type: incoming-webhook
+          errors: true
+          payload: |
+            text: ":white_check_mark: <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Latest v2 build #${{ github.run_number }}> is green again on `${{ github.ref_name }}`."

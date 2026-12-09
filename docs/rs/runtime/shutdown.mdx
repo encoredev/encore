@@ -1,0 +1,125 @@
+---
+title: "encore::shutdown"
+toc: true
+---
+
+Graceful shutdown on `SIGTERM` or `SIGINT` (`Ctrl+C`/`Ctrl+Break` on
+Windows).
+
+When a shutdown signal arrives, Encore stops Pub/Sub intake, waits for
+in-flight message handlers to complete, flushes metrics and telemetry, and
+exits with status `0` if cleanup finished within the shutdown deadline (or
+`1` otherwise).
+
+An application serving requests should drain them before Encore cleans up:
+pass [`signal`](#signal) to your server's graceful shutdown hook, then await
+[`drained`](#drained). Encore starts cleanup as soon as the application finishes
+draining or the shutdown deadline passes, whichever comes first.
+
+```rust
+axum::serve(listener, app)
+    .with_graceful_shutdown(encore::shutdown::signal())
+    .await?;
+std::process::exit(encore::shutdown::drained().await.code());
+```
+
+## Enums
+
+### ShutdownResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/shutdown.rs#L47" />
+
+```rust
+#[must_use]
+pub enum ShutdownResult {
+    Success,
+    Timeout,
+    Failed,
+}
+```
+
+`ShutdownResult` reports whether the shutdown was successful during the grace period or not.
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`.
+
+#### ShutdownResult::Timeout
+
+The deadline elapsed; cleanup continues while the executor remains alive.
+
+#### ShutdownResult::Failed
+
+The cleanup task panicked or was cancelled before a timeout was recorded.
+
+#### ShutdownResult::code
+
+```rust
+pub fn code(self) -> i32
+```
+
+The process exit code: 0 for `Self::Success`, else 1.
+
+## Functions
+
+### watch_signals
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/shutdown.rs#L49" />
+
+```rust
+pub fn watch_signals()
+```
+
+Installs Encore's `SIGTERM`/`SIGINT` (and Windows stop-request) shutdown
+signal watchers.
+
+Calling this opts in to Encore-managed shutdown signals when bringing your
+own server instead of using [`crate::run`](/rs/runtime/encore-dev#run). Subsequent calls are no-ops,
+and no watchers are installed in test environments.
+
+### begin
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/shutdown.rs#L58" />
+
+```rust
+pub fn begin(cooperative: bool)
+```
+
+Starts graceful shutdown programmatically without waiting for an OS signal.
+
+When `cooperative` is `true`, Encore waits for [`drained`](#drained) / [`finish`](#finish)
+before closing infrastructure (up to the shutdown deadline).
+
+### signal
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/shutdown.rs#L72" />
+
+```rust
+pub fn signal() -> impl Future<Output = ()> + Send + 'static
+```
+
+Resolves when a shutdown signal is received (or [`begin`](#begin) is called).
+
+Calling this function installs Encore's signal watchers and defers Encore's
+cleanup until [`drained`](#drained) / [`finish`](#finish) is awaited or the shutdown deadline
+passes.
+
+### finish
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/shutdown.rs#L92" />
+
+```rust
+pub async fn finish() -> ShutdownResult
+```
+
+Marks the application as drained (starting shutdown if it has not begun
+yet) and waits for Encore's cleanup to complete.
+
+Equivalent to [`drained`](#drained).
+
+### drained
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/shutdown.rs#L102" />
+
+```rust
+pub async fn drained() -> ShutdownResult
+```
+
+Notifies Encore that the application has finished draining its work, and
+waits for Encore's cleanup to complete.
+
+If no shutdown signal has been received yet, this initiates shutdown. Once
+this function returns, the application should exit with the returned
+`ShutdownResult::code`.

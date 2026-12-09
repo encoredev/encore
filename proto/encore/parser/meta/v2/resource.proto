@@ -1,0 +1,821 @@
+syntax = "proto3";
+
+package encore.parser.meta.v2;
+
+import "encore/parser/schema/v2/schema.proto";
+import "encore/parser/source/v1/source.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "encr.dev/proto/encore/parser/meta/v2";
+
+message SQLDatabase {
+  string name = 1;
+  optional SQLDatabaseDef def = 2;
+}
+
+message SQLDatabaseDef {
+  source.v1.SpanRef defined_at = 1;
+  optional string doc = 2;
+  repeated DBMigration migrations = 3;
+  bool allow_non_sequential_migrations = 4;
+  // The directory the migrations are in, when the database declares one.
+  optional source.v1.PathRef migrations_dir = 5;
+  // The id of the innermost domain whose directory holds the declaration.
+  // Empty when none does.
+  string domain = 6;
+  // The declaration's `tags` option: key/value classification for policies
+  // to read. Its own: its domain's tags are the domain's.
+  map<string, string> tags = 7;
+}
+
+message DBMigration {
+  source.v1.PathRef file = 1; // Where it was defined
+  uint64 number = 2; // migration number
+  string description = 3; // descriptive name
+  bytes contents = 4;
+  bool is_up = 5;
+}
+
+message SQLDatabaseUsage {
+  // The name of the database.
+  string database = 1;
+
+  repeated Record records = 2;
+
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+    repeated Operation operations = 2;
+  }
+
+  enum Operation {
+    UNKNOWN = 0;
+    READ_ACCESS = 1;
+    WRITE_ACCESS = 2;
+    ADMIN_ACCESS = 3;
+  }
+}
+
+// A ClickHouse database: a database on the app's ClickHouse server, with
+// its own migrations.
+message ClickHouseDatabase {
+  string name = 1;
+  optional ClickHouseDatabaseDef def = 2;
+}
+
+message ClickHouseDatabaseDef {
+  source.v1.SpanRef defined_at = 1;
+  optional string doc = 2;
+  // In Encore's layout only: `{number}_{description}.up.sql`, with an
+  // optional `.down.sql` beside each. Ordered by number.
+  repeated DBMigration migrations = 3;
+  // The directory the migrations are in, when the database declares one.
+  optional source.v1.PathRef migrations_dir = 4;
+  // The id of the innermost domain whose directory holds the declaration.
+  // Empty when none does.
+  string domain = 5;
+  // The declaration's `tags` option: key/value classification for policies
+  // to read. Its own: its domain's tags are the domain's.
+  map<string, string> tags = 6;
+}
+
+message ClickHouseDatabaseUsage {
+  // The name of the database.
+  string database = 1;
+
+  repeated Record records = 2;
+
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+    repeated Operation operations = 2;
+  }
+
+  enum Operation {
+    UNKNOWN = 0;
+    // Reads its tables.
+    READ_ACCESS = 1;
+    // Inserts, updates and deletes rows.
+    WRITE_ACCESS = 2;
+    // Changes its schema.
+    ADMIN_ACCESS = 3;
+  }
+}
+
+message Bucket {
+  string name = 1;
+  optional BucketDef def = 2;
+  bool versioned = 3;
+  bool public = 4;
+
+  // The class an upload gets when it names none.
+  StorageClass storage_class = 5;
+
+  // In declaration order. Where rules overlap, providers take the earliest action.
+  repeated LifecycleRule lifecycle = 6;
+
+  // Every object is kept at least this long after it was written.
+  optional uint32 retention_days = 7;
+
+  // Objects may carry their own retain-until time.
+  bool object_retention = 8;
+
+  enum StorageClass {
+    STANDARD = 0;
+    INFREQUENT = 1;
+    COLD = 2;
+    // The provider moves objects by how often they are read. The bucket's class only:
+    // never an object's, and no transitions alongside it.
+    AUTO = 3;
+  }
+
+  // An optional prefix and at least one action. Days count from when an object was
+  // written, or for the noncurrent fields, from when it was replaced or removed.
+  message LifecycleRule {
+    // Only objects whose names start with it. Unset: every object in the bucket.
+    optional string prefix = 1;
+
+    optional uint32 move_to_infrequent_after_days = 2;
+    optional uint32 move_to_cold_after_days = 3;
+    optional uint32 delete_after_days = 4;
+
+    // Versioned buckets only.
+    optional uint32 delete_noncurrent_after_days = 5;
+    optional uint32 keep_noncurrent_versions = 6;
+  }
+}
+
+message BucketDef {
+  source.v1.SpanRef defined_at = 1;
+  optional string doc = 2;
+  // The id of the innermost domain whose directory holds the declaration.
+  // Empty when none does.
+  string domain = 3;
+  // The declaration's `tags` option: key/value classification for policies
+  // to read. Its own: its domain's tags are the domain's.
+  map<string, string> tags = 4;
+}
+
+message BucketUsage {
+  // The name of the bucket.
+  string bucket = 1;
+
+  repeated Record records = 2;
+
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+    repeated Operation operations = 2;
+  }
+
+  enum Operation {
+    UNKNOWN = 0;
+
+    // Listing objects and accessing their metadata during listing.
+    LIST_OBJECTS = 1;
+
+    // Reading the contents of an object.
+    READ_OBJECT_CONTENTS = 2;
+
+    // Creating or updating an object, with contents and metadata.
+    WRITE_OBJECT = 3;
+
+    // Updating the metadata of an object, without reading or writing its contents.
+    UPDATE_OBJECT_METADATA = 4;
+
+    // Reading the metadata of an object, or checking for its existence.
+    GET_OBJECT_METADATA = 5;
+
+    // Deleting an object.
+    DELETE_OBJECT = 6;
+
+    // Get an bucket/object's public url.
+    GET_PUBLIC_URL = 7;
+
+    // Generating a signed URL to allow an external recipient to create or
+    // update an object.
+    SIGNED_UPLOAD_URL = 8;
+
+    // Generating a signed URL to allow an external recipient to download an object.
+    SIGNED_DOWNLOAD_URL = 9;
+
+    // Creating or updating an object only if it is still a given revision. It
+    // implies WRITE_OBJECT, and on some providers needs read access too.
+    WRITE_OBJECT_IF_MATCH = 10;
+
+    // Deleting an object only if it is still a given revision. It implies
+    // DELETE_OBJECT, and on some providers needs read access too.
+    DELETE_OBJECT_IF_MATCH = 11;
+  }
+}
+
+message PubSubTopic {
+  string name = 1; // The pub sub topic name (unique per application)
+  optional PubSubTopicDef def = 2;
+  DeliveryGuarantee delivery_guarantee = 3; // The delivery guarantee for the topic
+  bool ordered = 4; // Whether each message is published with an ordering key, the messages sharing one delivered in order
+
+  oneof payload {
+    schema.v2.Schema json = 10;
+    string proto_path = 11;
+    google.protobuf.Empty bytes = 12;
+  }
+
+  enum DeliveryGuarantee {
+    AT_LEAST_ONCE = 0; // All messages will be delivered to each subscription at least once
+    EXACTLY_ONCE = 1; // All messages will be delivered to each subscription exactly once
+  }
+}
+
+message PubSubTopicDef {
+  source.v1.SpanRef defined_at = 1;
+  optional string doc = 2; // The documentation for the topic
+  repeated schema.v2.ScrubPath scrub_payload = 3 [deprecated = true];
+  // The id of the innermost domain whose directory holds the declaration.
+  // Empty when none does.
+  string domain = 4;
+  // The declaration's `tags` option: key/value classification for policies
+  // to read. Its own: its domain's tags are the domain's.
+  map<string, string> tags = 5;
+}
+
+message PubSubTopicUsage {
+  string topic = 1; // The name of the topic
+
+  repeated Record records = 2;
+
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+    repeated Operation operations = 2;
+  }
+
+  enum Operation {
+    UNKNOWN = 0;
+    PUBLISH = 1; // Publishing a message to the topic
+  }
+}
+
+message PubSubSubscription {
+  string topic = 1;
+  string name = 2;
+  optional PubSubSubscriptionDef def = 3;
+
+  int64 ack_deadline = 4; // How long has a consumer got to process and ack a message in nanoseconds
+  int64 message_retention = 5; // How long is an undelivered message kept in nanoseconds
+  RetryPolicy retry_policy = 6; // The retry policy for the subscription
+
+  // How many messages each instance can process concurrently.
+  // If not set, the runtime handles 100. A push subscription's concurrency is
+  // the provider's to set.
+  optional int32 max_concurrency = 7;
+
+  // Which of the topic's messages the subscription receives: those its
+  // filter matches. Unset, it receives them all.
+  optional PubSubFilter filter = 8;
+
+  message RetryPolicy {
+    int64 min_backoff = 1; // min backoff in nanoseconds
+    int64 max_backoff = 2; // max backoff in nanoseconds
+    // How many times a message is delivered, the first time included, before
+    // it goes to the dead-letter queue: 1 to 100. It was max_retries: a build
+    // from before its rename, and an Encore v1 app's translated metadata, have
+    // the retries they declared here, -1 for no limit and -2 for none, which
+    // the platform has always taken as the attempts.
+    int64 max_attempts = 3;
+  }
+}
+
+// A subscription filter: a condition on a message's attributes, which
+// decides whether the subscription receives the message. A message it does
+// not match is never delivered to the subscription, and is never retried
+// nor dead-lettered.
+//
+// It is what both GCP Pub/Sub's subscription filters and Amazon SNS's filter
+// policies (FilterPolicyScope `MessageAttributes`) can express, and the
+// parser has checked it fits both providers' limits as rendered below. A
+// deployer renders it exactly so, and gets the same lengths and counts. The
+// parser's ADR 0013 says why, with examples; crates/encore_pubsub_filter
+// renders both.
+//
+// GCP: the tree as it is. A test is
+//   present         attributes:K            negated: NOT attributes:K
+//   values [V]      attributes.K = "V"      negated: attributes.K != "V"
+//   values [V1, …]  attributes.K = "V1" OR attributes.K = "V2" …
+//                   negated: attributes.K != "V1" AND attributes.K != "V2" …
+//   prefix P        hasPrefix(attributes.K, "P")
+//                   negated: NOT hasPrefix(attributes.K, "P")
+// all_of joins its operands with " AND ", any_of with " OR ", and an operand
+// joined the other way is put in parentheses. K is in double quotes when it
+// has a `.`. Names and values have no `"` nor `\`, so nothing is escaped. At
+// most 256 bytes.
+//
+// SNS: expand the tree into the alternatives of tests that must all hold
+// (its disjunctive normal form: a test is one alternative, any_of
+// concatenates its operands' alternatives, all_of takes their cartesian
+// product). Each alternative is a policy object keyed by attribute, the
+// value a list of matchers:
+//   present         [{"exists": true}]
+//   negated present [{"exists": false}]
+//   values [V, …]   ["V1", "V2", …]
+//   prefix P        [{"prefix": "P"}]
+//   negated values  [{"anything-but": ["V1", …]}, {"exists": false}]
+//   negated prefix  [{"anything-but": {"prefix": "P"}}, {"exists": false}]
+// Within an alternative, identical tests count once, and an attribute has
+// at most one test of its value, with which a presence test combines:
+// beside a test of the value, a presence test is dropped, and a negated
+// test then drops its {"exists": false}; beside a negated presence test, a
+// negated test of the value is dropped. One alternative is the policy;
+// several are {"$or": [...]}. The policy names at most 5 attributes, and has
+// at most 150 combinations: the sum over alternatives of the product of
+// their lists' lengths.
+message PubSubFilter {
+  // The filter as written in the source, for display.
+  string source = 1;
+  // The condition, with every negation pushed down to a test.
+  Expr expr = 2;
+
+  message Expr {
+    oneof expr {
+      AllOf all_of = 1;
+      AnyOf any_of = 2;
+      Test test = 3;
+    }
+  }
+
+  // Every one holds. Two or more, none of them an AllOf.
+  message AllOf {
+    repeated Expr exprs = 1;
+  }
+
+  // At least one holds. Two or more, none of them an AnyOf.
+  message AnyOf {
+    repeated Expr exprs = 1;
+  }
+
+  // A test of one attribute. A condition on its value does not hold for a
+  // message without the attribute.
+  message Test {
+    // The attribute's name: letters, digits, `_`, `-` and `.`, not starting
+    // or ending with `.`, nor with two in a row; at most 256 bytes.
+    string attribute = 1;
+    // The test holds where its condition does not, which includes when the
+    // message does not have the attribute.
+    bool negated = 2;
+    oneof condition {
+      // The message has the attribute.
+      google.protobuf.Empty present = 3;
+      // Its value is one of these.
+      Values values = 4;
+      // Its value starts with this, which is not empty.
+      string prefix = 5;
+    }
+  }
+
+  // One or more values: distinct, none empty, none with `"` or `\`.
+  message Values {
+    repeated string values = 1;
+  }
+}
+
+message PubSubSubscriptionDef {
+  string service_name = 1; // The service that owns this subscription
+  source.v1.SpanRef defined_at = 2;
+  optional string doc = 3; // The documentation for the subscription
+  repeated schema.v2.ScrubPath scrub_payload = 4; // Paths to scrub in the message payload
+  // The Worker of the owning service that consumes the subscription. Unset:
+  // the service's main process does.
+  optional string worker = 5;
+  // The id of the innermost domain whose directory holds the declaration.
+  // Empty when none does.
+  string domain = 6;
+  // The declaration's `tags` option: key/value classification for policies
+  // to read. Its own: its domain's tags are the domain's.
+  map<string, string> tags = 7;
+}
+
+message PubSubSubscriptionUsage {
+  string topic = 1; // The name of the topic
+  string subscription = 2; // The name of the subscription
+
+  repeated Record records = 3;
+
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+    repeated Operation operations = 2;
+  }
+
+  enum Operation {
+    UNKNOWN = 0;
+    RECEIVE = 1; // Receiving a message from the subscription
+  }
+}
+
+// A Redis database: a resource of its own, with no cluster above it and no
+// keyspaces below it. Its keys are whatever the code using it passes.
+message RedisDatabase {
+  string name = 1;
+  optional RedisDatabaseDef def = 2;
+}
+
+message RedisDatabaseDef {
+  source.v1.SpanRef defined_at = 1;
+  optional string doc = 2;
+
+  // Whether the data must survive a restart. Without it the database is a
+  // cache, which evicts the least recently used keys when it runs out of
+  // memory; a persistent database evicts nothing.
+  bool persistent = 3;
+  // The id of the innermost domain whose directory holds the declaration.
+  // Empty when none does.
+  string domain = 4;
+  // The declaration's `tags` option: key/value classification for policies
+  // to read. Its own: its domain's tags are the domain's.
+  map<string, string> tags = 5;
+}
+
+message RedisDatabaseUsage {
+  string database = 1;
+
+  repeated Record records = 2;
+
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+    repeated Operation operations = 2;
+  }
+
+  // What a usage does. A command called on the database is recorded as its
+  // family and whether it reads or writes. A usage whose commands cannot be
+  // seen where it is made — a handle to pass on, a transaction, a script —
+  // is recorded as READ or WRITE, which cover every family.
+  enum Operation {
+    UNKNOWN = 0;
+    READ = 1; // Reading through any command
+    WRITE = 2; // Writing through any command
+    GENERIC_READ = 3;
+    GENERIC_WRITE = 4;
+    STRING_READ = 5;
+    STRING_WRITE = 6;
+    BITMAP_READ = 7;
+    BITMAP_WRITE = 8;
+    HASH_READ = 9;
+    HASH_WRITE = 10;
+    LIST_READ = 11;
+    LIST_WRITE = 12;
+    SET_READ = 13;
+    SET_WRITE = 14;
+    SORTED_SET_READ = 15;
+    SORTED_SET_WRITE = 16;
+    GEO_READ = 17;
+    GEO_WRITE = 18;
+    STREAM_READ = 19;
+    STREAM_WRITE = 20;
+    PUBSUB_SUBSCRIBE = 21; // Receiving messages from channels
+    PUBSUB_PUBLISH = 22; // Publishing messages to channels
+    HYPERLOGLOG_READ = 23;
+    HYPERLOGLOG_WRITE = 24;
+    JSON_READ = 25; // RedisJSON's JSON.* commands
+    JSON_WRITE = 26;
+  }
+}
+
+message CronJob {
+  string name = 1;
+  optional CronJobDef def = 2;
+}
+
+message CronJobDef {
+  source.v1.SpanRef defined_at = 1;
+  optional string title = 2;
+  optional string doc = 3;
+
+  string schedule = 4;
+  string target_service = 5;
+  string target_path = 6;
+  // The id of the innermost domain whose directory holds the declaration.
+  // Empty when none does.
+  string domain = 7;
+  // The declaration's `tags` option: key/value classification for policies
+  // to read. Its own: its domain's tags are the domain's.
+  map<string, string> tags = 8;
+  // The declaration's `run_in` option: the kinds of environment the job is
+  // scheduled in. Unset when the declaration has none, which is every
+  // kind's default.
+  optional CronJobRunIn run_in = 9;
+}
+
+// The kinds of environment a cron job is scheduled in, as declared. A kind
+// left unset has its default.
+message CronJobRunIn {
+  // On a developer's machine: during a session of the app the daemon has
+  // open, as `encore run` keeps one. Unset is false, as a job is scheduled
+  // locally only when it says so; a developer can override either on their
+  // machine.
+  optional bool local = 1;
+}
+
+// A metric the app declares: one OTel instrument, recorded under its name.
+message Metric {
+  // The exported instrument name, unique in the app: `<service>.<declared
+  // name>` for a service-scoped metric (its service in `scope.service`), the
+  // declared name for a shared or global one.
+  string name = 1;
+  source.v1.SpanRef defined_at = 2;
+  // The declaration's doc comment, else its `description` option.
+  optional string description = 3;
+  // What the metric is measured in ("s", "By", "{request}"), if declared.
+  optional string unit = 4;
+  // The fields of the declared label type. Empty for a plain metric.
+  repeated Label labels = 5;
+
+  oneof scope {
+    // Any code may record to it, a library outside every service too;
+    // usage is not tracked.
+    GlobalScope global = 6;
+    // One name in the app; each service recording to it is tracked as
+    // using it.
+    SharedScope shared = 7;
+    // The declaring service's own; only it records to it.
+    ServiceScope service = 8;
+  }
+
+  // The OTel instrument kind.
+  oneof kind {
+    Counter counter = 10;
+    UpDownCounter up_down_counter = 11;
+    Histogram histogram = 12;
+    Gauge gauge = 13;
+  }
+
+  message GlobalScope {}
+  message SharedScope {}
+  message ServiceScope {
+    string service = 1;
+  }
+
+  message Label {
+    string key = 1;
+    optional string description = 2;
+  }
+
+  // A monotonic sum.
+  message Counter {}
+  // A sum that increases and decreases.
+  message UpDownCounter {}
+  message Histogram {
+    // Advisory explicit bucket boundaries, strictly increasing; used when the
+    // destination aggregates explicit buckets.
+    repeated double buckets = 1;
+  }
+  // The last measured value.
+  message Gauge {}
+  // The id of the innermost domain whose directory holds the declaration.
+  // Empty when none does.
+  string domain = 14;
+  // The declaration's `tags` option: key/value classification for policies
+  // to read. Its own: its domain's tags are the domain's.
+  map<string, string> tags = 15;
+}
+
+message ServiceUsage {
+  string service = 1;
+
+  repeated Record records = 2;
+
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+    repeated Operation operations = 2;
+  }
+
+  message Operation {
+    oneof type {
+      EndpointCall endpoint_call = 1;
+      ServiceClient service_client = 2;
+      BaseUrl base_url = 3;
+    }
+
+    message EndpointCall {
+      string endpoint = 1;
+    }
+    // A client for the service, as the config's `clients` list declares.
+    message ServiceClient {}
+    // The service looked up in code for its URL (`encore::env::service` in
+    // Rust, `encore.env.service` in Python, `env.Service` in Go, `service`
+    // from `@encore.dev/sdk/env` in TypeScript), or a client for
+    // it made in code (`ServiceClient::new`, `service_client`,
+    // `NewServiceClient`, `serviceClient`): the caller makes its own requests
+    // to it.
+    message BaseUrl {}
+  }
+}
+
+// A service's lookups of a frontend in code (`encore::env::frontend` in
+// Rust, `encore.env.frontend` in Python, `env.Frontend` in Go, `frontend`
+// from `@encore.dev/sdk/env` in TypeScript): it links to the frontend,
+// as to send a user there.
+message FrontendUsage {
+  string frontend = 1;
+  repeated Record records = 2;
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+  }
+}
+
+// A service's lookups of a gateway in code (`encore::env::gateway`,
+// `encore.env.gateway`, `env.Gateway`, `gateway` from
+// `@encore.dev/sdk/env`): it links to the gateway, as to hand its URL
+// to a client outside the app.
+message GatewayUsage {
+  string gateway = 1;
+  repeated Record records = 2;
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+  }
+}
+
+message ResourceUsage {
+  repeated ServiceUsage services = 1;
+  repeated SQLDatabaseUsage sql_databases = 2;
+  repeated BucketUsage buckets = 3;
+  repeated PubSubTopicUsage pubsub_topics = 4;
+  repeated PubSubSubscriptionUsage pubsub_subscriptions = 5;
+  repeated SecretUsage secrets = 7;
+  repeated RedisDatabaseUsage redis_databases = 8;
+  repeated MetricUsage metrics = 9;
+  repeated ConfigUsage configs = 10;
+  // The environment variables the service's code reads.
+  repeated EnvVarUsage env_vars = 11;
+  // The frontends and gateways whose URL the service's code looks up.
+  repeated FrontendUsage frontends = 12;
+  repeated GatewayUsage gateways = 13;
+  repeated ClickHouseDatabaseUsage clickhouse_databases = 14;
+}
+
+message Secret {
+  string name = 1;
+  optional SecretDef def = 2;
+  schema.v2.Schema value_schema = 3;     // Schema of the secret value (defaults to string)
+
+  oneof scope {
+    GlobalScope global = 5; // indicates it is automatically provided to all services
+    SharedScope shared = 6; // indicates it can be used by multiple services, and usage is tracked
+    ServiceScope local = 7; // indicates it is namespaced to a specific service
+  }
+
+  message GlobalScope {}
+  message SharedScope {}
+  message ServiceScope {
+    string service = 1;
+  }
+}
+
+message SecretDef {
+  source.v1.SpanRef defined_at = 1;
+  optional string doc = 2;
+  // The id of the innermost domain whose directory holds the declaration.
+  // Empty when none does.
+  string domain = 3;
+  // The declaration's `tags` option: key/value classification for policies
+  // to read. Its own: its domain's tags are the domain's.
+  map<string, string> tags = 4;
+}
+
+message SecretUsage {
+  string secret = 1; // The secret key name
+  repeated Record records = 2;
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+  }
+}
+
+// A variable an `.env` file sets: the `.env` and `.env.local` beside a
+// service's `encore.service.json` for that service's, the app root's for the
+// whole app. A name `.env.local` sets takes its value from there; `$NAME`
+// resolves within the two files alone (parser ADR 0012).
+//
+// A value may read secrets, where a file writes `${secret:<name>}`: their
+// values are no file's to know, so such a value is `template`, resolved where
+// a process of the service starts, from the secrets given to that service.
+// Each secret it reads is one the service is given (the service's own of
+// that name, or a shared or global one), and a service given the variable
+// counts as reading it (`ResourceUsage.secrets`).
+message DotEnvVar {
+  string name = 1;
+  // The value, when it reads no secret. Empty when `template` is set.
+  string value = 2;
+  // The line that set it.
+  source.v1.SpanRef defined_at = 3;
+  // The value, when it reads a secret: text and secrets, in order. A deployer
+  // that gives the variable reads it, and never `value`.
+  Template template = 4;
+
+  message Template {
+    repeated Part parts = 1;
+
+    message Part {
+      oneof part {
+        // Text, as it is.
+        string text = 1;
+        // The name of a secret, as the code declares it, whose value goes
+        // here.
+        string secret = 2;
+      }
+    }
+  }
+}
+
+// Where code reads an environment variable. Only a read that writes out the
+// variable's name is recorded (`os.Getenv("PORT")`, not `os.Getenv(key)`),
+// and recording one grants nothing: it is what the code is seen to read,
+// best effort (parser ADR 0011).
+message EnvVarUsage {
+  string name = 1;
+  repeated Record records = 2;
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+    // Read when the code is compiled (Rust's `env!`), not when it runs.
+    bool at_build = 2;
+  }
+}
+
+// A configuration value a service reads, declared in code with a type. The
+// type is what `json_schema` describes: a value is valid when it satisfies it.
+message Config {
+  string name = 1;
+  optional ConfigDef def = 2;
+
+  // The JSON Schema (2020-12) of the config's value, derived from the declared
+  // type, with Encore's extension keywords (`x-encore-secret` marks a field
+  // that reads a secret instead of holding a value; see encore_appconfig).
+  // JSON text.
+  string json_schema = 3;
+
+  oneof scope {
+    GlobalScope global = 5; // provided to every service
+    SharedScope shared = 6; // one value for the app; reading it is tracked
+    ServiceScope local = 7; // the declaring service's own
+  }
+
+  message GlobalScope {}
+  message SharedScope {}
+  message ServiceScope {
+    string service = 1;
+  }
+}
+
+message ConfigDef {
+  source.v1.SpanRef defined_at = 1;
+  optional string doc = 2;
+  // The id of the innermost domain whose directory holds the declaration.
+  // Empty when none does.
+  string domain = 3;
+  // The declaration's `tags` option: key/value classification for policies
+  // to read. Its own: its domain's tags are the domain's.
+  map<string, string> tags = 4;
+}
+
+// A service's reads of a config. A global config has none: it is everyone's.
+message ConfigUsage {
+  string config = 1; // The config key name
+  repeated Record records = 2;
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+  }
+}
+
+// A service's recordings to a shared metric. Service and global metrics have
+// no usage.
+message MetricUsage {
+  string metric = 1; // The metric key name
+  repeated Record records = 2;
+  message Record {
+    source.v1.SpanRef recorded_at = 1;
+  }
+}
+
+// A Request Context field: a typed value that travels with a request through
+// the app, set by gateway middleware or by a service for the calls it makes,
+// and read by the services the request reaches. Declared once, app-wide.
+message ContextField {
+  string name = 1;
+  optional ContextFieldDef def = 2;
+
+  // The JSON Schema (2020-12) of the field's value, derived from the declared
+  // type, in the form `Config.json_schema` is. JSON text.
+  string json_schema = 3;
+
+  // Whether the field also travels on Pub/Sub messages published with it set,
+  // to the context of the handlers that receive them.
+  bool pubsub = 4;
+
+  // Whether the value is put on the request's spans, as an attribute.
+  bool trace = 5;
+}
+
+message ContextFieldDef {
+  source.v1.SpanRef defined_at = 1;
+  optional string doc = 2;
+  // The id of the innermost domain whose directory holds the declaration.
+  // Empty when none does.
+  string domain = 3;
+  // The declaration's `tags` option: key/value classification for policies
+  // to read. Its own: its domain's tags are the domain's.
+  map<string, string> tags = 4;
+}
+

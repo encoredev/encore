@@ -1,0 +1,5 @@
+# The fixture's check spec: `encore check < check.txt` from this directory.
+
+curl / -f -s
+curl /whoami -f -s
+curl /greetings -f -s

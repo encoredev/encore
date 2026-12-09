@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs the Python driver against $CONFORMANCE_TARGET: the transcript on
+# stdout; uv's own output, as everything else, goes to stderr.
+set -e
+cd "$(dirname "$0")"
+# No __pycache__ in encore_gen, which holds only what the generator writes.
+export PYTHONDONTWRITEBYTECODE=1
+exec uv run --quiet --project . python driver.py

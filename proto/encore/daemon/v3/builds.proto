@@ -1,0 +1,313 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// Builds is what is made from an app's source rather than run from it: a
+// build, a check that the app starts and answers, and generated clients. Each
+// is a stream of what it does, ending with how it went.
+service Builds {
+  // Build builds the app's services, as folders or as images.
+  rpc Build(BuildRequest) returns (stream BuildEvent);
+
+  // Check starts the app in a run of its own, runs commands against it, and
+  // tears it down.
+  rpc Check(CheckRequest) returns (stream CheckEvent);
+
+  // GenClients regenerates the clients services call each other with.
+  rpc GenClients(GenClientsRequest) returns (stream CommandEvent);
+
+  // GenOpenApi writes an OpenAPI document of the app's HTTP APIs: some of
+  // its services', as they serve them or as a gateway exposes them. The
+  // document is the command's stdout; what it leaves out, its stderr.
+  rpc GenOpenApi(GenOpenApiRequest) returns (stream CommandEvent);
+}
+
+message BuildRequest {
+  WorkspaceRef workspace = 1;
+  // A service-set expression selecting the services to build. Empty builds
+  // them all.
+  string services = 2;
+  reserved 3;
+  // The most services to build at once. 0 uses the number of CPUs.
+  uint32 concurrency = 4;
+  // Render diagnostics with ANSI color. The client says, since the daemon,
+  // which renders them, cannot see the client's terminal.
+  bool color = 5;
+  // The target OS/arch of image outputs ("linux/amd64"). Empty is
+  // linux/<host-arch>.
+  string platform = 6;
+  // The kind of output and its parameters. Unset is `dist` with its default
+  // directory.
+  oneof output {
+    DistOutput dist = 7;
+    OciOutput oci = 8;
+    DockerOutput docker = 9;
+  }
+  // The path of the image-groups file (encore.build.toml). Empty uses the one
+  // in the app root when there is one. Only for oci and docker.
+  string build_config = 10;
+  // Ignore the image-groups file, and put the selected services that share a
+  // base image into one image, named after the base. Only for oci and docker.
+  bool group_by_base_image = 14;
+  // Assemble OCI images without a daemon instead of with `docker buildx`.
+  // Only for oci and docker.
+  bool native = 11;
+  // The client's own environment, each entry "KEY=VALUE". Build toolchains
+  // are found on PATH and configured through the environment, so a build
+  // resolving them against the daemon's can pick other tools than the same
+  // command in the developer's shell. Empty means "not supplied": the
+  // daemon's own is used.
+  repeated string environ = 12;
+  // The directory to write the build's metadata to: the app metadata it was
+  // built from (meta), its source information (repo_info), what it built
+  // (build_info), and each database's migrations (migrations/<database>/).
+  // An absolute path. Empty writes none.
+  string metadata_out = 13;
+  // The optional integrations to compile into the services' runtimes, each
+  // "all", "none" or "category:name" ("cloud:aws", "cloud:gcp"). Empty uses
+  // the app's `build.include` setting, which defaults to all.
+  repeated string integrations = 15;
+  // The directory to write the static frontends (encore.frontend.json) the
+  // build builds to, each into <frontends_out>/<name>/. An absolute path.
+  // Empty: `dist` writes them to <output_dir>/frontends/; `oci` and `docker`
+  // build none.
+  string frontends_out = 16;
+  // The frontends to build, by name. Empty builds every static frontend of
+  // the app. A name the app has no static frontend of fails the build.
+  repeated string frontends = 17;
+  // Build no frontends, where `dist` would by default.
+  bool no_frontends = 18;
+  // The path of a file of environment variables a deployer gives the build
+  // commands of the services and static frontends, over what the app's `.env`
+  // files set: TOML, `[all]` for every one of them and `[<name>]` for a
+  // service's or static frontend's own, over `[all]`'s. The values may be
+  // secrets, and reach no image, build cache or metadata. An absolute path.
+  // Empty gives none.
+  string build_env = 19;
+  // The URL of each gateway a static frontend calls, for the environment the
+  // build is for: `{gateway}` stands for the gateway's name
+  // (`https://{gateway}.staging.example.com`). Each frontend is given the URL
+  // of each gateway in its `gateways` as its gateway URL variables
+  // (ENCORE_GATEWAY_URL_<NAME> and the bundlers' prefixed copies), under
+  // what the `.env` files and build_env give it. Empty gives a gateway no URL
+  // unless gateway_urls does.
+  string gateway_url_template = 20;
+  // A gateway's URL by its name, over gateway_url_template's: one reached at
+  // a URL of its own, such as a custom domain.
+  map<string, string> gateway_urls = 21;
+}
+
+// DistOutput collects per-service folders under <output_dir>/release/<service>/.
+message DistOutput {
+  // output_dir defaults to `dist` next to encore.app.json when empty.
+  string output_dir = 1;
+}
+
+// OciOutput writes each image as an OCI layout under <output_dir>/<name>/.
+message OciOutput {
+  // output_dir defaults to `<dist>/images` when empty.
+  string output_dir = 1;
+  // tag, if set, records the image's org.opencontainers.image.ref.name. May
+  // contain the {name} placeholder (the image name).
+  string tag = 2;
+}
+
+// DockerOutput assembles an image and loads it into the local Docker daemon, or
+// pushes it to the registry named by `tag` when `push` is set.
+message DockerOutput {
+  // tag is the image reference; may contain the {name} placeholder. Required.
+  string tag = 1;
+  // push pushes to the registry named by `tag` instead of loading into the
+  // local Docker daemon.
+  bool push = 2;
+}
+
+// BuildEvent is a single structured message in a build's event stream (the
+// `Build` RPC), mirroring Event. Both the interactive TUI and the plain
+// renderer consume the same stream; the plain renderer prints `output`/
+// `diagnostic` and ignores the rest, so there is no second daemon code path.
+message BuildEvent {
+  oneof msg {
+    BuildStarted started = 1;
+    BuildServiceState service_state = 2;
+    BuildOutput output = 3;
+    BuildDiagnostic diagnostic = 4;
+    BuildExit exit = 5;
+    BuildImage image = 7;
+  }
+  // ts is the daemon's wall-clock time the event was emitted. Every message
+  // carries it so either renderer (TUI or plain) can prefix its logs with a
+  // timestamp; the CLI stamps nothing itself, it only formats this for display.
+  google.protobuf.Timestamp ts = 6;
+}
+
+// BuildImage reports an image that was built.
+message BuildImage {
+  // name is the image name: its image group's, or its service's.
+  string name = 1;
+}
+
+// BuildTargetKind is the kind of artifact a build produces.
+enum BuildTargetKind {
+  BUILD_TARGET_KIND_UNSPECIFIED = 0;
+  BUILD_TARGET_KIND_DIST = 1;
+  BUILD_TARGET_KIND_OCI = 2;
+  BUILD_TARGET_KIND_DOCKER = 3;
+}
+
+// BuildStarted announces the build's identity and the number of services it
+// will build.
+message BuildStarted {
+  string app = 1;
+  BuildTargetKind target = 2;
+  uint32 service_count = 3;
+}
+
+// BuildStatus is a service's position in the build lifecycle.
+enum BuildStatus {
+  BUILD_STATUS_UNSPECIFIED = 0;
+  BUILD_STATUS_PENDING = 1;
+  BUILD_STATUS_BUILDING = 2;
+  BUILD_STATUS_PACKAGING = 3;
+  BUILD_STATUS_DONE = 4;
+  BUILD_STATUS_FAILED = 5;
+}
+
+// BuildServiceState reports a per-service build lifecycle change. `detail` is
+// terminal-only: a one-line reason on FAILED (or the packaging target on
+// PACKAGING). Streaming progress flows as BuildOutput, not detail.
+message BuildServiceState {
+  string service = 1;
+  BuildStatus status = 2;
+  optional string detail = 3;
+}
+
+// BuildOutput is a chunk of what a process wrote, tagged with the service
+// whose build wrote it ("" for what the build says about itself).
+message BuildOutput {
+  bytes stdout = 1;
+  bytes stderr = 2;
+  string service = 3;
+}
+
+// BuildDiagnostic is a compile/parse diagnostic — a Problem, mirroring
+// Diagnostic.
+message BuildDiagnostic {
+  bool warning = 1; // false = error, true = warning
+  string summary = 2;
+  string rendered = 3;
+  bool fatal = 4; // fatal means nothing can be built
+}
+
+// BuildExit reports that the build has finished, with the overall exit code.
+message BuildExit {
+  int32 code = 1;
+}
+
+message CheckRequest {
+  WorkspaceRef workspace = 1;
+  // The commands to run against the app, in order, once it is ready: its
+  // gateways serving, and the services of its service set and the databases
+  // they use up. With none the check is only that the app starts.
+  repeated SpecCommand commands = 2;
+  // How long to wait for the app to become ready. 0 means the default (60
+  // seconds).
+  uint32 ready_timeout_seconds = 3;
+  // Render diagnostics with ANSI color. See BuildRequest.color.
+  bool color = 4;
+  // The client's own environment, each entry "KEY=VALUE". See
+  // BuildRequest.environ.
+  repeated string environ = 5;
+}
+
+// SpecCommand is one command in a check spec.
+message SpecCommand {
+  oneof cmd {
+    CurlCommand curl = 1;
+  }
+}
+
+// CurlCommand runs `curl -s [args...] <app-url><path>` against the running app.
+message CurlCommand {
+  // The request path, starting with '/'. The daemon builds the full URL and
+  // appends it after `args`, so the args cannot redirect the request via a
+  // positional URL of their own.
+  string path = 1;
+  // Extra arguments passed to curl verbatim, e.g. ["-i", "-X", "POST"]. An
+  // HTTP status of 400 or above fails the command (curl --fail-with-body)
+  // unless they pick how curl fails themselves: -f, --fail,
+  // --fail-with-body, or --no-fail to expect an error status.
+  repeated string args = 2;
+}
+
+// CheckEvent is a single message in a check's event stream (the `Check` RPC).
+message CheckEvent {
+  oneof msg {
+    // Diagnostic/log output from the daemon and the app, for the client's
+    // stderr. Command results arrive as `result`, never here.
+    CommandOutput output = 1;
+    // The outcome of one spec command.
+    SpecCommandResult result = 2;
+    // The final message: every command ran, or the check failed early.
+    SpecComplete complete = 3;
+  }
+}
+
+// SpecCommandResult is the outcome of a single spec command.
+message SpecCommandResult {
+  // index is the command's 1-based position; total is the command count.
+  int32 index = 1;
+  int32 total = 2;
+  // display is the command's human-readable rendering, for framing the result.
+  string display = 3;
+  // The command's captured output, and its exit code (-1 when it could not be
+  // run at all).
+  bytes stdout = 4;
+  bytes stderr = 5;
+  int32 exit_code = 6;
+}
+
+// SpecComplete ends a check.
+message SpecComplete {
+  // succeeded counts the commands that exited 0, out of total.
+  int32 succeeded = 1;
+  int32 total = 2;
+  // error is why the check failed to run (e.g. the app failed to start);
+  // empty when every command was executed.
+  string error = 3;
+  // services_ready counts the services of the app's service set that were
+  // up before the commands ran, out of services_total. The commands run
+  // only once every one is, and every database they use.
+  int32 services_ready = 4;
+  int32 services_total = 5;
+}
+
+message GenClientsRequest {
+  WorkspaceRef workspace = 1;
+  // A service-set expression selecting the services whose clients to
+  // regenerate. Empty regenerates every service's.
+  string services = 2;
+  // Render diagnostics with ANSI color. See BuildRequest.color.
+  bool color = 3;
+  // The client's own environment, each entry "KEY=VALUE", which the
+  // services' packages are installed again in when their SDK dependency is
+  // made this Encore's. See BuildRequest.environ.
+  repeated string environ = 4;
+}
+
+message GenOpenApiRequest {
+  WorkspaceRef workspace = 1;
+  // A service-set expression selecting the services to describe. Empty
+  // describes them all.
+  string services = 2;
+  // The gateway to describe them through: only what it exposes, at the paths
+  // it takes them at. Empty describes the services' own APIs.
+  string gateway = 3;
+  // Write the document as YAML rather than JSON.
+  bool yaml = 4;
+  // Render diagnostics with ANSI color. See BuildRequest.color.
+  bool color = 5;
+}

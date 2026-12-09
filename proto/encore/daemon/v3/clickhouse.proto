@@ -1,0 +1,323 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+
+// ClickHouseDatabases is an app's local ClickHouse databases, on the app's
+// local ClickHouse server (one per app and infra namespace). Whatever a
+// request needs — the server, the database, its migrations — is started or
+// made first; the workspace need not be open. Everything here runs as the
+// server's superuser (`default`) unless it says otherwise.
+service ClickHouseDatabases {
+  // List lists the ClickHouse databases the app declares, and the server
+  // they are on.
+  rpc List(ListClickHouseDatabasesRequest) returns (ListClickHouseDatabasesResponse);
+
+  // Connect returns how to connect to a database, as the superuser or as a
+  // user of an access level.
+  rpc Connect(ConnectClickHouseDatabaseRequest) returns (ConnectClickHouseDatabaseResponse);
+
+  // Query runs SQL against a database and returns its result as data.
+  rpc Query(QueryClickHouseDatabaseRequest) returns (QueryClickHouseDatabaseResponse);
+
+  // Tables describes a database's tables and their columns, from
+  // `system.tables`, `system.columns` and `system.parts`.
+  rpc Tables(ClickHouseTablesRequest) returns (ClickHouseTablesResponse);
+
+  // Migrations reports each database's migrations and which are applied. It
+  // starts nothing unless asked to: a server that is not running is reported
+  // as having nothing applied.
+  rpc Migrations(ClickHouseMigrationsRequest) returns (ClickHouseMigrationsResponse);
+
+  // Migrate moves a database's schema to another version.
+  rpc Migrate(MigrateClickHouseDatabaseRequest) returns (MigrateClickHouseDatabaseResponse);
+
+  // Reset drops databases and creates them again, migrated.
+  rpc Reset(ResetClickHouseDatabasesRequest) returns (ResetClickHouseDatabasesResponse);
+
+  // Queries lists the queries running on the server now, and those that ran
+  // recently (`system.processes`, `system.query_log`), newest first: the
+  // explorer's query history.
+  rpc Queries(ClickHouseQueriesRequest) returns (ClickHouseQueriesResponse);
+}
+
+message ListClickHouseDatabasesRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ListClickHouseDatabasesResponse {
+  // The app's ClickHouse databases, sorted by name.
+  repeated ClickHouseDatabaseInfo databases = 1;
+  // The server they are on. Unset when the app has none.
+  ClickHouseServerInfo server = 2;
+}
+
+// ClickHouseDatabaseInfo is one of the app's ClickHouse databases.
+message ClickHouseDatabaseInfo {
+  // The Encore name of the database.
+  string name = 1;
+  // Its name on the server.
+  string cloud_name = 2;
+  // Whether the server is running and the database is on it.
+  bool running = 3;
+  // The services that use it, sorted.
+  repeated string services = 4;
+}
+
+// ClickHouseServerInfo is the app's local ClickHouse server.
+message ClickHouseServerInfo {
+  // How it is run: "native" or "docker" (the `clickhouse.driver` setting).
+  string driver = 1;
+  // The ClickHouse version it runs, when known.
+  string version = 2;
+  // Whether the daemon runs it now.
+  bool running = 3;
+  // The base URL of its HTTP interface, while it runs.
+  string http_url = 4;
+  // The port of its native protocol on 127.0.0.1, while it runs.
+  uint32 native_port = 5;
+  // The directory it keeps its data in, whether or not it has been made.
+  string data_dir = 6;
+  // What runs it: the binary, or the container.
+  string location = 7;
+}
+
+// ClickHouseAccess is a level of access to a database.
+enum ClickHouseAccess {
+  // The server's superuser.
+  CLICKHOUSE_ACCESS_UNSPECIFIED = 0;
+  // SELECT and SHOW.
+  CLICKHOUSE_ACCESS_READ = 1;
+  // And INSERT, ALTER UPDATE and ALTER DELETE.
+  CLICKHOUSE_ACCESS_WRITE = 2;
+  // Anything on the database.
+  CLICKHOUSE_ACCESS_ADMIN = 3;
+}
+
+message ConnectClickHouseDatabaseRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the database. Empty is the app's only one.
+  string database = 2;
+  // The level to connect at. Unspecified connects as the superuser.
+  ClickHouseAccess access = 3;
+}
+
+message ConnectClickHouseDatabaseResponse {
+  // `http://<user>:<password>@<host>:<port>/<database>`: through the
+  // workspace's ClickHouse proxy when its session is serving, else the
+  // server itself, which is good for as long as it runs.
+  string url = 1;
+  string user = 2;
+  string password = 3;
+  // The database's name on the server.
+  string database = 4;
+  // The server's native protocol, on 127.0.0.1, for `clickhouse client`.
+  uint32 native_port = 5;
+}
+
+message QueryClickHouseDatabaseRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the database. Empty is the app's only one.
+  string database = 2;
+  string sql = 3;
+  // Each `{name:Type}` parameter's value, as ClickHouse's text for its type.
+  map<string, string> params = 4;
+  // Refuse writes (`readonly = 2`).
+  bool read_only = 5;
+  // The most rows to return; 0 for 1,000. At most 10,000, and no more
+  // than 16 MiB of cells: past either, `truncated` is set.
+  uint32 max_rows = 6;
+}
+
+message QueryClickHouseDatabaseResponse {
+  repeated ClickHouseColumn columns = 1;
+  repeated ClickHouseRow rows = 2;
+  // Whether the query had more rows than were returned.
+  bool truncated = 3;
+  ClickHouseQueryStats stats = 4;
+}
+
+// ClickHouseColumn is a result's column.
+message ClickHouseColumn {
+  string name = 1;
+  // Its type, as ClickHouse names it ("UInt64", "Nullable(String)").
+  string type = 2;
+}
+
+// ClickHouseRow is one row: a cell per column, each its value as JSON.
+// 64-bit and wider integers that don't fit a double, decimals, dates and
+// times are JSON strings.
+message ClickHouseRow {
+  repeated string cells = 1;
+}
+
+// ClickHouseQueryStats is what the server reports of a query.
+message ClickHouseQueryStats {
+  string query_id = 1;
+  uint64 read_rows = 2;
+  uint64 read_bytes = 3;
+  uint64 written_rows = 4;
+  uint64 elapsed_ms = 5;
+}
+
+message ClickHouseTablesRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the database. Empty is the app's only one.
+  string database = 2;
+  // One table's alone; empty for every table.
+  string table = 3;
+}
+
+message ClickHouseTablesResponse {
+  repeated ClickHouseTable tables = 1;
+}
+
+// ClickHouseTable is one table of a database.
+message ClickHouseTable {
+  string name = 1;
+  string engine = 2;
+  string sorting_key = 3;
+  string primary_key = 4;
+  string partition_key = 5;
+  // Its TTL expression, if it has one.
+  string ttl = 6;
+  // How many rows it has, when the engine knows.
+  optional uint64 total_rows = 7;
+  uint64 bytes_on_disk = 8;
+  uint64 compressed_bytes = 9;
+  uint64 uncompressed_bytes = 10;
+  // Its active parts.
+  uint64 parts = 11;
+  string comment = 12;
+  string create_table_query = 13;
+  repeated ClickHouseTableColumn columns = 14;
+}
+
+// ClickHouseTableColumn is one column of a table.
+message ClickHouseTableColumn {
+  string name = 1;
+  string type = 2;
+  // DEFAULT, MATERIALIZED, ALIAS or EPHEMERAL; empty for none.
+  string default_kind = 3;
+  string default_expression = 4;
+  string codec = 5;
+  string comment = 6;
+  bool in_sorting_key = 7;
+  bool in_primary_key = 8;
+  bool in_partition_key = 9;
+}
+
+message ClickHouseMigrationsRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the database. Empty reports every database.
+  string database = 2;
+  // Start the server first if it is not running, so that what is applied is
+  // read rather than not known.
+  bool start = 3;
+  // Include each migration's SQL, read from its files.
+  bool sql = 4;
+}
+
+message ClickHouseMigrationsResponse {
+  repeated ClickHouseDatabaseMigrations databases = 1;
+}
+
+// ClickHouseDatabaseMigrations is where one database's schema is.
+message ClickHouseDatabaseMigrations {
+  string database = 1;
+  // The current schema version; unset when no migration is applied.
+  optional uint64 version = 2;
+  // Whether a migration failed part-way and left the database dirty.
+  bool dirty = 3;
+  // The database's migrations, newest first.
+  repeated ClickHouseMigration migrations = 4;
+  // Whether the database has been created. Unset when the server is not
+  // running.
+  optional bool exists = 5;
+}
+
+// ClickHouseMigration is one migration of a database. Its fields are
+// numbered as PostgresMigration's.
+message ClickHouseMigration {
+  uint64 number = 1;
+  // The up file's name.
+  string filename = 2;
+  string description = 3;
+  bool applied = 4;
+  // The down file's name; empty when it has none.
+  string down_filename = 5;
+  optional string sql = 6;
+  optional string down_sql = 7;
+}
+
+message MigrateClickHouseDatabaseRequest {
+  WorkspaceRef workspace = 1;
+  string database = 2;
+  Operation operation = 3;
+  // For UP and DOWN the number of steps (unset or 0 means "all"; a negative
+  // one is refused); for TO the target version; for SET the version to force.
+  optional int64 count = 4;
+
+  enum Operation {
+    OPERATION_UNSPECIFIED = 0;
+    OPERATION_UP = 1;
+    OPERATION_DOWN = 2;
+    OPERATION_TO = 3;
+    OPERATION_SET = 4;
+  }
+}
+
+message MigrateClickHouseDatabaseResponse {
+  optional uint64 version = 1;
+  bool dirty = 2;
+}
+
+message ResetClickHouseDatabasesRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore names of the databases to reset. Must be empty when `all` is
+  // set.
+  repeated string databases = 2;
+  // Reset every database the app declares.
+  bool all = 3;
+}
+
+message ResetClickHouseDatabasesResponse {
+  // The databases that were reset, sorted.
+  repeated string databases = 1;
+}
+
+message ClickHouseQueriesRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the database whose queries to list; empty for the
+  // whole server's.
+  string database = 2;
+  // The most finished queries to list; 0 for 100. At most 1,000.
+  uint32 limit = 3;
+}
+
+message ClickHouseQueriesResponse {
+  // The running ones first, then the finished ones, newest first.
+  repeated ClickHouseQueryInfo queries = 1;
+}
+
+// ClickHouseQueryInfo is a query the server ran, or is running.
+message ClickHouseQueryInfo {
+  string query_id = 1;
+  string query = 2;
+  // The user it ran as: a service's (`svc_<service>`), `encore_app`, or
+  // `default`.
+  string user = 3;
+  // "Running", "QueryFinish", "ExceptionBeforeStart" or
+  // "ExceptionWhileProcessing".
+  string state = 4;
+  uint64 started_unix_ms = 5;
+  uint64 duration_ms = 6;
+  uint64 read_rows = 7;
+  uint64 read_bytes = 8;
+  uint64 written_rows = 9;
+  uint64 result_rows = 10;
+  uint64 memory_usage = 11;
+  // Why it failed, if it did.
+  string exception = 12;
+}

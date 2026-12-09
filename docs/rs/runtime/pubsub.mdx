@@ -1,0 +1,1177 @@
+---
+title: "encore::pubsub"
+toc: true
+---
+
+Pub/Sub topics and subscriptions.
+
+Declare topics and subscriptions as module-level `static`s. Topics are typed
+by their message payload, and subscriptions bind a topic to an async handler
+function:
+
+```rust
+use encore::pubsub::{Message, Subscription, Topic};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+struct SignupEvent {
+    user_id: String,
+}
+
+static SIGNUPS: Topic<SignupEvent> = Topic::new("signups");
+
+#[encore::pubsub::register]
+static WELCOME: Subscription<SignupEvent> =
+    Subscription::new(&SIGNUPS, "send-welcome", send_welcome);
+
+async fn send_welcome(msg: Message<SignupEvent>) -> Result<(), encore::Error> {
+    println!("welcome, {}", msg.data.user_id);
+    Ok(())
+}
+
+async fn signed_up(user_id: String) -> Result<(), encore::Error> {
+    SIGNUPS.publish(&SignupEvent { user_id }).await?;
+    Ok(())
+}
+```
+
+## Encodings
+
+A topic's second type parameter specifies its wire encoding: [`Json`](#json) by
+default, [`Raw`](#raw) for raw byte payloads, or `Protobuf` when the `protobuf`
+feature is enabled. Because the encoding is part of the topic's type,
+publishers and subscribers stay in agreement and Encore can read it
+statically.
+
+## Ordered topics
+
+An [`OrderedTopic`](#orderedtopic) delivers messages sharing the same ordering key in the
+order they were published. Pass the ordering key when calling `publish`.
+
+## Batches
+
+`publish_batch` publishes up to [`MAX_BATCH_SIZE`](#max_batch_size) messages in fewer
+round-trips than individual publishes, returning message IDs in input order.
+Batch publishing is not atomic: on partial failure, [`BatchError`](#batcherror) reports
+which messages succeeded and which failed. On an ordered topic, messages
+sharing a key are published in order, and if one fails, subsequent messages
+with that key are not published.
+
+## References
+
+Encore infers service permissions from direct method calls on a `Topic`. To
+pass a topic to helper functions, create a permission-scoped reference via
+[`Topic::reference`](#topicreference) with [`perms::Publisher`](/rs/runtime/pubsub-perms#publisher), and accept the [`Publisher`](#publisher)
+(or [`OrderedPublisher`](#orderedpublisher)) trait in the helper.
+
+## Starting subscriptions
+
+Rust `static`s are lazy, so subscriptions must be started explicitly.
+Annotate subscriptions with [`#[encore::pubsub::register]`](#register)
+so [`crate::initialize`](/rs/runtime/encore-dev#initialize) or [`crate::run_blocking`](/rs/runtime/encore-dev#run_blocking) starts them
+automatically; otherwise call [`Subscription::start`](#subscriptionstart) manually.
+
+## Testing
+
+Under `encore test`, each test has an isolated Pub/Sub scope and
+subscriptions do not run automatically. Inspect messages published during a
+test with [`testing::published`](/rs/runtime/testing#published), and invoke
+subscription handlers explicitly with
+[`testing::deliver`](/rs/runtime/testing#deliver).
+
+## Modules
+
+- [`encore::pubsub::perms`](/rs/runtime/pubsub-perms): Permission marker types for [`TopicRef`](#topicref). Each permission corresponds to a trait in [`pubsub`](/rs/runtime/encore-dev).
+
+## Structs
+
+### Message
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L117" />
+
+```rust
+pub struct Message<T> {
+    pub id: String,
+    pub data: T,
+    pub raw_data: Vec<u8>,
+    pub attributes: std::collections::HashMap<String, String>,
+    pub publish_time: std::time::SystemTime,
+    pub delivery_attempt: u32,
+    pub ordering_key: Option<String>,
+}
+```
+
+A Pub/Sub message delivered to a subscription handler.
+
+Implements `Clone`, `Debug`.
+
+#### Message.id
+
+Unique message ID within the topic.
+
+#### Message.data
+
+Decoded message payload.
+
+#### Message.raw_data
+
+Raw encoded message bytes before decoding.
+
+#### Message.attributes
+
+Attributes published alongside the message.
+
+On delivered messages, internal `encore_ctx_*` Request Context
+attributes are stripped and exposed through [`crate::reqctx`](/rs/runtime/reqctx) instead;
+messages returned by [`testing::published`](/rs/runtime/testing#published) retain them as published.
+
+#### Message.delivery_attempt
+
+1-based delivery attempt number. On GCP, it counts the message's failed
+deliveries plus one, so a message redelivered because an earlier one
+with its ordering key failed may keep its number.
+
+#### Message.ordering_key
+
+Ordering key set when published to an [`OrderedTopic`](#orderedtopic).
+
+### Topic
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L216" />
+
+```rust
+pub struct Topic<T, E = Json, O = Unordered> { /* private fields */ }
+```
+
+A Pub/Sub topic carrying messages of type `T` with encoding `E`.
+
+#### Topic::new
+
+```rust
+pub const fn new(name: &'static str) -> Self
+```
+
+Declares a Pub/Sub topic.
+
+This constructor is `const` so it can initialize a module-scope `static`,
+whose type specifies the message type and encoding. Chain option methods
+directly onto the declaration:
+
+```rust
+use encore::pubsub::{OrderedTopic, Raw, Topic};
+
+static EVENTS: Topic<String> = Topic::new("events");
+static PAYMENTS: Topic<String> = Topic::new("payments").exactly_once();
+static BLOBS: Topic<Vec<u8>, Raw> = Topic::new("blobs");
+static CHANGES: OrderedTopic<String> = OrderedTopic::new("changes");
+```
+
+#### Topic::named
+
+```rust
+pub const fn named(name: &'static str) -> Self
+```
+
+References an existing topic declared by another service (possibly in
+another language). To declare a new topic, use [`Topic::new`](#topicnew).
+
+`name` must be a string literal so Encore can resolve it statically.
+Topic options are defined at the original declaration, not on `named`.
+Ensure that `T` and `E` match the declaring topic's schema, as
+cross-language types cannot be checked by Rust's type checker.
+
+```rust
+static SIGNUPS: encore::pubsub::Topic<String> = encore::pubsub::Topic::named("signups");
+```
+
+#### Topic::exactly_once
+
+```rust
+pub const fn exactly_once(self) -> Self
+```
+
+Configures the topic for exactly-once delivery instead of at-least-once.
+
+#### Topic::tag
+
+```rust
+pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self
+```
+
+Attaches a key/value tag to the topic (for example, `.tag("data", "pci")`)
+for policy and governance tooling.
+
+Call once per tag with unique keys. Both `key` and `value` must be string
+literals so Encore can parse them statically. Keys must start with a
+letter, contain only lowercase letters, digits, `_`, and `-`, and must
+not start with `encore` (reserved for Encore's own tags). Values use the
+same character set or may be empty. Each key and value is at most 63
+characters, and a topic may have at most 32 tags.
+
+```rust
+use encore::pubsub::Topic;
+
+static PAYMENTS: Topic<String> = Topic::new("payments").tag("data", "pci");
+```
+
+#### Topic::name
+
+```rust
+pub const fn name(&self) -> &'static str
+```
+
+Returns the name this topic was declared with.
+
+#### Topic::reference
+
+```rust
+pub const fn reference<P: TopicPerms>(&'static self) -> TopicRef<P::Id, T, E, O>
+```
+
+Creates a permission-scoped [`TopicRef`](#topicref) granting permission `P`
+(currently [`perms::Publisher`](/rs/runtime/pubsub-perms#publisher)).
+
+Unlike `Topic`, a `TopicRef` can be passed to helper functions; the
+calling service is granted the permissions specified in `P`. The type
+parameter `P` must always be written explicitly so Encore can analyze
+permissions statically.
+
+```rust
+use encore::pubsub::{perms, Publisher, Topic, TopicRef};
+
+static SIGNUPS: Topic<String> = Topic::new("signups");
+static NOTIFY: TopicRef<perms::Publisher, String> = SIGNUPS.reference::<perms::Publisher>();
+
+// Library code accepts the permission trait.
+async fn notify(topic: &impl Publisher<String>, user: &String) -> Result<(), encore::Error> {
+    topic.publish(user).await?;
+    Ok(())
+}
+```
+
+```rust
+// Permissions cannot be inferred from the target type.
+static NOTIFY: TopicRef<perms::Publisher, String> = SIGNUPS.reference();
+```
+
+#### Topic::publish
+
+```rust
+impl<T, E: Encoding<T>> Topic<T, E, Unordered> {
+    pub async fn publish(&self, data: &T) -> Result<String, Error>;
+}
+```
+
+Publishes a message and returns its message ID.
+
+#### Topic::publish_with
+
+```rust
+impl<T, E: Encoding<T>> Topic<T, E, Unordered> {
+    pub async fn publish_with(&self, data: &T, options: PublishOptions) -> Result<String, Error>;
+}
+```
+
+Publishes a message with explicit [`PublishOptions`](#publishoptions) (such as custom
+attributes) and returns its message ID.
+
+#### Topic::publish_batch
+
+```rust
+impl<T, E: Encoding<T>> Topic<T, E, Unordered> {
+    pub async fn publish_batch(
+        &self,
+        messages: &[BatchMessage<'_, T>],
+    ) -> Result<Vec<String>, BatchError>;
+}
+```
+
+Publishes up to [`MAX_BATCH_SIZE`](#max_batch_size) messages in a batch and returns their
+message IDs in input order.
+
+Batch publishing is not atomic: if some messages fail, [`BatchError`](#batcherror)
+contains both the IDs of published messages and errors for failed ones.
+Passing an empty slice is a no-op.
+
+#### Topic::publish
+
+```rust
+impl<T, E: Encoding<T>> Topic<T, E, Ordered> {
+    pub async fn publish(&self, data: &T, ordering_key: &str) -> Result<String, Error>;
+}
+```
+
+Publishes a message with an ordering key and returns its message ID.
+
+Messages sharing the same `ordering_key` are delivered in publish order.
+
+#### Topic::publish_with
+
+```rust
+impl<T, E: Encoding<T>> Topic<T, E, Ordered> {
+    pub async fn publish_with(
+        &self,
+        data: &T,
+        ordering_key: &str,
+        options: PublishOptions,
+    ) -> Result<String, Error>;
+}
+```
+
+Publishes a message with an ordering key and explicit [`PublishOptions`](#publishoptions),
+returning its message ID.
+
+#### Topic::publish_batch
+
+```rust
+impl<T, E: Encoding<T>> Topic<T, E, Ordered> {
+    pub async fn publish_batch(
+        &self,
+        messages: &[OrderedBatchMessage<'_, T>],
+    ) -> Result<Vec<String>, BatchError>;
+}
+```
+
+Publishes up to [`MAX_BATCH_SIZE`](#max_batch_size) ordered messages in a batch and
+returns their message IDs in input order.
+
+Messages sharing an ordering key are published in order. Batch
+publishing is not atomic: if a message fails, subsequent messages with
+the same ordering key are not published to preserve ordering, and
+[`BatchError`](#batcherror) reports each message's outcome. Passing an empty slice is
+a no-op.
+
+### PublishOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L258" />
+
+```rust
+pub struct PublishOptions { /* private fields */ }
+```
+
+Options for publishing a single message.
+
+```rust
+let event = "ada".to_string();
+SIGNUPS
+    .publish_with(
+        &event,
+        PublishOptions::new()
+            .attributes(tags)
+            .attribute("source", "web"),
+    )
+    .await?;
+```
+
+Custom attributes are delivered alongside the message. Attributes prefixed
+with `encore_ctx_` are reserved for Encore's Request Context propagation.
+
+Implements `Clone`, `Debug`, `Default`.
+
+#### PublishOptions::new
+
+```rust
+pub fn new() -> Self
+```
+
+Creates empty publish options with no attributes.
+
+#### PublishOptions::attribute
+
+```rust
+pub fn attribute(self, key: impl Into<String>, value: impl Into<String>) -> Self
+```
+
+Sets a message attribute, overwriting any existing value with the same key.
+
+#### PublishOptions::attributes
+
+```rust
+pub fn attributes<K, V>(self, attributes: impl IntoIterator<Item = (K, V)>) -> Self
+where
+    K: Into<String>,
+    V: Into<String>,
+```
+
+Adds multiple message attributes from a map or iterator of pairs (such as
+`[("source", "web")]`), overwriting any existing keys.
+
+### BatchMessage
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L682" />
+
+```rust
+pub struct BatchMessage<'a, T> {
+    pub data: &'a T,
+    pub attributes: std::collections::HashMap<String, String>,
+}
+```
+
+A single message in a batch passed to [`Topic::publish_batch`](#topicpublish_batch), containing
+the payload and optional attributes.
+
+```rust
+let (ada, grace) = ("ada".to_string(), "grace".to_string());
+let ids = SIGNUPS
+    .publish_batch(&[
+        BatchMessage::new(&ada),
+        BatchMessage::new(&grace).attribute("source", "import"),
+    ])
+    .await?;
+```
+
+Implements `Clone`, `Debug`.
+
+#### BatchMessage.attributes
+
+Custom attributes delivered alongside the message (same rules as
+[`PublishOptions::attributes`](#publishoptionsattributes)).
+
+#### BatchMessage::new
+
+```rust
+pub fn new(data: &'a T) -> Self
+```
+
+Creates a batch message with no attributes.
+
+#### BatchMessage::attribute
+
+```rust
+pub fn attribute(self, key: impl Into<String>, value: impl Into<String>) -> Self
+```
+
+Sets a message attribute, overwriting any existing value with the same key.
+
+#### BatchMessage::attributes
+
+```rust
+pub fn attributes<K, V>(self, attributes: impl IntoIterator<Item = (K, V)>) -> Self
+where
+    K: Into<String>,
+    V: Into<String>,
+```
+
+Adds multiple message attributes from a map or iterator of pairs (such as
+`[("source", "web")]`), overwriting any existing keys.
+
+### OrderedBatchMessage
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L728" />
+
+```rust
+pub struct OrderedBatchMessage<'a, T> {
+    pub data: &'a T,
+    pub ordering_key: &'a str,
+    pub attributes: std::collections::HashMap<String, String>,
+}
+```
+
+A single message in a batch passed to [`OrderedTopic::publish_batch`](#topicpublish_batch),
+containing the payload, ordering key, and optional attributes.
+
+Implements `Clone`, `Debug`.
+
+#### OrderedBatchMessage.ordering_key
+
+Non-empty ordering key; messages sharing a key are delivered in publish
+order.
+
+#### OrderedBatchMessage.attributes
+
+Custom attributes delivered alongside the message (same rules as
+[`PublishOptions::attributes`](#publishoptionsattributes)).
+
+#### OrderedBatchMessage::new
+
+```rust
+pub fn new(data: &'a T, ordering_key: &'a str) -> Self
+```
+
+Creates an ordered batch message with no attributes.
+
+#### OrderedBatchMessage::attribute
+
+```rust
+pub fn attribute(self, key: impl Into<String>, value: impl Into<String>) -> Self
+```
+
+Sets a message attribute, overwriting any existing value with the same key.
+
+#### OrderedBatchMessage::attributes
+
+```rust
+pub fn attributes<K, V>(self, attributes: impl IntoIterator<Item = (K, V)>) -> Self
+where
+    K: Into<String>,
+    V: Into<String>,
+```
+
+Adds multiple message attributes from a map or iterator of pairs (such as
+`[("source", "web")]`), overwriting any existing keys.
+
+### BatchError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L796" />
+
+```rust
+pub struct BatchError {
+    pub results: Vec<Result<String, crate::error::Error>>,
+}
+```
+
+Error returned when one or more messages in a `publish_batch` call could not
+be published.
+
+`results` contains one entry per input message in order: `Ok(message_id)`
+for published messages and `Err(error)` for failed ones. Batch publishing is
+not atomic, so some messages may succeed while others fail. If the entire
+batch is invalid before sending (for example, exceeding [`MAX_BATCH_SIZE`](#max_batch_size),
+an encoding error, or an empty ordering key), nothing is published and every
+entry is an `Err`.
+
+`BatchError` converts into [`Error`](/rs/runtime/encore-dev#error) (using the error code of the first
+failed message) so it can be propagated with `?`.
+
+Implements `Clone`, `Debug`, `Display`, `Error`, `From<BatchError>`.
+
+#### BatchError::published
+
+```rust
+pub fn published(&self) -> impl Iterator<Item = &str>
+```
+
+Iterates over the IDs of messages that were published, in input order.
+
+#### BatchError::failed
+
+```rust
+pub fn failed(&self) -> impl Iterator<Item = (usize, &Error)>
+```
+
+Iterates over the index and error of each message that failed to publish.
+
+### TopicRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L908" />
+
+```rust
+pub struct TopicRef<P, T, E = Json, O = Unordered> { /* private fields */ }
+```
+
+A copyable, permission-scoped reference to a [`Topic`](#topic), created by
+[`Topic::reference`](#topicreference).
+
+Exposes only the methods permitted by `P` (for example,
+`TopicRef<perms::Publisher, T>` can publish). Library code should accept the
+corresponding trait ([`Publisher`](#publisher) or [`OrderedPublisher`](#orderedpublisher)) instead of
+`TopicRef` directly.
+
+Implements `Clone`, `Copy`, `OrderedPublisher<T>`, `Publisher<T>`.
+
+#### TopicRef::name
+
+```rust
+pub const fn name(&self) -> &'static str
+```
+
+Returns the name of the referenced topic.
+
+#### TopicRef::publish
+
+```rust
+impl<T, E: Encoding<T>> TopicRef<perms::Publisher, T, E, Unordered> {
+    pub async fn publish(&self, data: &T) -> Result<String, Error>;
+}
+```
+
+See [`Topic::publish`](#topicpublish).
+
+#### TopicRef::publish_with
+
+```rust
+impl<T, E: Encoding<T>> TopicRef<perms::Publisher, T, E, Unordered> {
+    pub async fn publish_with(&self, data: &T, options: PublishOptions) -> Result<String, Error>;
+}
+```
+
+See [`Topic::publish_with`](#topicpublish_with).
+
+#### TopicRef::publish_batch
+
+```rust
+impl<T, E: Encoding<T>> TopicRef<perms::Publisher, T, E, Unordered> {
+    pub async fn publish_batch(
+        &self,
+        messages: &[BatchMessage<'_, T>],
+    ) -> Result<Vec<String>, BatchError>;
+}
+```
+
+See [`Topic::publish_batch`](#topicpublish_batch).
+
+#### TopicRef::publish
+
+```rust
+impl<T, E: Encoding<T>> TopicRef<perms::Publisher, T, E, Ordered> {
+    pub async fn publish(&self, data: &T, ordering_key: &str) -> Result<String, Error>;
+}
+```
+
+See [`Topic::publish`](#topicpublish).
+
+#### TopicRef::publish_with
+
+```rust
+impl<T, E: Encoding<T>> TopicRef<perms::Publisher, T, E, Ordered> {
+    pub async fn publish_with(
+        &self,
+        data: &T,
+        ordering_key: &str,
+        options: PublishOptions,
+    ) -> Result<String, Error>;
+}
+```
+
+See [`Topic::publish_with`](#topicpublish_with).
+
+#### TopicRef::publish_batch
+
+```rust
+impl<T, E: Encoding<T>> TopicRef<perms::Publisher, T, E, Ordered> {
+    pub async fn publish_batch(
+        &self,
+        messages: &[OrderedBatchMessage<'_, T>],
+    ) -> Result<Vec<String>, BatchError>;
+}
+```
+
+See [`Topic::publish_batch`](#topicpublish_batch).
+
+### Subscription
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L1122" />
+
+```rust
+pub struct Subscription<T> { /* private fields */ }
+```
+
+A subscription that delivers messages from a [`Topic`](#topic) to a handler function.
+
+Implements `AnySubscription`.
+
+#### Subscription::new
+
+```rust
+pub const fn new<E: Encoding<T>, O>(
+    topic: &'static Topic<T, E, O>,
+    name: &'static str,
+    handler: Handler<T>,
+) -> Self
+```
+
+Declares a subscription to `topic`.
+
+This constructor is `const` so it can initialize a module-scope `static`.
+Pass a closure returning a boxed future (`|msg| Box::pin(send_welcome(msg))`),
+or annotate the `static` with
+[`#[encore::pubsub::register]`](#register) to pass `send_welcome`
+directly and start the subscription automatically at startup.
+
+```rust
+static WELCOME: Subscription<String> =
+    Subscription::new(&SIGNUPS, "send-welcome", |msg| Box::pin(send_welcome(msg)))
+        .ack_deadline(Duration::from_secs(60))
+        .max_attempts(5);
+```
+
+#### Subscription::ack_deadline
+
+```rust
+pub const fn ack_deadline(self, _deadline: Duration) -> Self
+```
+
+Sets how long a handler has to acknowledge a message before it is
+redelivered (defaults to 30 seconds).
+
+For pull subscriptions, Encore automatically extends the lease for up to
+1 hour (or this duration, if longer) while the handler is running; for
+push subscriptions (such as GCP push), this is the delivery timeout.
+
+#### Subscription::message_retention
+
+```rust
+pub const fn message_retention(self, _retention: Duration) -> Self
+```
+
+Sets how long undelivered messages are retained before expiring
+(defaults to 7 days).
+
+#### Subscription::min_backoff
+
+```rust
+pub const fn min_backoff(self, _backoff: Duration) -> Self
+```
+
+Sets the minimum retry backoff after a failed delivery (defaults to 10
+seconds).
+
+#### Subscription::max_backoff
+
+```rust
+pub const fn max_backoff(self, _backoff: Duration) -> Self
+```
+
+Sets the maximum retry backoff after a failed delivery (defaults to 10
+minutes).
+
+#### Subscription::max_attempts
+
+```rust
+pub const fn max_attempts(self, _attempts: u32) -> Self
+```
+
+Sets the maximum number of times a message is delivered, including the
+first delivery, before it is moved to the dead-letter queue (defaults to
+100). Must be between 1 (no retries) and 100. On GCP, the minimum is 5,
+so lower values behave as 5.
+
+#### Subscription::max_concurrency
+
+```rust
+pub const fn max_concurrency(self, _concurrency: u32) -> Self
+```
+
+Limits how many messages this subscription processes concurrently in
+each service instance (defaults to 100). Must be at least 1. On an ordered
+topic, messages sharing an ordering key are processed one at a time.
+
+It has no effect on GCP Cloud Run for unordered topics, whose messages
+are pushed with a concurrency GCP adapts.
+
+#### Subscription::filter
+
+```rust
+pub const fn filter(self, _filter: &'static str) -> Self
+```
+
+Filters which messages are delivered to this subscription based on their
+attributes. Unmatched messages are skipped before delivery (defaults to
+receiving all messages).
+
+Uses a cloud-portable subset of [CEL](https://cel.dev), the language
+policies are written in:
+
+```text
+.filter(r#"attrs.region in ["eu-west-1", "eu-north-1"] && !attrs.kind.startsWith("test-")"#)
+```
+
+Supported operations:
+- Comparisons: `attrs.region == "eu"`, `!=`, `in [...]`, and
+  `.startsWith("eu-")` (use `attrs["iana.org-lang"]` for attribute
+  names containing characters outside letters, digits, and `_`).
+- Presence checks: `has(attrs.region)`, or `"iana.org-lang" in attrs`.
+  A missing attribute reads as the empty string, so positive value
+  checks evaluate to false if it is missing, while negated checks
+  evaluate to true.
+- Boolean logic: `&&`, `||`, `!`, and parentheses.
+
+Must be a string literal so Encore can parse and validate it against
+cloud provider limits.
+
+#### Subscription::worker
+
+```rust
+pub const fn worker(self, _worker: &'static str) -> Self
+```
+
+Assigns this subscription to a named worker declared in the `workers`
+section of the service's `encore.service.json`.
+
+Only that worker process consumes messages for this subscription. If
+omitted, the service's main process consumes it. Must be a string
+literal.
+
+#### Subscription::tag
+
+```rust
+pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self
+```
+
+Attaches a key/value tag to the subscription (for example,
+`.tag("data", "pci")`) for policy and governance tooling.
+
+Call once per tag with unique keys. Both `key` and `value` must be string
+literals so Encore can parse them statically. Keys must start with a
+letter, contain only lowercase letters, digits, `_`, and `-`, and must
+not start with `encore` (reserved for Encore's own tags). Values use the
+same character set or may be empty. Each key and value is at most 63
+characters, and a subscription may have at most 32 tags.
+
+```rust
+static WELCOME: Subscription<String> =
+    Subscription::new(&SIGNUPS, "send-welcome", |msg| Box::pin(send_welcome(msg)))
+        .tag("team", "growth");
+```
+
+#### Subscription::name
+
+```rust
+pub const fn name(&self) -> &'static str
+```
+
+Returns the name this subscription was declared with.
+
+#### Subscription::start
+
+```rust
+impl<T: Send + 'static> Subscription<T> {
+    pub fn start(&'static self) -> Result<(), Error>;
+}
+```
+
+Starts consuming messages for this subscription if it has not already
+been started.
+
+Subscriptions annotated with
+[`#[encore::pubsub::register]`](#register) are started
+automatically; call this manually for unregistered subscriptions.
+
+## Enums
+
+### Json
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L165" />
+
+```rust
+pub enum Json {}
+```
+
+JSON encoding for message types implementing `Serialize` and `Deserialize`
+(the default topic encoding).
+
+Implements `Encoding<T>`.
+
+### Raw
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L180" />
+
+```rust
+pub enum Raw {}
+```
+
+Raw byte encoding that passes `Vec<u8>` payloads through unmodified.
+
+Implements `Encoding<Vec<u8>>`.
+
+### Protobuf
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L194" />
+
+```rust
+pub enum Protobuf {}
+```
+
+Available with the crate's `protobuf` feature.
+
+Protocol Buffers encoding for `prost` message types.
+
+Implements `Encoding<T>`.
+
+### Unordered
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L210" />
+
+```rust
+pub enum Unordered {}
+```
+
+Marker type for an unordered [`Topic`](#topic).
+
+### Ordered
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L213" />
+
+```rust
+pub enum Ordered {}
+```
+
+Marker type for an ordered [`Topic`](#topic) ([`OrderedTopic`](#orderedtopic)).
+
+## Traits
+
+### Encoding
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L147" />
+
+```rust
+pub trait Encoding<T> {
+    const CONTENT_TYPE: &'static str = "application/octet-stream";
+    fn encode(value: &T) -> Result<Vec<u8>, Error>;
+    fn decode(raw: &[u8]) -> Result<T, Error>;
+}
+```
+
+Wire encoding for a topic's messages.
+
+#### Encoding::CONTENT_TYPE
+
+```rust
+const CONTENT_TYPE: &'static str = "application/octet-stream";
+```
+
+The media type of the encoded bytes, sent in
+[`CONTENT_TYPE_ATTRIBUTE`](#content_type_attribute).
+
+#### Encoding::encode
+
+```rust
+fn encode(value: &T) -> Result<Vec<u8>, Error>;
+```
+
+#### Encoding::decode
+
+```rust
+fn decode(raw: &[u8]) -> Result<T, Error>;
+```
+
+### TopicPerms
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L893" />
+
+```rust
+pub trait TopicPerms: sealed::Sealed {}
+```
+
+Sealed trait implemented by topic permission markers in [`perms`](/rs/runtime/pubsub-perms).
+
+### Publisher
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L1016" />
+
+```rust
+pub trait Publisher<T>: Send + Sync {
+    fn publish(&self, data: &T) -> impl Future<Output = Result<String, Error>> + Send { ... }
+    fn publish_with(
+        &self,
+        data: &T,
+        options: PublishOptions,
+    ) -> impl Future<Output = Result<String, Error>> + Send;
+    fn publish_batch(
+        &self,
+        messages: &[BatchMessage<'_, T>],
+    ) -> impl Future<Output = Result<Vec<String>, BatchError>> + Send;
+    fn name(&self) -> &'static str;
+}
+```
+
+Trait for publishing messages of type `T` to an unordered topic.
+
+Implemented by [`TopicRef`](#topicref) when granted [`perms::Publisher`](/rs/runtime/pubsub-perms#publisher). Accept
+`&impl Publisher<T>` in helper functions so they work with references and
+test fakes:
+
+```rust
+async fn signed_up(topic: &impl Publisher<String>, user: &String) -> Result<(), encore::Error> {
+    topic.publish(user).await?;
+    Ok(())
+}
+
+signed_up(&SIGNUPS.reference::<perms::Publisher>(), &user).await?;
+```
+
+[`Topic`](#topic) intentionally does not implement this trait so Encore can track
+permissions statically via [`Topic::reference`](#topicreference):
+
+```rust
+signed_up(&SIGNUPS).await;
+```
+
+Methods return `impl Future + Send` (making the trait compatible with
+spawned tasks, though not dyn-compatible).
+
+#### Publisher::publish
+
+```rust
+fn publish(&self, data: &T) -> impl Future<Output = Result<String, Error>> + Send { ... }
+```
+
+See [`Topic::publish`](#topicpublish).
+
+#### Publisher::publish_with
+
+```rust
+fn publish_with(
+    &self,
+    data: &T,
+    options: PublishOptions,
+) -> impl Future<Output = Result<String, Error>> + Send;
+```
+
+See [`Topic::publish_with`](#topicpublish_with).
+
+#### Publisher::publish_batch
+
+```rust
+fn publish_batch(
+    &self,
+    messages: &[BatchMessage<'_, T>],
+) -> impl Future<Output = Result<Vec<String>, BatchError>> + Send;
+```
+
+See [`Topic::publish_batch`](#topicpublish_batch).
+
+#### Publisher::name
+
+```rust
+fn name(&self) -> &'static str;
+```
+
+Returns the name of the topic.
+
+### OrderedPublisher
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L1044" />
+
+```rust
+pub trait OrderedPublisher<T>: Send + Sync {
+    fn publish(
+        &self,
+        data: &T,
+        ordering_key: &str,
+    ) -> impl Future<Output = Result<String, Error>> + Send { ... }
+    fn publish_with(
+        &self,
+        data: &T,
+        ordering_key: &str,
+        options: PublishOptions,
+    ) -> impl Future<Output = Result<String, Error>> + Send;
+    fn publish_batch(
+        &self,
+        messages: &[OrderedBatchMessage<'_, T>],
+    ) -> impl Future<Output = Result<Vec<String>, BatchError>> + Send;
+    fn name(&self) -> &'static str;
+}
+```
+
+Trait for publishing messages of type `T` with ordering keys to an ordered
+topic.
+
+Implemented by [`OrderedTopicRef`](#orderedtopicref) when granted [`perms::Publisher`](/rs/runtime/pubsub-perms#publisher). Accept
+`&impl OrderedPublisher<T>` in helper functions.
+
+#### OrderedPublisher::publish
+
+```rust
+fn publish(
+    &self,
+    data: &T,
+    ordering_key: &str,
+) -> impl Future<Output = Result<String, Error>> + Send { ... }
+```
+
+See [`Topic::publish`](#topicpublish).
+
+#### OrderedPublisher::publish_with
+
+```rust
+fn publish_with(
+    &self,
+    data: &T,
+    ordering_key: &str,
+    options: PublishOptions,
+) -> impl Future<Output = Result<String, Error>> + Send;
+```
+
+See [`Topic::publish_with`](#topicpublish_with).
+
+#### OrderedPublisher::publish_batch
+
+```rust
+fn publish_batch(
+    &self,
+    messages: &[OrderedBatchMessage<'_, T>],
+) -> impl Future<Output = Result<Vec<String>, BatchError>> + Send;
+```
+
+See [`Topic::publish_batch`](#topicpublish_batch).
+
+#### OrderedPublisher::name
+
+```rust
+fn name(&self) -> &'static str;
+```
+
+Returns the name of the topic.
+
+## Type Aliases
+
+### OrderedTopic
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L233" />
+
+```rust
+pub type OrderedTopic<T, E = Json> = Topic<T, E, Ordered>;
+```
+
+A [`Topic`](#topic) that delivers messages sharing an ordering key in publish order.
+
+A message that fails is retried before later messages with its key are
+delivered. On GCP, later messages already received when one fails can be
+handled before its retry, and are then delivered again after it, so handlers
+must be idempotent.
+
+### OrderedTopicRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L915" />
+
+```rust
+pub type OrderedTopicRef<P, T, E = Json> = TopicRef<P, T, E, Ordered>;
+```
+
+A permission-scoped reference to an [`OrderedTopic`](#orderedtopic).
+
+### Handler
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L1119" />
+
+```rust
+pub type Handler<T> = fn(Message<T>) -> std::pin::Pin<Box<dyn Future<Output = Result<(), crate::error::Error>> + Send>>;
+```
+
+Async handler function signature for a [`Subscription`](#subscription).
+
+Returning `Err` triggers redelivery according to the subscription's retry
+policy.
+
+## Constants
+
+### CONTENT_TYPE_ATTRIBUTE
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L144" />
+
+```rust
+pub const CONTENT_TYPE_ATTRIBUTE: &str = "encore_content_type";
+```
+
+The message attribute each published message carries its payload's format
+in: its topic's [`Encoding::CONTENT_TYPE`](#encodingcontent_type). It tells a subscriber that
+reads [`Message::raw_data`](#messageraw_data) how to read the bytes. A publisher that sets it
+in its attributes keeps its own value, to name the format of a [`Raw`](#raw)
+payload, say.
+
+### MAX_BATCH_SIZE
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L662" />
+
+```rust
+pub const MAX_BATCH_SIZE: usize = core_pubsub::MAX_BATCH_SIZE;
+```
+
+Maximum number of messages accepted by a single `publish_batch` call.
+
+## Macros
+
+### register
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore-macros/src/lib.rs#L196" />
+
+```rust
+#[encore::pubsub::register]
+```
+
+Registers a subscription `static` to be started automatically when the
+application initializes.
+
+Apply this attribute to a `static Subscription<T>`. It also lets you pass an
+`async fn` name directly instead of wrapping it in a boxing closure for
+[`Subscription::new`](#subscriptionnew).
+
+```rust
+#[encore::pubsub::register]
+static WELCOME: Subscription<String> =
+    Subscription::new(&SIGNUPS, "send-welcome", send_welcome).max_concurrency(4);
+
+async fn send_welcome(msg: Message<String>) -> Result<(), encore::Error> {
+    Ok(())
+}
+```
+
+See `encore::pubsub::register`.

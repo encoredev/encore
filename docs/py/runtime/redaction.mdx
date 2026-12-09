@@ -1,0 +1,175 @@
+---
+title: "encore.redaction"
+toc: true
+---
+
+Redact telemetry copies using this service's deployed policy.
+
+## Classes
+
+### GrpcExchange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/redaction/__init__.py#L56" />
+
+```python
+class GrpcExchange:
+    def __init__(
+        self,
+        metadata: list[tuple[str, str]],
+        message: Optional[Payload],
+        trailers: list[tuple[str, str]],
+    ) -> None: ...
+```
+
+Redacted gRPC metadata, optional captured message, and trailers.
+
+#### GrpcExchange.metadata
+
+```python
+metadata: list[tuple[str, str]]
+```
+
+#### GrpcExchange.message
+
+```python
+message: Optional[Payload]
+```
+
+#### GrpcExchange.trailers
+
+```python
+trailers: list[tuple[str, str]]
+```
+
+### HttpExchange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/redaction/__init__.py#L48" />
+
+```python
+class HttpExchange:
+    def __init__(self, headers: list[tuple[str, str]], body: Optional[Payload]) -> None: ...
+```
+
+Redacted HTTP headers and optional captured body.
+
+#### HttpExchange.headers
+
+```python
+headers: list[tuple[str, str]]
+```
+
+#### HttpExchange.body
+
+```python
+body: Optional[Payload]
+```
+
+### Payload
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/redaction/__init__.py#L36" />
+
+```python
+class Payload:
+    def __init__(
+        self,
+        body: Optional[bytes] = None,
+        truncated: bool = False,
+        withheld: Optional[str] = None,
+    ) -> None: ...
+```
+
+Redacted payload body to record, or the reason it was withheld.
+
+If both `body` and `withheld` are `None`, omit the payload.
+
+#### Payload.body
+
+```python
+body: Optional[bytes] = None
+```
+
+#### Payload.truncated
+
+```python
+truncated: bool = False
+```
+
+#### Payload.withheld
+
+```python
+withheld: Optional[str] = None
+```
+
+### Redactor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/redaction/__init__.py#L191" />
+
+```python
+class Redactor
+```
+
+Apply the service's deployed redaction policy without modifying traffic or emitting telemetry.
+
+#### Redactor.http
+
+```python
+def http(self, method: str, path_and_query: str) -> _Http
+```
+
+Select the policy for an HTTP method and original path with query.
+
+#### Redactor.grpc
+
+```python
+def grpc(self, descriptor: DescMethod) -> _Grpc
+```
+
+Select the policy for a protobuf-py `DescMethod`.
+
+#### Redactor.topic
+
+```python
+def topic(self, name: str) -> _Topic
+```
+
+Select the policy for a Pub/Sub topic name.
+
+### RequestUrl
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/redaction/__init__.py#L27" />
+
+```python
+class RequestUrl:
+    def __init__(
+        self,
+        route: Optional[str],
+        path: Optional[str],
+        query: Optional[str],
+    ) -> None: ...
+```
+
+Redacted route template, path, and query (fields are `None` when unavailable).
+
+#### RequestUrl.route
+
+```python
+route: Optional[str]
+```
+
+#### RequestUrl.path
+
+```python
+path: Optional[str]
+```
+
+#### RequestUrl.query
+
+```python
+query: Optional[str]
+```
+
+## Functions
+
+### redactor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/redaction/__init__.py#L223" />
+
+```python
+def redactor() -> Redactor
+```
+
+Return the process's deployed telemetry redactor.

@@ -1,0 +1,12 @@
+[package]
+publish = false
+name = "postgres-derive-test"
+version = "0.1.0"
+authors = ["Steven Fackler <sfackler@gmail.com>"]
+edition = "2024"
+
+[dev-dependencies]
+trybuild = "1.0"
+
+postgres-types = { version = "0.2.9", features = ["derive"] }
+postgres = { path = "../postgres" }

@@ -1,0 +1,189 @@
+---
+title: "encore::storage::redis::types"
+toc: true
+---
+
+Conversions between Rust and Redis values via [`ToRedisArgs`](#toredisargs) (for command
+arguments) and [`FromRedisValue`](#fromredisvalue) (for replies).
+
+These traits mirror the [`redis`](https://docs.rs/redis/latest/redis/) crate so application code only needs to
+depend on `encore`. Blanket implementations cover every type supported by
+`redis`. To support a custom type, implement [`ToRedisArgs`](#toredisargs) and
+[`FromRedisValue`](#fromredisvalue) from this module.
+
+## Re-exports
+
+- [`RedisWrite`](https://docs.rs/redis/1.3.0/redis/types/trait.RedisWrite.html), from `redis`
+- [`Value`](https://docs.rs/redis/1.3.0/redis/types/enum.Value.html), from `redis`
+
+## Structs
+
+### Json
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L97" />
+
+```rust
+pub struct Json<T>(pub T);
+```
+
+Wrapper for storing and retrieving values as JSON:
+`DB.string().set("user:1", Json(&user))` and
+`let Json(user): Json<User> = DB.string().get("user:1").await?`.
+
+A missing key decodes as JSON `null`, so use `Json<Option<T>>` when a key
+may not exist.
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `FromRedisValue`, `PartialEq`, `ToRedisArgs`.
+
+### Popped
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L134" />
+
+```rust
+pub struct Popped<V> {
+    pub key: String,
+    pub value: V,
+}
+```
+
+What a blocking pop of one element replies: the key it came from, without
+the database's prefix, and the element.
+
+Implements `Clone`, `Debug`, `Eq`, `FromRedisValue`, `PartialEq`.
+
+### PoppedMany
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L142" />
+
+```rust
+pub struct PoppedMany<V> {
+    pub key: String,
+    pub values: Vec<V>,
+}
+```
+
+What a blocking pop of several elements replies: the key they came from,
+and the elements, in the order popped.
+
+Implements `Clone`, `Debug`, `Eq`, `FromRedisValue`, `PartialEq`.
+
+### PoppedScored
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L150" />
+
+```rust
+pub struct PoppedScored<M> {
+    pub key: String,
+    pub member: M,
+    pub score: f64,
+}
+```
+
+What a blocking pop of a sorted set's member replies: the key it came
+from, the member and its score.
+
+Implements `Clone`, `Debug`, `FromRedisValue`, `PartialEq`.
+
+### PoppedScoredMany
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L159" />
+
+```rust
+pub struct PoppedScoredMany<M> {
+    pub key: String,
+    pub members: Vec<(M, f64)>,
+}
+```
+
+What a blocking pop of several of a sorted set's members replies: the key
+they came from, and each member with its score.
+
+Implements `Clone`, `Debug`, `FromRedisValue`, `PartialEq`.
+
+## Traits
+
+### ToRedisArgs
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L25" />
+
+```rust
+pub trait ToRedisArgs {
+    fn write_redis_args<W: ?Sized + RedisWrite>(&self, out: &mut W);
+    fn to_redis_args(&self) -> Vec<Vec<u8>> { ... }
+}
+```
+
+A Rust type that can be serialized as one or more Redis command arguments
+(keys, values, or members).
+
+Automatically implemented for every type supported by `redis`, including
+integers, floats, `bool`, `&str`, `String`, `&[u8]`, `Vec<u8>`, and slices,
+`Vec`s, or tuples of those types (each element becomes a separate argument).
+
+#### ToRedisArgs::write_redis_args
+
+```rust
+fn write_redis_args<W: ?Sized + RedisWrite>(&self, out: &mut W);
+```
+
+Writes the value as arguments, each a call to `out.write_arg`.
+
+#### ToRedisArgs::to_redis_args
+
+```rust
+fn to_redis_args(&self) -> Vec<Vec<u8>> { ... }
+```
+
+The value as arguments.
+
+### Increment
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L50" />
+
+```rust
+pub trait Increment: ToRedisArgs {
+    type Reply: FromRedisValue;
+    const FLOAT: bool;
+}
+```
+
+A numeric increment accepted by `incr` and `hincr`.
+
+`i64` dispatches to `INCRBY` and returns `i64`; `f64` dispatches to
+`INCRBYFLOAT` and returns `f64`. Only `i64` and `f64` implement this trait
+so integer and float literals infer unambiguously (for example,
+`incr("hits", 1)`). Convert other numeric types with `i64::from` or
+`f64::from`.
+
+#### Increment::Reply
+
+```rust
+type Reply: FromRedisValue;
+```
+
+What the number is once changed.
+
+#### Increment::FLOAT
+
+```rust
+const FLOAT: bool;
+```
+
+Whether the amount is a float.
+
+### FromRedisValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L74" />
+
+```rust
+pub trait FromRedisValue: Sized {
+    fn from_redis_value(value: Value) -> Result<Self, Error>;
+}
+```
+
+A Rust type that a Redis reply can be decoded into.
+
+Automatically implemented for every type supported by `redis`, including
+integers, floats, `bool`, `String`, `Vec<u8>`, `Option<T>` (`None` for nil),
+`Vec`s, tuples, maps, and sets. Use `()` to ignore a reply, or `Value` to
+inspect the raw reply.
+
+#### FromRedisValue::from_redis_value
+
+```rust
+fn from_redis_value(value: Value) -> Result<Self, Error>;
+```
+
+Converts a reply into the type, or says why it cannot be.

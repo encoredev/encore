@@ -1,0 +1,131 @@
+---
+title: "encore.clients.requests"
+toc: true
+---
+
+[`encore.clients`](/py/runtime/clients) adapter for `requests`.
+
+Re-exports [`encore.clients`](/py/runtime/clients) so it can be used as a drop-in import:
+
+```python
+from encore.clients import requests as clients
+
+billing = clients.service_client("billing")
+
+def invoices():
+    return billing.get("/invoices").json()
+```
+
+Sessions automatically propagate Request Context to the app's services (and
+never to external hosts). To add the same behavior to your own
+`requests.Session`, mount Encore's adapter:
+
+```python
+session = requests.Session()
+session.mount("http://", clients.Adapter())
+session.mount("https://", clients.Adapter())
+```
+
+Encore-created sessions keep Digest authentication and internal redirects in
+one span, reporting the last internal response. A standalone adapter traces
+each Digest send separately, including the initial challenge.
+
+Requires `requests`: `pip install 'encore-dev[requests]'`.
+
+## Classes
+
+### Adapter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/requests.py#L99" />
+
+```python
+class Adapter(requests.adapters.HTTPAdapter)
+```
+
+`requests` HTTP adapter that propagates Request Context to app services.
+
+Accepts the same constructor arguments as `requests.adapters.HTTPAdapter`
+(such as `max_retries`).
+
+#### Adapter.send
+
+```python
+def send(
+    self,
+    request: requests.PreparedRequest,
+    *args: Any,
+    **kwargs: Any,
+) -> requests.Response
+```
+
+Send `request` with Request Context headers attached for app services.
+
+### ClientDefault
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L110" />
+
+Re-exported from [`encore.clients.ClientDefault`](/py/runtime/clients#clientdefault).
+
+### Headers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L122" />
+
+Re-exported from [`encore.clients.Headers`](/py/runtime/clients#headers).
+
+### ResponseInfo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L171" />
+
+Re-exported from [`encore.clients.ResponseInfo`](/py/runtime/clients#responseinfo).
+
+## Exceptions
+
+### CallError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L210" />
+
+Re-exported from [`encore.clients.CallError`](/py/runtime/clients#callerror).
+
+### GraphQLRequestError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L254" />
+
+Re-exported from [`encore.clients.GraphQLRequestError`](/py/runtime/clients#graphqlrequesterror).
+
+## Functions
+
+### service_client
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/requests.py#L201" />
+
+```python
+def service_client(name: str, *, timeout: Any = None, **kwargs: Any) -> requests.Session
+```
+
+Return a `requests.Session` configured for calling the service `name`.
+
+Relative URLs resolve against the service's URL (for example,
+`service_client("billing").get("/invoices")`). Like [`encore.env.service`](/py/runtime/env#service), `name`
+must be a string literal called directly inside a service so Encore's
+static analyzer can detect the service dependency.
+
+**Args**
+
+- `name` (`str`): The name of the target service.
+- `timeout` (`Any`): Default timeout applied to requests that do not specify one
+  (a float in seconds or a `(connect, read)` tuple). `None`
+  disables the timeout (the `requests` default).
+- `**kwargs` (`Any`): `requests.Session` attribute settings. `headers`,
+  `cookies`, and `hooks` are merged into the session defaults;
+  `auth`, `proxies`, `params`, `stream`, `verify`,
+  `cert`, `max_redirects`, and `trust_env` replace them.
+
+**Raises**
+
+- `RuntimeError`: If this process has no URL for the service `name`.
+- `TypeError`: If an unsupported keyword argument is passed.
+
+### unless_not_found
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L285" />
+
+Re-exported from [`encore.clients.unless_not_found`](/py/runtime/clients#unless_not_found).
+
+## Attributes
+
+### CLIENT_DEFAULT
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L119" />
+
+Re-exported from [`encore.clients.CLIENT_DEFAULT`](/py/runtime/clients#client_default).

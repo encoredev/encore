@@ -1,0 +1,486 @@
+---
+title: "@encore.dev/sdk/testing"
+toc: true
+---
+
+Testing helpers for Encore apps. Every test receives isolated infrastructure
+— databases, buckets, Redis databases, and Pub/Sub topics invisible to other
+tests — with a single line of runner configuration:
+
+| Runner    | Config                                                              |
+|-----------|---------------------------------------------------------------------|
+| vitest    | `test.setupFiles: ["@encore.dev/sdk/testing/vitest"]`               |
+| jest      | `setupFilesAfterEnv: ["@encore.dev/sdk/testing/jest"]`              |
+| bun       | `bunfig.toml`: `[test] preload = ["@encore.dev/sdk/testing/bun"]`   |
+| node:test | `import "@encore.dev/sdk/testing/node"` at the top of each test file |
+
+Run tests with `encore test` or directly via your test runner (`vitest`,
+`bun test`, or your editor's test button): Encore detects the app and starts
+its daemon automatically if needed. Set `ENCORE_TEST=0` to disable this, or
+`ENCORE_TEST=1` to enable it for an unrecognized runner.
+
+Jest needs `NODE_OPTIONS=--experimental-vm-modules` to load the SDK, an ES
+module. `encore test` sets it when the test script runs `jest`; set it
+yourself to run Jest directly.
+
+In unit tests, background work does not run automatically: messages published
+to Pub/Sub topics are captured so you can inspect them with [published](#published)
+and trigger subscription handlers explicitly with [deliver](#deliver).
+
+For end-to-end tests in a system test suite (a directory with an
+`encore.systest.json`), tests run against the full app instead — see
+[system](/ts/runtime/testing-system).
+
+## Example
+
+```ts
+import {deliver, published} from "@encore.dev/sdk/testing";
+
+test("signup sends a welcome", async () => {
+  await signup("ada");
+  expect(published(signups)).toHaveLength(1);
+  expect(await deliver(sendWelcome)).toBe(1);
+});
+```
+
+## Namespaces
+
+- [system](/ts/runtime/testing-system)
+
+## Interfaces
+
+<!-- symbol-start: Fixture -->
+### Fixture
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L250" />
+
+A reusable snapshot of resource state (such as seeded database rows) that
+tests can start from instead of empty resources. Create one with
+[fixture](#fixture-2).
+
+#### Properties
+
+##### name
+
+`readonly name: string`
+
+Unique name identifying this fixture across all test files in the app.
+
+##### parent?
+
+`readonly optional parent?: Fixture`
+
+Optional parent fixture whose snapshot is loaded before this fixture's setup runs.
+
+#### Methods
+
+##### load()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L260" />
+
+`load(): Promise<void>`
+
+Loads this fixture into the current test, building it first if it has not
+been built yet in this test run. Must be called before the test accesses
+any resource.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: FixtureOptions -->
+### FixtureOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L264" />
+
+Options for [fixture](#fixture-2).
+
+#### Properties
+
+##### extends?
+
+`optional extends?: Fixture`
+
+Parent fixture to build on; this fixture's setup starts from its saved state.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Hooks -->
+### Hooks
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/scope.ts#L315" />
+
+A runner's hooks, as `setup` takes them.
+
+#### Methods
+
+##### afterAll()?
+
+`optional afterAll(fn): void`
+
+###### Parameters
+
+###### fn
+
+(...`args`) => `unknown`
+
+###### Returns
+
+`void`
+
+##### afterEach()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/scope.ts#L317" />
+
+`afterEach(fn): void`
+
+###### Parameters
+
+###### fn
+
+(...`args`) => `unknown`
+
+###### Returns
+
+`void`
+
+##### beforeEach()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/scope.ts#L316" />
+
+`beforeEach(fn): void`
+
+###### Parameters
+
+###### fn
+
+(...`args`) => `unknown`
+
+###### Returns
+
+`void`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ScopeOptions -->
+### ScopeOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L66" />
+
+Options for [setup](#setup) and [scoped](#scoped).
+
+#### Properties
+
+##### fixture?
+
+`optional fixture?: Fixture | null`
+
+Initial resource state for each test: a [Fixture](#fixture), or `null` to start
+from freshly provisioned empty resources regardless of [useFixture](#usefixture).
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: deliver() -->
+### deliver()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L193" />
+
+`function deliver<T>(subscription): Promise<number>`
+
+Invokes `subscription`'s handler sequentially for every matching undelivered
+message published to its topic during the current test, returning the number
+of messages handled.
+
+Just like in production, messages are filtered by the subscription's filter,
+decoded using its encoding settings, and delivered with their propagated
+Request Context fields (starting at `deliveryAttempt: 1`). Messages published
+back to the same topic by the handler are also delivered during the same call.
+
+Stops on the first handler error and rejects with it. The failed message
+remains pending and will be retried on the next `deliver()` call with an
+incremented `deliveryAttempt`. Retry policies, ack deadlines, and dead-letter
+queues do not apply.
+
+Not available in system tests, where subscriptions run automatically — use
+`system.settled()` instead.
+
+#### Type Parameters
+
+##### T
+
+`T`
+
+#### Parameters
+
+##### subscription
+
+[`Subscription`](/ts/runtime/pubsub#subscription)\<`T`\>
+
+#### Returns
+
+`Promise`\<`number`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: fixture() -->
+### fixture()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L285" />
+
+```ts
+function fixture(
+   name, 
+   setup, 
+   options?): Fixture;
+```
+
+Declares a reusable [Fixture](#fixture): runs `setup` once per test run, saves
+the resulting state of all touched databases, buckets, and Redis databases,
+and gives each test that loads it an isolated copy.
+
+```ts
+const seeded = fixture("users.seeded", async () => {
+  await db.exec`INSERT INTO users (name) VALUES ('ada'), ('grace')`;
+});
+useFixture(seeded);
+```
+
+`setup` runs normal application code on the first load across all test files
+and workers. Other resource types start from their initial empty state.
+Fixtures with the same `name` refer to the same snapshot across files.
+
+#### Parameters
+
+##### name
+
+`string`
+
+##### setup
+
+() => `void` \| `Promise`\<`void`\>
+
+##### options?
+
+[`FixtureOptions`](#fixtureoptions)
+
+#### Returns
+
+[`Fixture`](#fixture)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: published() -->
+### published()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L154" />
+
+`function published<T>(topic): Message<T>[]`
+
+Returns all messages published to `topic` during the current test (whether
+published directly by the test or by code it called), in publish order.
+Messages are not delivered automatically in unit tests; pass the subscription
+to [deliver](#deliver) to invoke its handler.
+
+Each message's `data` is JSON-decoded unless it was published as raw bytes.
+
+Not available in system tests, where published messages are delivered to
+running services automatically.
+
+#### Type Parameters
+
+##### T
+
+`T`
+
+#### Parameters
+
+##### topic
+
+  \| [`Topic`](/ts/runtime/pubsub#topic)\<`T`\>
+  \| [`OrderedTopic`](/ts/runtime/pubsub#orderedtopic)\<`T`\>
+
+#### Returns
+
+[`Message`](/ts/runtime/pubsub#message)\<`T`\>[]
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: scoped() -->
+### scoped()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L114" />
+
+`function scoped<A, R>(fn, options?): (...args) => Promise<R>`
+
+Wraps a test function in its own isolated resource scope. Use this for
+concurrent tests (which runner lifecycle hooks cannot distinguish) or runners
+without hooks.
+
+`test.concurrent("x", scoped(async () => { ... }))`
+
+Starts from `options.fixture` if specified, otherwise from any fixture
+configured via [useFixture](#usefixture) (when the runner supplies a test context,
+as in Vitest and `node:test`). Outside test mode, runs `fn` directly.
+
+Wrapping a system test in `scoped` also reports its pass/fail outcome in any
+runner and prints app telemetry when it fails (see [system](/ts/runtime/testing-system)).
+
+#### Type Parameters
+
+##### A
+
+`A` *extends* `unknown`[]
+
+##### R
+
+`R`
+
+#### Parameters
+
+##### fn
+
+(...`args`) => `R` \| `Promise`\<`R`\>
+
+##### options?
+
+[`ScopeOptions`](#scopeoptions)
+
+#### Returns
+
+(...`args`) => `Promise`\<`R`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: setConfig() -->
+### setConfig()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L235" />
+
+`function setConfig<T>(config, value): void`
+
+Overrides `config` with `value` for the current test only. Other tests do
+not see the override, and it is cleared when the test ends. Throws if
+`value` fails schema validation.
+
+Not available in system tests, where services read their own config files —
+set test config values in `<name>.test.config.toml` instead.
+
+#### Type Parameters
+
+##### T
+
+`T`
+
+#### Parameters
+
+##### config
+
+[`Config`](/ts/runtime/config#config)\<`T`\>
+
+##### value
+
+`T`
+
+#### Returns
+
+`void`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: setSecret() -->
+### setSecret()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L217" />
+
+`function setSecret(secret, value): void`
+
+Overrides `secret` with `value` for the current test only. Other tests do
+not see the override, and it is cleared when the test ends.
+
+Not available in system tests, where services read their own secrets — set
+test secret values in `secrets.test.toml` instead.
+
+#### Parameters
+
+##### secret
+
+[`AnySecret`](/ts/runtime/config#anysecret)
+
+##### value
+
+`string` \| `Uint8Array`
+
+#### Returns
+
+`void`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: setup() -->
+### setup()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L89" />
+
+`function setup(hooks, options?): void`
+
+Registers per-test infrastructure lifecycle hooks with a test runner so each
+test starts with isolated resources that are released when it finishes. The
+runner adapters (`@encore.dev/sdk/testing/vitest`, etc.) call this
+automatically.
+
+Once registered, accessing infrastructure outside a test (for example in
+`beforeAll` or at module top level) throws because no test would see those
+writes. Seed shared test data in `beforeEach` or with a [fixture](#fixture-2).
+
+Outside test mode, this is a no-op so test files can still be imported.
+
+#### Parameters
+
+##### hooks
+
+[`Hooks`](#hooks)
+
+##### options?
+
+[`ScopeOptions`](#scopeoptions)
+
+#### Returns
+
+`void`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: useFixture() -->
+### useFixture()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L306" />
+
+`function useFixture(f): void`
+
+Sets `f` as the default starting fixture for subsequent tests in the current
+file or `describe` block (pass `null` to reset to freshly provisioned empty
+resources). Also applies to [scoped](#scoped) tests unless overridden.
+
+Requires a test runner adapter (or [setup](#setup)). No-op outside test mode.
+
+#### Parameters
+
+##### f
+
+[`Fixture`](#fixture) \| `null`
+
+#### Returns
+
+`void`
+
+
+<!-- symbol-end -->

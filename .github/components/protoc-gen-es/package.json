@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "name": "encore-protoc-gen-es-component",
+  "description": "Bundles protoc-gen-es into the protoc-gen/es component: see .github/scripts/components.py",
+  "dependencies": {
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "esbuild": "0.28.2"
+  }
+}

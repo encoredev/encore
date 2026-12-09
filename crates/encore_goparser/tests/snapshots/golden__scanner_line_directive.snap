@@ -1,0 +1,99 @@
+---
+source: crates/encore_goparser/tests/golden.rs
+expression: rust_json
+---
+{
+  "tokens": [
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 0,
+        "line": 1,
+        "column": 1
+      },
+      "token": "package",
+      "literal": "package"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 8,
+        "line": 1,
+        "column": 9
+      },
+      "token": "IDENT",
+      "literal": "p"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 9,
+        "line": 1,
+        "column": 10
+      },
+      "token": ";",
+      "literal": "\n"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 10,
+        "line": 2,
+        "column": 1
+      },
+      "token": "COMMENT",
+      "literal": "//line other.go:10:5"
+    },
+    {
+      "position": {
+        "filename": "other.go",
+        "offset": 31,
+        "line": 10,
+        "column": 5
+      },
+      "token": "var",
+      "literal": "var"
+    },
+    {
+      "position": {
+        "filename": "other.go",
+        "offset": 35,
+        "line": 10,
+        "column": 9
+      },
+      "token": "IDENT",
+      "literal": "x"
+    },
+    {
+      "position": {
+        "filename": "other.go",
+        "offset": 37,
+        "line": 10,
+        "column": 11
+      },
+      "token": "IDENT",
+      "literal": "int"
+    },
+    {
+      "position": {
+        "filename": "other.go",
+        "offset": 40,
+        "line": 10,
+        "column": 14
+      },
+      "token": ";",
+      "literal": "\n"
+    },
+    {
+      "position": {
+        "filename": "other.go",
+        "offset": 41,
+        "line": 10,
+        "column": 15
+      },
+      "token": "EOF",
+      "literal": ""
+    }
+  ],
+  "errors": []
+}

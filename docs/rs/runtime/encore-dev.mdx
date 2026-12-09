@@ -1,0 +1,473 @@
+---
+title: "encore"
+toc: true
+---
+
+The native Rust SDK for [Encore](https://encore.dev).
+
+Unlike the Go and TypeScript SDKs (which reach the runtime over a C ABI or N-API),
+this crate links `encore_sdk_core` directly with no marshalling layer.
+
+Infrastructure resources are declared as module-scope `static`s using `const`
+constructors, mirroring Encore's other SDKs:
+
+```rust
+use encore::{pubsub, secrets};
+use encore::storage::postgres;
+use encore::pubsub::Topic;
+use serde::{Serialize, Deserialize};
+
+static DB: postgres::Database = postgres::Database::new("hello").migrations("./migrations");
+
+#[derive(Serialize, Deserialize)]
+struct SignupEvent { user_id: String }
+
+static SIGNUPS: Topic<SignupEvent> = Topic::new("signups");
+
+static API_KEY: secrets::Secret = secrets::Secret::new("ApiKey");
+```
+
+A service is a directory containing an `encore.service.json` (`{ "name": ..., "lang":
+"rust" }`) and ordinary Rust code.
+
+## Modules
+
+- [`encore::clients`](/rs/runtime/clients): Calling other services in the application.
+- [`encore::config`](/rs/runtime/config): Application configuration: typed values read by a service, defined in TOML or JSON files beside the code and updated dynamically while the app runs.
+- [`encore::cron`](/rs/runtime/cron): Scheduled cron jobs that invoke an HTTP endpoint on your service.
+- [`encore::env`](/rs/runtime/env): Metadata about the running application — its environment, build and deployment — and about the services, gateways and frontends it reaches.
+- [`encore::gateway`](/rs/runtime/gateway): Custom gateway middleware for authenticating, authorizing, rate-limiting, logging, or metering public requests before they reach a service and after responses return. Requires the `gateway` Cargo feature.
+- [`encore::metrics`](/rs/runtime/metrics): Application metrics: counters, up-down counters, gauges, and histograms.
+- [`encore::objects`](/rs/runtime/storage-objects): Object storage buckets, declared at module scope and resolved from the runtime on use.
+- [`encore::pubsub`](/rs/runtime/pubsub): Pub/Sub topics and subscriptions.
+- [`encore::redaction`](/rs/runtime/redaction): Redact telemetry copies using the service's deployed policy.
+- [`encore::reqctx`](/rs/runtime/reqctx): Request Context: typed fields that travel with a request to every service it reaches (for example, the authenticated user).
+- [`encore::secrets`](/rs/runtime/secrets): Application secrets, declared at module scope and resolved from the runtime.
+- [`encore::shutdown`](/rs/runtime/shutdown): Graceful shutdown on `SIGTERM` or `SIGINT` (`Ctrl+C`/`Ctrl+Break` on Windows).
+- [`encore::storage`](/rs/runtime/storage): Storage resources: databases an app declares and Encore provisions.
+- [`encore::telemetry`](/rs/runtime/telemetry): Application-owned telemetry APIs.
+- [`encore::testing`](/rs/runtime/testing): Testing support.
+
+## Re-exports
+
+- [`log`](https://docs.rs/log/0.4.33/log/): The standard logging facade, usable with [`telemetry::log::logger`](/rs/runtime/log#logger).
+- [`opentelemetry`](https://docs.rs/opentelemetry/0.33.1/opentelemetry/): The OpenTelemetry API implemented by Encore's tracer and meter providers.
+
+## Structs
+
+### Error
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/error.rs#L30" />
+
+```rust
+pub struct Error {
+    pub code: ErrCode,
+    pub message: String,
+}
+```
+
+An error returned by an Encore SDK operation or an API endpoint handler.
+
+Implements `Clone`, `Debug`, `Display`, `Error`, `From<BatchError>`, `From<CallError>`, `From<Error>`.
+
+#### Error::new
+
+```rust
+pub fn new(code: ErrCode, message: impl Into<String>) -> Self
+```
+
+#### Error::internal
+
+```rust
+pub fn internal(message: impl Into<String>) -> Self
+```
+
+#### Error::invalid_argument
+
+```rust
+pub fn invalid_argument(message: impl Into<String>) -> Self
+```
+
+#### Error::not_found
+
+```rust
+pub fn not_found(message: impl Into<String>) -> Self
+```
+
+#### Error::unavailable
+
+```rust
+pub fn unavailable(message: impl Into<String>) -> Self
+```
+
+#### Error::unauthenticated
+
+```rust
+pub fn unauthenticated(message: impl Into<String>) -> Self
+```
+
+### Builder
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L88" />
+
+```rust
+pub struct Builder { /* private fields */ }
+```
+
+Configures and launches an Encore service via [`builder`](#builder-1).
+
+Implements `Clone`, `Debug`, `Default`.
+
+#### Builder::without_logging
+
+```rust
+pub fn without_logging(self) -> Self
+```
+
+Leaves the global `tracing`/`log` console logger untouched instead of
+installing Encore's structured log layer and `LogTracer`.
+
+#### Builder::without_tracing
+
+```rust
+pub fn without_tracing(self) -> Self
+```
+
+Leaves trace span layers and HTTP server span instrumentation disabled,
+and the OpenTelemetry global tracer provider and propagator as they
+are.
+
+#### Builder::without_signals
+
+```rust
+pub fn without_signals(self) -> Self
+```
+
+Stops [`Builder::run`](#builderrun) and [`Builder::run_worker`](#builderrun_worker) from installing
+`SIGTERM`/`SIGINT` signal handlers. Trigger shutdown manually with
+[`crate::shutdown::begin`](/rs/runtime/shutdown#begin).
+
+#### Builder::without_subscriptions
+
+```rust
+pub fn without_subscriptions(self) -> Self
+```
+
+Initializes the runtime without starting registered Pub/Sub
+subscriptions. Call [`start`](#start) again later once ready to consume messages.
+
+#### Builder::start
+
+```rust
+pub fn start(self) -> Result<(), Error>
+```
+
+Initializes Encore (runtime, logging/tracing layers, and Pub/Sub
+subscriptions) without owning an HTTP server or OS signal handlers.
+
+Safe to call more than once: calling
+`builder().without_subscriptions().start()` early and `encore::start()`
+later initializes logging and the runtime first and starts the
+subscriptions on the second call.
+
+The logging and tracing layers are the exception. They are installed
+together as the process's global `tracing` subscriber, which can be
+set only once, so the first call that installs either decides both: a
+later call cannot add the one an earlier call opted out of.
+
+With tracing on, the first call also registers Encore's
+[tracer provider](/rs/runtime/telemetry#tracer_provider) and
+[propagator](/rs/runtime/telemetry#propagator-1) as the OpenTelemetry
+globals, so libraries instrumented with the OpenTelemetry API record
+into the app's traces. The OpenTelemetry API cannot say whether the
+app has registered its own, so this replaces what was registered
+before: an app that wants its own registers them after `start`, or
+opts out with [`without_tracing`](#builderwithout_tracing).
+
+#### Builder::run_worker
+
+```rust
+pub async fn run_worker(self) -> Result<(), Error>
+```
+
+Runs a worker-only service (no HTTP server) until graceful shutdown
+completes, draining Pub/Sub and infrastructure before returning.
+
+#### Builder::run
+
+```rust
+pub async fn run<S, ResBody>(self, service: S) -> Result<(), Error>
+where
+    S: Service<Request<Incoming>, Response = Response<ResBody>> + Clone + Send + 'static,
+    S::Error: Into<Box<dyn std::error::Error + Send + Sync + 'static>>,
+    S::Future: Send + 'static,
+    ResBody: Body<Data = Bytes> + Send + 'static,
+    ResBody::Error: Into<Box<dyn std::error::Error + Send + Sync + 'static>>,
+```
+
+Serves `service` (such as an `axum::Router`, `tonic::service::Routes`,
+or any `tower_service::Service`) on [`listen_addr`](#listen_addr) over HTTP/1.1 and
+`h2c` until graceful shutdown completes.
+
+### Incoming
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/server.rs#L27" />
+
+```rust
+pub struct Incoming(/* private field */);
+```
+
+The incoming HTTP request body passed to services served by [`crate::run`](#run).
+
+Wraps the server's underlying streaming body so application code does not
+depend directly on `hyper`. Implements `http_body::Body` with
+`Data = bytes::Bytes`, so frameworks such as `axum::Router` and
+`tonic::service::Routes` accept it automatically.
+
+Implements `Body`, `Debug`.
+
+## Enums
+
+### ErrCode
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/error.rs#L9" />
+
+```rust
+pub enum ErrCode {
+    Canceled,
+    Unknown,
+    InvalidArgument,
+    DeadlineExceeded,
+    NotFound,
+    AlreadyExists,
+    PermissionDenied,
+    ResourceExhausted,
+    FailedPrecondition,
+    Aborted,
+    OutOfRange,
+    Unimplemented,
+    Internal,
+    Unavailable,
+    DataLoss,
+    Unauthenticated,
+}
+```
+
+A gRPC-style error code shared across Encore.
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `From<ErrCode>`, `PartialEq`.
+
+## Functions
+
+### builder
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L253" />
+
+```rust
+pub fn builder() -> Builder
+```
+
+Returns a [`Builder`](#builder) for customizing [`run`](#run), [`run_worker`](#run_worker), or [`start`](#start).
+
+### initialize
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L310" />
+
+```rust
+pub fn initialize()
+```
+
+**Deprecated**: use encore::start()
+
+Eagerly initializes the runtime and starts registered Pub/Sub subscriptions.
+
+Prefer [`start`](#start) for new code (or `encore::builder().without_logging().without_tracing().start()`
+if you manage telemetry yourself).
+
+### listen_addr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L261" />
+
+```rust
+pub fn listen_addr() -> String
+```
+
+Returns the `host:port` address the service should listen on.
+
+Reads `ENCORE_LISTEN_ADDR` when set by Encore, otherwise `0.0.0.0:PORT`
+(defaulting `PORT` to `8080`).
+
+### run
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L286" />
+
+```rust
+pub async fn run<S, ResBody>(service: S) -> Result<(), crate::Error>
+where
+    S: Service<http::Request<crate::server::Incoming>, Response = http::Response<ResBody>> + Clone + Send + 'static,
+    S::Error: Into<Box<dyn std::error::Error + Send + Sync + 'static>>,
+    S::Future: Send + 'static,
+    ResBody: Body<Data = bytes::Bytes> + Send + 'static,
+    ResBody::Error: Into<Box<dyn std::error::Error + Send + Sync + 'static>>,
+```
+
+Serves `service` (such as an `axum::Router`, `tonic::service::Routes`, or
+any `tower_service::Service`) on [`listen_addr`](#listen_addr) over HTTP/1.1 and `h2c`,
+wires logging, tracing, signals, and Pub/Sub subscriptions, and drains
+cleanly on shutdown.
+
+Every request is recorded as a server span, and Encore's tracer provider
+and propagator are registered as the OpenTelemetry globals, as [`start`](#start)
+registers them.
+
+Use [`builder`](#builder-1) to opt out of individual subsystems.
+
+### run_blocking
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L326" />
+
+```rust
+pub fn run_blocking()
+```
+
+**Deprecated**: use encore::run_worker()
+
+Blocks the calling thread until a shutdown signal arrives, then drains
+infrastructure and exits.
+
+Prefer [`run_worker`](#run_worker) for async services.
+
+### run_worker
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L301" />
+
+```rust
+pub async fn run_worker() -> Result<(), crate::Error>
+```
+
+Runs a worker-only service (no HTTP server), wiring logging, tracing,
+signals, and Pub/Sub subscriptions, and drains cleanly on shutdown.
+
+Use [`builder`](#builder-1) to opt out of individual subsystems.
+
+### start
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L272" />
+
+```rust
+pub fn start() -> Result<(), crate::Error>
+```
+
+Initializes the Encore runtime, installs structured logging and tracing
+layers, registers Encore's tracer provider and propagator as the
+OpenTelemetry globals, and starts registered Pub/Sub subscriptions without
+owning an HTTP server or OS signal handlers.
+
+Use [`builder`](#builder-1) to opt out of individual subsystems (for example,
+`encore::builder().without_logging().start()`).
+
+### tokio_handle
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L317" />
+
+```rust
+pub fn tokio_handle() -> tokio::runtime::Handle
+```
+
+Returns a handle to the core runtime's Tokio runtime, for applications that
+need to spawn background infrastructure tasks onto it.
+
+## Macros
+
+### test
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore-macros/src/lib.rs#L90" />
+
+```rust
+#[encore::test]
+```
+
+Marks a test function (like `#[tokio::test]`) and registers it with Encore
+before it runs. See [`testing`](/rs/runtime/testing).
+
+```rust
+#[encore::test]
+async fn creates_a_user() -> Result<(), encore::Error> {
+    // …
+}
+
+#[encore::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handles_concurrent_requests() {
+    // …
+}
+```
+
+See `encore::test`.
+
+### Schema
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore-macros/src/lib.rs#L247" />
+
+```rust
+#[derive(Schema)]
+// helper attributes: #[encore]
+```
+
+Registers `#[encore(sensitive)]` on fields for schema-based redaction.
+
+This does not change Serde serialization.
+
+```rust
+#[derive(serde::Serialize, serde::Deserialize, encore::Schema)]
+struct Signup {
+    user_id: String,
+    #[encore(sensitive)]
+    email: String,
+}
+```
+
+See `encore::Schema`.
+
+### fixture
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/fixture.rs#L283" />
+
+```rust
+macro_rules! fixture {
+    () => { ... };
+    ($(#[$meta:meta])* $vis:vis static $name:ident for mod : $parent:path = $setup:expr; $($rest:tt)*) => { ... };
+    ($(#[$meta:meta])* $vis:vis static $name:ident for mod = $setup:expr; $($rest:tt)*) => { ... };
+    ($(#[$meta:meta])* $vis:vis static $name:ident : $parent:path = $setup:expr; $($rest:tt)*) => { ... };
+    ($(#[$meta:meta])* $vis:vis static $name:ident = $setup:expr; $($rest:tt)*) => { ... };
+}
+```
+
+Declares one or more [`Fixture`](/rs/runtime/testing#fixture) statics with concise syntax.
+
+```rust
+encore::fixture! {
+    /// Two users.
+    pub static SEEDED = async {
+        DB.execute("INSERT INTO users (name) VALUES ('ada'), ('grace')", &[]).await?;
+        Ok(())
+    };
+
+    /// `SEEDED`, plus an invoice for each user.
+    pub static INVOICED: SEEDED = create_invoices();
+}
+```
+
+Each item defines a `static` of type [`Fixture`](/rs/runtime/testing#fixture) named after its module
+path and identifier. The expression after `=` produces the setup future (an
+`async` block or `async fn` call). Write `static NAME: PARENT = ...` to
+extend another fixture.
+
+#### Module-level fixtures
+
+Add `for mod` to make a fixture the default for the enclosing module and its
+submodules: every [`#[encore::test]`](#test) in scope loads it
+automatically. The innermost module's fixture takes precedence, and
+individual tests can override it with `#[encore::test(fixture = OTHER)]` or
+`#[encore::test(fixture = none)]`.
+
+```rust
+mod billing {
+    encore::fixture! {
+        pub static SEEDED for mod = seed();
+    }
+
+    #[encore::test]
+    async fn lists_users() {
+        // starts from SEEDED
+    }
+}
+```
+
+Tests that do not use `#[encore::test]` do not load module fixtures
+automatically; in a module with a default fixture, they must explicitly call
+[`Fixture::load`](/rs/runtime/testing#fixtureload) or [`without_fixture`](/rs/runtime/testing#without_fixture) before accessing resources.

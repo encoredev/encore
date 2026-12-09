@@ -1,0 +1,12 @@
+{
+  "name": "llm",
+  "lang": "typescript",
+  "dev": { "cmd": ["bun", "run", "server.ts"] },
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/llm" }],
+    "expose": [
+      { "gateway": "api", "path": "/llm" },
+      { "gateway": "api", "path": "/llm/{*rest}" }
+    ]
+  }
+}

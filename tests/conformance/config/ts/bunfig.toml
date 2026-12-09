@@ -1,0 +1,4 @@
+# Isolated installs keep the `file:` copy of @encore.dev/sdk free of its own
+# node_modules, so the process loads a single @opentelemetry/api.
+[install]
+linker = "isolated"

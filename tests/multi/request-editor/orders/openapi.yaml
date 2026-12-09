@@ -1,0 +1,67 @@
+openapi: 3.0.3
+info: { title: Orders, version: "1.0" }
+paths:
+  /orders:
+    post:
+      operationId: createOrder
+      summary: Create an order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateOrderRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "422":
+          description: Invalid order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /orders/{id}:
+    get:
+      operationId: getOrder
+      summary: Get an order
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, example: ord_1 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+components:
+  schemas:
+    CreateOrderRequest:
+      type: object
+      required: [customerId, items]
+      properties:
+        customerId: { type: string, example: usr_29xk }
+        items:
+          type: array
+          items:
+            type: object
+            required: [sku, qty]
+            properties:
+              sku: { type: string, example: MUG-BLK-01 }
+              qty: { type: integer, minimum: 1, example: 1 }
+    Order:
+      type: object
+      properties:
+        id: { type: string }
+        customerId: { type: string }
+        items: { type: array, items: { type: object } }
+        status: { type: string, enum: [pending, paid] }
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+        message: { type: string }

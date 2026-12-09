@@ -1,0 +1,13 @@
+{
+  "name": "orders",
+  "lang": "typescript",
+  "type": "encore-api",
+  "clients": ["users"],
+  "api": {
+    "expose": [
+      { "gateway": "api", "path": "/orders" },
+      { "gateway": "api", "path": "/orders/customers" },
+      { "gateway": "api", "path": "/orders/streams" }
+    ]
+  }
+}

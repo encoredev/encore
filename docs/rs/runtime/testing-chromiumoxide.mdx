@@ -1,0 +1,149 @@
+---
+title: "encore::testing::chromiumoxide"
+toc: true
+---
+
+Available with the crate's `chromiumoxide` feature.
+
+Driving a system test browser with [chromiumoxide](https://docs.rs/chromiumoxide).
+
+[`connect`](#connect) attaches chromiumoxide to the managed Chromium instance for the
+current test (see [`system::browser`](/rs/runtime/testing-system#browser-1)). Pages connect to the app in the test
+session with automatic test-context propagation, recording, and telemetry.
+Browser actions (clicks, keystrokes, navigations) and the backend requests
+they trigger appear together in recordings and telemetry:
+
+```text
+pay                                 tests/checkout.rs:14
+  click button "Pay"
+    POST http://localhost:4000/orders 500
+      POST orders /orders 500
+```
+
+Use [`Browser::step`](#browserstep) or [`Browser::try_step`](#browsertry_step) to group actions under a
+named test step.
+
+Re-exports this crate's `chromiumoxide` dependency (enabled via the
+`chromiumoxide` feature) so test suites use a matching version. Encore
+manages the Chromium process (`browser/chromium`) automatically.
+
+```rust
+use encore::testing::chromiumoxide::{chromiumoxide::error::CdpError, connect};
+use encore::testing::system;
+
+#[encore::test]
+async fn pays_from_the_browser() -> Result<(), Box<dyn std::error::Error>> {
+    let browser = connect().await?;
+    let page = browser.new_page(browser.url("web")?).await?;
+    browser
+        .try_step("pay", async {
+            page.find_element("button#pay").await?.click().await?;
+            Ok::<_, CdpError>(())
+        })
+        .await?;
+    page.find_element("#thanks").await?;
+    system::settled().await?;
+    Ok(())
+}
+```
+
+## Re-exports
+
+- [`chromiumoxide`](https://docs.rs/chromiumoxide/0.9.1/chromiumoxide/): chromiumoxide, as this crate depends on it: the version [`Browser`](#browser) is of.
+
+## Structs
+
+### Browser
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/chromiumoxide.rs#L65" />
+
+```rust
+pub struct Browser { /* private fields */ }
+```
+
+A `chromiumoxide::Browser` connected to the
+current test's managed browser (see [`connect`](#connect)).
+
+Dereferences to `::chromiumoxide::Browser` while exposing Encore helpers
+for URLs, recordings, and test steps. Dropping this value closes the
+DevTools connection; Encore closes the browser process when the test ends.
+
+Implements `Debug`, `DerefMut`, `Deref`, `Drop`.
+
+#### Browser::url
+
+```rust
+pub fn url(&self, name: &str) -> Result<String, Error>
+```
+
+Returns the URL for navigating to the named gateway or frontend inside
+the browser. Requests to this URL are routed to the test session.
+
+#### Browser::recording
+
+```rust
+pub fn recording(&self) -> Option<&Path>
+```
+
+Returns the path where the HTML replay recording will be written when
+the test ends, if enabled. See [`system::Browser::recording`](/rs/runtime/testing-system#browserrecording).
+
+#### Browser::step
+
+```rust
+pub fn step<F: Future>(
+    &self,
+    name: impl Into<String>,
+    statement: F,
+) -> impl Future<Output = F::Output>
+```
+
+Runs `statement` as a named step in the test recording and telemetry.
+See [`system::Browser::step`](/rs/runtime/testing-system#browserstep).
+
+#### Browser::try_step
+
+```rust
+pub fn try_step<T, E: Display, F: Future<Output = Result<T, E>>>(
+    &self,
+    name: impl Into<String>,
+    statement: F,
+) -> impl Future<Output = Result<T, E>>
+```
+
+Like [`step`](#browserstep) for fallible futures, recording any `Err`
+result as the step's error.
+
+#### Browser::session
+
+```rust
+pub fn session(&self) -> &system::Browser
+```
+
+Returns the underlying [`system::Browser`](/rs/runtime/testing-system#browser) handle.
+
+## Functions
+
+### connect
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/chromiumoxide.rs#L77" />
+
+```rust
+pub async fn connect() -> Result<Browser, crate::error::Error>
+```
+
+Connects chromiumoxide to the current test's browser, launching it if it is
+not already running.
+
+Spawns a background task on the current Tokio runtime to drive the DevTools
+connection; the task stops when [`Browser`](#browser) is dropped or when the test ends.
+
+### connect_with
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/chromiumoxide.rs#L83" />
+
+```rust
+pub async fn connect_with(
+    options: super::system::BrowserOptions,
+) -> Result<Browser, crate::error::Error>
+```
+
+Like [`connect`](#connect), with custom [`BrowserOptions`](/rs/runtime/testing-system#browseroptions). Options only take effect
+on the first browser call in a test (see [`system::browser_with`](/rs/runtime/testing-system#browser_with)).

@@ -1,0 +1,21 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Lint Python SDK
+        language: system
+        entry: uv run --locked --project sdk/py/infra ruff check --fix sdk/py/infra
+        files: ^(sdk/py/infra/.*\.(py|pyi)$|sdk/py/infra/(pyproject\.toml|uv\.lock)|\.pre-commit-config\.yaml)$
+        pass_filenames: false
+      - id: ruff-format
+        name: Format Python SDK
+        language: system
+        entry: uv run --locked --project sdk/py/infra ruff format sdk/py/infra
+        files: ^(sdk/py/infra/.*\.(py|pyi|md)$|sdk/py/infra/(pyproject\.toml|uv\.lock)|\.pre-commit-config\.yaml)$
+        pass_filenames: false
+      - id: ty
+        name: Check Python SDK types
+        language: system
+        entry: uv run --locked --project sdk/py/infra ty check --project sdk/py/infra
+        files: ^(sdk/py/infra/.*\.(py|pyi)$|sdk/py/infra/(pyproject\.toml|uv\.lock)|\.pre-commit-config\.yaml)$
+        pass_filenames: false

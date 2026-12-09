@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package encore.parser.source.v1;
+
+option go_package = "encr.dev/proto/encore/parser/source/v1";
+
+message Index {
+  // Path segment strings, de-duped
+  repeated string segments = 1;
+
+  repeated PathNode paths = 2;
+
+  repeated SourceSpan spans = 3;
+}
+
+message PathNode {
+  optional uint32 parent_idx = 1; // path_id
+  uint32 segment_idx = 2; // segments[]
+}
+
+message SourceSpan {
+  uint32 path_idx = 1;
+  uint32 line_start = 2;
+  optional uint32 line_end = 3;
+  optional uint32 column_start = 4;
+  optional uint32 column_end = 5;
+}
+
+message SpanRef {
+  uint32 span_idx = 1;
+}
+
+message PathRef {
+  uint32 path_idx = 1;
+}

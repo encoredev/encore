@@ -1,0 +1,29 @@
+# Decoding TypeScript literal expressions (config objects, names, durations)
+# into typed Rust values, on top of the oxc AST — the oxc port of the legacy
+# `tsparser/litparser` (which is bound to swc and stays with `tsparser`).
+# Used by `encore-parser`'s TypeScript frontend; `encore-litparser-derive`
+# generates `LitParser` impls for config structs.
+[package]
+name = "encore-litparser"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_litparser"
+path = "src/lib.rs"
+
+[dependencies]
+# The generic TypeScript AST the literals are decoded from. Pinned exactly to
+# the version `rolldown` (in `encore-ts-build`) resolves to, so the workspace
+# builds a single copy of oxc.
+oxc_ast = "=0.138.0"
+oxc_span = "=0.138.0"
+
+# Duration strings ("30s", "24h") for duration-typed config fields.
+duration-string = "0.3.0"
+# Normalizing decoded relative paths (`LocalRelPath`).
+clean-path = "0.2.1"
+# Exact integer const-evaluation of numeric config expressions.
+num-bigint = "0.4.5"
+num-integer = "0.1.46"
+num-traits = "0.2.19"

@@ -1,0 +1,20 @@
+[package]
+name = "encore-daemon-api"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# The daemon's API is served to the CLI (gRPC, over the local socket) and to
+# the dev dashboard in a browser (Connect, over localhost) from one set of
+# handlers, which is what connectrpc gives. Pinned exactly: connectrpc is
+# pre-1.0, and a minor bump may reshape the generated handler traits.
+connectrpc = { version = "=0.7.0", default-features = false, features = ["server", "client"] }
+buffa = "=0.7.1"
+buffa-types = { version = "=0.7.1", features = ["json"] }
+# The buffa-generated code references `::serde` and `::http_body` at the crate
+# root, so they must be direct dependencies even though we never name them.
+serde = { version = "1", features = ["derive"] }
+http-body = "1"
+
+[build-dependencies]
+connectrpc-build = "=0.7.0"

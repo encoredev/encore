@@ -1,0 +1,637 @@
+---
+title: "encore.storage.redis.json"
+toc: true
+---
+
+RedisJSON commands using Python JSON values.
+
+Values are serialized as JSON, including strings. Document replies are decoded
+into Python values; JSONPath queries preserve the server's arrays of matches.
+Requires a server with RedisJSON support.
+
+## Classes
+
+### Interface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/json.py#L281" />
+
+```python
+class Interface(ReadOnlyInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Read and write commands.
+
+#### Interface.arrappend
+
+```python
+async def arrappend(self, key: str, path: str, value: Any, *values: Any) -> Any
+```
+
+Append Python JSON values to arrays selected by a path.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+- `value` (`Any`): The first JSON value to append.
+  Numbers must be finite, and values must not contain circular
+  references.
+- `*values` (`Any`): Additional JSON values with the same restrictions,
+  in order.
+
+**Returns**
+
+- `Any`: For JSONPath, one resulting length per match or None for a non-array
+  match. Legacy paths return a scalar length.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.arrinsert
+
+```python
+async def arrinsert(
+    self,
+    key: str,
+    path: str,
+    index: int,
+    value: Any,
+    *values: Any,
+) -> Any
+```
+
+Insert Python JSON values into arrays selected by a path.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+- `index` (`int`): The zero-based index; negative values count from the end.
+- `value` (`Any`): The first JSON value to insert.
+  Numbers must be finite, and values must not contain circular
+  references.
+- `*values` (`Any`): Additional JSON values with the same restrictions,
+  in order.
+
+**Returns**
+
+- `Any`: For JSONPath, one resulting length per match or None for a non-array
+  match. Legacy paths return a scalar length.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.arrpop
+
+```python
+async def arrpop(self, key: str, *, path: str = "$", index: int = -1) -> Any
+```
+
+Remove and return elements from arrays selected by a path.
+
+The command executes before the reply is decoded. A decoding error does
+not undo changes to the stored document.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+- `index` (`int`): The index to remove; -1 selects the last element.
+  Out-of-range indices are clamped to the nearest end.
+
+**Returns**
+
+- `Any`: For JSONPath, one decoded Python value per match, or None for an
+  empty array or non-array match. Legacy paths return a single decoded
+  value.
+
+**Raises**
+
+- `UnicodeDecodeError`: The server response uses an invalid text
+  encoding.
+- `ValueError`: The server response is not valid JSON.
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.arrtrim
+
+```python
+async def arrtrim(self, key: str, path: str, start: int, stop: int) -> Any
+```
+
+Keep an inclusive range of elements in selected JSON arrays.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+- `start` (`int`): The inclusive starting index; negative values count from the
+  end.
+- `stop` (`int`): The inclusive ending index; negative values count from the
+  end.
+
+**Returns**
+
+- `Any`: For JSONPath, one resulting length per match or None for a non-array
+  match. Legacy paths return a scalar length.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.clear
+
+```python
+async def clear(self, key: str, *, path: str = "$") -> Any
+```
+
+Empty selected containers and reset selected numbers to zero.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+
+**Returns**
+
+- `Any`: The number of values changed; values already empty or zero are not
+  counted.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.delete
+
+```python
+async def delete(self, key: str, *, path: str = "$") -> Any
+```
+
+Delete the JSON values selected by a path.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+
+**Returns**
+
+- `Any`: The number of values deleted, or zero if nothing matches.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.forget
+
+```python
+async def forget(self, key: str, *, path: str = "$") -> Any
+```
+
+Delete selected JSON values, as an alias for delete.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+
+**Returns**
+
+- `Any`: The number of values deleted, or zero if nothing matches.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.merge
+
+```python
+async def merge(self, key: str, path: str, value: Any) -> Any
+```
+
+Apply a JSON Merge Patch to the values selected by a path.
+
+Uses JSON Merge Patch semantics: object fields are merged, null fields
+remove existing fields, and arrays or scalars replace the target value.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+- `value` (`Any`): A Python JSON-serializable value; strings are encoded as JSON
+  strings, not treated as pre-encoded JSON. Numbers must be
+  finite, and values must not contain circular references.
+
+**Returns**
+
+- `Any`: b"OK" when the merge succeeds.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.mset
+
+```python
+async def mset(self, item: tuple[str, str, Any], *items: tuple[str, str, Any]) -> Any
+```
+
+Set multiple JSON values atomically.
+
+**Args**
+
+- `item` (`tuple[str, str, Any]`): The first (key, path, Python JSON value) tuple. Numbers must
+  be finite, and values must not contain circular references.
+- `*items` (`tuple[str, str, Any]`): Additional tuples of the same shape, in order.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.numincrby
+
+```python
+async def numincrby(self, key: str, path: str, number: float) -> Any
+```
+
+Add a number to JSON numeric values selected by a path.
+
+The command executes before the reply is decoded. A decoding error does
+not undo changes to the stored document.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+- `number` (`float`): The number used in the arithmetic operation.
+
+**Returns**
+
+- `Any`: For JSONPath, a list of resulting numbers or None for non-numeric
+  matches. Legacy paths return a scalar number.
+
+**Raises**
+
+- `UnicodeDecodeError`: The server response uses an invalid text
+  encoding.
+- `ValueError`: The server response is not valid JSON.
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.nummultby
+
+```python
+async def nummultby(self, key: str, path: str, number: float) -> Any
+```
+
+Multiply JSON numeric values selected by a path.
+
+The command executes before the reply is decoded. A decoding error does
+not undo changes to the stored document.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+- `number` (`float`): The number used in the arithmetic operation.
+
+**Returns**
+
+- `Any`: For JSONPath, a list of resulting numbers or None for non-numeric
+  matches. Legacy paths return a scalar number.
+
+**Raises**
+
+- `UnicodeDecodeError`: The server response uses an invalid text
+  encoding.
+- `ValueError`: The server response is not valid JSON.
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.set
+
+```python
+async def set(
+    self,
+    key: str,
+    path: str,
+    value: Any,
+    *,
+    condition: str | None = None,
+) -> Any
+```
+
+Set a JSON value, optionally requiring an existing or new path.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+- `value` (`Any`): A Python JSON-serializable value; strings are encoded as JSON
+  strings, not treated as pre-encoded JSON. Numbers must be
+  finite, and values must not contain circular references.
+- `condition` (`str | None`): NX to set only a new path, XX to set only an existing
+  path, or None for no condition. Case-insensitive.
+
+**Returns**
+
+- `Any`: b"OK" if the value was set, or None if the condition failed or the
+  server could not create the path.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.strappend
+
+```python
+async def strappend(self, key: str, path: str, value: Any) -> Any
+```
+
+Append a Python string to JSON strings selected by a path.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+- `value` (`Any`): The Python string to append; it is JSON-encoded
+  automatically. Numbers must be finite, and values must not
+  contain circular references.
+
+**Returns**
+
+- `Any`: For JSONPath, one resulting length per match or None for a
+  non-string match. Legacy paths return a scalar length.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.toggle
+
+```python
+async def toggle(self, key: str, *, path: str = "$") -> Any
+```
+
+Invert JSON boolean values selected by a path.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+
+**Returns**
+
+- `Any`: For JSONPath, a list of 0/1 results or None for non-boolean matches.
+  Legacy paths return a scalar 0 or 1, or None for a non-boolean
+  match.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+### ReadOnlyInterface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/json.py#L73" />
+
+```python
+class ReadOnlyInterface(CommandInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Commands available through a read-only database handle.
+
+#### ReadOnlyInterface.arrindex
+
+```python
+async def arrindex(
+    self,
+    key: str,
+    path: str,
+    value: Any,
+    *,
+    start: int | None = None,
+    stop: int | None = None,
+) -> Any
+```
+
+Find a JSON value within arrays selected by a path.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+- `value` (`Any`): A Python JSON-serializable value; strings are encoded as JSON
+  strings, not treated as pre-encoded JSON. Numbers must be
+  finite, and values must not contain circular references.
+- `start` (`int | None`): The inclusive start index; negative indices count from the
+  end. Defaults to zero.
+- `stop` (`int | None`): The exclusive stop index; zero means through the end. Negative
+  indices count from the end. Requires start.
+
+**Returns**
+
+- `Any`: For JSONPath, one index per match, -1 if not found, or None for a
+  non-array match. Legacy paths return a scalar index.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.arrlen
+
+```python
+async def arrlen(self, key: str, *, path: str = "$") -> Any
+```
+
+Return the lengths of arrays selected by a path.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+
+**Returns**
+
+- `Any`: For JSONPath, one length per match or None for a non-array match.
+  Legacy paths return a scalar length.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.get
+
+```python
+async def get(
+    self,
+    key: str,
+    *paths: str,
+    indent: str | None = None,
+    newline: str | None = None,
+    space: str | None = None,
+) -> Any
+```
+
+Return decoded JSON values selected by one or more paths.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `*paths` (`str`): Paths to retrieve; omit for the root document.
+- `indent` (`str | None`): The indentation in the server's JSON text; formatting is
+  discarded when decoded into Python values.
+- `newline` (`str | None`): The newline text in the server response; formatting is
+  discarded when decoded into Python values.
+- `space` (`str | None`): The spacing in the server response; formatting is discarded
+  when decoded into Python values.
+
+**Returns**
+
+- `Any`: Python JSON values, or None if the key is missing. A single JSONPath
+  returns a list of matches; multiple paths return a dictionary keyed
+  by path. With no paths, returns the root document.
+
+**Raises**
+
+- `UnicodeDecodeError`: The server response uses an invalid text
+  encoding.
+- `ValueError`: The server response is not valid JSON.
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.mget
+
+```python
+async def mget(self, key: str, *keys: str, path: str) -> Any
+```
+
+Return decoded JSON values from several keys in input order.
+
+**Args**
+
+- `key` (`str`): The first database key, without an Encore prefix.
+- `*keys` (`str`): Additional database keys, without Encore prefixes.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+
+**Returns**
+
+- `Any`: One result per key, with None for missing keys or paths. JSONPath
+  results retain their lists of matches.
+
+**Raises**
+
+- `UnicodeDecodeError`: The server response uses an invalid text
+  encoding.
+- `ValueError`: The server response is not valid JSON.
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.objkeys
+
+```python
+async def objkeys(self, key: str, *, path: str = "$") -> Any
+```
+
+Return field names of JSON objects selected by a path.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+
+**Returns**
+
+- `Any`: For JSONPath, one list of Python string field names per match or
+  None for a non-object match. Legacy paths return a single list of
+  names.
+
+**Raises**
+
+- `UnicodeDecodeError`: The server response uses an invalid text
+  encoding.
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.objlen
+
+```python
+async def objlen(self, key: str, *, path: str = "$") -> Any
+```
+
+Return the sizes of JSON objects selected by a path.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+
+**Returns**
+
+- `Any`: For JSONPath, one field count per match or None for a non-object
+  match. Legacy paths return a scalar count.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.strlen
+
+```python
+async def strlen(self, key: str, *, path: str = "$") -> Any
+```
+
+Return the lengths of JSON strings selected by a path.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+
+**Returns**
+
+- `Any`: For JSONPath, one length per match or None for a non-string match.
+  Legacy paths return a scalar length.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.type
+
+```python
+async def type(self, key: str, *, path: str = "$") -> Any
+```
+
+Return the JSON types of values selected by a path.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `path` (`str`): The JSONPath expression, or a legacy RedisJSON path. JSONPath
+  expressions start with "$" and can select multiple values.
+
+**Returns**
+
+- `Any`: For JSONPath, a list of Python string type names. Legacy paths
+  return a single type name, or None if the path is missing.
+
+**Raises**
+
+- `UnicodeDecodeError`: The server response uses an invalid text
+  encoding.
+- `EncoreError`: Redis rejects the command or the request fails.

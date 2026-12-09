@@ -1,0 +1,941 @@
+---
+title: "encore.storage.postgres"
+toc: true
+---
+
+Postgres declarations, explicit access handles, and streaming queries.
+
+Declare databases at module scope and use their query methods to execute SQL.
+Use begin() for transactions and acquire() for dedicated pooled connections.
+
+Typical usage example:
+
+```python
+from encore.storage import postgres
+
+db = postgres.Database("orders", migrations="./migrations")
+
+async def get_user(user_id: int):
+    return await db.query("SELECT * FROM users WHERE id = $1", user_id).one()
+```
+
+Rows map column names to the Python types asyncpg and psycopg use: numeric is
+decimal.Decimal with the column's scale (Decimal("7.00"), Decimal("NaN"),
+Decimal("Infinity")), timestamptz an aware datetime in UTC, timestamp a naive
+datetime, date and time datetime.date and datetime.time, interval
+datetime.timedelta (a month counted as 30 days), bytea bytes, arrays lists,
+and JSON its decoded value; uuid, inet and cidr are strings. A type the SDK
+doesn't decode (money, timetz, ranges, bit, xml, an extension's) is a str in
+the server's text form, and an array of one a list of such strings.
+
+Parameters accept the same types, and a naive datetime bound to a timestamptz
+is UTC. An interval also takes an exact Interval, and a str in any form
+Postgres parses. A type the SDK doesn't encode takes a str, which the server
+parses.
+
+## Classes
+
+### Connection
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L846" />
+
+```python
+class Connection(Queryable):
+    def __init__(self, impl: _native.PostgresHandle) -> None: ...
+```
+
+An acquired connection returned to its pool when closed or destroyed.
+
+Obtain a connection with Database.acquire() or DatabaseRef.acquire(). Close
+it explicitly or use it as an async context manager. Operations require an
+open connection with no other active operation, transaction, or row stream.
+Finish the transaction or close the stream before reusing the connection.
+
+#### Connection.__init__
+
+Wrap an acquired native connection.
+
+**Args**
+
+- `impl` (`_native.PostgresHandle`): An acquired native connection handle. Application code should
+  obtain a Connection by awaiting or entering acquire().
+
+#### Connection.begin
+
+```python
+def begin(
+    self,
+    *,
+    isolation: IsolationLevel | None = None,
+    read_only: bool | None = None,
+    deferrable: bool | None = None,
+) -> _BeginTransaction
+```
+
+Create an awaitable that begins a transaction on this connection.
+
+A connection a read reference acquired begins read-only transactions
+whatever read_only says; read_only=False on one is refused.
+
+**Args**
+
+- `isolation` (`IsolationLevel | None`): The transaction's isolation level. Defaults to None,
+  the database's default (read_committed unless configured
+  otherwise).
+- `read_only` (`bool | None`): Whether the transaction is READ ONLY (True) or READ
+  WRITE (False). Defaults to None, the database's default.
+- `deferrable` (`bool | None`): Whether a serializable, read-only transaction waits
+  until it can run without serialization failures. Defaults to
+  None, the database's default (not deferrable).
+
+**Returns**
+
+- `_BeginTransaction`: An awaitable that produces a Transaction, also usable as an async
+  context manager. The transaction exclusively borrows this connection
+  until it finishes. A clean context exit commits. An exceptional exit
+  rolls back. The connection stays acquired afterwards.
+
+**Raises**
+
+- `ValueError`: The isolation level is not one of IsolationLevel's.
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): When awaited or entered, the database fails to
+  begin the transaction.
+- `EncoreError`: When awaited or entered, the connection is busy or
+  closed.
+- `TypeError`: When awaited or entered, read_only is False on a
+  connection a read reference acquired.
+
+#### Connection.close
+
+```python
+async def close(self) -> None
+```
+
+Return this connection to its pool.
+
+Repeated calls have no effect after the connection is closed. Close any
+active cursor and finish any transaction before closing the connection.
+
+### Cursor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L263" />
+
+```python
+class Cursor:
+    def __init__(self, rows: AsyncGenerator[Row, None]) -> None: ...
+```
+
+A SQL cursor consumed once by iteration, one(), first(), or all().
+
+Execution starts when iteration advances or a helper is awaited. Starting
+one consumption mode prevents any other consumption of this query, including
+after an error or partial iteration. Obtain cursors from query() on a
+database, reference, connection, or transaction.
+
+Exhaust a stream or call aclose() to release its connection. For early exits,
+use the query as an async context manager. Entering the context does not
+execute or consume the query. Leaving it closes the stream. The one(),
+first(), and all() helpers close their cursors automatically.
+
+#### Cursor.__init__
+
+Initialize a cursor with a deferred row stream.
+
+**Args**
+
+- `rows` (`AsyncGenerator[Row, None]`): The row stream that executes the query when advanced.
+
+#### Cursor.one
+
+```python
+async def one(self) -> Row
+```
+
+Return the query's only row and close the cursor.
+
+Use first() when the query may match no rows.
+
+**Returns**
+
+- [`Row`](/py/runtime/storage-postgres#row): A dictionary of column names to values.
+
+**Raises**
+
+- [`NoRowsError`](/py/runtime/storage-postgres#norowserror): The query returns no rows.
+- [`TooManyRowsError`](/py/runtime/storage-postgres#toomanyrowserror): The query returns more than one row.
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): The database fails the query.
+- `EncoreError`: The query can't run, such as for a parameter of a type
+  Postgres can't take.
+
+#### Cursor.first
+
+```python
+async def first(self) -> Row | None
+```
+
+Return the query's first row, if any, and close the cursor.
+
+Rows after the first are not read.
+
+**Returns**
+
+- `Row | None`: A dictionary of column names to values, or None if no rows match.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): The database fails the query.
+- `EncoreError`: The query can't run, such as for a parameter of a type
+  Postgres can't take.
+
+#### Cursor.all
+
+```python
+async def all(self) -> list[Row]
+```
+
+Collect all rows in memory and close the cursor.
+
+**Returns**
+
+- `list[Row]`: The result rows as dictionaries of column names to values.
+  An empty list if no rows match.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): The database fails the query.
+- `EncoreError`: The query can't run, such as for a parameter of a type
+  Postgres can't take.
+
+#### Cursor.aclose
+
+```python
+async def aclose(self) -> None
+```
+
+Close the row stream and prevent further consumption of this query.
+
+Closing an unstarted query does not execute SQL. Repeated closes have
+no effect. Wait for any active read or helper to finish before closing.
+
+### Database
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L639" />
+
+```python
+class Database:
+    def __init__(
+        self,
+        name: str,
+        /,
+        *,
+        migrations: str | None = None,
+        tags: Mapping[str, str] | None = None,
+    ) -> None: ...
+```
+
+A module-level Postgres database declaration.
+
+Encore infers read-write permissions from direct database operations.
+Use read(), write(), or admin() to obtain a reference that can be passed to
+other functions.
+
+#### Database.__init__
+
+Declare a new Postgres database.
+
+Encore discovers this declaration at module scope and provisions the
+database. Constructing it does not acquire a connection.
+
+**Args**
+
+- `name` (`str`): The logical database name, supplied as a positional string
+  literal so Encore can resolve it statically.
+- `migrations` (`str | None`): A slash-separated path to a subdirectory relative to the
+  declaring file, such as "./migrations". Must be a string literal
+  or None. Defaults to None, which declares no Encore migration
+  directory.
+- `tags` (`Mapping[str, str] | None`): Key/value classification for policies to read, such as
+  `{"data": "pci"}`. Keys and values are lowercase letters,
+  digits, `_` and `-`, at most 63 characters; a key starts
+  with a letter, and keys starting with `encore` are reserved.
+  At most 32. A dict of string literals: Encore reads it from the
+  source, and the runtime ignores it.
+
+#### Database.named
+
+```python
+@classmethod
+def named(cls, name: str, /) -> Database
+```
+
+Reference an existing database without declaring it again.
+
+Use this at module scope. The database is configured where it is
+declared.
+
+**Args**
+
+- `name` (`str`): The existing database's logical name, supplied as a positional
+  string literal so Encore can resolve it statically.
+
+**Returns**
+
+- [`Database`](/py/runtime/storage-postgres#database): A Database that refers to the existing resource.
+
+#### Database.name
+
+```python
+@property
+def name(self) -> str
+```
+
+The logical name of the database.
+
+#### Database.admin
+
+```python
+def admin(self) -> DatabaseRef
+```
+
+Create a handle that records admin access for this service.
+
+**Returns**
+
+- [`DatabaseRef`](/py/runtime/storage-postgres#databaseref): A read-write reference sharing this database's pool.
+
+#### Database.write
+
+```python
+def write(self) -> DatabaseRef
+```
+
+Return a handle that records read-write access for this service.
+
+**Returns**
+
+- [`DatabaseRef`](/py/runtime/storage-postgres#databaseref): A read-write reference sharing this database's pool.
+
+#### Database.read
+
+```python
+def read(self, primary: bool = False) -> DatabaseRef
+```
+
+Create a handle that records reader access for this service.
+
+The handle runs on read-only connections, and its writes fail.
+
+**Args**
+
+- `primary` (`bool`): Whether to read from the primary rather than a read
+  replica. Defaults to False, which reads from the database's
+  read-only pool on a replica if its runtime config has one.
+
+**Returns**
+
+- [`DatabaseRef`](/py/runtime/storage-postgres#databaseref): A read-only reference sharing this database's pool.
+
+#### Database.query
+
+```python
+def query(self, sql: str, *params: Any) -> Cursor
+```
+
+Create a query for streaming or fetching rows.
+
+Consume the query once with async iteration, one(), first(), or all().
+No SQL runs until iteration advances or a helper is awaited. See
+Queryable.query for stream cleanup requirements.
+
+**Args**
+
+- `sql` (`str`): A SQL statement with positional placeholders such as $1 and $2.
+- `*params` (`Any`): Values bound to the placeholders in order.
+
+**Returns**
+
+- [`Cursor`](/py/runtime/storage-postgres#cursor): A Cursor whose rows map column names to decoded Python values.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): During iteration, the database cannot be reached or
+  fails the query.
+- `EncoreError`: During iteration, the query can't run, such as for a
+  parameter of a type Postgres can't take.
+
+#### Database.exec
+
+```python
+async def exec(self, sql: str, *params: Any) -> ExecResult
+```
+
+Execute a statement and discard any returned rows.
+
+**Args**
+
+- `sql` (`str`): A SQL statement with positional placeholders such as $1 and $2.
+- `*params` (`Any`): Values bound to the placeholders in order.
+
+**Returns**
+
+- [`ExecResult`](/py/runtime/storage-postgres#execresult): An ExecResult containing the affected-row count reported by
+  Postgres. Any rows returned by the statement are discarded.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): The database cannot be reached or fails the
+  statement.
+- `EncoreError`: The statement can't run, such as for a parameter of a
+  type Postgres can't take.
+
+#### Database.connection_string
+
+```python
+@property
+def connection_string(self) -> str
+```
+
+The proxy connection string for connecting with another client.
+
+It connects read-write. A read reference's connects read-only: see
+DatabaseRef.connection_string.
+
+#### Database.begin
+
+```python
+def begin(
+    self,
+    *,
+    isolation: IsolationLevel | None = None,
+    read_only: bool | None = None,
+    deferrable: bool | None = None,
+) -> _BeginTransaction
+```
+
+Create an awaitable that begins a pooled transaction.
+
+**Args**
+
+- `isolation` (`IsolationLevel | None`): The transaction's isolation level. Defaults to None,
+  the database's default (read_committed unless configured
+  otherwise).
+- `read_only` (`bool | None`): Whether the transaction is READ ONLY (True) or READ
+  WRITE (False). Defaults to None, the database's default.
+- `deferrable` (`bool | None`): Whether a serializable, read-only transaction waits
+  until it can run without serialization failures. Defaults to
+  None, the database's default (not deferrable).
+
+**Returns**
+
+- `_BeginTransaction`: An awaitable that produces a Transaction, also usable as an async
+  context manager. No transaction starts until the result is awaited
+  or entered. A clean context exit commits. An exceptional exit rolls
+  back. When awaiting directly, commit or roll back the transaction
+  explicitly.
+
+**Raises**
+
+- `ValueError`: The isolation level is not one of IsolationLevel's.
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): When awaited or entered, the database cannot be
+  reached or fails to begin the transaction.
+
+#### Database.acquire
+
+```python
+def acquire(self) -> _AcquireConnection
+```
+
+Create an awaitable that acquires a pooled connection.
+
+**Returns**
+
+- `_AcquireConnection`: An awaitable that produces a Connection, also usable as an async
+  context manager. No connection is acquired until the result is
+  awaited or entered. Leaving the context closes the connection. When
+  awaiting directly, close the connection explicitly after use.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): When awaited or entered, the database cannot be
+  reached.
+
+### DatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L519" />
+
+```python
+class DatabaseRef(Queryable):
+    def __init__(
+        self,
+        get_handle: Callable[[], _native.PostgresHandle],
+        *,
+        access: _Access,
+        primary: bool = True,
+    ) -> None: ...
+```
+
+A database handle that can be passed to other functions.
+
+Obtain a reference from Database.read(), Database.write(), or
+Database.admin() so Encore can infer the service's required permissions.
+References share the database's pool. A read reference runs on read-only
+connections: a statement that writes fails with read_only_sql_transaction
+(SQLSTATE 25006), and the transactions it begins, and those of the
+connections it acquires, are read-only. A write or admin reference runs
+read-write.
+
+On the database's own pool, which a read reference shares when there is
+no read-only pool for it, that refuses mistaken writes, not deliberate
+ones: SQL that changes the session's default_transaction_read_only on the
+same connection (SET default_transaction_read_only = off) lifts it.
+Against untrusted code, the read-only pool's database role is what
+refuses writes.
+
+#### DatabaseRef.__init__
+
+Initialize a reference without resolving its native handle.
+
+Application code should use Database.read(), Database.write(), or
+Database.admin() so Encore can discover the required permissions.
+
+**Args**
+
+- `get_handle` (`Callable[[], _native.PostgresHandle]`): A callable that returns the native handle the
+  reference runs on, made for its access level.
+- `access` (`_Access`): The selected access level: "reader", "writer", or "admin".
+- `primary` (`bool`): Whether a reader reads from the primary rather than a
+  read replica. Defaults to True.
+
+#### DatabaseRef.connection_string
+
+```python
+@property
+def connection_string(self) -> str
+```
+
+The proxy connection string for connecting with another client.
+
+A write or admin reference's connects read-write. A read reference's
+connects as its statements run: through the database's read-only
+pool, as that pool's role, if they would run on it (from a read
+replica, unless primary is set), and otherwise to the primary. Either
+way its session is read-only (default_transaction_read_only is on), so
+a write fails with SQLSTATE 25006 until SQL on it turns that off;
+through the read-only pool, its role refuses writes still.
+
+#### DatabaseRef.begin
+
+```python
+def begin(
+    self,
+    *,
+    isolation: IsolationLevel | None = None,
+    read_only: bool | None = None,
+    deferrable: bool | None = None,
+) -> _BeginTransaction
+```
+
+Create an awaitable that begins a pooled transaction.
+
+A read reference's transactions are read-only whatever read_only says;
+read_only=False on one is refused.
+
+Typical usage example:
+
+```python
+async with db.read().begin(
+    isolation="serializable", read_only=True, deferrable=True
+) as tx:
+    report = await tx.query("SELECT * FROM totals").all()
+```
+
+**Args**
+
+- `isolation` (`IsolationLevel | None`): The transaction's isolation level. Defaults to None,
+  the database's default (read_committed unless configured
+  otherwise).
+- `read_only` (`bool | None`): Whether the transaction is READ ONLY (True) or READ
+  WRITE (False). Defaults to None, the database's default.
+- `deferrable` (`bool | None`): Whether a serializable, read-only transaction waits
+  until it can run without serialization failures. Defaults to
+  None, the database's default (not deferrable).
+
+**Returns**
+
+- `_BeginTransaction`: An awaitable that produces a Transaction, also usable as an async
+  context manager. No transaction starts until the result is awaited
+  or entered. A clean context exit commits. An exceptional exit rolls
+  back. When awaiting directly, commit or roll back the transaction
+  explicitly.
+
+**Raises**
+
+- `ValueError`: The isolation level is not one of IsolationLevel's.
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): When awaited or entered, the database cannot be
+  reached or fails to begin the transaction.
+- `TypeError`: When awaited or entered, read_only is False on a read
+  reference.
+
+#### DatabaseRef.acquire
+
+```python
+def acquire(self) -> _AcquireConnection
+```
+
+Create an awaitable that acquires a pooled connection.
+
+**Returns**
+
+- `_AcquireConnection`: An awaitable that produces a Connection, also usable as an async
+  context manager. No connection is acquired until the result is
+  awaited or entered. Leaving the context closes the connection. When
+  awaiting directly, close the connection explicitly after use.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): When awaited or entered, the database cannot be
+  reached.
+
+### ErrorCode
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L112" />
+
+```python
+class ErrorCode(str, Enum)
+```
+
+What kind of error a database reported, by its SQLSTATE.
+
+The cases an app most often handles; OTHER is any other, whose SQLSTATE
+says what. The values are the codes as every Encore SDK spells them.
+
+**Members**
+
+- `OTHER` = `'other'`: None of the others; the SQLSTATE says what.
+- `NOT_NULL_VIOLATION` = `'not_null_violation'`: A NOT NULL constraint would be violated (23502).
+- `FOREIGN_KEY_VIOLATION` = `'foreign_key_violation'`: A foreign key constraint would be violated (23503).
+- `UNIQUE_VIOLATION` = `'unique_violation'`: A unique constraint would be violated (23505).
+- `CHECK_VIOLATION` = `'check_violation'`: A check constraint would be violated (23514).
+- `EXCLUDE_VIOLATION` = `'exclude_violation'`: An exclusion constraint would be violated (23P01).
+- `TRANSACTION_FAILED` = `'transaction_failed'`: A statement ran in a transaction an earlier statement failed (25P02).
+- `DEADLOCK_DETECTED` = `'deadlock_detected'`: A deadlock was detected (40P01).
+- `TOO_MANY_CONNECTIONS` = `'too_many_connections'`: The server refused a connection: it has as many as it allows (53300).
+- `SERIALIZATION_FAILURE` = `'serialization_failure'`: A transaction could not be serialized with a concurrent one (40001).
+  
+  Retrying it may succeed.
+- `READ_ONLY_TRANSACTION` = `'read_only_transaction'`: A write in a read-only transaction (25006), such as one through read().
+- `LOCK_NOT_AVAILABLE` = `'lock_not_available'`: A lock could not be taken without waiting (55P03).
+- `QUERY_CANCELED` = `'query_canceled'`: The statement was canceled (57014): by a timeout, or on request.
+- `CONNECTION_FAILURE` = `'connection_failure'`: The database could not be reached, or the connection was lost (class 08).
+
+### ExecResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L74" />
+
+```python
+class ExecResult:
+    def __init__(self, rows_affected: int) -> None: ...
+```
+
+An immutable result of a completed SQL statement.
+
+**Attributes**
+
+- `rows_affected` (`int`): The number of rows affected, as reported by Postgres.
+
+### Interval
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L85" />
+
+```python
+class Interval:
+    def __init__(self, months: int = 0, days: int = 0, microseconds: int = 0) -> None: ...
+```
+
+An exact Postgres interval, for query parameters.
+
+Postgres keeps an interval's months, days and microseconds apart, since a
+month has no fixed number of days, nor a day (across a change of daylight
+saving time) of microseconds. A datetime.timedelta parameter has no months,
+and an interval column reads as one with a month counted as 30 days, so
+bind an Interval where that matters.
+
+Typical usage example:
+
+```python
+await db.exec(
+    "UPDATE plans SET period = $1 WHERE id = $2", Interval(months=1), plan_id
+)
+```
+
+**Attributes**
+
+- `months` (`int`): Whole months, within a 32-bit integer.
+- `days` (`int`): Whole days, within a 32-bit integer.
+- `microseconds` (`int`): Whole microseconds, within a 64-bit integer.
+
+### Queryable
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L459" />
+
+```python
+class Queryable:
+    def __init__(self, queries: _Queries) -> None: ...
+```
+
+A query interface for database references, connections, and transactions.
+
+SQL parameters use $1, $2, and subsequent positional placeholders.
+Connections and transactions must be open and have no other active operation
+or row stream when starting a query.
+
+#### Queryable.__init__
+
+Initialize the interface with its query executor.
+
+**Args**
+
+- `queries` (`_Queries`): The executor used by this handle's query methods.
+
+#### Queryable.query
+
+```python
+def query(self, sql: str, *params: Any) -> Cursor
+```
+
+Create a query for streaming or fetching rows.
+
+Consume the query once with async iteration, one(), first(), or all().
+No SQL runs until iteration advances or a helper is awaited. Exhaust the
+stream or close it before reusing its connection or transaction. Use
+the query as an async context manager when leaving iteration early.
+
+**Args**
+
+- `sql` (`str`): A SQL statement with positional placeholders such as $1 and $2.
+- `*params` (`Any`): Values bound to the placeholders in order.
+
+**Returns**
+
+- [`Cursor`](/py/runtime/storage-postgres#cursor): A Cursor whose rows map column names to decoded Python values.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): During iteration, the database cannot be reached or
+  fails the query.
+- `EncoreError`: During iteration, the query can't run, such as for a
+  parameter of a type Postgres can't take, or its handle is busy
+  or closed.
+
+#### Queryable.exec
+
+```python
+async def exec(self, sql: str, *params: Any) -> ExecResult
+```
+
+Execute a statement and discard any returned rows.
+
+**Args**
+
+- `sql` (`str`): A SQL statement with positional placeholders such as $1 and $2.
+- `*params` (`Any`): Values bound to the placeholders in order.
+
+**Returns**
+
+- [`ExecResult`](/py/runtime/storage-postgres#execresult): An ExecResult containing the affected-row count reported by
+  Postgres.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): The database cannot be reached or fails the
+  statement.
+- `EncoreError`: The statement can't run, such as for a parameter of a
+  type Postgres can't take, or its handle is busy or closed.
+
+### Transaction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L939" />
+
+```python
+class Transaction(Queryable):
+    def __init__(self, impl: _native.PostgresHandle) -> None: ...
+```
+
+An open transaction that commits or rolls back on context exit.
+
+Obtain a transaction by awaiting or entering begin(). A clean context exit
+commits. An exceptional exit rolls back. Without a context manager, commit
+or roll back explicitly. Abandoned transactions are rolled back when their
+native handles are destroyed.
+
+Once commit or rollback starts, it consumes the handle even if Postgres
+reports an error. Operations require an open transaction with no other
+active operation or row stream. Close row streams before committing or
+rolling back.
+
+#### Transaction.__init__
+
+Wrap an open native transaction.
+
+**Args**
+
+- `impl` (`_native.PostgresHandle`): An open native transaction handle. Application code should
+  obtain a Transaction by awaiting or entering begin().
+
+#### Transaction.commit
+
+```python
+async def commit(self) -> None
+```
+
+Commit the transaction and close its handle.
+
+Close active row streams before committing. Once completion starts, it
+continues if the awaiting task is cancelled, and a borrowed connection
+remains unavailable until completion finishes. A Postgres error still
+consumes the transaction handle.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): The database fails to commit the transaction, such
+  as for a serialization failure.
+- `EncoreError`: The transaction is busy or already completed.
+
+#### Transaction.rollback
+
+```python
+async def rollback(self) -> None
+```
+
+Roll back the transaction and close its handle.
+
+Close active row streams before rolling back. Once completion starts, it
+continues if the awaiting task is cancelled, and a borrowed connection
+remains unavailable until completion finishes. A Postgres error still
+consumes the transaction handle.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-postgres#databaseerror): The database fails to roll back the transaction.
+- `EncoreError`: The transaction is busy or already completed.
+
+## Exceptions
+
+### DatabaseError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L152" />
+
+```python
+class DatabaseError(EncoreError):
+    def __init__(
+        self,
+        display: str,
+        *,
+        code: ErrorCode | str,
+        sql_state: str,
+        severity: str,
+        message: str,
+        detail: str | None = None,
+        hint: str | None = None,
+        schema_name: str | None = None,
+        table_name: str | None = None,
+        column_name: str | None = None,
+        data_type_name: str | None = None,
+        constraint_name: str | None = None,
+    ) -> None: ...
+```
+
+An error a database reported, or a failure to reach it.
+
+Raised by queries, statements and transactions for what the server
+reports, such as a constraint violation, and for a database that can't
+be reached: that one has SQLSTATE 08001, CONNECTION_FAILURE, the client's
+message and none of the optional fields. The caller's mistakes, such as a
+parameter of a type Postgres can't take, and a handle used while busy or
+closed, raise EncoreError instead. A DatabaseError is an EncoreError too.
+
+The optional fields are sent only for some errors (see
+https://www.postgresql.org/docs/current/protocol-error-fields.html); one
+being there says nothing about the others.
+
+Typical usage example:
+
+```python
+try:
+    await db.exec("INSERT INTO users (email) VALUES ($1)", email)
+except postgres.DatabaseError as e:
+    if e.code is postgres.ErrorCode.UNIQUE_VIOLATION:
+        raise APIError(ErrCode.ALREADY_EXISTS, "email taken") from e
+    raise
+```
+
+**Attributes**
+
+- `code` ([`ErrorCode`](/py/runtime/storage-postgres#errorcode)): What kind of error it is, by its SQLSTATE.
+- `sql_state` (`str`): The SQLSTATE, such as "23505".
+- `severity` (`str`): "ERROR", "FATAL" or "PANIC".
+- `message` (`str`): The primary message: accurate, terse, one line.
+- `detail` (`str | None`): A secondary message with more detail, such as the key a unique
+  violation conflicted on.
+- `hint` (`str | None`): A suggestion what to do about it.
+- `schema_name` (`str | None`): The schema of the object the error is about.
+- `table_name` (`str | None`): The table the error is about.
+- `column_name` (`str | None`): The column the error is about.
+- `data_type_name` (`str | None`): The data type the error is about.
+- `constraint_name` (`str | None`): The constraint the error is about; an index counts
+  as one.
+
+#### DatabaseError.__init__
+
+Make an error; the runtime makes them for what a database reports.
+
+**Args**
+
+- `display` (`str`): What str() of the error reads, such as 'ERROR: duplicate
+  key value violates unique constraint "users_pkey" (Code
+  unique_violation: SQLSTATE 23505)'.
+- `code` (`ErrorCode | str`): What kind of error it is.
+- `sql_state` (`str`): The SQLSTATE.
+- `severity` (`str`): "ERROR", "FATAL" or "PANIC".
+- `message` (`str`): The primary message.
+- `detail` (`str | None`): The secondary message, if any.
+- `hint` (`str | None`): The suggestion, if any.
+- `schema_name` (`str | None`): The schema the error is about, if any.
+- `table_name` (`str | None`): The table the error is about, if any.
+- `column_name` (`str | None`): The column the error is about, if any.
+- `data_type_name` (`str | None`): The data type the error is about, if any.
+- `constraint_name` (`str | None`): The constraint the error is about, if any.
+
+### NoRowsError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L251" />
+
+```python
+class NoRowsError(EncoreError, LookupError)
+```
+
+Cursor.one() found no row.
+
+Use first() for a query that may match none. A NoRowsError is an
+EncoreError, and a LookupError as a missing key is.
+
+### TooManyRowsError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L259" />
+
+```python
+class TooManyRowsError(EncoreError)
+```
+
+Cursor.one() found more than one row.
+
+## Attributes
+
+### IsolationLevel
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L64" />
+
+```python
+IsolationLevel = Literal["read_committed", "repeatable_read", "serializable"]
+```
+
+A transaction's isolation level, as Postgres's ISOLATION LEVEL names it.
+
+"read_committed" is Postgres's default: each statement sees what committed
+before it began. "repeatable_read" sees what committed before the transaction's
+first statement. "serializable" also fails one of two transactions that could
+not have run one after the other, with SERIALIZATION_FAILURE; retry it.
+
+### Row
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L61" />
+
+```python
+Row = dict[str, Any]
+```

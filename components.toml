@@ -1,0 +1,171 @@
+# The components this version of Encore pins: the optional parts of Encore
+# built outside its own release, each at a version of its own. The CLI is
+# compiled with this file and installs exactly these versions (see
+# `encore_lib::components`). The parts built with the CLI — the runtimes and
+# the image binaries — are versioned with it instead, and aren't listed here.
+#
+# Each component is a table with its `version` and, for each platform it is
+# built for, the SHA-256 and size of its archive. A table nested in a
+# component is a component extending it (`[postgres.postgis]`, named
+# `postgres/postgis`), built for that version of it. A table without a
+# `version` is a family (`[browser.chromium]`, named `browser/chromium`).
+#
+# Archives are downloaded from
+# <components.url>/components/<name>/<version>/<platform>.<tar.gz|zip>, where
+# components.url defaults to https://storage.googleapis.com/encore-optional/v2,
+# unless an artifact gives a `url` of its own. An extension's <version> there,
+# and in the store, is `<version>+<the version of its parent>`.
+#
+# To change a pin, change it here and release: the release copies each pinned
+# archive to the download location (see .github/RELEASES.md).
+
+[postgres]
+# A build of encoredev/postgres (encore/dist.sh), published by the releaser's
+# postgres workflow to gs://encore-releases2/encore-postgres/<version>/.
+version = "19.0-b8fe4e54cc8e"
+description = "the Postgres local databases run on: encoredev/postgres, with the page store"
+
+[postgres.artifacts]
+darwin-arm64 = { sha256 = "fa5a7014bdbe0dc6a9bcb0e13ebe0c06b8cdf499521b00b300c6d1b0f6898a12", size = 28260624 }
+darwin-amd64 = { sha256 = "9723b234f3eb1861c2c1182851b6ae2bbb3bc778c2e299c7dd37e69e222a774e", size = 28819710 }
+linux-arm64 = { sha256 = "f7f30f5f51fb4ca8b3ac8a8959e0543e166ede46482dd5e13069402748f9f778", size = 30190577 }
+linux-amd64 = { sha256 = "81ed9133f8ed3d307cf6f1a39e4357e45399d6fd07c9aa96bc9f1a337c0e8781", size = 30116868 }
+windows-amd64 = { sha256 = "2fe28a2bd240acabb1564e8658e07e2937b2a4d14a836d32879e4ff5eb6e81ab", size = 29170140 }
+
+# Earlier builds, which only a cluster made with one installs, so that it can
+# keep running on it until it is upgraded (`encore postgres upgrade`):
+#
+# [[postgres.previous]]
+# version = "19beta4-1ceabb7ae60a"
+# [postgres.previous.artifacts]
+# darwin-arm64 = { sha256 = "…", size = 28236999 }
+
+# An optional extension, built by encoredev/postgres for the build above and
+# laid out as Postgres lays out its own: share/extension/ for its control and
+# script files, lib/ for its libraries (and those they load, found relative
+# to them). `provides` names what `CREATE EXTENSION` creates from it, which a
+# migration creating one installs it for.
+#
+# PostGIS: encoredev/postgres's encore/postgis.sh, published by the releaser's
+# postgres workflow under the build's, to
+# gs://encore-releases2/encore-postgres/<build>/postgis/<version>/. Build and pin
+# it again with each build above:
+#
+#   python3 .github/scripts/components.py pin postgres/postgis <version>
+[postgres.postgis]
+version = "3.7.0"
+description = "PostGIS: spatial types, functions and indexes"
+provides = ["postgis", "postgis_topology", "postgis_raster", "postgis_sfcgal"]
+
+[postgres.postgis.artifacts]
+darwin-arm64 = { sha256 = "544489c4e5d949eaab6d24bad6e929a8f1522be76ed107746eee4564a43c5042", size = 19512008 }
+darwin-amd64 = { sha256 = "0efc8297883ea8779ba92ed35f810119e3794aef00383d48d1a1737d3e177c1e", size = 21726466 }
+linux-arm64 = { sha256 = "5e4d5562096d01513c74c71e8c7c2d74ea93e0b43f5a45cfc4ba0f26307d8d59", size = 24564683 }
+linux-amd64 = { sha256 = "67cc85213411497b9e33c9024fa5de0d051da676cbca9c411ce43d7df3d49243", size = 26184038 }
+windows-amd64 = { sha256 = "8804cf76a7d9f606b48b386834ae3a05889f6a958a4173a5db805604a71ee123", size = 25388508 }
+
+[clickhouse]
+# Encore's build of ClickHouse: encoredev/clickhouse (encore/dist.sh), which
+# adds `CREATE DATABASE … CLONE AS` and `SYSTEM BRANCH` for copy-on-write test
+# databases and namespace forks (its BRANCHING.md). The releaser's clickhouse
+# workflow publishes it to gs://encore-releases2/encore-clickhouse/<version>/
+# as <os>-<arch>.tar.gz of bin/clickhouse, LICENSE and VERSION, with its
+# version `<ClickHouse version>-<12 characters of the commit>`. There is no
+# Windows build; there the daemon runs ClickHouse in Docker, from the image
+# the same workflow publishes (encoredotdev/clickhouse:<version>), which
+# `docker::IMAGE` in crates/encore_cli/src/daemon/infra/clickhouse names and
+# moves with this pin.
+#
+# Pin another build, which rewrites `version` and the artifacts below:
+#
+#   python3 .github/scripts/components.py pin clickhouse <version>
+version = "26.10.6.1-b0062278383b"
+description = "the ClickHouse server local ClickHouse databases run on, and its client"
+
+[clickhouse.artifacts]
+darwin-arm64 = { sha256 = "5a5ef3251cf7e97a8f4bc1981eb753371696efb52952da4aede5849dd1475e8c", size = 200902420 }
+darwin-amd64 = { sha256 = "80cd7121247f230d704633906572d7fcb209e22ffa28c393fe192e022f47db14", size = 214059068 }
+linux-arm64 = { sha256 = "45d0f678f0e1972d67ea2753eb1c88bf241497c6cf39f820ba80f73beb95fd32", size = 244243380 }
+linux-amd64 = { sha256 = "8c0ca95cd879b43b35b5da41ce4e24d024dd8a4d25bdac578f64a78061b204dd", size = 258865982 }
+
+[browser.chromium]
+# Chrome for Testing's chrome-headless-shell, downloaded from Google.
+# Re-pin with: python3 -I .github/scripts/pin-chromium.py
+version = "157.0.8103.50"
+description = "a headless Chromium (Chrome for Testing's chrome-headless-shell), for screenshots and browser tests"
+
+[browser.chromium.artifacts]
+darwin-arm64 = { sha256 = "082e3fe8fcfac75aec2ef0949d70e8d2254a99ea465450e287e6c06a3f1863ed", size = 104775379, format = "zip", strip = "chrome-headless-shell-mac-arm64", url = "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.50/mac-arm64/chrome-headless-shell-mac-arm64.zip" }
+darwin-amd64 = { sha256 = "886beb07d8237b8acc2b879843a3506b3a56284264b82c806c7d80546e24e0ad", size = 110442622, format = "zip", strip = "chrome-headless-shell-mac-x64", url = "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.50/mac-x64/chrome-headless-shell-mac-x64.zip" }
+linux-arm64 = { sha256 = "55add1fa634756811fd644094ec226fc7e405be698fb07dbf0634bca689e293a", size = 128169705, format = "zip", strip = "chrome-headless-shell-linux-arm64", url = "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.50/linux-arm64/chrome-headless-shell-linux-arm64.zip" }
+linux-amd64 = { sha256 = "7bf0d41e424efd1d6281c4162993ab9dc5de92fac213c211614905a71c057d0f", size = 128166087, format = "zip", strip = "chrome-headless-shell-linux64", url = "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.50/linux64/chrome-headless-shell-linux64.zip" }
+windows-amd64 = { sha256 = "9e59432baf484387bdc9cc4a8efca499fb558aeda93e536eb8b859a065ddb884", size = 126512350, format = "zip", strip = "chrome-headless-shell-win64", url = "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.50/win64/chrome-headless-shell-win64.zip" }
+
+[protoc-gen.go]
+# protobuf-go's protoc-gen-go, which generates a Go gRPC client's messages
+# (encore_parser ADR 0019): its GitHub release's archives, as they are. Paired
+# with the google.golang.org/protobuf in sdk/go/go.mod: protobuf-go's
+# generated code requires a runtime at least as new as its generator.
+#
+# The protoc-gen components are built from their upstream releases, and
+# checked against these pins, by `.github/scripts/components.py build`, which
+# also prints the pins of a new version (--print-pins).
+version = "1.36.11"
+description = "protobuf-go's protoc-gen-go, for the messages of Go gRPC clients"
+
+[protoc-gen.go.artifacts]
+darwin-arm64 = { sha256 = "31a1c65833213a925f6771dd84b749ac5b3f4de30be3694d8ec19e23fc44acbf", size = 2298288 }
+darwin-amd64 = { sha256 = "e41b9fc3e6b80a943caee6736f8f764e1059fb6ff9ef4f423b62645a9abc8f9f", size = 2480380 }
+linux-arm64 = { sha256 = "8760755b06cbfe6e64478bbe16b60e518d89d059ccaf667df05398d19636cbad", size = 2211402 }
+linux-amd64 = { sha256 = "6ad8f8fc11b96dc4deb176f7ee84af40e15d32e4608594bcc3534b7824a3dc71", size = 2442217 }
+windows-amd64 = { sha256 = "045cac56df5fae04912d39b1e9f8e568f8a1eaf0adc800a6e8bfbe97fd1bef9c", size = 2538957, format = "zip" }
+
+[protoc-gen.es]
+# protobuf-es's protoc-gen-es, bundled into one script that the app's Node.js
+# or Bun runs (.github/components/protoc-gen-es). Paired with the SDK's
+# @bufbuild/protobuf peer range: its generated code imports the runtime's
+# codegen API (@bufbuild/protobuf/codegenv2). The same archive for every
+# platform, listed under each.
+version = "2.17.0"
+description = "protobuf-es's protoc-gen-es, for the messages of TypeScript gRPC clients"
+
+[protoc-gen.es.artifacts]
+darwin-arm64 = { sha256 = "31fee9ee1c8391f32b508de02975c268b3a96901c9b62356554b9a5c62e75ad3", size = 60954 }
+darwin-amd64 = { sha256 = "31fee9ee1c8391f32b508de02975c268b3a96901c9b62356554b9a5c62e75ad3", size = 60954 }
+linux-arm64 = { sha256 = "31fee9ee1c8391f32b508de02975c268b3a96901c9b62356554b9a5c62e75ad3", size = 60954 }
+linux-amd64 = { sha256 = "31fee9ee1c8391f32b508de02975c268b3a96901c9b62356554b9a5c62e75ad3", size = 60954 }
+windows-amd64 = { sha256 = "31fee9ee1c8391f32b508de02975c268b3a96901c9b62356554b9a5c62e75ad3", size = 60954 }
+
+[protoc-gen.py]
+# protobuf-py's protoc-gen-py and the pure-Python packages it imports, run
+# with the app's Python (.github/components/protoc-gen-py). Paired with the
+# protobuf-py the Python SDK requires, at the same version, which
+# protoc-gen-py requires exactly. The same archive for every platform,
+# listed under each.
+version = "0.7.0"
+description = "protobuf-py's protoc-gen-py, for the messages of Python gRPC clients"
+
+[protoc-gen.py.artifacts]
+darwin-arm64 = { sha256 = "22eec58c8bb2723a1878e9afdfa2217033e9b808b22a83bce8665b1e1e9144fb", size = 207725 }
+darwin-amd64 = { sha256 = "22eec58c8bb2723a1878e9afdfa2217033e9b808b22a83bce8665b1e1e9144fb", size = 207725 }
+linux-arm64 = { sha256 = "22eec58c8bb2723a1878e9afdfa2217033e9b808b22a83bce8665b1e1e9144fb", size = 207725 }
+linux-amd64 = { sha256 = "22eec58c8bb2723a1878e9afdfa2217033e9b808b22a83bce8665b1e1e9144fb", size = 207725 }
+windows-amd64 = { sha256 = "22eec58c8bb2723a1878e9afdfa2217033e9b808b22a83bce8665b1e1e9144fb", size = 207725 }
+
+# Encore v1, which runs the commands of an Encore v1 app (see
+# encore_cli::v1): its archives as encoredev/releaser publishes them. A
+# release of Encore pins the latest Encore v1 release here before it builds
+# (.github/workflows/dist.yml); this pin is the one a development build uses.
+# Re-pin with: python3 -I .github/scripts/pin-encore-v1.py --write [v1.x.y]
+# This table stays the file's last: the script replaces everything below its
+# header.
+[encore-v1]
+version = "1.58.9"
+description = "Encore v1, which runs the commands of Encore v1 apps (an encore.app and no encore.app.json)"
+
+[encore-v1.artifacts]
+darwin-arm64 = { sha256 = "ab6e584d6a8c0797b6e1465da3edc852d0555b0f7cd35c83c262eb8b64fe7d0e", size = 128170381, url = "https://d2f391esomvqpi.cloudfront.net/encore-1.58.9-darwin_arm64.tar.gz" }
+darwin-amd64 = { sha256 = "5527a04b3ea09b3a0308a15184d3e99632bbbe5bbbf4995776470160a95a331b", size = 135506211, url = "https://d2f391esomvqpi.cloudfront.net/encore-1.58.9-darwin_amd64.tar.gz" }
+linux-arm64 = { sha256 = "a61baa979899d5c43c47ca0aeb8a929a6f3c38a9381b920eb9a5daa9dfa09676", size = 156298590, url = "https://d2f391esomvqpi.cloudfront.net/encore-1.58.9-linux_arm64.tar.gz" }
+linux-amd64 = { sha256 = "0529c2e4ea5eb9e00cb8b0cef2bee4219eb4b4c50c51a5dae036834eaddb3d83", size = 167010083, url = "https://d2f391esomvqpi.cloudfront.net/encore-1.58.9-linux_amd64.tar.gz" }
+windows-amd64 = { sha256 = "f6a992e98d71fbe4950864a36a1c94f6ee9cbd4f3848af78a35a968a6a582bf7", size = 165607453, url = "https://d2f391esomvqpi.cloudfront.net/encore-1.58.9-windows_amd64.tar.gz" }

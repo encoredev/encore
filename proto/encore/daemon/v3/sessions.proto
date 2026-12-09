@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+import "encore/daemon/v3/workspaces.proto";
+
+// Sessions is what the daemon has running. A session is the stretch from a
+// workspace being opened to its being closed: one at a time for each
+// workspace, each with an id of its own. Clients attach to a session and
+// detach from it; none of them owns it.
+//
+// A workspace has a second session while its system tests run: its test
+// session, which runs the app in test mode over data of its own. It is
+// listed with the others, and stopped by its id.
+service Sessions {
+  // List lists the sessions, the oldest first.
+  rpc List(ListSessionsRequest) returns (ListSessionsResponse);
+
+  // Stop ends a session. Everything it runs is stopped — services, frontends,
+  // gateways, emulators — and so is the Postgres cluster it would otherwise
+  // leave running for the next session. What is stored is kept: databases,
+  // objects, telemetry. Stopping a workspace's session ends what it runs for
+  // its tests as well: its test session, and the app's test cluster, which
+  // `encore test` would leave running for a while. A workspace with no
+  // session open but its tests' is stopped all the same; one with nothing
+  // running is NOT_FOUND.
+  rpc Stop(StopSessionRequest) returns (StopSessionResponse);
+}
+
+message ListSessionsRequest {}
+
+message ListSessionsResponse {
+  repeated Session sessions = 1;
+}
+
+// Session is one session, and what it is doing.
+message Session {
+  // Short and unique to the session ("s-4f2a9c"). A workspace opened again
+  // is a new session, with a new id.
+  string id = 1;
+  uint64 started_unix_ms = 2;
+  // The app, the workspace and its infra namespace, and everything the
+  // session is running.
+  State state = 3;
+  // Whether it is the workspace's test session, which its system tests run
+  // against, rather than the session clients attach to.
+  bool test = 4;
+  // Where the session serves the app: its app port, which is its own from
+  // its opening to its closing ("http://127.0.0.1:4000").
+  string app_url = 5;
+}
+
+message StopSessionRequest {
+  oneof target {
+    // The session's id ("s-4f2a9c"), or the ref of its workspace ("shop",
+    // "shop#pr-123").
+    string session = 1;
+    // The workspace whose session to stop.
+    WorkspaceRef workspace = 2;
+  }
+}
+
+message StopSessionResponse {
+  // The session as it was when it was stopped. Unset when the workspace had
+  // none open, and only what it ran for its tests was stopped.
+  Session session = 1;
+  // What became of its Postgres cluster.
+  PostgresClusterStop postgres_cluster = 2;
+  // Its checkout's test session, which system tests run against, if it was
+  // open: stopping a checkout's session, or its test session, stops what it
+  // runs for its tests too.
+  Session test_session = 3;
+  // What became of the app's test cluster, which every `encore test` of it
+  // uses and which is otherwise kept running until it has stood idle for a
+  // while: DESTROYED, IN_USE while a test run uses it, or NONE.
+  PostgresClusterStop test_postgres_cluster = 4;
+}
+
+// PostgresClusterStop is what became of a stopped session's Postgres cluster.
+enum PostgresClusterStop {
+  POSTGRES_CLUSTER_STOP_UNSPECIFIED = 0;
+  // The app declares no Postgres database, so there is no cluster.
+  POSTGRES_CLUSTER_STOP_NONE = 1;
+  // Stopped. Its data is kept, and the next session starts it again.
+  POSTGRES_CLUSTER_STOP_STOPPED = 2;
+  // Left running: something else has a connection to it, such as an
+  // `encore postgres shell`. It stops once it has been idle for a while.
+  POSTGRES_CLUSTER_STOP_IN_USE = 3;
+  // Left running: an external Postgres, not the daemon's to stop.
+  POSTGRES_CLUSTER_STOP_EXTERNAL = 4;
+  // Destroyed: a test cluster, whose databases the next test run makes
+  // again.
+  POSTGRES_CLUSTER_STOP_DESTROYED = 5;
+}

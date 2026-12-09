@@ -1,0 +1,9 @@
+[project]
+name = "words"
+version = "0.1.0"
+description = "Code the layout app's services share"
+requires-python = ">=3.14"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

@@ -1,0 +1,844 @@
+---
+title: "encore::clients"
+toc: true
+---
+
+Calling other services in the application.
+
+A [`ServiceClient`](#serviceclient) targets a single service. Because
+[`ServiceClient::new`](#serviceclientnew) is `const`, you can declare clients as module-level
+`static`s:
+
+```rust
+use encore::clients::ServiceClient;
+
+static BILLING: ServiceClient = ServiceClient::new("billing");
+
+async fn invoices() -> anyhow::Result<Vec<Invoice>> {
+    Ok(BILLING.get("/invoices").send().await?.error_for_status()?.json().await?)
+}
+```
+
+Outgoing requests to application services automatically propagate the active
+trace context and Request Context ([`crate::reqctx`](/rs/runtime/reqctx)), so downstream
+services continue the same trace and request metadata. Requests to external
+origins never include Request Context headers. All [`ServiceClient`](#serviceclient) instances
+share a single connection pool, so creating a client on demand is as cheap
+as using a `static`.
+
+Manual and generated service clients create one `encore.sdk` CLIENT span
+for calls starting at a discovered origin with an active sampled parent,
+unless the request sets `traceparent`. HTTP spans end at response headers and
+record status codes only in the range 100–599. gRPC spans end when the RPC
+completes or is dropped. For response streams, the span stays open until a
+poll observes completion or a deadline, or until the stream is dropped.
+Dropping an open stream after its deadline records an error. gRPC spans record
+`encore.grpc.status_code` only when a valid gRPC status is received.
+
+SDK client spans do not identify a destination service.
+
+For Tower-based HTTP clients, use [`PropagateLayer`](#propagatelayer) for HTTP client spans
+and context propagation. A manually layered `tonic` channel reports HTTP
+outcomes; generated Encore gRPC clients emit one RPC span instead.
+
+Calling [`ServiceClient::new`](#serviceclientnew) (or looking the service's URL up with
+[`env::service`](/rs/runtime/env#service)) declares a dependency on the
+target service. Because Encore parses dependencies statically from source code,
+pass the service name as a string literal, call the function directly
+(rather than through a function pointer), and make the call inside a
+service.
+
+## Generated clients
+
+When a service lists another service under `clients` in its
+`encore.service.json`, Encore generates typed clients in
+`encore_gen::clients` — one module per service, containing one module per
+declared API. Each operation is a top-level function returning a call builder
+that executes when `.await`ed:
+
+```rust
+mod encore_gen;
+use encore_gen::clients::catalog;
+
+let product = catalog::openapi::get_product("xyz").await?;
+let users = catalog::openapi::list_users().limit(10).await?;
+```
+
+Failed calls return [`CallError`](#callerror) regardless of API protocol, and `?`
+converts it into an [`encore::Error`](/rs/runtime/encore-dev#error) with the same error
+code:
+
+```rust
+let product = match catalog::openapi::get_product("xyz").await {
+    Ok(product) => Some(product),
+    Err(err) if err.code == encore::ErrCode::NotFound => None,
+    Err(err) => return Err(err.into()),
+};
+```
+
+Use [`UnlessNotFound`](#unlessnotfound) to turn a `NotFound` error into `Ok(None)`:
+
+```rust
+use encore::clients::UnlessNotFound;
+
+let product = catalog::openapi::get_product("xyz").await.unless_not_found()?;
+```
+
+For APIs that require a `Future` directly (such as `tokio::spawn` or
+`join_all`), call `.into_future()`. The resulting future captures the
+caller's trace and Request Context just like an awaited call:
+
+```rust
+use std::future::IntoFuture;
+
+let product = tokio::spawn(catalog::openapi::get_product("xyz").into_future());
+```
+
+Individual calls can override timeouts and headers, and each API module
+provides a `Client` for sharing default settings across calls:
+
+```rust
+let product = catalog::openapi::get_product("xyz")
+    .timeout(Duration::from_secs(2))
+    .await?;
+let storefront = catalog::storefront::Client::new().header("x-tenant", "a");
+```
+
+Generated HTTP/OpenAPI/GraphQL clients use the same shared connection pool
+and context propagation as [`ServiceClient`](#serviceclient). Generated gRPC clients ([`Unary`](#unary),
+[`ServerStreaming`](#serverstreaming), [`ClientStreaming`](#clientstreaming), and [`BidiStreaming`](#bidistreaming)) speak gRPC
+over HTTP/2 via `tonic`, sharing one channel per base URL — using cleartext
+HTTP/2 (`h2c`) for `http://` URLs and TLS (trusting system roots or
+`SSL_CERT_FILE`) for `https://` URLs.
+
+For gRPC calls, a timeout acts as an end-to-end deadline covering
+connecting and every message on a stream. Bidirectional streams resolve
+immediately without waiting for server headers so the server can read an
+initial client message first. Decoded protobuf messages preserve unknown
+fields from newer schemas when re-encoded, and gRPC error details are
+exposed on [`CallError::grpc_details`](#callerrorgrpc_details). Because a generated `Client` only
+holds settings, constructing one per call is free and requires no cleanup.
+
+## Tests
+
+In unit tests under `encore test`, peer services are not started. Every
+service still has a placeholder base URL so clients can be constructed, but
+calls return `501 Not Implemented` identifying the service and path; mock
+downstream calls in unit tests (or use [system tests](/rs/runtime/testing-system)).
+
+## Re-exports
+
+- [`reqwest`](https://docs.rs/reqwest/0.13.4/reqwest/): Re-export of `reqwest` for working with [`ServiceClient`](#serviceclient) request and response types.
+- [`Stream`](https://docs.rs/futures-core/0.3.32/futures_core/stream/trait.Stream.html), from `futures_core`
+
+## Structs
+
+### BidiStreaming
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated/grpc.rs#L891" />
+
+```rust
+#[must_use = "a call is not sent until awaited"]
+pub struct BidiStreaming<'c, S, Resp> { /* private fields */ }
+```
+
+A bidirectional-streaming gRPC call (stream of requests, stream of
+responses).
+
+Implements `IntoFuture`.
+
+#### BidiStreaming::timeout
+
+```rust
+pub fn timeout(self, timeout: Duration) -> Self
+```
+
+Sets a deadline for this call, overriding the client's default
+timeout.
+
+The deadline covers connecting, waiting for headers, and reading
+every message on a stream, failing with
+`ErrCode::DeadlineExceeded` if exceeded.
+
+#### BidiStreaming::no_timeout
+
+```rust
+pub fn no_timeout(self) -> Self
+```
+
+Disables any timeout inherited from the client for this call.
+
+#### BidiStreaming::header
+
+```rust
+pub fn header(self, name: impl Into<String>, value: impl Into<String>) -> Self
+```
+
+Attaches a gRPC metadata header, overriding any header with the same
+name set on the client.
+
+Names ending in `-bin` are treated as binary metadata and expect
+base64-encoded values.
+
+#### BidiStreaming::response_info
+
+```rust
+pub fn response_info(self, info: &mut super::ResponseInfo) -> Self
+```
+
+Captures the response's HTTP status code, headers, and trailers into `info`.
+
+### CallError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated.rs#L50" />
+
+```rust
+#[non_exhaustive]
+pub struct CallError {
+    pub code: crate::ErrCode,
+    pub message: String,
+    pub status: u16,
+    pub graphql_errors: Vec<serde_json::Value>,
+    pub grpc_details: Vec<prost_types::Any>,
+    /* private fields */
+}
+```
+
+Error returned when a generated service client call fails.
+
+Implements `Clone`, `Debug`, `Display`, `Error`, `From<CallError>`.
+
+#### CallError.code
+
+Canonical Encore error code for the failure.
+
+Taken from the service's Encore error body or gRPC status when present;
+otherwise mapped from the HTTP status (for example, `NotFound` for 404,
+or `Unavailable` for a proxy 502 on gRPC), `DeadlineExceeded` on
+timeout, or `Unavailable` when no response was received.
+
+#### CallError.message
+
+Human-readable error message from the service or client.
+
+#### CallError.status
+
+HTTP status code associated with the error.
+
+For HTTP error responses this is the returned status code; for gRPC and
+GraphQL errors it is the HTTP status mapped from `code`; `0` if the
+call failed before receiving a response or while reading the body.
+
+#### CallError.graphql_errors
+
+Raw error entries from a GraphQL response (each typically containing
+`message`, and optionally `path`, `locations`, and `extensions`). Empty
+for non-GraphQL errors.
+
+For GraphQL failures, `code` is taken from the first error's
+`extensions.code` if it matches an Encore error code, or `Unknown`
+otherwise.
+
+#### CallError.grpc_details
+
+Structured `google.rpc.Status` error details returned by a gRPC service
+(decode each `Any` with `to_msg`). Empty for non-gRPC errors.
+
+#### CallError::new
+
+```rust
+pub fn new(code: ErrCode, message: impl Into<String>) -> Self
+```
+
+Creates a `CallError` with `code`, `message`, and the default HTTP
+status for `code` (useful for mocking calls in tests).
+
+### ClientStreaming
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated/grpc.rs#L821" />
+
+```rust
+#[must_use = "a call is not sent until awaited"]
+pub struct ClientStreaming<'c, S, Resp> { /* private fields */ }
+```
+
+A client-streaming gRPC call (stream of requests, one response message).
+
+Implements `IntoFuture`.
+
+#### ClientStreaming::timeout
+
+```rust
+pub fn timeout(self, timeout: Duration) -> Self
+```
+
+Sets a deadline for this call, overriding the client's default
+timeout.
+
+The deadline covers connecting, waiting for headers, and reading
+every message on a stream, failing with
+`ErrCode::DeadlineExceeded` if exceeded.
+
+#### ClientStreaming::no_timeout
+
+```rust
+pub fn no_timeout(self) -> Self
+```
+
+Disables any timeout inherited from the client for this call.
+
+#### ClientStreaming::header
+
+```rust
+pub fn header(self, name: impl Into<String>, value: impl Into<String>) -> Self
+```
+
+Attaches a gRPC metadata header, overriding any header with the same
+name set on the client.
+
+Names ending in `-bin` are treated as binary metadata and expect
+base64-encoded values.
+
+#### ClientStreaming::response_info
+
+```rust
+pub fn response_info(self, info: &mut super::ResponseInfo) -> Self
+```
+
+Captures the response's HTTP status code, headers, and trailers into `info`.
+
+### GraphQlSubscription
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated/graphql_ws.rs#L36" />
+
+```rust
+pub struct GraphQlSubscription<T> { /* private fields */ }
+```
+
+A stream of decoded payloads from a GraphQL subscription over
+`graphql-transport-ws`.
+
+Implements `Stream` and also provides [`GraphQlSubscription::message`](#graphqlsubscriptionmessage) and
+[`GraphQlSubscription::close`](#graphqlsubscriptionclose). Dropping the subscription sends a
+`complete` message and closes the underlying WebSocket connection.
+
+Implements `Debug`, `Stream`.
+
+#### GraphQlSubscription::message
+
+```rust
+pub async fn message(&mut self) -> Result<Option<T>, CallError>
+```
+
+Returns the next subscription payload, or `Ok(None)` once the server
+completes the subscription.
+
+#### GraphQlSubscription::close
+
+```rust
+pub async fn close(self)
+```
+
+Cancels the subscription, sending `complete` and closing the WebSocket.
+
+### ResponseInfo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated.rs#L212" />
+
+```rust
+pub struct ResponseInfo { /* private fields */ }
+```
+
+Response metadata captured from a service call when passed to
+`.response_info(&mut info)`.
+
+For unary HTTP and GraphQL calls, [`status`](#responseinfostatus) and
+[`headers`](#responseinfoheaders) are populated before the call returns (including
+on error responses). For gRPC calls, `status` and `headers` hold initial
+metadata and [`trailers`](#responseinfotrailers) holds trailing metadata (populated
+before a unary call returns, or once a stream ends). `status` is `0` when no
+response was received.
+
+Reusing the same `ResponseInfo` across calls binds a fresh backing slot on
+each `.response_info(&mut info)` call, so an earlier in-flight or spawned
+call can never overwrite a newer call's metadata.
+
+Implements `Debug`, `Default`.
+
+#### ResponseInfo::new
+
+```rust
+pub fn new() -> Self
+```
+
+Creates an empty `ResponseInfo`.
+
+#### ResponseInfo::status
+
+```rust
+pub fn status(&self) -> u16
+```
+
+Returns the HTTP status code of the response, or `0` if no response was
+received.
+
+#### ResponseInfo::headers
+
+```rust
+pub fn headers(&self) -> ::http::HeaderMap
+```
+
+Returns a copy of the response headers (initial metadata for gRPC calls).
+
+#### ResponseInfo::trailers
+
+```rust
+pub fn trailers(&self) -> ::http::HeaderMap
+```
+
+Returns a copy of the response trailers (trailing metadata for gRPC calls;
+empty for HTTP and GraphQL calls).
+
+### ServerStreaming
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated/grpc.rs#L744" />
+
+```rust
+#[must_use = "a call is not sent until awaited"]
+pub struct ServerStreaming<'c, Req, Resp> { /* private fields */ }
+```
+
+A server-streaming gRPC call (one request message, stream of responses).
+
+Implements `IntoFuture`.
+
+#### ServerStreaming::timeout
+
+```rust
+pub fn timeout(self, timeout: Duration) -> Self
+```
+
+Sets a deadline for this call, overriding the client's default
+timeout.
+
+The deadline covers connecting, waiting for headers, and reading
+every message on a stream, failing with
+`ErrCode::DeadlineExceeded` if exceeded.
+
+#### ServerStreaming::no_timeout
+
+```rust
+pub fn no_timeout(self) -> Self
+```
+
+Disables any timeout inherited from the client for this call.
+
+#### ServerStreaming::header
+
+```rust
+pub fn header(self, name: impl Into<String>, value: impl Into<String>) -> Self
+```
+
+Attaches a gRPC metadata header, overriding any header with the same
+name set on the client.
+
+Names ending in `-bin` are treated as binary metadata and expect
+base64-encoded values.
+
+#### ServerStreaming::response_info
+
+```rust
+pub fn response_info(self, info: &mut super::ResponseInfo) -> Self
+```
+
+Captures the response's HTTP status code, headers, and trailers into `info`.
+
+### Streaming
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated/grpc.rs#L985" />
+
+```rust
+pub struct Streaming<T> { /* private fields */ }
+```
+
+Stream of response messages from a server-streaming or bidirectional gRPC
+call.
+
+Implements `Stream` and also provides [`Streaming::message`](#streamingmessage). The call's
+deadline applies to every message; if the deadline expires before the next
+message arrives, the stream terminates with `ErrCode::DeadlineExceeded`.
+
+Implements `Debug`, `Drop`, `Stream`.
+
+#### Streaming::message
+
+```rust
+pub async fn message(&mut self) -> Result<Option<T>, CallError>
+```
+
+The next message; `None` after the last.
+
+### Unary
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated/grpc.rs#L676" />
+
+```rust
+#[must_use = "a call is not sent until awaited"]
+pub struct Unary<'c, Req, Resp> { /* private fields */ }
+```
+
+A unary gRPC call (one request message, one response message).
+
+Implements `IntoFuture`.
+
+#### Unary::timeout
+
+```rust
+pub fn timeout(self, timeout: Duration) -> Self
+```
+
+Sets a deadline for this call, overriding the client's default
+timeout.
+
+The deadline covers connecting, waiting for headers, and reading
+every message on a stream, failing with
+`ErrCode::DeadlineExceeded` if exceeded.
+
+#### Unary::no_timeout
+
+```rust
+pub fn no_timeout(self) -> Self
+```
+
+Disables any timeout inherited from the client for this call.
+
+#### Unary::header
+
+```rust
+pub fn header(self, name: impl Into<String>, value: impl Into<String>) -> Self
+```
+
+Attaches a gRPC metadata header, overriding any header with the same
+name set on the client.
+
+Names ending in `-bin` are treated as binary metadata and expect
+base64-encoded values.
+
+#### Unary::response_info
+
+```rust
+pub fn response_info(self, info: &mut super::ResponseInfo) -> Self
+```
+
+Captures the response's HTTP status code, headers, and trailers into `info`.
+
+### ServiceClient
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients.rs#L170" />
+
+```rust
+pub struct ServiceClient { /* private fields */ }
+```
+
+HTTP client for calling another service in the application, created with
+[`ServiceClient::new`](#serviceclientnew).
+
+Implements `Debug`.
+
+#### ServiceClient::new
+
+```rust
+pub const fn new(service: &'static str) -> Self
+```
+
+Creates a client for calling `service`.
+
+Requests accept paths relative to the service's base URL and
+automatically propagate the active trace and Request Context. This
+function is `const` so it can initialize a module-level `static`; the
+service URL is resolved on first use.
+
+Like [`crate::env::service`](/rs/runtime/env#service), calling `ServiceClient::new` records a
+static dependency on `service`, so pass the service name as a string
+literal and call `ServiceClient::new` directly inside a service.
+
+```rust
+use encore::clients::ServiceClient;
+
+static ORDERS: ServiceClient = ServiceClient::new("orders");
+```
+
+#### ServiceClient::base_url
+
+```rust
+pub fn base_url(&self) -> &'static str
+```
+
+Returns the service's base URL without a trailing slash.
+
+##### Panics
+
+Panics under the same conditions as [`crate::env::service`](/rs/runtime/env#service).
+
+#### ServiceClient::get
+
+```rust
+pub fn get(&self, path: &str) -> RequestBuilder
+```
+
+A `GET` request for `path`. See [`ServiceClient::request`](#serviceclientrequest).
+
+#### ServiceClient::post
+
+```rust
+pub fn post(&self, path: &str) -> RequestBuilder
+```
+
+A `POST` request for `path`. See [`ServiceClient::request`](#serviceclientrequest).
+
+#### ServiceClient::put
+
+```rust
+pub fn put(&self, path: &str) -> RequestBuilder
+```
+
+A `PUT` request for `path`. See [`ServiceClient::request`](#serviceclientrequest).
+
+#### ServiceClient::patch
+
+```rust
+pub fn patch(&self, path: &str) -> RequestBuilder
+```
+
+A `PATCH` request for `path`. See [`ServiceClient::request`](#serviceclientrequest).
+
+#### ServiceClient::delete
+
+```rust
+pub fn delete(&self, path: &str) -> RequestBuilder
+```
+
+A `DELETE` request for `path`. See [`ServiceClient::request`](#serviceclientrequest).
+
+#### ServiceClient::head
+
+```rust
+pub fn head(&self, path: &str) -> RequestBuilder
+```
+
+A `HEAD` request for `path`. See [`ServiceClient::request`](#serviceclientrequest).
+
+#### ServiceClient::request
+
+```rust
+pub fn request(&self, method: Method, path: &str) -> RequestBuilder
+```
+
+Starts a request with `method` and `path`.
+
+Relative paths are joined to the service's base URL with a single `/`
+(so `/invoices` and `invoices` are equivalent). Absolute URLs with a
+scheme are used as-is.
+
+##### Panics
+
+Panics under the same conditions as [`crate::env::service`](/rs/runtime/env#service).
+
+### RequestBuilder
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients.rs#L298" />
+
+```rust
+#[must_use = "a request is not sent until `.send()` is called"]
+pub struct RequestBuilder { /* private fields */ }
+```
+
+Builder for an HTTP request sent by [`ServiceClient`](#serviceclient), wrapping
+`reqwest::RequestBuilder` with Encore context propagation.
+
+Implements `Debug`.
+
+#### RequestBuilder::header
+
+```rust
+pub fn header<K, V>(self, key: K, value: V) -> Self
+where
+    HeaderName: TryFrom<K>,
+    <HeaderName as TryFrom<K>>::Error: Into<http::Error>,
+    HeaderValue: TryFrom<V>,
+    <HeaderValue as TryFrom<V>>::Error: Into<http::Error>,
+```
+
+Adds a header.
+
+#### RequestBuilder::headers
+
+```rust
+pub fn headers(self, headers: HeaderMap) -> Self
+```
+
+Adds headers.
+
+#### RequestBuilder::query
+
+```rust
+pub fn query<T: Serialize + ?Sized>(self, query: &T) -> Self
+```
+
+Adds query parameters, as reqwest's
+`query` does.
+
+#### RequestBuilder::json
+
+```rust
+pub fn json<T: Serialize + ?Sized>(self, json: &T) -> Self
+```
+
+Sends `json` as the body, as JSON.
+
+#### RequestBuilder::form
+
+```rust
+pub fn form<T: Serialize + ?Sized>(self, form: &T) -> Self
+```
+
+Sends `form` as the body, URL-encoded.
+
+#### RequestBuilder::body
+
+```rust
+pub fn body<T: Into<reqwest::Body>>(self, body: T) -> Self
+```
+
+Sends `body` as the body.
+
+#### RequestBuilder::timeout
+
+```rust
+pub fn timeout(self, timeout: Duration) -> Self
+```
+
+Sets a per-request timeout applied to the initial request and each
+redirect.
+
+#### RequestBuilder::bearer_auth
+
+```rust
+pub fn bearer_auth<T: std::fmt::Display>(self, token: T) -> Self
+```
+
+Adds a bearer token `Authorization` header.
+
+#### RequestBuilder::basic_auth
+
+```rust
+pub fn basic_auth<U: std::fmt::Display, P: std::fmt::Display>(
+    self,
+    username: U,
+    password: Option<P>,
+) -> Self
+```
+
+Adds a basic `Authorization` header.
+
+#### RequestBuilder::map
+
+```rust
+pub fn map(self, f: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder) -> Self
+```
+
+Applies a custom transformation to the underlying
+`reqwest::RequestBuilder` for options not directly exposed here.
+
+#### RequestBuilder::send
+
+```rust
+pub fn send(self) -> impl Future<Output = Result<reqwest::Response, reqwest::Error>>
+```
+
+Sends the request, propagating the active trace and Request Context
+when targeting an application service (and stripping Request Context
+headers otherwise).
+
+Context is taken from the polling context (such as via
+`.send().with_context(cx)`) if it contains a trace or Request Context;
+otherwise it falls back to the context active when `send` was called so
+spawned futures preserve the caller's context.
+
+Follows up to 10 redirects, re-evaluating context propagation for each
+hop so redirects to external origins never receive Request Context
+headers. Following the Fetch specification, 301/302 converts `POST` to
+`GET`, 303 converts any method other than `GET`/`HEAD` to `GET`, and
+307/308 preserves the method and body. After 10 redirects, or if a
+redirect requires re-sending a streamed body, the redirect response is
+returned as-is.
+
+### PropagateLayer
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients.rs#L555" />
+
+```rust
+pub struct PropagateLayer;
+```
+
+Tower `Layer` for services returning `http::Response`.
+
+Propagates the active trace and Request Context to application services and
+strips Request Context headers for other origins. For requests to application
+services with a sampled parent and no explicit `traceparent`, it creates an
+HTTP client span and propagates that span's trace context.
+
+The layer wraps the inner future without changing the response or error.
+The span ends at response headers, a transport error, or on drop. A dropped
+future records no HTTP status. On a manually layered `tonic` channel, the
+span reports HTTP status, not gRPC status, and does not wait for trailers.
+
+Use this with `hyper-util`, `tonic` channels, or any Tower HTTP client:
+
+```rust
+use encore::{clients, env};
+
+let base = env::service("search").url.as_str();
+let channel = tonic::transport::Endpoint::from_static(base).connect_lazy();
+let search = SearchClient::with_origin(
+    tower::ServiceBuilder::new().layer(clients::PropagateLayer).service(channel),
+    base.parse()?,
+);
+```
+
+A request is treated as targeting an application service if its URI matches
+the origin of a service's URL ([`crate::env::service`](/rs/runtime/env#service); requests without an explicit
+origin, such as a `tonic` client not constructed with `with_origin`, are
+not). This layer does not follow redirects itself; place redirect middleware
+outside it so each redirected request is prepared individually.
+
+Implements `Clone`, `Copy`, `Debug`, `Default`, `Layer<S>`.
+
+### Propagate
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients.rs#L567" />
+
+```rust
+pub struct Propagate<S> { /* private fields */ }
+```
+
+Tower service produced by [`PropagateLayer`](#propagatelayer).
+
+Implements `Clone`, `Debug`, `Service<Request<B>>`.
+
+## Traits
+
+### UnlessNotFound
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated.rs#L147" />
+
+```rust
+pub trait UnlessNotFound<T> {
+    fn unless_not_found(self) -> Result<Option<T>, CallError>;
+}
+```
+
+Extension trait that converts a [`CallError`](#callerror) with code
+`ErrCode::NotFound` into `Ok(None)`.
+
+```rust
+use encore::clients::UnlessNotFound;
+
+let product = catalog::openapi::get_product("xyz").await.unless_not_found()?;
+```
+
+#### UnlessNotFound::unless_not_found
+
+```rust
+fn unless_not_found(self) -> Result<Option<T>, CallError>;
+```
+
+Maps `Ok(v)` to `Ok(Some(v))`, `Err(e)` with `e.code == ErrCode::NotFound`
+to `Ok(None)`, and leaves all other errors unchanged.

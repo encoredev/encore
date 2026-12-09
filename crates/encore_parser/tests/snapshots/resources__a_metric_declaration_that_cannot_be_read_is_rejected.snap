@@ -1,0 +1,14 @@
+---
+source: crates/encore_parser/tests/resources.rs
+expression: messages
+---
+- "`buckets` is not an option of Counter: only a histogram has buckets"
+- "a CounterGroup's label type must be an interface or type alias, named as in `new CounterGroup<Labels>(\"name\")`"
+- "a CounterGroup's label type must be given as its type argument, as in `new CounterGroup<Labels>(\"name\")`"
+- "buckets must be literal numbers, e.g. `buckets: [0.1, 1, 10]`"
+- "infrastructure resources must be declared at the top level of a module, as the value of a variable"
+- "invalid label type for metric \"missing_labels\": `Missing` names no interface or type alias"
+- "invalid label type for metric \"nested_label\": label `inner` of `Nested` is not a string, number or boolean"
+- "invalid label type for metric \"optional_label\": label `maybe` of `Labels` is optional: every label has a value"
+- metric name must be a string literal
+- unexpected field

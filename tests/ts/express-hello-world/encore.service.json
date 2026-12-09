@@ -1,0 +1,9 @@
+{
+  "name": "express-hello-world",
+  "lang": "typescript",
+  "dev": { "cmd": ["bun", "run", "start"] },
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "express_hello_world" }],
+    "expose": [{ "gateway": "api", "path": "/{*rest}" }]
+  }
+}

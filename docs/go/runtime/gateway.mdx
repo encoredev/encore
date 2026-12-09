@@ -1,0 +1,1129 @@
+---
+title: "sdk.encore.dev/v2/gateway"
+toc: true
+---
+
+Package gateway lets you run custom Go middleware inside an application's API gateway to authenticate, authorize, rate-limit, log, or meter public requests before they reach a service and after responses return.
+
+To host a gateway with custom middleware, add a "gateway" section to a service's encore.service.json (accepting the same options as encore.gateway.json except "name", which is taken from the service name):
+
+```json
+{
+	"name": "edge",
+	"lang": "go",
+	"gateway": {}
+}
+```
+
+In that service's main function, pass your middleware to [Serve](#serve):
+
+```go
+func main() {
+	if err := gateway.Serve(authenticate, limit); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+Like any other service, a gateway service can declare its own secrets, caches, databases, topics, and configs, and can call other services.
+
+## Hooks
+
+Each [Middleware](#middleware) is only invoked for the hooks it defines:
+
+  - OnRequest runs before the request is forwarded. It can modify headers, set Request Context fields, allow the request through, or reject it.
+  - OnRequestBody and OnResponseBody observe chunks of the request and response bodies as they stream.
+  - OnResponse runs before response headers are written to the client, allowing header modifications.
+  - OnComplete runs asynchronously after the request finishes, making it ideal for logging, metrics, and billing.
+
+A middleware only runs for requests matching its [Middleware.Match](#middleware) rule ([Matcher](#matcher)). Encore evaluates matchers before dispatching to Go, so non-matching requests incur no Go overhead, and requests that only match an OnComplete hook incur no latency on the request path. Hooks can inspect any request header, query parameter, or cookie.
+
+Middleware only sees public requests routed by the gateway. Internal service-to-service calls, Pub/Sub deliveries, and unmatched paths are handled internally by Encore. CORS preflight requests are also handled by the gateway unless CORS is disabled (`"cors": false`), in which case they are routed like regular requests.
+
+## Answering a request
+
+Return nil from OnRequest to forward the request to the target service, or return a [\*Rejection](#rejection) to answer immediately. Use [Reject](#reject) for a standard Encore error response, or [Respond](#respond) for a custom HTTP response:
+
+```go
+OnRequest: func(ctx context.Context, req *gateway.Request) error {
+	if req.Header("Authorization") == "" {
+		return gateway.Reject(gateway.Unauthenticated, "missing token")
+	}
+	return nil
+},
+```
+
+Any other error, panic, or timeout is treated as a hook failure and handled according to [Middleware.OnError](#middleware): [FailClosed](#errorpolicy) rejects the request, while [FailOpen](#errorpolicy) forwards it unchanged.
+
+## Request Context
+
+OnRequest can attach [sdk.encore.dev/v2/reqctx](/go/runtime/reqctx) fields to forwarded requests using [Set](#set) (for example, the authenticated user, tenant, or plan). Every downstream service that handles the request—or is called with its context—can read those fields. Encore strips incoming Request Context headers from external clients and signs them between containers, so clients cannot spoof them:
+
+```go
+if err := gateway.Set(req, auth.CurrentUser, user); err != nil {
+	return err
+}
+```
+
+Use [Get](#get) to read fields set by earlier middleware. Hook contexts also carry these fields, so [reqctx.Field.Get](/go/runtime/reqctx#fieldget) works inside hooks as well.
+
+## State
+
+Use [Request.SetState](#requestsetstate) to pass per-request data between hooks of the same middleware (for example, saving the authenticated user in OnRequest for billing in OnComplete). Encore discards the state once the request finishes.
+
+## Concurrency
+
+For a given request, a middleware's hooks execute sequentially in lifecycle order; hooks for different requests execute concurrently. [Middleware.Timeout](#middleware) bounds how long OnRequest and OnResponse may block a request. To limit concurrency against an external dependency, use a semaphore (such as a buffered channel) inside your hook.
+
+If the Go process falls far behind incoming traffic, the gateway rejects hooks that cannot be queued and applies the middleware's [ErrorPolicy](#errorpolicy) rather than queueing requests indefinitely.
+
+**Example (authentication)**
+
+Authenticate requests with a bearer token, an HS256 JWT signed with a secret: refuse those without a valid one, and say who the others are for.
+
+```go
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json/v2"
+	"errors"
+	"log"
+	"strings"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+
+	"sdk.encore.dev/v2/gateway"
+	"sdk.encore.dev/v2/reqctx"
+	"sdk.encore.dev/v2/secrets"
+)
+
+// User is the user a request is made for.
+type User struct {
+	ID   string `json:"id"`
+	Plan string `json:"plan"`
+}
+
+// CurrentUser is the user a request is made for, which the gateway sets and
+// every service the request reaches reads.
+var CurrentUser = reqctx.NewField[User]("current-user", reqctx.FieldConfig{})
+
+// tokenKey signs the app's access tokens.
+var tokenKey = secrets.New[string]("TokenSigningKey")
+
+func main() {
+	authenticate := &gateway.Middleware{
+		Name: "authenticate",
+		// The webhooks authenticate themselves.
+		Match: gateway.Not(gateway.PathPrefix("/webhooks")),
+		// A failure lets no one in: FailClosed is the default.
+		Timeout: time.Second,
+		OnRequest: func(ctx context.Context, req *gateway.Request) error {
+			token, ok := strings.CutPrefix(req.Header("Authorization"), "Bearer ")
+			if !ok {
+				return gateway.Reject(gateway.Unauthenticated, "missing bearer token")
+			}
+			claims, err := verify(token, []byte(tokenKey.Value()))
+			if err != nil {
+				return gateway.Reject(gateway.Unauthenticated, "invalid token")
+			}
+			if req.Service == "admin" && claims.Role != "admin" {
+				return gateway.Reject(gateway.PermissionDenied, "admins only")
+			}
+			user := User{ID: claims.Subject, Plan: claims.Plan}
+			req.SetAttributes(attribute.String("user.id", user.ID))
+			return gateway.Set(req, CurrentUser, user)
+		},
+	}
+
+	if err := gateway.Serve(authenticate); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// claims are what an access token says.
+type claims struct {
+	Subject string `json:"sub"`
+	Role    string `json:"role"`
+	Plan    string `json:"plan"`
+	Expires int64  `json:"exp"`
+}
+
+// verify returns the claims of token, an HS256 JWT signed with key. A real
+// app checks the header's alg too, or uses a JWT library.
+func verify(token string, key []byte) (claims, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return claims{}, errors.New("malformed token")
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(parts[0] + "." + parts[1]))
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || !hmac.Equal(sig, mac.Sum(nil)) {
+		return claims{}, errors.New("bad signature")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return claims{}, err
+	}
+	var c claims
+	if err := json.Unmarshal(payload, &c); err != nil {
+		return claims{}, err
+	}
+	if time.Now().Unix() >= c.Expires {
+		return claims{}, errors.New("expired")
+	}
+	return c, nil
+}
+```
+
+**Example (billing)**
+
+Bill each request once it is done, off its path, by publishing it to a topic billing subscribes to. Requests refused before they reached a service are free.
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"log/slog"
+	"time"
+
+	"sdk.encore.dev/v2/gateway"
+	"sdk.encore.dev/v2/pubsub"
+	"sdk.encore.dev/v2/reqctx"
+)
+
+// User is the user a request is made for.
+type User struct {
+	ID   string `json:"id"`
+	Plan string `json:"plan"`
+}
+
+// CurrentUser is the user a request is made for, which the gateway sets and
+// every service the request reaches reads.
+var CurrentUser = reqctx.NewField[User]("current-user", reqctx.FieldConfig{})
+
+// Usage is one request, as billing counts it.
+type Usage struct {
+	UserID   string
+	Service  string
+	Route    string
+	Status   int
+	Bytes    int64
+	Duration time.Duration
+}
+
+// UsageEvents are the requests the gateway served, for billing.
+var UsageEvents = pubsub.NewTopic[*Usage]("usage", pubsub.TopicConfig{})
+
+func main() {
+	billing := &gateway.Middleware{
+		Name:  "billing",
+		Match: gateway.Not(gateway.Service("health")),
+		OnComplete: func(ctx context.Context, done *gateway.Completed) {
+			if done.RejectedBy != "" {
+				return
+			}
+			user, ok := gateway.Get(done.Request, CurrentUser)
+			if !ok {
+				return
+			}
+			_, err := UsageEvents.Publish(ctx, &Usage{
+				UserID:   user.ID,
+				Service:  done.Request.Service,
+				Route:    done.Request.Route,
+				Status:   done.Status,
+				Bytes:    done.RequestBodySize + done.ResponseBodySize,
+				Duration: done.Duration,
+			})
+			if err != nil {
+				slog.ErrorContext(ctx, "cannot bill a request", "err", err)
+			}
+		},
+	}
+
+	if err := gateway.Serve(billing); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+**Example (rateLimiting)**
+
+Limit the rate of requests: by client address for anonymous ones, by user for the others, after the Middleware that authenticates them, counting each in a window of a minute. A limiter whose store fails lets requests through.
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"strconv"
+	"time"
+
+	"sdk.encore.dev/v2/gateway"
+	"sdk.encore.dev/v2/reqctx"
+	"sdk.encore.dev/v2/storage/redis"
+)
+
+// User is the user a request is made for.
+type User struct {
+	ID   string `json:"id"`
+	Plan string `json:"plan"`
+}
+
+// CurrentUser is the user a request is made for, which the gateway sets and
+// every service the request reaches reads.
+var CurrentUser = reqctx.NewField[User]("current-user", reqctx.FieldConfig{})
+
+// RateLimits counts the requests each client makes, for every instance of
+// the gateway to share.
+var RateLimits = redis.NewDatabase("rate-limits", redis.DatabaseConfig{})
+
+func main() {
+	const window = time.Minute
+
+	limit := &gateway.Middleware{
+		Name:    "rate-limit",
+		OnError: gateway.FailOpen,
+		OnRequest: func(ctx context.Context, req *gateway.Request) error {
+			key, allowed := "ip:"+req.ClientIP().String(), int64(10)
+			if user, ok := gateway.Get(req, CurrentUser); ok {
+				key, allowed = "user:"+user.ID, 600
+			}
+			now := time.Now()
+			start := now.Truncate(window)
+			key += ":" + strconv.FormatInt(start.Unix(), 10)
+			n, err := RateLimits.String.Incr(ctx, key, 1)
+			if err != nil {
+				return err // fails the hook, which lets the request through
+			}
+			if n == 1 {
+				if _, err := RateLimits.Generic.Expire(ctx, key, int64(window.Seconds())); err != nil {
+					return err
+				}
+			}
+			if n > allowed {
+				retry := int(start.Add(window).Sub(now).Seconds()) + 1
+				return gateway.Reject(gateway.ResourceExhausted, "too many requests").
+					WithHeader("Retry-After", strconv.Itoa(retry))
+			}
+			req.SetState(allowed - n)
+			return nil
+		},
+		OnResponse: func(ctx context.Context, req *gateway.Request, resp *gateway.Response) {
+			if remaining, ok := req.State().(int64); ok {
+				resp.SetHeader("X-RateLimit-Remaining", strconv.FormatInt(remaining, 10))
+			}
+		},
+	}
+
+	if err := gateway.Serve(limit); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+**Example (tenantAudit)**
+
+Keep an audit log of the requests made for a tenant: those carrying its header, which no other request is shown to the Middleware for.
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"log/slog"
+
+	"sdk.encore.dev/v2/gateway"
+)
+
+func main() {
+	audit := &gateway.Middleware{
+		Name:  "tenant-audit",
+		Match: gateway.Header("X-Tenant-ID", gateway.Present()),
+		OnComplete: func(ctx context.Context, done *gateway.Completed) {
+			slog.InfoContext(ctx, "tenant request",
+				"tenant", done.Request.Header("X-Tenant-ID"),
+				"method", done.Request.Method,
+				"path", done.Request.Path,
+				"status", done.Status,
+				"rejected_by", done.RejectedBy,
+			)
+		},
+	}
+
+	if err := gateway.Serve(audit); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+## Functions
+
+### Get
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reqctx.go#L47" />
+
+```go
+func Get[T any](req *Request, field *reqctx.Field[T]) (T, bool)
+```
+
+Get returns the value of the Request Context field on req (set by an earlier middleware or this one) and true, or the zero value and false if the field is unset or cannot be decoded into T.
+
+### Serve
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/serve.go#L48" />
+
+```go
+func Serve(mw ...*Middleware) error
+```
+
+Serve starts the gateway hosted by this service, executing mw on incoming requests in order until Encore completes graceful shutdown. Call Serve at the end of main instead of starting an HTTP server:
+
+```go
+func main() {
+	if err := gateway.Serve(authenticate, limit); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+Serve initializes the Encore runtime (just like encore.Start) so Pub/Sub subscriptions in this service also run. During graceful shutdown, the gateway stops accepting new requests, drains in-flight requests, and runs pending OnComplete hooks before infrastructure connections close. Serve returns once shutdown completes: nil if it finished within the deadline, or [shutdown.ErrTimeout](/go/runtime/shutdown#errtimeout-errfailed) or [shutdown.ErrFailed](/go/runtime/shutdown#errtimeout-errfailed) otherwise, leaving process exit to main.
+
+Serve returns immediately with an error if the gateway fails to start, such as when:
+
+  - the service does not host a gateway (its encore.service.json is missing a "gateway" section);
+  - the binary was not built with the encore\_gateway build tag (Encore adds this tag automatically when encore.service.json includes "gateway");
+  - any middleware is invalid (duplicate or non-kebab-case Name, no hooks defined, negative Timeout, or an invalid [Matcher](#matcher) such as a bad [Regexp](#regexp));
+  - the process is not running under Encore, or Serve was called more than once.
+
+### Set
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reqctx.go#L23" />
+
+```go
+func Set[T any](req *Request, field *reqctx.Field[T], v T) error
+```
+
+Set sets the Request Context field to v on req. Later middleware, the target service, any downstream services called with the request's context, and subsequent service calls made from this hook's context all observe the value:
+
+```go
+if err := gateway.Set(req, auth.CurrentUser, user); err != nil {
+	return err
+}
+```
+
+Set may only be called inside OnRequest. It returns an error without modifying req if v cannot be marshaled to JSON, if the encoded value exceeds the per-field limit (4 KiB, or 1 KiB for fields declared with Messages), or if the total size of all fields on the request exceeds 8 KiB.
+
+## Types
+
+### Completed
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L298" />
+
+```go
+type Completed struct {
+	// Request is the completed request with forwarded headers and any state
+	// stored by this middleware.
+	Request *Request
+	// Status is the HTTP status code sent to the client, or 0 if no response
+	// was written (for example, if the client disconnected early).
+	Status int
+	// RejectedBy is the name of the middleware that rejected the request,
+	// "gateway" if the gateway rejected it, or empty if the target service
+	// answered it.
+	RejectedBy string
+	// Err is the transport or upstream error if the request failed (for
+	// example, when the target service was unreachable).
+	Err error
+	// Received is when the gateway received the request.
+	Received time.Time
+	// Duration is the total elapsed time from receiving the request to
+	// completion.
+	Duration time.Duration
+	// UpstreamDuration is the time spent waiting on the target service, or 0
+	// if the request never reached a service.
+	UpstreamDuration time.Duration
+	// RequestBodySize and ResponseBodySize are the request and response body
+	// sizes in bytes.
+	RequestBodySize, ResponseBodySize int64
+}
+```
+
+Completed summarizes a finished request passed to OnComplete.
+
+### Cond
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L133" />
+
+```go
+type Cond struct {
+	// contains filtered or unexported fields
+}
+```
+
+Cond specifies a condition on a header, query parameter, or cookie value for [Header](#header), [Query](#query), and [Cookie](#cookie). When a field appears multiple times, any condition other than [Absent](#absent) matches if at least one value satisfies it.
+
+The zero Cond behaves like [Present](#present).
+
+#### Absent
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L149" />
+
+```go
+func Absent() Cond
+```
+
+Absent matches when the field is absent.
+
+#### Equals
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L152" />
+
+```go
+func Equals(value string) Cond
+```
+
+Equals matches when the field's value equals value.
+
+#### OneOf
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L159" />
+
+```go
+func OneOf(values ...string) Cond
+```
+
+OneOf matches when the field's value equals any entry in values.
+
+#### Prefix
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L156" />
+
+```go
+func Prefix(prefix string) Cond
+```
+
+Prefix matches when the field's value starts with prefix (for example, "Bearer ").
+
+#### Present
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L146" />
+
+```go
+func Present() Cond
+```
+
+Present matches when the field is present.
+
+#### Regexp
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L163" />
+
+```go
+func Regexp(pattern string) Cond
+```
+
+Regexp matches when pattern (RE2 syntax) matches the field's entire value. An invalid regular expression causes [Serve](#serve) to return an error.
+
+#### Cond.MarshalJSON
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L138" />
+
+```go
+func (c Cond) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON encodes c into the gateway core's Interest JSON format.
+
+### ErrCode
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/codes.go#L6" />
+
+```go
+type ErrCode string
+```
+
+ErrCode is an Encore error code returned by [Reject](#reject). Each code determines both the machine-readable error code sent to clients and the HTTP status code, matching framework.encore.dev/v2/errs.
+
+```go
+const (
+	Canceled           ErrCode = "canceled"            // 499
+	Unknown            ErrCode = "unknown"             // 500
+	InvalidArgument    ErrCode = "invalid_argument"    // 400
+	DeadlineExceeded   ErrCode = "deadline_exceeded"   // 504
+	NotFound           ErrCode = "not_found"           // 404
+	AlreadyExists      ErrCode = "already_exists"      // 409
+	PermissionDenied   ErrCode = "permission_denied"   // 403
+	ResourceExhausted  ErrCode = "resource_exhausted"  // 429
+	FailedPrecondition ErrCode = "failed_precondition" // 400
+	Aborted            ErrCode = "aborted"             // 409
+	OutOfRange         ErrCode = "out_of_range"        // 400
+	Unimplemented      ErrCode = "unimplemented"       // 501
+	Internal           ErrCode = "internal"            // 500
+	Unavailable        ErrCode = "unavailable"         // 503
+	DataLoss           ErrCode = "data_loss"           // 500
+	Unauthenticated    ErrCode = "unauthenticated"     // 401
+)
+```
+
+#### ErrCode.HTTPStatus
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/codes.go#L47" />
+
+```go
+func (c ErrCode) HTTPStatus() int
+```
+
+HTTPStatus returns the HTTP status code for c, or 500 if c is unrecognized.
+
+#### ErrCode.String
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/codes.go#L55" />
+
+```go
+func (c ErrCode) String() string
+```
+
+String returns the wire representation of c, such as "unauthenticated".
+
+### ErrorPolicy
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/middleware.go#L82" />
+
+```go
+type ErrorPolicy int
+```
+
+ErrorPolicy determines how the gateway handles an OnRequest hook failure.
+
+```go
+const (
+	// FailClosed rejects the request when OnRequest fails, returning 503
+	// Service Unavailable on timeout or overload (signaling clients can retry)
+	// and 500 Internal Server Error otherwise. Use FailClosed for security
+	// middleware such as authentication so failures never allow unauthorized
+	// traffic through.
+	FailClosed ErrorPolicy = iota
+	// FailOpen forwards the request unchanged when OnRequest fails. Use
+	// FailOpen for non-critical middleware, such as a rate limiter backed by
+	// an unavailable store.
+	FailOpen
+)
+```
+
+### Hooks
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/middleware.go#L99" />
+
+```go
+type Hooks uint8
+```
+
+Hooks is a bitmask of middleware hooks that can be skipped via [Request.Skip](#requestskip).
+
+```go
+const (
+	// RequestBodyHook identifies the OnRequestBody hook.
+	RequestBodyHook Hooks = 1 << 1
+	// ResponseHook identifies the OnResponse hook.
+	ResponseHook Hooks = 1 << 2
+	// ResponseBodyHook identifies the OnResponseBody hook.
+	ResponseBodyHook Hooks = 1 << 3
+	// CompleteHook identifies the OnComplete hook.
+	CompleteHook Hooks = 1 << 4
+
+	// requestHook identifies OnRequest, which cannot be skipped because it is
+	// the hook that calls Skip.
+
+)
+```
+
+### Matcher
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L22" />
+
+```go
+type Matcher struct {
+	// expr holds the matcher expression serialized as Interest JSON; nil
+	// matches everything.
+
+}
+```
+
+Matcher selects which requests a [Middleware](#middleware) runs on based on target service, route, HTTP method, path, headers, query parameters, or cookies. Combine matchers with [All](#all), [AnyOf](#anyof), and [Not](#not):
+
+```go
+gateway.All(
+	gateway.Service("billing", "invoices"),
+	gateway.Not(gateway.PathPrefix("/billing/webhooks")),
+	gateway.Header("x-tenant-id", gateway.Present()),
+)
+```
+
+The zero Matcher matches all requests.
+
+Encore compiles matchers against the gateway's route table at startup so per-request checks are fast and non-matching requests never invoke Go. Matchers evaluate the original incoming request as sent by the client: header edits made by earlier middleware do not affect whether later middleware match.
+
+#### All
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L42" />
+
+```go
+func All(ms ...Matcher) Matcher
+```
+
+All matches requests that satisfy every matcher in ms. With no arguments, All matches every request.
+
+#### AnyOf
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L48" />
+
+```go
+func AnyOf(ms ...Matcher) Matcher
+```
+
+AnyOf matches requests that satisfy at least one matcher in ms. With no arguments, AnyOf matches no requests.
+
+#### Cookie
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L120" />
+
+```go
+func Cookie(name string, c Cond) Matcher
+```
+
+Cookie matches requests whose cookie name satisfies c. Names are case-sensitive; values are compared as sent.
+
+#### Header
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L108" />
+
+```go
+func Header(name string, c Cond) Matcher
+```
+
+Header matches requests whose header name satisfies c. Header names are matched case-insensitively; values are compared as sent.
+
+#### Method
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L78" />
+
+```go
+func Method(methods ...string) Matcher
+```
+
+Method matches requests using any of the given HTTP methods (for example, "POST"). "GET" matches HEAD requests too, since services answer HEAD with the GET handler; the middleware still sees HEAD as the request's method.
+
+#### Not
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L53" />
+
+```go
+func Not(m Matcher) Matcher
+```
+
+Not matches requests that do not satisfy m.
+
+#### Path
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L86" />
+
+```go
+func Path(path string) Matcher
+```
+
+Path matches requests whose path equals path. Paths are matched as the router matches them, each segment percent-decoded ("/a%3Ab" is "/a:b"), so write path decoded too. Trailing slashes are ignored, matching router behavior.
+
+#### PathGlob
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L102" />
+
+```go
+func PathGlob(glob string) Matcher
+```
+
+PathGlob matches requests whose path matches glob, where a "\*" segment matches any single segment and "\*\*" matches zero or more segments (for example, "/users/\*/posts/\*\*"). Like [Path](#path), it matches the path with each segment percent-decoded, so write glob decoded too.
+
+#### PathPrefix
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L94" />
+
+```go
+func PathPrefix(prefix string) Matcher
+```
+
+PathPrefix matches requests whose path begins with prefix on whole-segment boundaries. For example, "/admin" matches "/admin" and "/admin/users", but not "/administrators". Like [Path](#path), it matches the path with each segment percent-decoded, so write prefix decoded too.
+
+#### Query
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L114" />
+
+```go
+func Query(name string, c Cond) Matcher
+```
+
+Query matches requests whose query parameter name satisfies c. Names are case-sensitive; values are percent-decoded before comparison.
+
+#### Route
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L67" />
+
+```go
+func Route(method, template string) Matcher
+```
+
+Route matches requests handled by the gateway route with the given path template (for example, "/users/&#123;id&#125;") and HTTP method. Pass an empty method to match any HTTP method. Parameter names are ignored during matching, so "/users/&#123;userID&#125;" matches the same route as "/users/&#123;id&#125;". A method of "GET" matches HEAD requests too, as for [Method](#method).
+
+#### Service
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L58" />
+
+```go
+func Service(services ...string) Matcher
+```
+
+Service matches requests routed to any of the named services.
+
+#### Matcher.MarshalJSON
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L29" />
+
+```go
+func (m Matcher) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON encodes m into the gateway core's Interest JSON format.
+
+### Middleware
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/middleware.go#L25" />
+
+```go
+type Middleware struct {
+	// Name identifies the middleware in logs, traces, and [Completed.RejectedBy].
+	// It must be kebab-case and unique within the gateway.
+	Name string
+
+	// Match selects which requests invoke this middleware. The zero [Matcher]
+	// matches all requests.
+	Match Matcher
+
+	// Timeout bounds how long OnRequest and OnResponse may run before their
+	// context is canceled and the hook fails. Defaults to 5 seconds when zero.
+	Timeout time.Duration
+
+	// OnError controls what happens if OnRequest fails (returns a
+	// non-[*Rejection] error, panics, or times out). Defaults to [FailClosed].
+	OnError ErrorPolicy
+
+	// OnRequest runs before a request is forwarded to the target service. It
+	// can modify headers ([Request.SetHeader]), set Request Context fields
+	// ([Set]), attach trace attributes ([Request.SetAttributes]), and skip
+	// later hooks for this request ([Request.Skip]).
+	//
+	// Return nil to forward the request, or return a [*Rejection] (or an error
+	// wrapping one) to answer the request immediately without invoking later
+	// middleware or the target service. Any other error fails the hook and is
+	// handled according to OnError.
+	//
+	// Middleware OnRequest hooks run in the order passed to [Serve]; each sees
+	// headers and Request Context fields set by earlier middleware.
+	OnRequest func(ctx context.Context, req *Request) error
+
+	// OnRequestBody observes each chunk of the request body as it is
+	// forwarded, with end set to true on the final chunk. It is read-only and
+	// does not block forwarding. Under heavy load, chunks that the middleware
+	// cannot keep up with are dropped and logged.
+	OnRequestBody func(ctx context.Context, req *Request, chunk []byte, end bool)
+
+	// OnResponse runs with the response status and headers before they are
+	// written to the client, allowing header edits ([Response.SetHeader]).
+	// OnResponse hooks run in reverse order of OnRequest and only for
+	// middleware that allowed the request through.
+	OnResponse func(ctx context.Context, req *Request, resp *Response)
+
+	// OnResponseBody observes each chunk of the response body as it is
+	// returned, behaving like OnRequestBody.
+	OnResponseBody func(ctx context.Context, req *Request, chunk []byte, end bool)
+
+	// OnComplete runs asynchronously after the request finishes (once the
+	// response has been sent or the request has aborted). It runs for every
+	// matching request, including requests rejected by another middleware,
+	// making it the right place for logging, metrics, and billing. Under heavy
+	// load, completions that the middleware cannot keep up with are dropped
+	// and logged.
+	OnComplete func(ctx context.Context, done *Completed)
+}
+```
+
+Middleware defines custom logic that the gateway runs on public requests before forwarding them, while returning responses, and after requests finish.
+
+Only the non-nil hook functions are invoked; unset hooks incur no overhead. Hooks only run for requests matching [Middleware.Match](#middleware) and may inspect any request header, query parameter, or cookie.
+
+For a single request, a middleware's hooks run sequentially in lifecycle order: OnRequest, OnRequestBody, OnResponse, OnResponseBody, OnComplete. Hooks for different requests run concurrently.
+
+Each hook's ctx carries the request's trace context (so child spans attach to the request trace) and its Request Context (so [sdk.encore.dev/v2/reqctx](/go/runtime/reqctx) fields can be read and are forwarded on calls made via [sdk.encore.dev/v2/clients.Transport](/go/runtime/clients#transport)).
+
+### Rejection
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reject.go#L16" />
+
+```go
+type Rejection struct {
+	// contains filtered or unexported fields
+}
+```
+
+Rejection is an immediate response returned from an OnRequest hook instead of forwarding the request to a service. The gateway writes the rejection to the client along with its configured CORS headers.
+
+Use [Reject](#reject) for a standard Encore JSON error response (matching framework.encore.dev/v2/errs), or [Respond](#respond) for an arbitrary HTTP response such as a redirect.
+
+#### Reject
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reject.go#L30" />
+
+```go
+func Reject(code ErrCode, msg string) *Rejection
+```
+
+Reject returns a [Rejection](#rejection) with an Encore error code, message, and the corresponding HTTP status code (401 for [Unauthenticated](#errcode), 403 for [PermissionDenied](#errcode), 429 for [ResourceExhausted](#errcode), and so on):
+
+```go
+return gateway.Reject(gateway.Unauthenticated, "missing token")
+```
+
+#### Respond
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reject.go#L38" />
+
+```go
+func Respond(status int, header http.Header, body []byte) *Rejection
+```
+
+Respond returns a [Rejection](#rejection) with a custom HTTP status code, headers, and body, such as a login redirect:
+
+```go
+return gateway.Respond(http.StatusFound, http.Header{"Location": {"/login"}}, nil)
+```
+
+#### Rejection.Error
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reject.go#L53" />
+
+```go
+func (r *Rejection) Error() string
+```
+
+Error returns a human-readable summary of the rejection for error logs.
+
+#### Rejection.WithHeader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reject.go#L44" />
+
+```go
+func (r *Rejection) WithHeader(name, value string) *Rejection
+```
+
+WithHeader adds a header to the rejection response (for example, Retry-After on a 429 response) and returns r.
+
+### Request
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L27" />
+
+```go
+type Request struct {
+	// ID uniquely identifies the request within this process.
+	ID uint64
+	// Method is the HTTP request method (for example, "GET").
+	Method string
+	// Host is the request's Host header value, or empty if absent.
+	Host string
+	// Path is the raw (non-percent-decoded) request path as sent by the client.
+	Path string
+	// Service is the name of the service handling the request.
+	Service string
+	// Route is the matched route template (for example, "/users/{id}").
+	Route string
+
+	// trace holds the gateway's remote span context and live Request Context fields.
+
+	// fields holds the Request Context fields visible to this middleware.
+
+	// live backs trace so service calls made during a hook pick up Set calls.
+
+	// state stores per-request middleware state shared across hooks.
+
+	// deciding is true while OnRequest is executing, gating mutation methods.
+
+}
+```
+
+Request represents a public HTTP request routed by the gateway, including its target service, route, headers, query parameters, and cookies as left by any preceding middleware. Internal Encore headers (x-encore-\*) are never exposed.
+
+The same Request instance is passed to every hook of a middleware for a given request, carrying any per-request state set via [Request.SetState](#requestsetstate). Mutations (headers, attributes, Request Context, and hook skipping) are only allowed during OnRequest.
+
+#### Request.AddHeader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L183" />
+
+```go
+func (r *Request) AddHeader(name, value string)
+```
+
+AddHeader appends value to request header name without removing existing values. Like [Request.SetHeader](#requestsetheader), it may only be called during OnRequest and panics on protected headers.
+
+#### Request.ClientIP
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L99" />
+
+```go
+func (r *Request) ClientIP() netip.Addr
+```
+
+ClientIP returns the client's IP address as seen by the gateway, or an invalid netip.Addr if unknown.
+
+#### Request.Cookie
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L129" />
+
+```go
+func (r *Request) Cookie(name string) (string, bool)
+```
+
+Cookie returns the value of the first cookie named name from the request's Cookie headers and true, or ("", false) if absent. Surrounding double quotes around the cookie value are stripped.
+
+#### Request.DelHeader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L190" />
+
+```go
+func (r *Request) DelHeader(name string)
+```
+
+DelHeader removes request header name. Like [Request.SetHeader](#requestsetheader), it may only be called during OnRequest and panics on protected headers.
+
+#### Request.Header
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L104" />
+
+```go
+func (r *Request) Header(name string) string
+```
+
+Header returns the first value of the named request header (including edits from earlier middleware and this middleware), or "" if absent. Header names are case-insensitive.
+
+#### Request.HeaderValues
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L110" />
+
+```go
+func (r *Request) HeaderValues(name string) []string
+```
+
+HeaderValues returns all values of the named request header in order. Header names are case-insensitive.
+
+#### Request.PathParam
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L88" />
+
+```go
+func (r *Request) PathParam(name string) string
+```
+
+PathParam returns the raw (non-percent-decoded) value of the named route path parameter, or "" if the route has no parameter with that name.
+
+#### Request.Query
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L116" />
+
+```go
+func (r *Request) Query(name string) string
+```
+
+Query returns the first percent-decoded value of the named query parameter, or "" if absent.
+
+#### Request.QueryValues
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L122" />
+
+```go
+func (r *Request) QueryValues(name string) []string
+```
+
+QueryValues returns all percent-decoded values of the named query parameter in order.
+
+#### Request.SetAttributes
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L199" />
+
+```go
+func (r *Request) SetAttributes(attrs ...attribute.KeyValue)
+```
+
+SetAttributes attaches OpenTelemetry attributes to the gateway's request span (for example, "user.id" for trace search). Only callable during OnRequest. Values other than string, bool, int64, or float64 are recorded as strings.
+
+#### Request.SetHeader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L175" />
+
+```go
+func (r *Request) SetHeader(name, value string)
+```
+
+SetHeader sets request header name to value, replacing any existing values, for subsequent middleware and the target service.
+
+SetHeader may only be called during OnRequest. It panics if called on protected headers (x-encore-\*, trace context, HTTP framing headers such as Content-Length, or CORS headers).
+
+#### Request.SetState
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L214" />
+
+```go
+func (r *Request) SetState(v any)
+```
+
+SetState stores per-request middleware state v for retrieval in later hooks via [Request.State](#requeststate). Encore discards the state once the request completes.
+
+#### Request.Skip
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L207" />
+
+```go
+func (r *Request) Skip(h Hooks)
+```
+
+Skip prevents the hooks specified by h from running on this request for the current middleware (for example, skipping OnResponse when a request has no session). Only callable during OnRequest.
+
+#### Request.SpanContext
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L165" />
+
+```go
+func (r *Request) SpanContext() trace.SpanContext
+```
+
+SpanContext returns the OpenTelemetry span context for the request at the gateway (the parent of spans started inside hooks), or an invalid SpanContext if the request is not traced.
+
+#### Request.State
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L220" />
+
+```go
+func (r *Request) State() any
+```
+
+State returns the per-request state previously stored with [Request.SetState](#requestsetstate), or nil if none was set.
+
+### Response
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L241" />
+
+```go
+type Response struct {
+	// Status is the HTTP response status code.
+	Status int
+
+}
+```
+
+Response represents the upstream HTTP response passed to OnResponse, including its status code and headers. Internal Encore headers (x-encore-\*) are never exposed.
+
+#### Response.AddHeader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L272" />
+
+```go
+func (r *Response) AddHeader(name, value string)
+```
+
+AddHeader appends value to response header name. See [Response.SetHeader](#responsesetheader) for restrictions.
+
+#### Response.DelHeader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L276" />
+
+```go
+func (r *Response) DelHeader(name string)
+```
+
+DelHeader removes response header name. See [Response.SetHeader](#responsesetheader) for restrictions.
+
+#### Response.Header
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L254" />
+
+```go
+func (r *Response) Header(name string) string
+```
+
+Header returns the first value of the named response header (including edits from earlier OnResponse hooks and this middleware), or "" if absent. Header names are case-insensitive.
+
+#### Response.HeaderValues
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L260" />
+
+```go
+func (r *Response) HeaderValues(name string) []string
+```
+
+HeaderValues returns all values of the named response header in order. Header names are case-insensitive.
+
+#### Response.SetHeader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L268" />
+
+```go
+func (r *Response) SetHeader(name, value string)
+```
+
+SetHeader sets response header name to value, replacing any existing values. It may only be called during OnResponse and panics on protected headers (Encore internal headers, HTTP framing headers, and CORS headers, which are applied by the gateway's CORS policy after middleware runs).

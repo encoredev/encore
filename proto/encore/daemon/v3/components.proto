@@ -1,0 +1,182 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+
+// Components are the optional parts of Encore, installed apart from the CLI:
+// the Postgres local databases run on and its extensions, each language's
+// runtime, the binaries Encore adds to images, a browser. The CLI release
+// pins each one's version. Installed components are kept in one store,
+// shared by every CLI of the user, and installed when something needs them
+// (unless the user setting components.auto-install is false) or when asked.
+//
+// Names are paths: `postgres/postgis` extends `postgres` and is built for one
+// version of it; `runtime/go` is a member of the `runtime` family, which is
+// no component itself. A prefix selects everything below it.
+service Components {
+  // List lists the components this CLI uses, and every other version
+  // installed.
+  rpc List(ListComponentsRequest) returns (ListComponentsResponse);
+
+  // Install installs components, and streams how it goes. It ends once every
+  // one is installed or has failed.
+  rpc Install(InstallComponentsRequest) returns (stream ComponentEvent);
+
+  // Remove removes installed components.
+  rpc Remove(RemoveComponentsRequest) returns (RemoveComponentsResponse);
+
+  // Prune removes the installed components nothing needs: versions this CLI
+  // doesn't use, no database cluster runs on, and that haven't been used
+  // lately.
+  rpc Prune(PruneComponentsRequest) returns (PruneComponentsResponse);
+
+  // Watch streams every install as it happens, whoever started it.
+  rpc Watch(WatchComponentsRequest) returns (stream ComponentEvent);
+}
+
+// Component is one version of one component, for one platform.
+message Component {
+  // Its name ("postgres/postgis").
+  string name = 1;
+  string version = 2;
+  // The platform it is for ("darwin-arm64").
+  string platform = 3;
+  // What it is.
+  string description = 4;
+  // "pinned" (built elsewhere, pinned by this CLI) or "release" (built with
+  // the CLI, and versioned with it).
+  string kind = 5;
+  // Whether it is the version this CLI uses.
+  bool current = 6;
+  // For one extending another: the version of that one it is built for.
+  string extends = 7;
+  // The size of its archive, when known.
+  uint64 download_size = 8;
+  // Whether it is installed, and where.
+  bool installed = 9;
+  string dir = 10;
+  // The space it takes, when installed.
+  uint64 disk_size = 11;
+  // Whether it is in the installation's own, read-only store.
+  bool system = 12;
+  // When it was last used, in seconds since the Unix epoch; 0 if never.
+  uint64 last_used = 13;
+  // The database clusters running on it, for a Postgres build
+  // ("myapp/default (run)").
+  repeated string used_by = 14;
+  // Set while it downloads.
+  ComponentDownload downloading = 15;
+  // Whether the app the request named needs it.
+  bool needed = 16;
+  // The Postgres extensions it provides, by the name CREATE EXTENSION takes.
+  repeated string provides = 17;
+  // Whether the installation itself has it, so that the store's isn't used:
+  // a development checkout's own build, or an older release that bundled it.
+  bool local = 18;
+}
+
+// ComponentDownload is how a download stands.
+message ComponentDownload {
+  string name = 1;
+  string version = 2;
+  string platform = 3;
+  uint64 done = 4;
+  uint64 total = 5;
+}
+
+message ListComponentsRequest {
+  // Only the components below this prefix. Empty: all.
+  string prefix = 1;
+  // The platform to list for ("linux/amd64"). Empty: this machine's.
+  string platform = 2;
+  // When set, components the app needs are marked `needed`.
+  WorkspaceRef workspace = 3;
+}
+
+message ListComponentsResponse {
+  repeated Component components = 1;
+  // Where the store is.
+  string store = 2;
+  // Whether components are installed when something needs them.
+  bool auto_install = 3;
+}
+
+message InstallComponentsRequest {
+  // The components to install, each a name with an optional version
+  // ("postgres/postgis", "postgres@19beta4-700e94a36600"). A family's name
+  // is refused: it would install all of it.
+  repeated string names = 1;
+  // The platform to install for ("linux/amd64"). Empty: this machine's.
+  string platform = 2;
+  // With no names: install what this app needs.
+  WorkspaceRef workspace = 3;
+}
+
+// ComponentEvent is one step of an install.
+message ComponentEvent {
+  oneof event {
+    // A download began.
+    ComponentDownload started = 1;
+    // It got further.
+    ComponentDownload progress = 2;
+    // A component is installed: now, or it already was.
+    ComponentInstalled installed = 3;
+    // A component could not be installed.
+    ComponentFailed failed = 4;
+  }
+}
+
+message ComponentInstalled {
+  string name = 1;
+  string version = 2;
+  string platform = 3;
+  string dir = 4;
+  // Whether it was installed already, so nothing was downloaded.
+  bool already = 5;
+  // How long the install took, in milliseconds.
+  uint64 took_ms = 6;
+}
+
+message ComponentFailed {
+  string name = 1;
+  string version = 2;
+  string platform = 3;
+  string error = 4;
+}
+
+message RemoveComponentsRequest {
+  // Names or prefixes, each with an optional version. Without a version,
+  // every installed version of the component is removed.
+  repeated string names = 1;
+  // Only those for this platform ("linux/amd64"). Empty: every platform.
+  string platform = 2;
+  // Remove a Postgres build even when a cluster runs on it.
+  bool force = 3;
+}
+
+message RemoveComponentsResponse {
+  repeated Component removed = 1;
+  // Those left alone, and why each was.
+  repeated ComponentRefused refused = 2;
+}
+
+message ComponentRefused {
+  Component component = 1;
+  string reason = 2;
+}
+
+message PruneComponentsRequest {
+  // Say what would be removed without removing it.
+  bool dry_run = 1;
+  // Remove what nothing needs however lately it was used.
+  bool ignore_last_used = 2;
+}
+
+message PruneComponentsResponse {
+  repeated Component removed = 1;
+  // The space it frees.
+  uint64 freed = 2;
+}
+
+message WatchComponentsRequest {}

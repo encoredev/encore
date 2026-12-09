@@ -1,0 +1,278 @@
+---
+title: "encore.storage.redis.bitmap"
+toc: true
+---
+
+Redis commands for bits stored in binary strings.
+
+Keys are strings without Encore prefixes. Bit offsets are zero-based. Range
+commands describe whether their offsets address bytes or individual bits; these
+commands do not decode stored values.
+
+## Classes
+
+### Bitfield
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/bitmap.py#L71" />
+
+```python
+class Bitfield(BitfieldRo):
+    def __init__(self, get_handle: Callable[[], Any], key: str) -> None: ...
+```
+
+Builder for read-write bitfield operations (`BITFIELD`).
+
+Reads and writes arbitrary-width integers (up to 64 bits) at any bit
+offset. Add operations, then execute with `await invoke()` or queue on a
+pipeline or transaction with `queue()`.
+
+#### Bitfield.set
+
+```python
+def set(self, type: str, offset: int | str, value: int) -> Self
+```
+
+Set the integer of `type` at `offset` to `value`, returning its previous value.
+
+#### Bitfield.incrby
+
+```python
+def incrby(self, type: str, offset: int | str, increment: int) -> Self
+```
+
+Add `increment` to the integer at `offset`, returning the new value.
+
+#### Bitfield.overflow
+
+```python
+def overflow(self, mode: Literal["wrap", "sat", "fail"]) -> Self
+```
+
+Set overflow behavior for subsequent `set` and `incrby` operations.
+
+Modes: `"wrap"` (wrap around, default), `"sat"` (clamp to min/max),
+or `"fail"` (skip the write and return `None`).
+
+### BitfieldRo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/bitmap.py#L23" />
+
+```python
+class BitfieldRo:
+    def __init__(self, get_handle: Callable[[], Any], key: str) -> None: ...
+```
+
+Builder for read-only bitfield operations (`BITFIELD_RO`).
+
+Add reads with `get`, then execute with `await invoke()` or queue
+on a pipeline or transaction with `queue()`.
+
+#### BitfieldRo.__init__
+
+Initialize a bitfield builder targeting `key`.
+
+#### BitfieldRo.get
+
+```python
+def get(self, type: str, offset: int | str) -> Self
+```
+
+Read an integer of `type` (e.g. `"u8"`, `"i5"`, up to `"i64"`/`"u63"`).
+
+`offset` is a bit offset, or `"#n"` for the `n`-th integer of
+`type`'s width.
+
+#### BitfieldRo.invoke
+
+```python
+async def invoke(self) -> list[Optional[int]]
+```
+
+Execute all added operations in order as a single command.
+
+**Returns**
+
+- `list[Optional[int]]`: One value per `get`, `set`, and `incrby` in order, with
+  `None` for operations aborted by `overflow("fail")`.
+
+#### BitfieldRo.queue
+
+```python
+def queue(self) -> Any
+```
+
+Queue these operations as one command on the pipeline or transaction and return a `Queued`.
+
+### Interface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/bitmap.py#L190" />
+
+```python
+class Interface(ReadOnlyInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Read and write commands.
+
+#### Interface.bitfield
+
+```python
+def bitfield(self, key: str, /) -> Bitfield
+```
+
+Return a read-write [`Bitfield`](/py/runtime/storage-redis-bitmap#bitfield) builder for `key`.
+
+#### Interface.bitop
+
+```python
+async def bitop(self, operation: str, destination: str, key: str, *keys: str) -> int
+```
+
+Store the result of a bitwise operation on source strings.
+
+**Args**
+
+- `operation` (`str`): The case-insensitive operation: AND, OR, XOR, or NOT. NOT
+  requires exactly one source key.
+- `destination` (`str`): The destination key, without an Encore key prefix.
+- `key` (`str`): The first database key, without an Encore prefix.
+- `*keys` (`str`): Additional database keys, without Encore prefixes.
+
+**Returns**
+
+- `int`: The byte length of the stored result.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.setbit
+
+```python
+async def setbit(self, key: str, offset: int, value: bool) -> int
+```
+
+Set a bit, extending the string with zero bytes if needed.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `offset` (`int`): The nonnegative bit offset, with zero denoting the most
+  significant bit of the first byte.
+- `value` (`bool`): The new bit: False for zero or True for one.
+
+**Returns**
+
+- `int`: The previous bit value, either zero or one.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+### ReadOnlyInterface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/bitmap.py#L101" />
+
+```python
+class ReadOnlyInterface(CommandInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Commands available through a read-only database handle.
+
+#### ReadOnlyInterface.bitfield_ro
+
+```python
+def bitfield_ro(self, key: str, /) -> BitfieldRo
+```
+
+Return a read-only [`BitfieldRo`](/py/runtime/storage-redis-bitmap#bitfieldro) builder for `key`.
+
+#### ReadOnlyInterface.bitcount
+
+```python
+async def bitcount(
+    self,
+    key: str,
+    *,
+    start: int | None = None,
+    end: int | None = None,
+    unit: str | None = None,
+) -> int
+```
+
+Count set bits in a string or an inclusive range.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `start` (`int | None`): The inclusive start in the selected unit; negative offsets
+  count from the end.
+- `end` (`int | None`): The inclusive end in the selected unit; negative offsets count
+  from the end. Supply start and end together.
+- `unit` (`str | None`): BYTE (default) or BIT, case-insensitively. Requires start and
+  end.
+
+**Returns**
+
+- `int`: The number of bits equal to one; zero for a missing key.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.bitpos
+
+```python
+async def bitpos(
+    self,
+    key: str,
+    bit: bool,
+    *,
+    start: int | None = None,
+    end: int | None = None,
+    unit: str | None = None,
+) -> int
+```
+
+Find the first occurrence of a bit in a string.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `bit` (`bool`): The bit to find: False for zero or True for one.
+- `start` (`int | None`): The inclusive start in the selected unit; negative offsets
+  count from the end.
+- `end` (`int | None`): The inclusive end in the selected unit; negative offsets count
+  from the end. Requires start.
+- `unit` (`str | None`): BYTE (default) or BIT, case-insensitively. Requires start and
+  end.
+
+**Returns**
+
+- `int`: The absolute bit offset, or -1 if no matching bit is found. When
+  searching for zero without an explicit end, Redis treats the string
+  as padded with zero bits.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.getbit
+
+```python
+async def getbit(self, key: str, offset: int) -> int
+```
+
+Read a bit at an offset in a string.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `offset` (`int`): The nonnegative bit offset, with zero denoting the most
+  significant bit of the first byte.
+
+**Returns**
+
+- `int`: Zero or one; missing keys and offsets beyond the string read as
+  zero.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.

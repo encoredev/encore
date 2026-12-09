@@ -1,17 +1,18 @@
 ---
-title: encore.dev/cron
-lang: ts
+title: "@encore.dev/sdk/cron"
 toc: true
 ---
 
 ## Classes
 
 <!-- symbol-start: CronJob -->
-### CronJob <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/cron/mod.ts#L5" />
+### CronJob
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/cron/mod.ts#L28" />
 
 #### Constructors
 
-##### Constructor <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/cron/mod.ts#L8" />
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/cron/mod.ts#L35" />
 
 `new CronJob(name, cfg): CronJob`
 
@@ -33,7 +34,10 @@ toc: true
 
 ##### cfg
 
-`readonly cfg: CronJobConfig`
+`readonly cfg: Readonly<CronJobConfig>`
+
+The cron job configuration as declared in source code. Read-only because
+Encore reads the schedule and target path statically from the declaration.
 
 ##### name
 
@@ -44,11 +48,14 @@ toc: true
 ## Type Aliases
 
 <!-- symbol-start: CronJobConfig -->
-### CronJobConfig <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/cron/mod.ts#L14" />
+### CronJobConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/cron/mod.ts#L51" />
 
 ```ts
 type CronJobConfig = {
-  endpoint: () => Promise<unknown>;
+  path: string;
+  runIn?: CronJobRunIn;
+  tags?: Record<string, string>;
   title?: string;
 } & 
   | {
@@ -59,19 +66,104 @@ type CronJobConfig = {
 };
 ```
 
+Configuration for a cron job: the endpoint path to call and its schedule.
+
+When the job is due, Encore sends a `POST` request to `path` on the service
+that declares the job. All configuration fields must be string/boolean
+literals because Encore parses them statically from source code.
+
 #### Type Declaration
 
-##### endpoint
+##### path
 
-`endpoint: () => Promise<unknown>`
+`path: string`
 
-###### Returns
+The endpoint path on the declaring service to `POST` to, starting with `/`.
 
-`Promise`\<`unknown`\>
+##### runIn?
+
+`optional runIn?: CronJobRunIn`
+
+Controls which environment types run this job on schedule.
+
+##### tags?
+
+`optional tags?: Record<string, string>`
+
+Classification tags for policies, written as string literals (for example,
+`{data: "pci"}`). Keys and values may contain lowercase letters, digits,
+`_`, and `-`, up to 63 characters. Keys must start with a letter and cannot
+start with `encore` (which is reserved). At most 32 tags are allowed.
 
 ##### title?
 
 `optional title?: string`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: CronJobRunIn -->
+### CronJobRunIn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/cron/mod.ts#L70" />
+
+```ts
+type CronJobRunIn = {
+  local?: boolean;
+};
+```
+
+Controls which environment types run a cron job on schedule. Cron jobs always
+run in deployed environments; locally they only run when `local` is `true`.
+
+#### Properties
+
+##### local?
+
+`optional local?: boolean`
+
+Whether the job also runs on schedule during local development (for example
+while `encore run` is active). Defaults to `false`, and developers can
+override it per local checkout.
+
+<!-- symbol-end -->
+
+## Variables
+
+<!-- symbol-start: IDEMPOTENCY\_KEY\_HEADER -->
+### IDEMPOTENCY\_KEY\_HEADER
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/cron/mod.ts#L20" />
+
+`const IDEMPOTENCY_KEY_HEADER: "x-encore-cron-execution" = 'x-encore-cron-execution'`
+
+Header containing a cron run's idempotency key. The value stays the same
+across retries of the same execution, so a job that must not run its side
+effects twice can deduplicate using this key:
+
+```ts
+app.post('/internal/cleanup', (req, res) => {
+  const key = req.get(IDEMPOTENCY_KEY_HEADER);
+  // ...
+});
+```
+
+Only Encore sets this header; gateways strip it from external client
+requests. Run `encore cron trigger <name>` to execute a job immediately
+during local development. Jobs declared with `runIn: {local: true}` also run
+on schedule while a local session is active.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: TRIGGER\_HEADER -->
+### TRIGGER\_HEADER
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/cron/mod.ts#L26" />
+
+`const TRIGGER_HEADER: "x-encore-cron-trigger" = 'x-encore-cron-trigger'`
+
+Header indicating what triggered a cron run: `"scheduled"` when the job ran
+on its schedule, or `"manual"` when triggered manually.
 
 
 <!-- symbol-end -->

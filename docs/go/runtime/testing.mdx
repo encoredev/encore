@@ -1,0 +1,208 @@
+---
+title: "sdk.encore.dev/v2/encoretest"
+toc: true
+---
+
+Package encoretest gives each test isolated infrastructure—databases, Redis databases, and object buckets that no other test sees—along with a record of published Pub/Sub messages.
+
+```go
+func TestSignup(t *testing.T) {
+	t.Parallel()
+	ctx := encoretest.Begin(t)
+
+	if err := Signup(ctx, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	if got := encoretest.Published(ctx, Signups); len(got) != 1 {
+		t.Fatalf("published %d signups, want 1", len(got))
+	}
+	if _, err := encoretest.Deliver(ctx, SendWelcome); err != nil {
+		t.Fatal(err)
+	}
+}
+```
+
+[Begin](#begin) returns a context bound to the test: calls made with it (or a derived context) use that test's isolated resources, which are provisioned on first use and released when the test ends. Calls made with an unbound context (such as context.Background() deep in a library) still resolve to the test if made on the test's goroutine, on any goroutine it spawned (via pprof labels inherited by child goroutines), or when only one test is running. When multiple tests are running concurrently on an unassociated goroutine, the call fails and asks for the test's context. When no test is running (such as in TestMain), calls use the shared instances for the test binary.
+
+A subtest shares its parent's infrastructure unless it calls [Begin](#begin) itself.
+
+## Pub/Sub
+
+In unit tests, publishing records messages for the test without sending them to a broker, and subscriptions do not run automatically—even if the test calls encore.Start. Use [Published](#published) to inspect recorded messages and [Deliver](#deliver) to run a subscription handler against them.
+
+## Secrets and configs
+
+[SetSecret](#setsecret) and [SetConfig](#setconfig) override a secret or config value for the duration of the test without affecting other tests. Because Secret.Value and Config.Get do not take a context, they identify the current test from the calling goroutine, just like calls with an unbound context.
+
+## Fixtures
+
+By default, each test starts with empty, migrated resources. A test can instead start from a [Fixture](#fixture)—a saved state produced once by a setup function and copied for every test that uses it.
+
+## System tests
+
+A test inside a service package runs in isolation as that service: calls to other services are not answered and published messages are not handled automatically. A test in a system test suite (a directory containing encore.systest.json) runs against the full application instead, and also starts with [Begin](#begin). System-test-specific helpers—such as waiting for the application to settle and inspecting recorded telemetry—live in [sdk.encore.dev/v2/encoretest/system](/go/runtime/testing-system).
+
+Run tests with `encore test`, which provisions the required infrastructure.
+
+## Functions
+
+### Begin
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/encoretest.go#L144" />
+
+```go
+func Begin(t testing.TB, opts ...Option) context.Context
+```
+
+Begin creates isolated infrastructure for t and returns a context bound to it. Calls made with that context (or a derived context) use t's instances. The context is canceled just before the instances are released when t ends.
+
+In a system test, resources are shared with the application's services for that test, and calls and messages made with the context carry the test ID. When t finishes, its outcome is reported to the test session, and if t failed, it logs what the test triggered in the application.
+
+The test starts from the fixture specified in opts, or from the default fixture set by [UseFixture](#usefixture), building it first if needed. If neither is set, the test starts from empty, migrated resources.
+
+### Deliver
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/encoretest.go#L276" />
+
+```go
+func Deliver[T any](ctx context.Context, sub *pubsub.Subscription[T]) (int, error)
+```
+
+Deliver runs sub's handler on each unhandled message published to sub's topic during the test associated with ctx, one at a time in publish order, and returns the number of messages handled. In unit tests, messages are not delivered unless Deliver is called.
+
+As in production, the handler only receives messages matching sub's filter, with a context derived from ctx carrying the message's Request Context and DeliveryAttempt starting at 1. Messages published by the handler to the same topic are also delivered during the same Deliver call.
+
+Deliver stops at the first handler error and returns it. That message remains unhandled, so a subsequent Deliver call delivers it again with an incremented DeliveryAttempt. Retry policies, ack deadlines, and dead-letter topics are not applied.
+
+Deliver returns an error in system tests, where subscriptions run automatically in their declaring services; use [sdk.encore.dev/v2/encoretest/system.Settled](/go/runtime/testing-system#settled) to wait for them instead.
+
+### Published
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/encoretest.go#L225" />
+
+```go
+func Published[T any](ctx context.Context, topic pubsub.Subscribable[T]) []pubsub.Message[T]
+```
+
+Published returns the messages published to topic during the test associated with ctx, in publish order—both from the test itself and from code it called. Each message has DeliveryAttempt 1 and its attributes stripped of Encore's internal Request Context entries, matching what a handler receives.
+
+Published fails the test if a message cannot be decoded as T, or if called in a system test (where published messages are delivered to services rather than recorded locally).
+
+### SetConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/overrides.go#L80" />
+
+```go
+func SetConfig[T any](t testing.TB, c *config.Config[T], value T)
+```
+
+SetConfig overrides c with value for the remainder of t and restores the previous value when t ends. The value is validated against the config's schema, failing t if it does not match. Secret fields are omitted from validation and continue to read their underlying secrets as usual.
+
+Because c.Get takes no context, isolation follows the same goroutine rules as [SetSecret](#setsecret): tests that call [Begin](#begin) and SetConfig can run in parallel, while tests without [Begin](#begin) apply a process-wide override that cannot be used in parallel tests.
+
+SetConfig cannot be used in system tests, where services read their own values; configure test values in the config's test config file instead.
+
+### SetSecret
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/overrides.go#L50" />
+
+```go
+func SetSecret[T secrets.Value](t testing.TB, s *secrets.Secret[T], value string)
+```
+
+SetSecret overrides s with value for the remainder of t and restores the previous value when t ends.
+
+Because s.Value takes no context, it resolves the test from the calling goroutine (t's goroutine or any goroutine t spawned). A read from an unassociated goroutine also sees the override if t is the only test running, and panics if multiple tests are running concurrently. Overrides are isolated per test, so tests that call [Begin](#begin) and SetSecret can run in parallel.
+
+In a subtest that did not call [Begin](#begin), the override applies to its parent test until the subtest ends. In a test with no [Begin](#begin) ancestor, the override applies process-wide and, like t.Setenv, cannot be used in parallel tests or tests with parallel ancestors.
+
+SetSecret cannot be used in system tests, where services read their own values; configure test secrets in secrets.test.toml instead.
+
+### UseFixture
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/fixture.go#L73" />
+
+```go
+func UseFixture(f *Fixture)
+```
+
+UseFixture sets f as the default fixture for every test in the current test binary unless overridden with [WithFixture](#withfixture) or [WithoutFixture](#withoutfixture). Call UseFixture from TestMain or an init function; calling it after a test has begun panics.
+
+## Types
+
+### Fixture
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/fixture.go#L40" />
+
+```go
+type Fixture struct {
+	// contains filtered or unexported fields
+}
+```
+
+Fixture represents a saved resource state that tests can start from instead of empty, migrated resources—for example, a database pre-populated with seed rows.
+
+```go
+var seeded = encoretest.NewFixture("users.seeded", func(ctx context.Context) error {
+	_, err := db.Exec(ctx, "INSERT INTO users (name) VALUES ('ada'), ('grace')")
+	return err
+})
+
+func TestListUsers(t *testing.T) {
+	ctx := encoretest.Begin(t, encoretest.WithFixture(seeded))
+	// …
+}
+```
+
+The setup function runs once per test run, the first time any test starts from the fixture, regardless of how many tests, goroutines, or test binaries use it. It runs as normal application code with a context bound to the fixture's resources. The resulting state of every resource touched by setup is saved, and each test starting from the fixture receives its own writable copy. Untouched resources start in their default empty state (or, for a fixture created with [Fixture.Extend](#fixtureextend), in the parent fixture's saved state).
+
+Databases, object buckets, and Redis databases are saved. Fixtures are cached across test runs while the application source is unchanged, except when a fixture touches a Redis database, in which case it is cached only for the current test run.
+
+#### NewFixture
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/fixture.go#L53" />
+
+```go
+func NewFixture(name string, setup func(ctx context.Context) error) *Fixture
+```
+
+NewFixture declares a named fixture. The name uniquely identifies the fixture across all test binaries in the app: two fixtures with the same name refer to the same state, built by whichever runs first.
+
+#### Fixture.Extend
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/fixture.go#L59" />
+
+```go
+func (f *Fixture) Extend(name string, setup func(ctx context.Context) error) *Fixture
+```
+
+Extend declares a fixture built on top of f. Its setup function starts from the state saved by f.
+
+#### Fixture.Name
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/fixture.go#L64" />
+
+```go
+func (f *Fixture) Name() string
+```
+
+Name returns the fixture's name.
+
+### Option
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/encoretest.go#L97" />
+
+```go
+type Option interface {
+	// contains filtered or unexported methods
+}
+```
+
+Option configures [Begin](#begin). Available options are [WithFixture](#withfixture) and [WithoutFixture](#withoutfixture).
+
+#### WithFixture
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/encoretest.go#L113" />
+
+```go
+func WithFixture(f *Fixture) Option
+```
+
+WithFixture starts the test from f instead of the default fixture set by [UseFixture](#usefixture) or empty resources.
+
+#### WithoutFixture
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/encoretest.go#L119" />
+
+```go
+func WithoutFixture() Option
+```
+
+WithoutFixture starts the test from empty, migrated resources, overriding any default fixture set by [UseFixture](#usefixture).

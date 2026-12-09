@@ -1,0 +1,46 @@
+[package]
+name = "encore-sqlproxy"
+version = "0.1.0"
+description = "SQL connection configuration for the Encore runtime"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+# Reaching an Encore SQL database the way the runtime config describes it: the
+# server to dial, the role's credentials, TLS and client certificates. Shared
+# by the in-process SQL proxy in `encore_sdk_core` and the container's infra
+# proxy, so the two cannot disagree about how a database is reached.
+
+[lib]
+name = "encore_sqlproxy"
+path = "src/lib.rs"
+
+[features]
+default = ["backend"]
+# `Backend`, what tokio-postgres dials a database with. The infra proxy, which
+# hands `target`'s values to its pooler, goes without it and its TLS stack.
+backend = [
+    "dep:postgres-rustls",
+    "dep:rustls",
+    "dep:rustls-native-certs",
+    "dep:tokio-postgres",
+]
+
+[dependencies]
+anyhow = "1.0.76"
+encore-runtimecfg = { path = "../encore_runtimecfg", version = "0.1.0" }
+log = "0.4.20"
+postgres-rustls = { workspace = true, optional = true }
+# TLS without OpenSSL, which would have to be vendored to cross-compile. With
+# `aws-lc-rs`, as everywhere else in Encore. See DEVELOPING.md.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"], optional = true }
+# The system's trusted roots, which native-tls used to trust.
+rustls-native-certs = { version = "0.8", optional = true }
+tokio-postgres = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Certificates and a TLS server for the handshake tests of `tls`.
+rcgen = "0.14"
+# And a server on a Unix socket, for dialing one.
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }

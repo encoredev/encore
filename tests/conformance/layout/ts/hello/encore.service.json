@@ -1,0 +1,9 @@
+{
+  "name": "hello",
+  "lang": "typescript",
+  "dev": { "cmd": ["bun", "index.ts"] },
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "hello" }],
+    "expose": [{ "gateway": "api", "path": "/{*rest}" }]
+  }
+}

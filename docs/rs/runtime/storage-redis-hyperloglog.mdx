@@ -1,0 +1,104 @@
+---
+title: "encore::storage::redis::hyperloglog"
+toc: true
+---
+
+Commands on HyperLogLogs: estimates of how many distinct elements were
+added, in a fixed amount of memory.
+
+## Structs
+
+### Commands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L920" />
+
+```rust
+pub struct Commands<'a> { /* private fields */ }
+```
+
+The group's commands, run as they are called.
+
+Implements `Clone`, `Copy`.
+
+#### Commands::pfcount
+
+```rust
+pub async fn pfcount(&self, keys: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+The estimated number of distinct elements added to the keys, counted
+as their union.
+
+#### Commands::pfadd
+
+```rust
+pub async fn pfadd(&self, key: impl ToRedisArgs, elements: impl ToRedisArgs) -> Result<bool, Error>
+```
+
+Adds the elements, returning whether the estimate changed.
+
+#### Commands::pfmerge
+
+```rust
+pub async fn pfmerge(
+    &self,
+    destination: impl ToRedisArgs,
+    sources: impl ToRedisArgs,
+) -> Result<(), Error>
+```
+
+Stores at `destination` the union of itself and the sources.
+
+### ReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L920" />
+
+```rust
+pub struct ReadCommands<'a> { /* private fields */ }
+```
+
+The group's commands that only read.
+
+Implements `Clone`, `Copy`.
+
+#### ReadCommands::pfcount
+
+```rust
+pub async fn pfcount(&self, keys: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+The estimated number of distinct elements added to the keys, counted
+as their union.
+
+### Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L920" />
+
+```rust
+pub struct Queue<'a> { /* private fields */ }
+```
+
+The group's commands, queued on a pipeline or a transaction.
+What each replies is read from `exec`, in the order queued.
+
+#### Queue::pfcount
+
+```rust
+pub fn pfcount(&mut self, keys: impl ToRedisArgs) -> &mut Self
+```
+
+The estimated number of distinct elements added to the keys, counted
+as their union.
+
+#### Queue::pfadd
+
+```rust
+pub fn pfadd(&mut self, key: impl ToRedisArgs, elements: impl ToRedisArgs) -> &mut Self
+```
+
+Adds the elements, returning whether the estimate changed.
+
+#### Queue::pfmerge
+
+```rust
+pub fn pfmerge(&mut self, destination: impl ToRedisArgs, sources: impl ToRedisArgs) -> &mut Self
+```
+
+Stores at `destination` the union of itself and the sources.

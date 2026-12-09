@@ -1,0 +1,23 @@
+[package]
+name = "encore-goparser"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_goparser"
+path = "src/lib.rs"
+
+[dependencies]
+bitflags = { version = "2.6.0", features = ["serde"] }
+encore-goparser-derive = { path = "../encore_goparser_derive" }
+# Vectorized byte search: the line table, and the scanner skipping comment
+# and raw-string bodies. Already in the tree through other dependencies.
+memchr = "2"
+serde = { version = "1.0.188", features = ["derive"] }
+serde_json = { version = "1.0.107", features = ["preserve_order"] }
+thiserror = "1.0.64"
+tracing = "0.1.40"
+unicode-ident = "1.0.13"
+
+[dev-dependencies]
+insta = { version = "1.38.0", features = ["json", "glob"] }

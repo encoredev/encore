@@ -1,0 +1,12 @@
+{
+  "name": "multi-service-scripts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@encore.dev/sdk": "file:../../../../sdk/ts/infra"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.4"
+  }
+}

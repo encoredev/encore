@@ -1,0 +1,20 @@
+deployment { observability {
+  tracing { rid: "legacy-traces" encore {
+    trace_endpoint: "https://traces.example.com" sampling_rate: 0.9
+    sampling_config { rate: 0.25 default {} }
+    sampling_config { rate: 0.5 service: "users" }
+    sampling_config { rate: 1 endpoint { service: "users" endpoint: "Get" } }
+    sampling_config { rate: 0.2 topic: "events" }
+    sampling_config { rate: 0.3 pubsub_subscription { topic: "events" subscription: "consume" } }
+  } }
+  metrics { rid: "encore" collection_interval { seconds: 30 } encore_cloud {
+    project_id: "encore-project" monitored_resource_type: "generic_task"
+    monitored_resource_labels { key: "location" value: "eu" }
+    metric_names { key: "requests" value: "custom/requests" }
+  } }
+  metrics { rid: "gcp" collection_interval { seconds: 45 } gcp { project_id: "user-project" } }
+  metrics { rid: "aws" collection_interval { seconds: 60 } aws { namespace: "App" } }
+  metrics { rid: "prom" collection_interval { seconds: 15 } prom_remote_write { remote_write_url { env: "PROM_URL" } } }
+  metrics { rid: "datadog" collection_interval { seconds: 10 } datadog { site: "datadoghq.eu" api_key { env: "DD_API_KEY" } } }
+  logs { rid: "legacy-logs" }
+} }

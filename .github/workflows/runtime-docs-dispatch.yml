@@ -1,0 +1,41 @@
+# Tell the docs site (encoredev/www) that an SDK API reference changed.
+#
+# The site fetches docs/<lang>/runtime/ from v2 when it builds, and checks for
+# new commits there every hour (its refresh-runtime-docs.yml). This sends that
+# workflow a `runtime-docs-updated` repository_dispatch event on a push to v2
+# that changes a reference, so the site redeploys and reindexes search now
+# rather than within the hour.
+#
+# Setup: the repository secret WWW_DISPATCH_TOKEN, a fine-grained personal
+# access token (or GitHub App token) for encoredev/www with "Contents: read
+# and write", which repository_dispatch requires. Without it the job does
+# nothing, and the site picks the change up on its hourly check.
+
+name: Runtime docs dispatch
+
+on:
+  push:
+    branches:
+      - v2
+    paths:
+      - "docs/*/runtime/**"
+
+permissions: {}
+
+jobs:
+  dispatch:
+    name: Notify encoredev/www
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Send runtime-docs-updated
+        env:
+          GH_TOKEN: ${{ secrets.WWW_DISPATCH_TOKEN }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "WWW_DISPATCH_TOKEN is not set; the docs site picks the change up on its hourly check."
+            exit 0
+          fi
+          gh api repos/encoredev/www/dispatches \
+            -f event_type=runtime-docs-updated \
+            -f "client_payload[sha]=$SHA"

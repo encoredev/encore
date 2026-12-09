@@ -1,0 +1,127 @@
+---
+title: "encore.clients.niquests"
+toc: true
+---
+
+[`encore.clients`](/py/runtime/clients) adapter for `niquests`.
+
+Re-exports [`encore.clients`](/py/runtime/clients) so it can be used as a drop-in import:
+
+```python
+from encore.clients import niquests as clients
+
+billing = clients.service_client("billing")
+
+async def invoices():
+    response = await billing.get("/invoices")
+    return response.json()
+```
+
+Sessions automatically propagate Request Context to the app's services (and
+never to external hosts). To add the same behavior to your own `niquests`
+session, register `clients.pre_request` as a [`pre_request`](/py/runtime/clients-niquests#pre_request) hook:
+
+```python
+session = niquests.Session(hooks={"pre_request": [clients.pre_request]})
+```
+
+Requires `niquests`: `pip install 'encore-dev[niquests]'`.
+
+## Classes
+
+### ClientDefault
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L110" />
+
+Re-exported from [`encore.clients.ClientDefault`](/py/runtime/clients#clientdefault).
+
+### Headers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L122" />
+
+Re-exported from [`encore.clients.Headers`](/py/runtime/clients#headers).
+
+### ResponseInfo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L171" />
+
+Re-exported from [`encore.clients.ResponseInfo`](/py/runtime/clients#responseinfo).
+
+## Exceptions
+
+### CallError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L210" />
+
+Re-exported from [`encore.clients.CallError`](/py/runtime/clients#callerror).
+
+### GraphQLRequestError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L254" />
+
+Re-exported from [`encore.clients.GraphQLRequestError`](/py/runtime/clients#graphqlrequesterror).
+
+## Functions
+
+### pre_request
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/niquests.py#L61" />
+
+```python
+def pre_request(request: niquests.PreparedRequest, **_: Any) -> niquests.PreparedRequest
+```
+
+`niquests` [`pre_request`](/py/runtime/clients-niquests#pre_request) hook that propagates Request Context to app services.
+
+### service_client
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/niquests.py#L99" />
+
+```python
+def service_client(name: str, **kwargs: Any) -> niquests.AsyncSession
+```
+
+Return a `niquests.AsyncSession` configured for calling the service `name`.
+
+Relative URLs resolve against the service's URL (for example,
+`await service_client("billing").get("/invoices")`). Use [`sync_service_client`](/py/runtime/clients-niquests#sync_service_client) for a
+synchronous `niquests.Session`. Like [`encore.env.service`](/py/runtime/env#service), `name` must be a
+string literal called directly inside a service so Encore's static analyzer
+can detect the service dependency.
+
+**Args**
+
+- `name` (`str`): The name of the target service.
+- `**kwargs` (`Any`): Forwarded to `niquests.AsyncSession`.
+
+**Raises**
+
+- `RuntimeError`: If this process has no URL for the service `name`.
+
+### sync_service_client
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/niquests.py#L81" />
+
+```python
+def sync_service_client(name: str, **kwargs: Any) -> niquests.Session
+```
+
+Return a synchronous `niquests.Session` configured for calling the service `name`.
+
+Relative URLs resolve against the service's URL (for example,
+`sync_service_client("billing").get("/invoices")`). Like [`encore.env.service`](/py/runtime/env#service),
+`name` must be a string literal called directly inside a service so
+Encore's static analyzer can detect the service dependency.
+
+**Args**
+
+- `name` (`str`): The name of the target service.
+- `**kwargs` (`Any`): Forwarded to `niquests.Session`.
+
+**Raises**
+
+- `RuntimeError`: If this process has no URL for the service `name`.
+
+### unless_not_found
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L285" />
+
+Re-exported from [`encore.clients.unless_not_found`](/py/runtime/clients#unless_not_found).
+
+## Attributes
+
+### CLIENT_DEFAULT
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L119" />
+
+Re-exported from [`encore.clients.CLIENT_DEFAULT`](/py/runtime/clients#client_default).

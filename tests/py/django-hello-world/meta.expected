@@ -1,0 +1,90 @@
+{
+  "resources": {
+    "buckets": {
+      "uploads": {
+        "def": {},
+        "name": "uploads"
+      }
+    },
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "django-hello-world"
+          }
+        ]
+      }
+    },
+    "services": {
+      "django-hello-world": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "django_hello_world",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {
+            "buckets": [
+              {
+                "bucket": "uploads",
+                "records": [
+                  {
+                    "operations": ["LIST_OBJECTS"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT"]
+                  }
+                ]
+              }
+            ],
+            "envVars": [
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "django",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS", "ADMIN_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "django-hello-world"
+      }
+    },
+    "sqlDatabases": {
+      "django": {
+        "def": {},
+        "name": "django"
+      }
+    }
+  }
+}

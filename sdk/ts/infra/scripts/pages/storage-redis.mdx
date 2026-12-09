@@ -1,0 +1,375 @@
+---
+title: "@encore.dev/sdk/storage/redis"
+toc: true
+---
+<!-- Written by hand, as typedoc renders the command groups as their types'
+internals: sdk/ts/infra/scripts/pages/storage-redis.mdx, which `npm run docs`
+copies here. Keep its tables in step with storage/redis/commands.ts. -->
+
+Redis databases. A database is declared at module scope; its connection pool
+is built on first use and reused thereafter.
+
+```typescript
+import { Database } from "@encore.dev/sdk/storage/redis";
+
+const SESSIONS = new Database("sessions");
+
+export async function touch(user: string): Promise<string | null> {
+  await SESSIONS.string.incr(`visits:${user}`, 1);
+  return SESSIONS.string.get(`name:${user}`).text();
+}
+```
+
+A database is a resource of its own: there is no cluster to put it in, and
+no keyspaces to declare in it. Its keys are whatever the code passes.
+
+A database is a cache unless it is declared `persistent`: what it holds may
+be lost, and it evicts the least recently used keys when it runs out of
+memory. A persistent database keeps its data and evicts nothing:
+
+```typescript
+const LEDGER = new Database("ledger", { persistent: true });
+const SHARED = Database.named("sessions"); // declared elsewhere
+```
+
+## Commands
+
+Commands are grouped by the data type they work on, each group a property of
+the database: `string`, `hash`, `list`, `set`, `sortedSet`, `stream`, `geo`,
+`bitmap`, `hyperloglog`, `pubsub`, and `generic` for the ones that work on
+any key. Within a group a command is named after the Redis command it runs, with words of its
+own for its variants: `setEx`, `zrangeWithscores`.
+
+A command whose reply has one shape returns it: `strlen` a number,
+`sismember` a boolean. One whose reply is the caller's to read returns a
+`ReplyPromise`, read as what it holds. A missing key reads as `null`:
+
+```typescript
+const name = await SESSIONS.string.get("name:1").text();
+const visits = await SESSIONS.string.get("visits:1").number();
+const fields = await SESSIONS.hash.hgetall("user:1").textMap();
+```
+
+A command is called in the same expression that names its group. That is
+what lets Encore grant each service exactly the access it uses. A group that
+is stored or passed on instead says nothing about what it will be used for,
+and is reported as an error: to do that, start from a handle.
+
+## Handles
+
+A database cannot be passed around as a value. To hand it to other code, make
+a handle with the access that code needs — `write()`, `read()` or
+`readPrimary()` — which the service is then granted in full:
+
+```typescript
+// Library code takes a handle, and can only do what the handle allows.
+function nameOf(db: ReadOnlyDatabaseRef, user: string) {
+  return db.string.get(`name:${user}`).text();
+}
+
+export function greet(user: string) {
+  return nameOf(SESSIONS.read(), user);
+}
+```
+
+## Keys
+
+Every key is stored under a prefix of the database's own, which is what keeps
+databases sharing a server apart. It is applied to every key a command takes
+and removed from every key a command returns, so code never sees it. Two
+things follow:
+
+- a `Script` may only touch the keys it is passed, through `KEYS`;
+- `connectionString` connects past the prefix, so a client using it does not
+  see the keys this SDK writes under the same names.
+
+## Command groups
+
+Each group's commands, the Redis command each runs, and whether it reads or
+writes: a handle that can only read holds the commands that read. The
+commands that are not scans, blocking commands or subscriptions can also be
+queued on a pipeline or a transaction, replying from its `exec()`.
+
+### generic
+
+| Command | Redis | Access | Returns | Description |
+|---|---|---|---|---|
+| `exists` | `EXISTS` | read | `boolean` | Whether the key exists. |
+| `ttl` | `TTL` | read | `number` | The seconds until the key expires: -1 if it never does, -2 if it does not exist. |
+| `pttl` | `PTTL` | read | `number` | The milliseconds until the key expires: -1 if it never does, -2 if it does not exist. |
+| `keyType` | `TYPE` | read | `string` | The type of the value at the key: `string`, `list`, `set`, `zset`, `hash`, `stream`, or `none` if it does not exist. |
+| `expireTime` | `EXPIRETIME` | read | `number` | The Unix time, in seconds, the key expires at: -1 if it never does, -2 if it does not exist. |
+| `scan` | `SCAN` | read | `AsyncGenerator<string>` | Iterates over the database's keys. |
+| `del` | `DEL` | write | `number` | Deletes the keys, returning how many existed. |
+| `unlink` | `UNLINK` | write | `number` | Deletes the keys, reclaiming their memory in the background. Returns how many existed. |
+| `expire` | `EXPIRE` | write | `boolean` | Has the key expire in `seconds`. `false` if it does not exist. |
+| `pexpire` | `PEXPIRE` | write | `boolean` | Has the key expire in `milliseconds`. `false` if it does not exist. |
+| `expireAt` | `EXPIREAT` | write | `boolean` | Has the key expire at a Unix time, in seconds. `false` if it does not exist. |
+| `persist` | `PERSIST` | write | `boolean` | Removes the key's expiry. `false` if it had none, or does not exist. |
+| `rename` | `RENAME` | write | `void` | Renames the key, replacing `newKey` if it exists. |
+| `renameNx` | `RENAMENX` | write | `boolean` | Renames the key unless `newKey` exists. `false` if it does. |
+| `copy` | `COPY` | write | `boolean` | Copies the value at `source` to `destination`. `false` if `destination` exists. |
+| `touch` | `TOUCH` | write | `number` | Marks the keys as used just now, returning how many exist. |
+
+### string
+
+| Command | Redis | Access | Returns | Description |
+|---|---|---|---|---|
+| `get` | `GET` | read | `ReplyPromise` | The value at the key: nil if it does not exist. |
+| `mget` | `MGET` | read | `ReplyPromise` | The values at the keys, in order, each missing one as nil: read it with `optionalTexts()`. |
+| `strlen` | `STRLEN` | read | `number` | The length of the value at the key, in bytes. |
+| `getrange` | `GETRANGE` | read | `ReplyPromise` | The part of the value from byte `from` to byte `to`, inclusive. Negative offsets count from the end. |
+| `set` | `SET` | write | `void` | Sets the key to the value. |
+| `setEx` | `SETEX` | write | `void` | Sets the key to the value, expiring in `seconds`. |
+| `setNx` | `SETNX` | write | `boolean` | Sets the key to the value unless the key exists. `false` if it does. |
+| `setOptions` | `SET` | write | `ReplyPromise` | Sets the key to the value as `options` say: only if it exists or does not, with an expiry, replying the old value. |
+| `mset` | `MSET` | write | `void` | Sets each key to its value, all at once. |
+| `msetNx` | `MSETNX` | write | `boolean` | Sets each key to its value unless any of the keys exists. `false` if one does, in which case none is set. |
+| `getDel` | `GETDEL` | write | `ReplyPromise` | The value at the key, which is deleted. |
+| `getEx` | `GETEX` | write | `ReplyPromise` | The value at the key, whose expiry is set as `expiry` says. |
+| `append` | `APPEND` | write | `number` | Appends to the value at the key, returning its new length. |
+| `setrange` | `SETRANGE` | write | `number` | Overwrites the value from byte `offset`, returning its new length. |
+| `incr` | `INCRBY` | write | `number` | Adds `delta` to the integer at the key, returning the result. A missing key counts as 0. |
+| `incrFloat` | `INCRBYFLOAT` | write | `number` | Adds `delta` to the number at the key, returning the result. A missing key counts as 0. |
+| `decr` | `DECRBY` | write | `number` | Subtracts `delta` from the integer at the key, returning the result. |
+
+### bitmap
+
+| Command | Redis | Access | Returns | Description |
+|---|---|---|---|---|
+| `getbit` | `GETBIT` | read | `boolean` | The bit at `offset`. |
+| `bitcount` | `BITCOUNT` | read | `number` | How many bits are set. |
+| `bitcountRange` | `BITCOUNT` | read | `number` | How many bits are set from byte `start` to byte `end`, inclusive. |
+| `bitpos` | `BITPOS` | read | `number` | The position of the first bit that is `bit`, or -1 if there is none. |
+| `setbit` | `SETBIT` | write | `boolean` | Sets the bit at `offset`, returning what it was. |
+| `bitAnd` | `BITOP` | write | `number` | Stores the AND of the sources at `destination`, returning its length in bytes. |
+| `bitOr` | `BITOP` | write | `number` | Stores the OR of the sources at `destination`, returning its length in bytes. |
+| `bitXor` | `BITOP` | write | `number` | Stores the XOR of the sources at `destination`, returning its length in bytes. |
+| `bitNot` | `BITOP` | write | `number` | Stores the inverse of the source at `destination`, returning its length in bytes. |
+| `bitfield` | `BITFIELD` | write | `Bitfield` | Integers of any width up to 64 bits, read and written at any bit offset of the string: add the operations (`get`, `set`, `incrBy`, `overflow`), then `invoke()`. |
+| `bitfieldRo` | `BITFIELD_RO` | read | `BitfieldRo` | A `bitfield` that only reads: `get`, then `invoke()`. |
+
+### hash
+
+| Command | Redis | Access | Returns | Description |
+|---|---|---|---|---|
+| `hget` | `HGET` | read | `ReplyPromise` | The value of a field: nil if it does not exist. |
+| `hmget` | `HMGET` | read | `ReplyPromise` | The values of the fields, in order, each missing one as nil: read it with `optionalTexts()`. |
+| `hgetall` | `HGETALL` | read | `ReplyPromise` | Every field and its value: read it with `textMap()`. |
+| `hexists` | `HEXISTS` | read | `boolean` | Whether the field exists. |
+| `hlen` | `HLEN` | read | `number` | How many fields the hash has. |
+| `hkeys` | `HKEYS` | read | `ReplyPromise` | The names of the fields. |
+| `hvals` | `HVALS` | read | `ReplyPromise` | The values of the fields. |
+| `hrandfield` | `HRANDFIELD` | read | `ReplyPromise` | The name of a field chosen at random. |
+| `hscan` | `HSCAN` | read | `AsyncGenerator<FieldValue>` | Iterates over the hash's fields, each with its value. |
+| `hset` | `HSET` | write | `number` | Sets a field, returning 1 if it is new and 0 if it was replaced. |
+| `hsetMultiple` | `HSET` | write | `number` | Sets several fields, returning how many are new. |
+| `hsetNx` | `HSETNX` | write | `boolean` | Sets a field unless it exists. `false` if it does. |
+| `hdel` | `HDEL` | write | `number` | Deletes the fields, returning how many existed. |
+| `hincr` | `HINCRBY` | write | `number` | Adds `delta` to the integer in a field, returning the result. |
+| `hincrFloat` | `HINCRBYFLOAT` | write | `number` | Adds `delta` to the number in a field, returning the result. |
+
+### list
+
+| Command | Redis | Access | Returns | Description |
+|---|---|---|---|---|
+| `lrange` | `LRANGE` | read | `ReplyPromise` | The elements from index `start` to index `stop`, inclusive. Negative indexes count from the end: `0, -1` is the whole list. |
+| `lindex` | `LINDEX` | read | `ReplyPromise` | The element at an index. |
+| `llen` | `LLEN` | read | `number` | How many elements the list has. |
+| `lpos` | `LPOS` | read | `number \| null` | The index of the first element equal to `value`: `null` if there is none. |
+| `lpush` | `LPUSH` | write | `number` | Prepends the values, returning the list's new length. |
+| `rpush` | `RPUSH` | write | `number` | Appends the values, returning the list's new length. |
+| `lpushExists` | `LPUSHX` | write | `number` | Prepends the values if the list exists, returning its length. |
+| `rpushExists` | `RPUSHX` | write | `number` | Appends the values if the list exists, returning its length. |
+| `lpop` | `LPOP` | write | `ReplyPromise` | Removes and returns the first element, or with a `count`, that many, as a list. |
+| `rpop` | `RPOP` | write | `ReplyPromise` | Removes and returns the last element, or with a `count`, that many, as a list. |
+| `lset` | `LSET` | write | `void` | Replaces the element at an index. |
+| `ltrim` | `LTRIM` | write | `void` | Keeps only the elements from index `start` to index `stop`, inclusive. |
+| `linsertBefore` | `LINSERT` | write | `number` | Inserts the value before the first element equal to `pivot`, returning the list's new length, or -1 if there is no such element. |
+| `linsertAfter` | `LINSERT` | write | `number` | Inserts the value after the first element equal to `pivot`, returning the list's new length, or -1 if there is no such element. |
+| `lrem` | `LREM` | write | `number` | Removes elements equal to `value`: the first `count` of them, the last `-count` if it is negative, or all if it is 0. Returns how many. |
+| `lmove` | `LMOVE` | write | `ReplyPromise` | Moves an element from one end of `source` to one end of `destination`, returning it. |
+| `blpop` | `BLPOP` | write | `Popped \| null` | Removes and returns the first element of the first of `keys` that has one, with its key, waiting up to `timeout` seconds for one to be pushed: 0 waits for ever. `null` once the timeout passes. |
+| `brpop` | `BRPOP` | write | `Popped \| null` | `blpop`, from the end of the list. |
+| `blmove` | `BLMOVE` | write | `ReplyPromise` | `lmove`, waiting up to `timeout` seconds for `source` to have an element: 0 waits for ever. A nil reply once the timeout passes. |
+| `blmpop` | `BLMPOP` | write | `PoppedMany \| null` | Removes and returns up to `count` elements from one end of the first of `keys` that has any, with its key, waiting up to `timeout` seconds for one: 0 waits for ever. `null` once the timeout passes. |
+
+### set
+
+| Command | Redis | Access | Returns | Description |
+|---|---|---|---|---|
+| `smembers` | `SMEMBERS` | read | `ReplyPromise` | Every member. |
+| `sismember` | `SISMEMBER` | read | `boolean` | Whether the value is a member. |
+| `smismember` | `SMISMEMBER` | read | `boolean[]` | Whether each of the values is a member, in order. |
+| `scard` | `SCARD` | read | `number` | How many members the set has. |
+| `srandmember` | `SRANDMEMBER` | read | `ReplyPromise` | A member chosen at random. |
+| `srandmemberMultiple` | `SRANDMEMBER` | read | `ReplyPromise` | `count` distinct members chosen at random, or with a negative `count` that many, possibly repeated. |
+| `sdiff` | `SDIFF` | read | `ReplyPromise` | The members of the first set that are in none of the others. |
+| `sinter` | `SINTER` | read | `ReplyPromise` | The members that are in every one of the sets. |
+| `sunion` | `SUNION` | read | `ReplyPromise` | The members that are in any of the sets. |
+| `sscan` | `SSCAN` | read | `AsyncGenerator<string>` | Iterates over the set's members. |
+| `sadd` | `SADD` | write | `number` | Adds the members, returning how many are new. |
+| `srem` | `SREM` | write | `number` | Removes the members, returning how many there were. |
+| `spop` | `SPOP` | write | `ReplyPromise` | Removes and returns a member chosen at random. |
+| `smove` | `SMOVE` | write | `boolean` | Moves a member from one set to another. `false` if it is not in `source`. |
+| `sdiffstore` | `SDIFFSTORE` | write | `number` | Stores `sdiff` of the sets at `destination`, returning its size. |
+| `sinterstore` | `SINTERSTORE` | write | `number` | Stores `sinter` of the sets at `destination`, returning its size. |
+| `sunionstore` | `SUNIONSTORE` | write | `number` | Stores `sunion` of the sets at `destination`, returning its size. |
+
+### sortedSet
+
+| Command | Redis | Access | Returns | Description |
+|---|---|---|---|---|
+| `zrange` | `ZRANGE` | read | `ReplyPromise` | The members ranked `start` to `stop`, inclusive, lowest score first. Negative ranks count from the highest: `0, -1` is every member. |
+| `zrangeWithscores` | `ZRANGE` | read | `ReplyPromise` | `zrange`, each member with its score: read it with `scoredMembers()`. |
+| `zrevrange` | `ZREVRANGE` | read | `ReplyPromise` | The members ranked `start` to `stop`, inclusive, highest score first. |
+| `zrevrangeWithscores` | `ZREVRANGE` | read | `ReplyPromise` | `zrevrange`, each member with its score: read it with `scoredMembers()`. |
+| `zrangebyscore` | `ZRANGEBYSCORE` | read | `ReplyPromise` | The members with a score from `min` to `max`, lowest first. |
+| `zrangebyscoreWithscores` | `ZRANGEBYSCORE` | read | `ReplyPromise` | `zrangebyscore`, each member with its score: read it with `scoredMembers()`. |
+| `zscore` | `ZSCORE` | read | `number \| null` | A member's score: `null` if it is not a member. |
+| `zrank` | `ZRANK` | read | `number \| null` | A member's rank, lowest score first, from 0: `null` if it is not a member. |
+| `zrevrank` | `ZREVRANK` | read | `number \| null` | A member's rank, highest score first, from 0: `null` if it is not a member. |
+| `zcard` | `ZCARD` | read | `number` | How many members the set has. |
+| `zcount` | `ZCOUNT` | read | `number` | How many members have a score from `min` to `max`. |
+| `zrandmember` | `ZRANDMEMBER` | read | `ReplyPromise` | A member chosen at random. |
+| `zscan` | `ZSCAN` | read | `AsyncGenerator<ScoredMember>` | Iterates over the sorted set's members, each with its score. |
+| `zadd` | `ZADD` | write | `number` | Adds a member with a score, or updates its score. Returns 1 if it is new. |
+| `zaddMultiple` | `ZADD` | write | `number` | Adds several members, each with its score, returning how many are new. |
+| `zrem` | `ZREM` | write | `number` | Removes the members, returning how many there were. |
+| `zincr` | `ZINCRBY` | write | `number` | Adds `delta` to a member's score, returning the result. |
+| `zpopmin` | `ZPOPMIN` | write | `ReplyPromise` | Removes and returns the `count` members with the lowest scores, each with its score: read it with `scoredMembers()`. |
+| `zpopmax` | `ZPOPMAX` | write | `ReplyPromise` | Removes and returns the `count` members with the highest scores, each with its score: read it with `scoredMembers()`. |
+| `bzpopmin` | `BZPOPMIN` | write | `PoppedScored \| null` | Removes and returns the lowest scored member of the first of `keys` that has one, with its key and score, waiting up to `timeout` seconds for one to be added: 0 waits for ever. `null` once the timeout passes. |
+| `bzpopmax` | `BZPOPMAX` | write | `PoppedScored \| null` | `bzpopmin`, the highest scored member. |
+| `bzmpop` | `BZMPOP` | write | `PoppedScoredMany \| null` | Removes and returns up to `count` of the lowest (`'min'`) or highest (`'max'`) scored members of the first of `keys` that has any, with its key and their scores, waiting up to `timeout` seconds for one: 0 waits for ever. `null` once the timeout passes. |
+| `zrembyscore` | `ZREMRANGEBYSCORE` | write | `number` | Removes the members with a score from `min` to `max`, returning how many. |
+| `zremrangebyrank` | `ZREMRANGEBYRANK` | write | `number` | Removes the members ranked `start` to `stop`, returning how many. |
+| `zinterstore` | `ZINTERSTORE` | write | `number` | Stores at `destination` the members in every one of the sets, their scores summed. Returns its size. |
+| `zunionstore` | `ZUNIONSTORE` | write | `number` | Stores at `destination` the members in any of the sets, their scores summed. Returns its size. |
+
+### geo
+
+| Command | Redis | Access | Returns | Description |
+|---|---|---|---|---|
+| `geoPos` | `GEOPOS` | read | `ReplyPromise` | The positions of the members, each missing one as nil: read it with `geoPositions()`. |
+| `geoDist` | `GEODIST` | read | `number \| null` | The distance between two members: `null` if either is not a member. |
+| `geoHash` | `GEOHASH` | read | `ReplyPromise` | The geohash of each member. |
+| `geoRadius` | `GEORADIUS_RO` | read | `ReplyPromise` | The members within `radius` of a position: read it with `geoRadius()`. |
+| `geoRadiusByMember` | `GEORADIUSBYMEMBER_RO` | read | `ReplyPromise` | The members within `radius` of another member: read it with `geoRadius()`. |
+| `geoAdd` | `GEOADD` | write | `number` | Adds a member at a position, or moves it there. Returns 1 if it is new. |
+
+### stream
+
+| Command | Redis | Access | Returns | Description |
+|---|---|---|---|---|
+| `xrange` | `XRANGE` | read | `ReplyPromise` | The entries with an id from `start` to `end`, oldest first. `"-"` and `"+"` are the lowest and highest ids. Read it with `streamEntries()`. |
+| `xrangeCount` | `XRANGE` | read | `ReplyPromise` | `xrange`, at most `count` entries. |
+| `xrevrange` | `XREVRANGE` | read | `ReplyPromise` | The entries with an id from `end` down to `start`, newest first. |
+| `xrevrangeCount` | `XREVRANGE` | read | `ReplyPromise` | `xrevrange`, at most `count` entries. |
+| `xlen` | `XLEN` | read | `number` | How many entries the stream has. |
+| `xread` | `XREAD` | read | `ReplyPromise` | The entries after an id in each of the streams, `ids` giving the id for each of `keys` in order. Returns at once with what is there. Read it with `streams()`. |
+| `xreadBlock` | `XREAD` | read | `ReplyPromise` | `xread`, waiting up to `blockMs` milliseconds for an entry if there is none yet: 0 waits for ever. With a `count`, at most that many per stream. A nil reply once the wait passes. |
+| `xpending` | `XPENDING` | read | `ReplyPromise` | A summary of the entries a consumer group has been given and not acknowledged: read it with `streamPending()`. |
+| `xinfoStream` | `XINFO` | read | `ReplyPromise` | What the server knows about the stream: read it with `streamInfo()`. |
+| `xadd` | `XADD` | write | `ReplyPromise` | Appends an entry with the given fields, replying its id. Pass `"*"` as the id to have the server choose it. |
+| `xaddMaxlen` | `XADD` | write | `ReplyPromise` | `xadd`, trimming the stream to a maximum length. |
+| `xdel` | `XDEL` | write | `number` | Deletes the entries with the given ids, returning how many existed. |
+| `xtrim` | `XTRIM` | write | `number` | Trims the stream to a maximum length, returning how many entries were removed. |
+| `xgroupCreate` | `XGROUP` | write | `void` | Creates a consumer group that starts reading after `id`: `"$"` for only new entries, `"0"` for all. The stream must exist. |
+| `xgroupCreateMkstream` | `XGROUP` | write | `void` | `xgroupCreate`, creating the stream if it does not exist. |
+| `xgroupDestroy` | `XGROUP` | write | `boolean` | Deletes a consumer group. `false` if there was none. |
+| `xreadGroup` | `XREADGROUP` | write | `ReplyPromise` | Reads entries as `consumer` of a group: `">"` as the id for the ones no consumer has been given yet. With a `count`, at most that many per stream. A write: it records them as given to the consumer. Read it with `streams()`. |
+| `xreadGroupBlock` | `XREADGROUP` | write | `ReplyPromise` | `xreadGroup`, waiting up to `blockMs` milliseconds for an entry if there is none yet: 0 waits for ever. A nil reply once the wait passes. |
+| `xack` | `XACK` | write | `number` | Acknowledges entries a consumer group was given, returning how many were pending. |
+| `xclaim` | `XCLAIM` | write | `ReplyPromise` | Takes over pending entries that have been idle for `minIdleMs`, for `consumer`: read it with `streamEntries()`. |
+| `xautoclaim` | `XAUTOCLAIM` | write | `ReplyPromise` | Takes over the pending entries from id `start` that have been idle for `minIdleMs`, for `consumer`: read it with `streamAutoClaim()`. |
+
+### hyperloglog
+
+| Command | Redis | Access | Returns | Description |
+|---|---|---|---|---|
+| `pfcount` | `PFCOUNT` | read | `number` | The estimated number of distinct elements added to the keys, counted as their union. |
+| `pfadd` | `PFADD` | write | `boolean` | Adds the elements, returning whether the estimate changed. |
+| `pfmerge` | `PFMERGE` | write | `void` | Stores at `destination` the union of itself and the sources. |
+
+### pubsub
+
+| Command | Redis | Access | Returns | Description |
+|---|---|---|---|---|
+| `subscribe` | `SUBSCRIBE` | read | `Promise<Subscription>` | Subscribes to one or more channels, on a connection of its own. |
+| `psubscribe` | `PSUBSCRIBE` | read | `Promise<Subscription>` | Subscribes to the channels matching one or more glob-style patterns, on a connection of its own. |
+| `publish` | `PUBLISH` | write | `number` | Publishes a message to a channel, returning how many subscribers received it. A channel is prefixed like a key, so only this database's subscribers hear it. |
+
+## Classes
+
+### Database
+
+`new Database(name, cfg?)` declares a database; `Database.named(name)`
+references one declared elsewhere. Besides its command groups:
+
+- `write()`, `read()`, `readPrimary()`: the handles, `DatabaseRef` and
+  `ReadOnlyDatabaseRef`.
+- `pipeline()`: a `Pipeline`, a batch of commands sent in one round trip.
+- `transaction()`: a `Transaction` (`MULTI`/`EXEC`), whose commands run
+  together with no other client's in between. Nothing is sent until `exec()`.
+- `watch(keys, body)`: runs `body(conn, tx)` as an optimistic transaction on
+  `keys`, again if one of them changed before its changes were applied.
+- `acquire()`: a `Connection` taken out of the pool, for watching keys and a
+  transaction that depends on them. Return it with `close()`, or declare it
+  with `await using`.
+- `script(script)`: an `Invocation` of a `Script`, given `key()`s and
+  `arg()`s, then `invoke()`d.
+- `connectionString`: the connection string for a client other than this SDK.
+
+A `DatabaseRef` has the same, but for the handles; a `ReadOnlyDatabaseRef`
+has the commands that read and `script()`, which runs only scripts declared
+with `Script.readOnly`.
+
+### Pipeline, Transaction, WatchedTransaction
+
+Commands are queued through their command groups (`pipe.string.get(...)`),
+and `exec()` returns their replies, in order, as `Reply` values. If the
+server rejected any, `exec()` fails with a `BatchError` holding every reply;
+the others ran, as Redis has no rollback. A `WatchedTransaction`, made by
+`Connection.transaction()`, resolves to `null` instead if a watched key
+changed, in which case none of its commands ran.
+
+### Reply and ReplyPromise
+
+What Redis replied to a command. A `ReplyPromise` is awaited for its `Reply`,
+rejecting if the command failed, or read straight away; each reader throws the
+command's error if it failed:
+
+| Reader | Returns |
+|---|---|
+| `text()` | `string \| null` |
+| `bytes()` | `Buffer \| null` |
+| `number()` | `number \| null` |
+| `bigint()` | `bigint \| null` |
+| `bool()` | `boolean \| null` |
+| `json<T>()` | `T \| null` |
+| `value()` | `RedisValue`: the reply as plain values |
+| `replies()` | `Reply[]`: an array reply's elements |
+| `texts()`, `optionalTexts()`, `numbers()`, `bools()` | arrays |
+| `textMap()` | `Record<string, string>` |
+| `scoredMembers()` | `ScoredMember[]` |
+| `streamEntries()`, `streams()`, `streamPending()`, `streamInfo()`, `streamAutoClaim()` | stream replies |
+| `geoPositions()`, `geoRadius()` | geospatial replies |
+
+### Script
+
+`new Script(source)` declares a Lua script; `Script.readOnly(source)` one that
+only reads. It is run by its hash, and sent by its source the first time the
+server does not have it.
+
+### Subscription
+
+What `pubsub.subscribe(...channels)` and `pubsub.psubscribe(...patterns)`
+return: an async iterable of `Message`s, each with its `channel` and
+`payload`, on a connection of its own. Close it with `close()`; leaving a
+`for await` loop over it closes it too.
+
+### ServerError
+
+The error a command the server rejected fails with. `code` is the first word
+of its message, `WRONGTYPE`.

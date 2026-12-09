@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Validation run</title>
+<!-- encore:shared -->
+<style>
+  /* The run's state as the dashboards' status badge, in sentence case. */
+  .badge::first-letter { text-transform: uppercase; }
+  .badge.passed { --tone: var(--positive); }
+  .badge.failed, .badge.invalid, .badge.error { --tone: var(--negative); }
+  .badge.running, .badge.preparing { --tone: var(--info); }
+
+  .summary { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -2px 0 12px; color: var(--text-subdued); font-size: var(--text-xs); }
+  .problems { white-space: pre; overflow: auto; max-height: 360px; font-family: var(--font-mono); font-size: var(--text-xs); margin-bottom: 10px; }
+  .notes { margin: 0 0 10px; padding-left: 18px; color: var(--text-subdued); }
+
+  .test {
+    display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; gap: 12px; align-items: center;
+    min-height: 36px; padding: 6px 12px; border-top: 1px solid var(--border-default);
+  }
+  .test:first-child { border-top: none; }
+  .test.playable { cursor: pointer; }
+  .test.playable:hover { background: color-mix(in srgb, var(--bg-neutral) 40%, transparent); }
+  .test.selected, .test.selected:hover { background: var(--bg-neutral); }
+  .test.selected .num, .test.selected .rec { color: var(--text-default); }
+  .test:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  span.dot.passed { background: var(--positive); }
+  span.dot.failed { background: var(--negative); }
+  .test .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .test .rec { font-size: var(--text-xs); white-space: nowrap; color: var(--text-subdued); }
+  .test .why { grid-column: 2 / -1; color: color-mix(in srgb, var(--negative) 85%, var(--text-default)); font-size: var(--text-xs); white-space: pre-wrap; }
+  .test .num { color: var(--text-subdued); }
+
+  #player { margin-top: 10px; }
+  #player iframe {
+    width: 100%; height: 560px; border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg); display: block; background: var(--bg-neutral);
+  }
+  body.fullscreen #player iframe { height: calc(100vh - 120px); }
+  #player .bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  #player .bar .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--text-subdued); }
+  summary:hover { color: var(--text-default); }
+  pre.output { margin: 6px 0 0; max-height: 320px; overflow: auto; }
+  .actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <span id="state" class="badge running hidden"></span>
+    <h1 id="title">Validation run</h1>
+    <button id="cancel" class="hidden">Stop</button>
+    <button id="fullscreen" class="hidden">Full screen</button>
+  </header>
+  <div id="status" class="message">Waiting for the run…</div>
+  <div id="run" class="hidden">
+    <div id="summary" class="summary"></div>
+    <div id="problems" class="message error problems hidden"></div>
+    <ul id="notes" class="notes hidden"></ul>
+    <div id="tests" class="tests panel hidden"></div>
+    <section id="player" class="hidden">
+      <div class="bar"><span id="playing" class="what muted"></span><button id="close">Close</button></div>
+      <div id="stage"></div>
+    </section>
+    <details id="output-box" class="hidden"><summary>Output of the test runner</summary><pre id="output" class="output code"></pre></details>
+    <div class="actions"><button id="ask" class="hidden">Ask the agent about the failures</button><span id="asked" class="muted"></span></div>
+  </div>
+</main>
+<script>
+  // The recording viewer `encore test` writes beside a test's recording,
+  // with the replayer in it: a recording's data is put in, and it plays in
+  // a frame of its own.
+  const VIEWER = /*{{viewer}}*/"";
+
+  const $ = (id) => document.getElementById(id);
+  let report = null; // The run's report as last answered.
+  let appRoot = null;
+  let following = false; // Whether the run is being waited for.
+  let loading = 0; // Which recording load is current.
+
+  function ms(value) {
+    if (value === null || value === undefined) return "";
+    if (value >= 1000) return `${(value / 1000).toFixed(2)} s`;
+    if (value >= 10) return `${value.toFixed(0)} ms`;
+    return `${value.toFixed(1)} ms`;
+  }
+
+  function size(bytes) {
+    if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(bytes / 1024))} kB`;
+  }
+
+  function activate(el, act) {
+    el.addEventListener("click", act);
+    el.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      act();
+    });
+  }
+
+  function say(text, error) {
+    $("status").textContent = text;
+    $("status").classList.toggle("error", Boolean(error));
+    $("status").classList.remove("hidden");
+    $("run").classList.add("hidden");
+  }
+
+  // A tool's answer: the run's report, or why there is none.
+  function render(result) {
+    const data = result.structuredContent;
+    if (result.isError || !data || !data.id) {
+      say(app.textOf(result) || "Nothing to show.", result.isError);
+      return;
+    }
+    report = data;
+    appRoot = data.app || appRoot;
+    $("status").classList.add("hidden");
+    $("run").classList.remove("hidden");
+
+    const state = data.state;
+    $("state").textContent = state;
+    $("state").className = `badge ${state}`;
+    $("title").textContent = `Validation ${data.id}`;
+    $("cancel").classList.toggle("hidden", !["preparing", "running"].includes(state));
+
+    const tests = data.tests || [];
+    const passed = tests.filter((t) => t.outcome === "passed").length;
+    const failed = tests.filter((t) => t.outcome === "failed").length;
+    const took = data.ended_unix_ms ? data.ended_unix_ms - data.started_unix_ms : null;
+    const facts = [
+      `${data.lang}`,
+      tests.length ? `${tests.length} test${tests.length === 1 ? "" : "s"}: ${passed} passed${failed ? `, ${failed} failed` : ""}` : null,
+      took !== null ? `took ${ms(took)}` : "running…",
+      data.exit_code !== undefined && data.exit_code !== null ? `exit code ${data.exit_code}` : null,
+      data.file ? data.file.split("/").slice(-1)[0] : null,
+    ].filter(Boolean);
+    $("summary").innerHTML = facts.map((f) => `<span>${esc(f)}</span>`).join("");
+
+    $("problems").textContent = data.problems || "";
+    $("problems").classList.toggle("hidden", !data.problems);
+    $("notes").innerHTML = (data.notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
+    $("notes").classList.toggle("hidden", !(data.notes || []).length);
+
+    $("tests").innerHTML = tests.map((t, i) => {
+      const rec = t.recording;
+      const recText = rec ? `▶ recording · ${rec.screenshots ? `${rec.screenshots} page${rec.screenshots === 1 ? "" : "s"} · ` : ""}${size(rec.bytes)}` : "";
+      const problems = rec && rec.problems && rec.problems.length ? `<div class="why">${esc(rec.problems.join("\n"))}</div>` : "";
+      return `<div class="test${rec ? " playable" : ""}" data-i="${i}" ${rec ? 'tabindex="0"' : ""} title="${esc(t.test_id)}">
+        <span class="dot ${esc(t.outcome)}"></span>
+        <span class="name">${esc(t.name)}</span>
+        <span class="rec">${esc(recText)}</span>
+        <span class="num">${ms(t.duration_ms)}</span>
+        ${problems}
+      </div>`;
+    }).join("");
+    $("tests").classList.toggle("hidden", !tests.length);
+    for (const row of $("tests").querySelectorAll(".test.playable")) {
+      activate(row, () => play(tests[Number(row.dataset.i)], row));
+    }
+
+    $("output").textContent = data.output || "";
+    $("output-box").classList.toggle("hidden", !data.output);
+    $("output-box").open = ["failed", "error"].includes(state) && !tests.some((t) => t.recording);
+    $("ask").classList.toggle("hidden", !(app.offers("message") && ["failed", "invalid"].includes(state)));
+
+    if (!["preparing", "running"].includes(state)) {
+      // Open the first failed test's recording, else the only one.
+      const first = tests.find((t) => t.recording && t.outcome === "failed")
+        || (tests.filter((t) => t.recording).length === 1 ? tests.find((t) => t.recording) : null);
+      if (first && $("player").classList.contains("hidden")) {
+        play(first, $("tests").querySelector(`.test[data-i="${tests.indexOf(first)}"]`));
+      }
+    } else {
+      follow();
+    }
+  }
+
+  // Waits for a run under way, a part at a time, showing where it stands.
+  async function follow() {
+    if (following || !report) return;
+    following = true;
+    try {
+      while (report && ["preparing", "running"].includes(report.state)) {
+        const result = await app.callTool("validation_get", { app: appRoot, id: report.id, wait_seconds: 20 });
+        if (result.isError) break;
+        render(result);
+      }
+    } catch {}
+    following = false;
+  }
+
+  // Plays `test`'s recording: its data read a part at a time, then put in
+  // the viewer.
+  async function play(test, row) {
+    const mine = ++loading;
+    for (const r of $("tests").querySelectorAll(".test")) r.classList.toggle("selected", r === row);
+    $("player").classList.remove("hidden");
+    $("playing").textContent = `Loading the recording of ${test.name}…`;
+    $("stage").innerHTML = "";
+    const call = async (args) => {
+      const result = await app.callTool("validation_recording", { app: appRoot, id: report.id, test_id: test.test_id, ...args });
+      if (result.isError) throw new Error(app.textOf(result));
+      return result.structuredContent;
+    };
+    try {
+      const overview = await call({});
+      const pages = [];
+      for (let i = 0; i < overview.pages.length; i++) {
+        const events = [];
+        let offset = 0;
+        while (offset !== null && offset !== undefined) {
+          if (mine !== loading) return;
+          $("playing").textContent = `Loading the recording of ${test.name}: page ${i + 1} of ${overview.pages.length}, ${events.length} of ${overview.pages[i].events} events…`;
+          const part = await call({ page: i, offset });
+          events.push(...part.events);
+          offset = part.next;
+        }
+        pages.push({ url: overview.pages[i].url, events });
+      }
+      const screenshots = [];
+      for (let i = 0; i < overview.screenshots.length; i++) {
+        if (mine !== loading) return;
+        screenshots.push(await call({ screenshot: i }));
+      }
+      if (mine !== loading) return;
+      const data = { meta: overview.meta, rows: overview.rows, truncated: overview.truncated, pages, screenshots };
+      // As functions: a replacement string would read `$&` in the data.
+      const json = JSON.stringify(data).replace(/</g, "\\u003c");
+      const page = VIEWER
+        .replace("{{title}}", () => esc(test.name))
+        .replace("/*{{data}}*/null", () => json);
+      const frame = document.createElement("iframe");
+      frame.title = `Recording of ${test.name}`;
+      frame.srcdoc = page;
+      $("stage").appendChild(frame);
+      // The replayer plays a page in a frame of its own whose document it
+      // reads: a view with no origin of its own (a host that sandboxes it
+      // without allow-same-origin) can't, and has the timeline and the
+      // screenshots alone.
+      $("playing").textContent = window.origin === "null"
+        ? `${test.name} · ${test.outcome} · this host shows views without an origin of their own, which playing a page back needs: the timeline and the screenshots are here, and recording.html in ${test.recording.dir} plays it`
+        : `${test.name} · ${test.outcome}`;
+    } catch (err) {
+      if (mine === loading) $("playing").textContent = `The recording could not be read: ${err.message}`;
+    }
+  }
+
+  $("close").addEventListener("click", () => {
+    loading++;
+    $("player").classList.add("hidden");
+    $("stage").innerHTML = "";
+    for (const r of $("tests").querySelectorAll(".test")) r.classList.remove("selected");
+  });
+  $("cancel").addEventListener("click", async () => {
+    if (!report) return;
+    try {
+      render(await app.callTool("validation_get", { app: appRoot, id: report.id, cancel: true }));
+    } catch {}
+  });
+  $("ask").addEventListener("click", async () => {
+    if (!report) return;
+    const failed = (report.tests || []).filter((t) => t.outcome === "failed").map((t) => t.name);
+    const what = report.state === "invalid"
+      ? `The validation run ${report.id} did not build or parse.`
+      : `In validation run ${report.id}, ${failed.length ? `these tests failed: ${failed.join(", ")}` : "the runner failed"}.`;
+    try {
+      await app.message(`${what} Look at why, and whether the app or the test is wrong.`);
+      $("asked").textContent = "Asked.";
+    } catch (err) {
+      $("asked").textContent = `The host did not take the message: ${err.message}`;
+    }
+  });
+  $("fullscreen").addEventListener("click", async () => {
+    const full = app.hostContext.displayMode === "fullscreen";
+    try {
+      const { mode } = await app.setDisplayMode(full ? "inline" : "fullscreen");
+      app.hostContext.displayMode = mode;
+      document.body.classList.toggle("fullscreen", mode === "fullscreen");
+      $("fullscreen").textContent = mode === "fullscreen" ? "Exit full screen" : "Full screen";
+    } catch {}
+  });
+
+  app.on("ui/notifications/tool-input", ({ arguments: input }) => {
+    appRoot = (input && input.app) || appRoot;
+    say(input && input.id ? `Loading run ${input.id}…` : "Running the test…");
+  });
+  app.on("ui/notifications/tool-result", render);
+  app.on("ui/notifications/tool-cancelled", ({ reason }) => say(`Cancelled${reason ? `: ${reason}` : "."}`));
+
+  app.start("encore-validation").then(() => {
+    $("fullscreen").classList.toggle("hidden", !app.canFullscreen());
+  }).catch((err) => say(`Could not connect to the host: ${err.message}`, true));
+</script>
+</body>
+</html>

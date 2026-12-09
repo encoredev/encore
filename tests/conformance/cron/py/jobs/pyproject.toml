@@ -1,0 +1,13 @@
+[project]
+name = "jobs"
+version = "0.1.0"
+description = "The jobs service of the conformance app: cron jobs, run by hand, and Postgres"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi",
+    "encore-dev",
+]
+
+# Use the local pure Python SDK with the separately built native runtime.
+[tool.uv.sources]
+encore-dev = { path = "../../../../../sdk/py/infra", editable = true }

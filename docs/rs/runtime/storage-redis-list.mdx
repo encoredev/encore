@@ -1,0 +1,486 @@
+---
+title: "encore::storage::redis::list"
+toc: true
+---
+
+Commands on lists.
+
+## Structs
+
+### Commands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L467" />
+
+```rust
+pub struct Commands<'a> { /* private fields */ }
+```
+
+The group's commands, run as they are called.
+
+Implements `Clone`, `Copy`.
+
+#### Commands::lrange
+
+```rust
+pub async fn lrange<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    stop: isize,
+) -> Result<RV, Error>
+```
+
+The elements from index `start` to index `stop`, inclusive. Negative
+indexes count from the end: `0, -1` is the whole list.
+
+#### Commands::lindex
+
+```rust
+pub async fn lindex<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    index: isize,
+) -> Result<RV, Error>
+```
+
+The element at an index.
+
+#### Commands::llen
+
+```rust
+pub async fn llen(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+How many elements the list has.
+
+#### Commands::lpos
+
+```rust
+pub async fn lpos(
+    &self,
+    key: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+) -> Result<Option<u64>, Error>
+```
+
+The index of the first element equal to `value`.
+
+#### Commands::lpush
+
+```rust
+pub async fn lpush(&self, key: impl ToRedisArgs, values: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+Prepends the values, returning the list's new length.
+
+#### Commands::rpush
+
+```rust
+pub async fn rpush(&self, key: impl ToRedisArgs, values: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+Appends the values, returning the list's new length.
+
+#### Commands::lpush_exists
+
+```rust
+pub async fn lpush_exists(
+    &self,
+    key: impl ToRedisArgs,
+    values: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Prepends the values if the list exists, returning its length.
+
+#### Commands::rpush_exists
+
+```rust
+pub async fn rpush_exists(
+    &self,
+    key: impl ToRedisArgs,
+    values: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Appends the values if the list exists, returning its length.
+
+#### Commands::lpop
+
+```rust
+pub async fn lpop<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    count: Option<std::num::NonZeroUsize>,
+) -> Result<RV, Error>
+```
+
+Removes and returns the first element, or with `count` that many, as a
+list.
+
+#### Commands::rpop
+
+```rust
+pub async fn rpop<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    count: Option<std::num::NonZeroUsize>,
+) -> Result<RV, Error>
+```
+
+Removes and returns the last element, or with `count` that many, as a
+list.
+
+#### Commands::lset
+
+```rust
+pub async fn lset(
+    &self,
+    key: impl ToRedisArgs,
+    index: isize,
+    value: impl ToRedisArgs,
+) -> Result<(), Error>
+```
+
+Replaces the element at an index.
+
+#### Commands::ltrim
+
+```rust
+pub async fn ltrim(&self, key: impl ToRedisArgs, start: isize, stop: isize) -> Result<(), Error>
+```
+
+Keeps only the elements from index `start` to index `stop`, inclusive.
+
+#### Commands::linsert_before
+
+```rust
+pub async fn linsert_before(
+    &self,
+    key: impl ToRedisArgs,
+    pivot: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+) -> Result<i64, Error>
+```
+
+Inserts the value before the first element equal to `pivot`, returning
+the list's new length, or -1 if there is no such element.
+
+#### Commands::linsert_after
+
+```rust
+pub async fn linsert_after(
+    &self,
+    key: impl ToRedisArgs,
+    pivot: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+) -> Result<i64, Error>
+```
+
+Inserts the value after the first element equal to `pivot`, returning
+the list's new length, or -1 if there is no such element.
+
+#### Commands::lrem
+
+```rust
+pub async fn lrem(
+    &self,
+    key: impl ToRedisArgs,
+    count: isize,
+    value: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Removes elements equal to `value`: the first `count` of them, the last
+`-count` if it is negative, or all if it is 0. Returns how many.
+
+#### Commands::lmove
+
+```rust
+pub async fn lmove<RV: FromRedisValue>(
+    &self,
+    source: impl ToRedisArgs,
+    destination: impl ToRedisArgs,
+    from: Direction,
+    to: Direction,
+) -> Result<RV, Error>
+```
+
+Moves an element from one end of `source` to one end of `destination`,
+returning it.
+
+#### Commands::blpop
+
+```rust
+pub async fn blpop<V: FromRedisValue>(
+    &self,
+    keys: impl ToRedisArgs,
+    timeout: f64,
+) -> Result<Option<Popped<V>>, Error>
+```
+
+Removes and returns the first element of the first of `keys` that has
+one, with its key, waiting up to `timeout` seconds for one to be
+pushed: 0 waits for ever. `None` once the timeout passes.
+
+#### Commands::brpop
+
+```rust
+pub async fn brpop<V: FromRedisValue>(
+    &self,
+    keys: impl ToRedisArgs,
+    timeout: f64,
+) -> Result<Option<Popped<V>>, Error>
+```
+
+[`Commands::blpop`](#commandsblpop), from the end of the list.
+
+#### Commands::blmove
+
+```rust
+pub async fn blmove<RV: FromRedisValue>(
+    &self,
+    source: impl ToRedisArgs,
+    destination: impl ToRedisArgs,
+    from: Direction,
+    to: Direction,
+    timeout: f64,
+) -> Result<RV, Error>
+```
+
+[`Commands::lmove`](#commandslmove), waiting up to `timeout` seconds for `source` to
+have an element: 0 waits for ever. A nil reply, which reads as `None`,
+once the timeout passes.
+
+#### Commands::blmpop
+
+```rust
+pub async fn blmpop<V: FromRedisValue>(
+    &self,
+    timeout: f64,
+    keys: impl ToRedisArgs,
+    from: Direction,
+    count: usize,
+) -> Result<Option<PoppedMany<V>>, Error>
+```
+
+Removes and returns up to `count` elements from one end of the first
+of `keys` that has any, with its key, waiting up to `timeout`
+seconds for one: 0 waits for ever. `None` once the timeout passes.
+
+### ReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L467" />
+
+```rust
+pub struct ReadCommands<'a> { /* private fields */ }
+```
+
+The group's commands that only read.
+
+Implements `Clone`, `Copy`.
+
+#### ReadCommands::lrange
+
+```rust
+pub async fn lrange<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    stop: isize,
+) -> Result<RV, Error>
+```
+
+The elements from index `start` to index `stop`, inclusive. Negative
+indexes count from the end: `0, -1` is the whole list.
+
+#### ReadCommands::lindex
+
+```rust
+pub async fn lindex<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    index: isize,
+) -> Result<RV, Error>
+```
+
+The element at an index.
+
+#### ReadCommands::llen
+
+```rust
+pub async fn llen(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+How many elements the list has.
+
+#### ReadCommands::lpos
+
+```rust
+pub async fn lpos(
+    &self,
+    key: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+) -> Result<Option<u64>, Error>
+```
+
+The index of the first element equal to `value`.
+
+### Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L467" />
+
+```rust
+pub struct Queue<'a> { /* private fields */ }
+```
+
+The group's commands, queued on a pipeline or a transaction.
+What each replies is read from `exec`, in the order queued.
+
+#### Queue::lrange
+
+```rust
+pub fn lrange(&mut self, key: impl ToRedisArgs, start: isize, stop: isize) -> &mut Self
+```
+
+The elements from index `start` to index `stop`, inclusive. Negative
+indexes count from the end: `0, -1` is the whole list.
+
+#### Queue::lindex
+
+```rust
+pub fn lindex(&mut self, key: impl ToRedisArgs, index: isize) -> &mut Self
+```
+
+The element at an index.
+
+#### Queue::llen
+
+```rust
+pub fn llen(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+How many elements the list has.
+
+#### Queue::lpos
+
+```rust
+pub fn lpos(&mut self, key: impl ToRedisArgs, value: impl ToRedisArgs) -> &mut Self
+```
+
+The index of the first element equal to `value`.
+
+#### Queue::lpush
+
+```rust
+pub fn lpush(&mut self, key: impl ToRedisArgs, values: impl ToRedisArgs) -> &mut Self
+```
+
+Prepends the values, returning the list's new length.
+
+#### Queue::rpush
+
+```rust
+pub fn rpush(&mut self, key: impl ToRedisArgs, values: impl ToRedisArgs) -> &mut Self
+```
+
+Appends the values, returning the list's new length.
+
+#### Queue::lpush_exists
+
+```rust
+pub fn lpush_exists(&mut self, key: impl ToRedisArgs, values: impl ToRedisArgs) -> &mut Self
+```
+
+Prepends the values if the list exists, returning its length.
+
+#### Queue::rpush_exists
+
+```rust
+pub fn rpush_exists(&mut self, key: impl ToRedisArgs, values: impl ToRedisArgs) -> &mut Self
+```
+
+Appends the values if the list exists, returning its length.
+
+#### Queue::lpop
+
+```rust
+pub fn lpop(&mut self, key: impl ToRedisArgs, count: Option<std::num::NonZeroUsize>) -> &mut Self
+```
+
+Removes and returns the first element, or with `count` that many, as a
+list.
+
+#### Queue::rpop
+
+```rust
+pub fn rpop(&mut self, key: impl ToRedisArgs, count: Option<std::num::NonZeroUsize>) -> &mut Self
+```
+
+Removes and returns the last element, or with `count` that many, as a
+list.
+
+#### Queue::lset
+
+```rust
+pub fn lset(&mut self, key: impl ToRedisArgs, index: isize, value: impl ToRedisArgs) -> &mut Self
+```
+
+Replaces the element at an index.
+
+#### Queue::ltrim
+
+```rust
+pub fn ltrim(&mut self, key: impl ToRedisArgs, start: isize, stop: isize) -> &mut Self
+```
+
+Keeps only the elements from index `start` to index `stop`, inclusive.
+
+#### Queue::linsert_before
+
+```rust
+pub fn linsert_before(
+    &mut self,
+    key: impl ToRedisArgs,
+    pivot: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+) -> &mut Self
+```
+
+Inserts the value before the first element equal to `pivot`, returning
+the list's new length, or -1 if there is no such element.
+
+#### Queue::linsert_after
+
+```rust
+pub fn linsert_after(
+    &mut self,
+    key: impl ToRedisArgs,
+    pivot: impl ToRedisArgs,
+    value: impl ToRedisArgs,
+) -> &mut Self
+```
+
+Inserts the value after the first element equal to `pivot`, returning
+the list's new length, or -1 if there is no such element.
+
+#### Queue::lrem
+
+```rust
+pub fn lrem(&mut self, key: impl ToRedisArgs, count: isize, value: impl ToRedisArgs) -> &mut Self
+```
+
+Removes elements equal to `value`: the first `count` of them, the last
+`-count` if it is negative, or all if it is 0. Returns how many.
+
+#### Queue::lmove
+
+```rust
+pub fn lmove(
+    &mut self,
+    source: impl ToRedisArgs,
+    destination: impl ToRedisArgs,
+    from: Direction,
+    to: Direction,
+) -> &mut Self
+```
+
+Moves an element from one end of `source` to one end of `destination`,
+returning it.

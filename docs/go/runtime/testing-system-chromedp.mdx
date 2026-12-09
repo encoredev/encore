@@ -1,0 +1,133 @@
+---
+title: "sdk.encore.dev/v2/encoretest/system/chromedp"
+toc: true
+---
+
+Package encorechromedp integrates chromedp with Encore system test browsers.
+
+[New](#new) connects chromedp to the headless Chromium managed by Encore for the test (see [system.Browser](/go/runtime/testing-system#browser)). Pages reach the application at their normal `encore run` addresses, requests automatically carry the test ID, and page activity is recorded.
+
+```go
+func TestPaysFromTheBrowser(t *testing.T) {
+	ctx := encoretest.Begin(t)
+	browser := encorechromedp.New(ctx)
+
+	err := encorechromedp.Do(browser,
+		chromedp.Navigate(encorechromedp.URL(browser, "web")),
+		chromedp.Click(`button[name="pay"]`),
+		chromedp.WaitVisible(`#thanks`),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Wait for backend work triggered by the click to finish.
+	system.Settled(ctx)
+}
+```
+
+[Do](#do) and [Run](#run) wrap chromedp.Do and chromedp.Run and automatically record the calling test statement and source location as a step. Both the browser recording and test telemetry then show which statement triggered each action and backend request:
+
+```go
+encorechromedp.Do(browser, chromedp.Click(`button[name="pay"]`))    checkout_test.go:21
+  click button "Pay"
+    POST http://localhost:4000/orders 500
+      POST orders /orders 500
+```
+
+Browser actions executed directly through chromedp.Do and chromedp.Run are still recorded by action and target element, just without the enclosing test statement label. Use [Step](#step) to group multiple actions under a custom name.
+
+This package uses your module's chromedp dependency (v2 action API with chromedp.Action\[T], chromedp.Run, and chromedp.Do) and connects to Encore's managed browser/chromium component instead of launching a separate browser.
+
+## Functions
+
+### Do
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/chromedp/chromedp.go#L168" />
+
+```go
+func Do(ctx context.Context, actions ...chromedp.Action[chromedp.Void]) error
+```
+
+Do executes actions in order via chromedp.Do and records the calling statement as a test step (see [Run](#run)). It stops at the first error, marks the step failed, and returns the error.
+
+### New
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/chromedp/chromedp.go#L84" />
+
+```go
+func New(ctx context.Context, opts ...system.BrowserOption) context.Context
+```
+
+New connects chromedp to the managed browser for the test of ctx—starting it if needed—and returns a chromedp context with a new tab (equivalent to chromedp.NewContext). Any opts apply only on the first call that starts the browser.
+
+The returned context stays bound to the test: pass it (or a derived context) to [Do](#do), [Run](#run), [URL](#url), and other encoretest/system helpers. It is closed automatically when the browser shuts down at the end of the test rather than canceled early, so open pages remain available for failure screenshots; there is no cancel function to call. For per-action timeouts, derive a child context as usual:
+
+```go
+within, cancel := context.WithTimeout(browser, 10*time.Second)
+defer cancel()
+err := encorechromedp.Do(within, chromedp.WaitVisible(`#thanks`))
+```
+
+Open additional tabs with chromedp.NewContext(browser).
+
+New fails the test if called outside a system test or if the browser cannot be started or reached.
+
+### NewAllocator
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/chromedp/chromedp.go#L109" />
+
+```go
+func NewAllocator(ctx context.Context, opts ...system.BrowserOption) context.Context
+```
+
+NewAllocator returns the remote allocator context used by [New](#new), for tests that want to call chromedp.NewContext directly with custom chromedp options:
+
+```go
+alloc := encorechromedp.NewAllocator(ctx)
+browser, _ := chromedp.NewContext(alloc, chromedp.WithDebugf(t.Logf))
+```
+
+Like [New](#new), the allocator ends automatically when the test browser shuts down.
+
+### Run
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/chromedp/chromedp.go#L150" />
+
+```go
+func Run[T any](ctx context.Context, action chromedp.Action[T]) (T, error)
+```
+
+Run executes action via chromedp.Run and records the calling statement and source location as a test step. Browser actions and resulting requests are grouped under that step, which is marked failed if action returns an error.
+
+```go
+total, err := encorechromedp.Run(browser, chromedp.Text(`#total`))
+```
+
+Pass the context returned by [New](#new) (or a context derived from it).
+
+### Step
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/chromedp/chromedp.go#L209" />
+
+```go
+func Step(name string, actions ...chromedp.Action[chromedp.Void]) chromedp.Action[chromedp.Void]
+```
+
+Step groups actions into a single named test step that can be passed to [Do](#do) or chromedp.Do. When executed, it records the step with the file and line where Step was called (nested under the outer call when used inside [Do](#do)).
+
+```go
+err := chromedp.Do(browser,
+	encorechromedp.Step("sign in",
+		chromedp.SendKeys(`#email`, "ada@example.com"),
+		chromedp.SendKeys(`#password`, password),
+		chromedp.Submit(`#email`),
+	),
+	encorechromedp.Step("open the cart", chromedp.Click(`#cart`)),
+)
+```
+
+### URL
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/chromedp/chromedp.go#L136" />
+
+```go
+func URL(ctx context.Context, name string) string
+```
+
+URL returns the URL that browser pages use to reach the named gateway or frontend (the same address used under `encore run`). See [system.TestBrowser.URL](/go/runtime/testing-system#testbrowserurl).
+
+URL fails the test if no gateway or frontend with the given name exists.

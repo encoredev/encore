@@ -1,0 +1,975 @@
+---
+title: "encore.storage.redis"
+toc: true
+---
+
+Redis databases, handles, batches, and pooled connections.
+
+Declare `Database(name)` at module scope, then call commands directly on its
+command families or pass `read()`/`write()` handles to other functions:
+
+```python
+cache = redis.Database("cache")
+
+await cache.string.set("name:1", "ada")
+name = await cache.string.get[str]("name:1")
+```
+
+A pipeline sends multiple commands in one round trip; a transaction runs them
+atomically. Queue commands through the same families and read their results
+once the batch finishes:
+
+```python
+pipe = cache.pipeline()
+name = pipe.string.get[str]("name:1")
+hits = pipe.string.incr("hits")
+await pipe.execute()
+print(name.value, hits.value)
+```
+
+Blocking commands (`list.blpop`, `sorted_set.bzpopmin`,
+`stream.xread(..., block_ms=...)`) run on a dedicated connection so they do
+not block other commands; they cannot be queued in a batch or run on an
+acquired connection. Use `command(name)` to invoke Redis commands not exposed
+by the typed families (validated against Redis's command table before sending).
+
+## Classes
+
+### Bitfield
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/bitmap.py#L71" />
+
+Re-exported from [`encore.storage.redis.bitmap.Bitfield`](/py/runtime/storage-redis-bitmap#bitfield).
+
+### BitfieldRo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/bitmap.py#L23" />
+
+Re-exported from [`encore.storage.redis.bitmap.BitfieldRo`](/py/runtime/storage-redis-bitmap#bitfieldro).
+
+### CommandInvocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/command.py#L13" />
+
+Re-exported from [`encore.storage.redis.command.CommandInvocation`](/py/runtime/storage-redis-command#commandinvocation).
+
+### Connection
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L350" />
+
+```python
+class Connection(DatabaseRef):
+    def __init__(self, native: _native.RedisDatabase) -> None: ...
+```
+
+A dedicated Redis connection acquired from the pool via [`DatabaseRef.acquire`](/py/runtime/storage-redis#databaserefacquire).
+
+Commands run sequentially on this connection. Release it with
+`close` or by exiting the `async with` block; any watched keys are
+unwatched automatically before returning to the pool.
+
+#### Connection.__init__
+
+Wrap a native handle holding an acquired pooled connection.
+
+#### Connection.watch
+
+```python
+async def watch(self, *keys: str) -> None
+```
+
+Watch `keys` so the next transaction on this connection aborts if any key changes.
+
+#### Connection.unwatch
+
+```python
+async def unwatch(self) -> None
+```
+
+Clear all watched keys on this connection.
+
+#### Connection.transaction
+
+```python
+def transaction(self) -> WatchedTransaction
+```
+
+Return a transaction on this connection guarded by any watched keys.
+
+#### Connection.pipeline
+
+```python
+def pipeline(self) -> Pipeline
+```
+
+Return a pipeline that sends queued commands in one round trip on this connection.
+
+#### Connection.acquire
+
+```python
+def acquire(self) -> _AcquireConnection
+```
+
+Raise `TypeError`; connections must be acquired from a database handle.
+
+#### Connection.close
+
+```python
+async def close(self) -> None
+```
+
+Return the connection to its pool.
+
+### Database
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L530" />
+
+```python
+class Database(DatabaseRef):
+    def __init__(
+        self,
+        name: str,
+        /,
+        *,
+        persistent: bool = False,
+        tags: Mapping[str, str] | None = None,
+    ) -> None: ...
+```
+
+A named Redis database with read and write command interfaces.
+
+Declare the database at module scope so Encore can discover it. Connections
+are resolved lazily when a command is executed.
+
+#### Database.__init__
+
+Declare a Redis database resource.
+
+`name` and all configuration arguments must be literals so Encore's
+static analyzer can read them.
+
+**Args**
+
+- `name` (`str`): The database's logical name in the Encore application.
+- `persistent` (`bool`): Whether data must survive restarts and never be evicted.
+  When `False` (the default), the database acts as a cache:
+  data may be lost on restart and least-recently-used keys are
+  evicted when memory is full.
+- `tags` (`Mapping[str, str] | None`): Optional key-value metadata for Encore policies (for example,
+  `{"data": "pci"}`). Up to 32 entries. Keys and values must
+  be at most 63 characters of lowercase letters, digits, `_`,
+  and `-`; keys must start with a letter and may not start
+  with `encore`. Must be a dict of string literals (read by
+  Encore's static analyzer and ignored at runtime).
+
+#### Database.named
+
+```python
+@classmethod
+def named(cls, name: str, /) -> Database
+```
+
+Reference an existing database by name.
+
+To declare a new database, use `Database(name)` instead.
+
+`name` must be a string literal so Encore can resolve it statically.
+Configuration (such as `persistent` or `tags`) is set where the
+database is declared.
+
+#### Database.write
+
+```python
+def write(self) -> DatabaseRef
+```
+
+Return a handle granting read-write access to this database.
+
+#### Database.read
+
+```python
+def read(self, primary: bool = False) -> ReadOnlyDatabaseRef
+```
+
+Return a read-only handle to this database.
+
+Reads from a read replica when the database has a read-only connection
+pool configured, and from the primary server otherwise. Write commands
+are always rejected before being sent.
+
+**Args**
+
+- `primary` (`bool`): Whether to read from the primary server even when read
+  replicas are available.
+
+**Returns**
+
+- [`ReadOnlyDatabaseRef`](/py/runtime/storage-redis#readonlydatabaseref): A lazy handle exposing only read-only command interfaces.
+
+### DatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L171" />
+
+```python
+class DatabaseRef(ReadOnlyDatabaseRef):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+A handle exposing read and write command interfaces.
+
+#### DatabaseRef.connection_string
+
+```python
+@property
+def connection_string(self) -> str
+```
+
+The direct Redis server URL, including connection credentials.
+
+External clients using this URL do not apply Encore key prefixes.
+
+**Raises**
+
+- `EncoreError`: If the database connection cannot be initialized.
+
+#### DatabaseRef.generic
+
+```python
+@property
+def generic(self) -> _generic.Interface
+```
+
+Read-write generic key commands for this handle.
+
+#### DatabaseRef.string
+
+```python
+@property
+def string(self) -> _string.Interface
+```
+
+Read-write string commands for this handle.
+
+#### DatabaseRef.bitmap
+
+```python
+@property
+def bitmap(self) -> _bitmap.Interface
+```
+
+Read-write bitmap commands for this handle.
+
+#### DatabaseRef.hash
+
+```python
+@property
+def hash(self) -> _hash.Interface
+```
+
+Read-write hash commands for this handle.
+
+#### DatabaseRef.json
+
+```python
+@property
+def json(self) -> _json.Interface
+```
+
+Read-write RedisJSON commands for this handle.
+
+#### DatabaseRef.list
+
+```python
+@property
+def list(self) -> _list.Interface
+```
+
+Read-write list commands for this handle.
+
+#### DatabaseRef.set
+
+```python
+@property
+def set(self) -> _set.Interface
+```
+
+Read-write set commands for this handle.
+
+#### DatabaseRef.sorted_set
+
+```python
+@property
+def sorted_set(self) -> _sorted_set.Interface
+```
+
+Read-write sorted-set commands for this handle.
+
+#### DatabaseRef.geo
+
+```python
+@property
+def geo(self) -> _geo.Interface
+```
+
+Read-write geospatial commands for this handle.
+
+#### DatabaseRef.stream
+
+```python
+@property
+def stream(self) -> _stream.Interface
+```
+
+Read-write stream commands for this handle.
+
+#### DatabaseRef.hyperloglog
+
+```python
+@property
+def hyperloglog(self) -> _hyperloglog.Interface
+```
+
+Read-write HyperLogLog commands for this handle.
+
+#### DatabaseRef.pubsub
+
+```python
+@property
+def pubsub(self) -> _pubsub.Interface
+```
+
+Read-write Redis channel commands for this handle.
+
+#### DatabaseRef.pipeline
+
+```python
+def pipeline(self) -> Pipeline
+```
+
+Return a pipeline that sends queued commands in a single round trip.
+
+Pipelines are not atomic: commands from other clients may interleave,
+and one failing command does not stop the rest. Nothing is sent until
+[`Pipeline.execute`](/py/runtime/storage-redis#pipelineexecute) is called.
+
+#### DatabaseRef.transaction
+
+```python
+def transaction(self) -> Transaction
+```
+
+Return a `MULTI`/`EXEC` transaction that runs queued commands atomically.
+
+Nothing is sent until [`Transaction.execute`](/py/runtime/storage-redis#transactionexecute) is called, so a
+transaction is never held open across an `await`.
+
+#### DatabaseRef.acquire
+
+```python
+def acquire(self) -> _AcquireConnection
+```
+
+Acquire a dedicated connection from the pool.
+
+Use this for operations that must share a single connection, such as
+`WATCH` followed by a conditional transaction. Either `await` the
+returned object and call `close()`, or use it as an async context
+manager:
+
+```python
+async with cache.acquire() as conn:
+    await conn.watch("balance")
+    ...
+```
+
+#### DatabaseRef.watch
+
+```python
+async def watch(
+    self,
+    keys: Sequence[str],
+    body: Callable[[Connection, WatchedTransaction], Awaitable[T]],
+) -> T
+```
+
+Run `body` as an optimistic transaction watching `keys`.
+
+Calls `body(conn, tx)` to read current state via `conn` and queue
+writes on `tx`. If any watched key changes before `tx` executes,
+`body` is retried automatically.
+
+**Raises**
+
+- `EncoreError`: If watched keys keep changing after 64 attempts.
+
+#### DatabaseRef.script
+
+```python
+def script(self, script: Script, /) -> Invocation
+```
+
+Build an invocation of [`script`](/py/runtime/storage-redis-script); pass keys/args, then call `invoke()`.
+
+#### DatabaseRef.command
+
+```python
+def command(self, name: str, /) -> CommandInvocation
+```
+
+Build a raw Redis command by name (must be a string literal).
+
+Supply arguments in order, marking keys with `key()`, then call
+`invoke()`:
+
+```python
+freq = await cache.command("OBJECT").arg("FREQ").key("hot").invoke()
+```
+
+Encore inspects the command name statically to grant required access.
+Before sending, the runtime validates the command against Redis's
+command table and raises [`CommandRefused`](/py/runtime/storage-redis#commandrefused) if a key argument was
+not passed via `key()` (which applies Encore's key prefix) or if the
+command breaks database isolation, mutates shared connection state, or
+has a dedicated SDK API (such as `MULTI`, `SUBSCRIBE`, `EVAL`,
+`SCAN`, or `FLUSHALL`). Unknown commands (such as Redis modules)
+are sent with keys prefixed as marked.
+
+### Invocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/script.py#L64" />
+
+Re-exported from [`encore.storage.redis.script.Invocation`](/py/runtime/storage-redis-script#invocation).
+
+### Pipeline
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L402" />
+
+```python
+class Pipeline(_Batch):
+    def __init__(self, native: _native.RedisDatabase) -> None: ...
+```
+
+A batch of commands sent in one round trip, created by [`DatabaseRef.pipeline`](/py/runtime/storage-redis#databaserefpipeline).
+
+Pipelines are not atomic. Queue commands through the command families just
+as on a database; each returns a [`Queued`](/py/runtime/storage-redis#queued) placeholder populated once
+`execute` completes.
+
+#### Pipeline.generic
+
+```python
+@property
+def generic(self) -> Queue[_generic.Interface]
+```
+
+Queued generic key commands.
+
+#### Pipeline.string
+
+```python
+@property
+def string(self) -> Queue[_string.Interface]
+```
+
+Queued string commands.
+
+#### Pipeline.bitmap
+
+```python
+@property
+def bitmap(self) -> Queue[_bitmap.Interface]
+```
+
+Queued bitmap commands.
+
+#### Pipeline.hash
+
+```python
+@property
+def hash(self) -> Queue[_hash.Interface]
+```
+
+Queued hash commands.
+
+#### Pipeline.json
+
+```python
+@property
+def json(self) -> Queue[_json.Interface]
+```
+
+Queued RedisJSON commands.
+
+#### Pipeline.list
+
+```python
+@property
+def list(self) -> Queue[_list.Interface]
+```
+
+Queued list commands.
+
+#### Pipeline.set
+
+```python
+@property
+def set(self) -> Queue[_set.Interface]
+```
+
+Queued set commands.
+
+#### Pipeline.sorted_set
+
+```python
+@property
+def sorted_set(self) -> Queue[_sorted_set.Interface]
+```
+
+Queued sorted-set commands.
+
+#### Pipeline.geo
+
+```python
+@property
+def geo(self) -> Queue[_geo.Interface]
+```
+
+Queued geospatial commands.
+
+#### Pipeline.stream
+
+```python
+@property
+def stream(self) -> Queue[_stream.Interface]
+```
+
+Queued stream commands.
+
+#### Pipeline.hyperloglog
+
+```python
+@property
+def hyperloglog(self) -> Queue[_hyperloglog.Interface]
+```
+
+Queued HyperLogLog commands.
+
+#### Pipeline.pubsub
+
+```python
+@property
+def pubsub(self) -> Queue[_pubsub.Interface]
+```
+
+Queued Redis channel commands (`publish`).
+
+#### Pipeline.script
+
+```python
+def script(self, script: Script, /) -> Invocation
+```
+
+Build a queued invocation of [`script`](/py/runtime/storage-redis-script); add keys/args, then call `queue()`.
+
+#### Pipeline.command
+
+```python
+def command(self, name: str, /) -> CommandInvocation
+```
+
+Build a queued raw Redis command; add arguments, then call `queue()`.
+
+See [`DatabaseRef.command`](/py/runtime/storage-redis#databaserefcommand) for validation rules.
+
+#### Pipeline.execute
+
+```python
+async def execute(self) -> builtins.list[Any]
+```
+
+Send all queued commands, clear the batch, and return their results in order.
+
+**Raises**
+
+- [`BatchError`](/py/runtime/storage-redis#batcherror): If one or more commands failed. `BatchError.results`
+  contains all results (with exceptions in place of failed
+  commands), and reading a failed [`Queued`](/py/runtime/storage-redis#queued) raises its
+  exception.
+
+### Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_batch.py#L169" />
+
+```python
+class Queue(Generic[I]):
+    def __init__(self, family: I, batch: _Batch) -> None: ...
+```
+
+A command family on a pipeline or a transaction: its commands, called as they are on the database, queue the command and return a [`Queued`](/py/runtime/storage-redis#queued) holding its result once the batch runs.
+
+A blocking command, a scan or a subscription can't be queued.
+
+### Queued
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_batch.py#L75" />
+
+```python
+class Queued(Generic[T]):
+    def __init__(self, coroutine: Coroutine[Any, Any, T], index: int) -> None: ...
+```
+
+A command queued on a pipeline or a transaction, and its result once the batch has run.
+
+#### Queued.value
+
+```python
+@property
+def value(self) -> T
+```
+
+The command's result, decoded as the command run alone decodes it.
+
+**Raises**
+
+- `RuntimeError`: The batch has not run, or failed or was cancelled
+  before the command's reply arrived.
+- [`ServerError`](/py/runtime/storage-redis#servererror): The server rejected the command.
+- `Exception`: Whatever decoding the reply raised.
+
+### ReadOnlyDatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L85" />
+
+```python
+class ReadOnlyDatabaseRef:
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+A handle exposing read-only command interfaces.
+
+#### ReadOnlyDatabaseRef.__init__
+
+Initialize a handle that resolves its connection on first use.
+
+**Args**
+
+- `get_handle` (`Callable[[], _native.RedisDatabase]`): A factory returning the native database handle. Use
+  Database.read() to obtain a read-only handle in application
+  code.
+
+#### ReadOnlyDatabaseRef.generic
+
+```python
+@property
+def generic(self) -> _generic.ReadOnlyInterface
+```
+
+Read-only generic key commands for this handle.
+
+#### ReadOnlyDatabaseRef.string
+
+```python
+@property
+def string(self) -> _string.ReadOnlyInterface
+```
+
+Read-only string commands for this handle.
+
+#### ReadOnlyDatabaseRef.bitmap
+
+```python
+@property
+def bitmap(self) -> _bitmap.ReadOnlyInterface
+```
+
+Read-only bitmap commands for this handle.
+
+#### ReadOnlyDatabaseRef.hash
+
+```python
+@property
+def hash(self) -> _hash.ReadOnlyInterface
+```
+
+Read-only hash commands for this handle.
+
+#### ReadOnlyDatabaseRef.json
+
+```python
+@property
+def json(self) -> _json.ReadOnlyInterface
+```
+
+Read-only RedisJSON commands for this handle.
+
+#### ReadOnlyDatabaseRef.list
+
+```python
+@property
+def list(self) -> _list.ReadOnlyInterface
+```
+
+Read-only list commands for this handle.
+
+#### ReadOnlyDatabaseRef.set
+
+```python
+@property
+def set(self) -> _set.ReadOnlyInterface
+```
+
+Read-only set commands for this handle.
+
+#### ReadOnlyDatabaseRef.sorted_set
+
+```python
+@property
+def sorted_set(self) -> _sorted_set.ReadOnlyInterface
+```
+
+Read-only sorted-set commands for this handle.
+
+#### ReadOnlyDatabaseRef.geo
+
+```python
+@property
+def geo(self) -> _geo.ReadOnlyInterface
+```
+
+Read-only geospatial commands for this handle.
+
+#### ReadOnlyDatabaseRef.stream
+
+```python
+@property
+def stream(self) -> _stream.ReadOnlyInterface
+```
+
+Read-only stream commands for this handle.
+
+#### ReadOnlyDatabaseRef.hyperloglog
+
+```python
+@property
+def hyperloglog(self) -> _hyperloglog.ReadOnlyInterface
+```
+
+Read-only HyperLogLog commands for this handle.
+
+#### ReadOnlyDatabaseRef.pubsub
+
+```python
+@property
+def pubsub(self) -> _pubsub.ReadOnlyInterface
+```
+
+Read-only Redis channel commands for this handle.
+
+#### ReadOnlyDatabaseRef.script
+
+```python
+def script(self, script: Script, /) -> Invocation
+```
+
+Build an invocation of a read-only Lua script (`read_only=True`).
+
+#### ReadOnlyDatabaseRef.command
+
+```python
+def command(self, name: str, /) -> CommandInvocation
+```
+
+Build a raw Redis command by name (must be a string literal).
+
+Only read-only commands are permitted on a read-only handle; see
+[`DatabaseRef.command`](/py/runtime/storage-redis#databaserefcommand).
+
+### RedisValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_values.py#L10" />
+
+```python
+class RedisValue(Protocol)
+```
+
+A value that can serialize itself to Redis and reconstruct itself.
+
+Implementing these methods is sufficient; inheritance is not required.
+Encoding must return bytes. Decoding errors propagate to the caller.
+
+#### RedisValue.encode
+
+```python
+def encode(self) -> bytes
+```
+
+Serialize this value for storage in Redis.
+
+The SDK calls this method when writing a custom value. Encoding errors
+propagate to the caller before the command is sent.
+
+**Returns**
+
+- `bytes`: The bytes to store. The class's decode() method must be able to
+  reconstruct the value from these bytes.
+
+#### RedisValue.decode
+
+```python
+@classmethod
+def decode(cls, data: bytes) -> _R
+```
+
+Reconstruct a value from its stored representation.
+
+The SDK calls this method for reads such as db.string.get[MyValue](key).
+Raise an exception if the bytes cannot be decoded; decoding errors
+propagate to the caller rather than being treated as missing values.
+
+**Args**
+
+- `data` (`bytes`): The stored representation produced by encode().
+
+**Returns**
+
+- `_R`: An instance of the class on which decode() was called.
+
+### Script
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/script.py#L14" />
+
+Re-exported from [`encore.storage.redis.script.Script`](/py/runtime/storage-redis-script#script).
+
+### Transaction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L495" />
+
+```python
+class Transaction(Pipeline):
+    def __init__(self, native: _native.RedisDatabase) -> None: ...
+```
+
+A `MULTI`/`EXEC` transaction created by [`DatabaseRef.transaction`](/py/runtime/storage-redis#databasereftransaction).
+
+Queued commands execute atomically without interleaving other clients.
+A runtime error in one command does not roll back earlier or later commands
+(Redis does not support rollback).
+
+#### Transaction.execute
+
+```python
+async def execute(self) -> list[Any]
+```
+
+Execute all queued commands as a single transaction and return their results.
+
+#### Transaction.discard
+
+```python
+def discard(self) -> None
+```
+
+Abandon all queued commands without sending anything to Redis.
+
+### WatchedTransaction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L515" />
+
+```python
+class WatchedTransaction(Pipeline):
+    def __init__(self, native: _native.RedisDatabase) -> None: ...
+```
+
+A transaction on a [`Connection`](/py/runtime/storage-redis#connection), created by [`Connection.transaction`](/py/runtime/storage-redis#connectiontransaction).
+
+Aborts without running any commands if any watched key on the connection
+changed before execution.
+
+#### WatchedTransaction.execute
+
+```python
+async def execute(self) -> list[Any] | None
+```
+
+Execute queued commands as a transaction, or return `None` if a watched key changed.
+
+In both cases, all watches on the connection are cleared afterwards.
+
+## Exceptions
+
+### BatchError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_batch.py#L27" />
+
+```python
+class BatchError(EncoreError):
+    def __init__(self, results: list[Any]) -> None: ...
+```
+
+A batch some of whose commands failed.
+
+The others ran: a pipeline is not atomic, and Redis does not roll a
+transaction back when one of its commands fails as it runs.
+
+**Attributes**
+
+- `results`: Each command's result, in the order queued: its value, or the
+  exception it failed with.
+
+### CommandRefused
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_errors.py#L41" />
+
+```python
+class CommandRefused(EncoreError)
+```
+
+A command the runtime refused to send.
+
+One named with [`command()`](/py/runtime/storage-redis-command) that Redis's command table says may not be
+sent as it is, or a blocking command where it would hold up a connection.
+
+### ServerError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_errors.py#L10" />
+
+```python
+class ServerError(EncoreError):
+    def __init__(self, message: str, *, code: str) -> None: ...
+```
+
+A command the server rejected.
+
+Typical usage example:
+
+```python
+try:
+    await cache.list.rpush("name:1", "x")
+except redis.ServerError as e:
+    if e.code == "WRONGTYPE":
+        ...
+    raise
+```
+
+**Attributes**
+
+- `code` (`str`): The first word of the server's message, such as "WRONGTYPE" or
+  "NOSCRIPT".
+
+#### ServerError.__init__
+
+Make an error; the runtime makes them for what the server rejects.
+
+**Args**
+
+- `message` (`str`): The server's message, such as "WRONGTYPE Operation
+  against a key holding the wrong kind of value".
+- `code` (`str`): The first word of the message.
+
+## Attributes
+
+### Value
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_values.py#L47" />
+
+```python
+Value = Union[int, float, str, bytes, RedisValue]
+```
+
+## Modules
+
+- [`encore.storage.redis.bitmap`](/py/runtime/storage-redis-bitmap): Redis commands for bits stored in binary strings.
+- [`encore.storage.redis.command`](/py/runtime/storage-redis-command): Invoke arbitrary Redis commands by name when not covered by typed families.
+- [`encore.storage.redis.generic`](/py/runtime/storage-redis-generic): Redis commands for keys, expiration, and database scans.
+- [`encore.storage.redis.geo`](/py/runtime/storage-redis-geo): Redis geo commands.
+- [`encore.storage.redis.hash`](/py/runtime/storage-redis-hash): Redis hash commands.
+- [`encore.storage.redis.hyperloglog`](/py/runtime/storage-redis-hyperloglog): Redis HyperLogLog commands for fixed-memory cardinality estimation.
+- [`encore.storage.redis.json`](/py/runtime/storage-redis-json): RedisJSON commands using Python JSON values.
+- [`encore.storage.redis.list`](/py/runtime/storage-redis-list): Redis list commands.
+- [`encore.storage.redis.pubsub`](/py/runtime/storage-redis-pubsub): Redis channel subscriptions and publishing.
+- [`encore.storage.redis.script`](/py/runtime/storage-redis-script): Lua scripts executed on a Redis database.
+- [`encore.storage.redis.set`](/py/runtime/storage-redis-set): Redis set commands.
+- [`encore.storage.redis.sorted_set`](/py/runtime/storage-redis-sorted-set): Redis sorted set commands.
+- [`encore.storage.redis.stream`](/py/runtime/storage-redis-stream): Redis stream commands.
+- [`encore.storage.redis.string`](/py/runtime/storage-redis-string): Redis string commands.

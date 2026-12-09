@@ -1,0 +1,35 @@
+file_format: definition/2
+attributes:
+  - key: encore.test.name
+    type: string
+    stability: development
+    brief: Name of the test case.
+    examples: ["TestCreateOrder"]
+  - key: encore.test.suite
+    type: string
+    stability: development
+    brief: Suite or package containing the test case.
+  - key: encore.test.id
+    type: string
+    stability: development
+    brief: >
+      ID of one run of a test case, on every span of what the test caused,
+      whichever process recorded it: the value of the Request Context field
+      `encore-test`, which travels with the test's calls and messages.
+    examples: ["4f2a91c03b7d5e68"]
+
+spans:
+  - type: encore.test
+    kind: internal
+    requirement_level: recommended
+    stability: development
+    brief: One test case; root of its trace.
+    name:
+      note: "{encore.test.name}"
+    attributes:
+      - ref: encore.test.name
+        requirement_level: required
+      - ref: encore.test.id
+        requirement_level:
+          conditionally_required: If the test is a system test.
+      - ref: encore.test.suite

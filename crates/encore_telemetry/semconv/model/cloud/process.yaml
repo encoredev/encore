@@ -1,0 +1,39 @@
+file_format: definition/2
+attributes:
+  - key: encore.cpu.mode
+    type:
+      members:
+        - id: user
+          value: user
+          stability: development
+        - id: system
+          value: system
+          stability: development
+    stability: development
+    brief: The mode CPU time was spent in.
+    note: Mirrors upstream `cpu.mode`, which is not stable.
+
+# A supervisor records these for every child process, under the child's
+# resource.
+metrics:
+  - name: encore.process.cpu.time
+    instrument: counter
+    unit: s
+    requirement_level: recommended
+    stability: development
+    brief: CPU time a process has used.
+    annotations:
+      encore.scope.name: encore.runtime
+    note: Mirrors upstream `process.cpu.time`, which is not stable.
+    attributes:
+      - ref: encore.cpu.mode
+        requirement_level: required
+  - name: encore.process.memory.usage
+    instrument: updowncounter
+    unit: By
+    requirement_level: recommended
+    stability: development
+    brief: The resident set size of a process.
+    annotations:
+      encore.scope.name: encore.runtime
+    note: Mirrors upstream `process.memory.usage`, which is not stable.

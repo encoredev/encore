@@ -1,0 +1,41 @@
+[package]
+name = "encore-procmgr"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_procmgr"
+path = "src/lib.rs"
+
+[dependencies]
+# `#[async_trait]` for the object-safe `UnitExecutor` trait (see `executor`).
+async-trait = "0.1"
+# Zero-copy byte chunks for build output in the event stream (see `events`).
+bytes = "1.5.0"
+# Hands a process its working directory without Windows' verbatim prefix.
+# Already in the tree.
+dunce = "1.0.5"
+encore-os = { path = "../encore_os" }
+# Writes process log files.
+encore-log-files = { path = "../encore_log_files" }
+# Declarative config files are parsed into `Unit`s (see `config`).
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "1.0"
+toml = "0.7"
+tokio = { version = "1.38", features = [
+    "io-util",
+    "macros",
+    # The readiness probe (see `unit::Readiness`).
+    "net",
+    "process",
+    "rt",
+    "rt-multi-thread",
+    "sync",
+    "time",
+] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.38", features = ["test-util"] }

@@ -1,2 +1,5 @@
 ignore-interior-mutability = ["bytes::Bytes", "http::header::HeaderName"]
 
+[[disallowed-methods]]
+path = "aws_config::meta::region::RegionProviderChain::default_provider"
+reason = "it has no HTTPS client of its own and panics: the SDKs build the AWS crates without their default one. Load the region with `tls::aws_config`"

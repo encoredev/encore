@@ -1,0 +1,27 @@
+[package]
+name = "encore-build-tui"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_build_tui"
+
+[dependencies]
+# The interactive terminal UI. crossterm's `event-stream` feature provides the
+# async EventStream the host loop selects on; crossterm is pinned to the version
+# ratatui 0.30 uses so only one copy is built (matches encore_run_tui).
+ratatui = "0.30"
+crossterm = { version = "0.29", features = ["event-stream"] }
+# Whether the terminal's background is light (an OSC 11 query), so the
+# palette, written for a dark one, can switch to its light counterpart.
+terminal-colorsaurus = "1.0"
+# The host loop is async: it selects over terminal input, the build event
+# channel, a spinner tick, and Ctrl-C.
+tokio = { version = "1.38", features = ["macros", "rt", "sync", "signal", "time"] }
+tokio-stream = "0.1"
+# Ctrl-C as the terminal sends it, and on Windows Ctrl-Break too.
+encore-os = { path = "../encore_os" }
+
+[dev-dependencies]
+# The `demo` example drives the TUI with a synthetic build on a multi-thread rt.
+tokio = { version = "1.38", features = ["macros", "rt-multi-thread", "sync", "time"] }

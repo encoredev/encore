@@ -1,0 +1,441 @@
+---
+title: "encore::storage::redis::set"
+toc: true
+---
+
+Commands on sets.
+
+## Structs
+
+### Commands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L566" />
+
+```rust
+pub struct Commands<'a> { /* private fields */ }
+```
+
+The group's commands, run as they are called.
+
+Implements `Clone`, `Copy`.
+
+#### Commands::smembers
+
+```rust
+pub async fn smembers<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+Every member.
+
+#### Commands::sismember
+
+```rust
+pub async fn sismember(
+    &self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+) -> Result<bool, Error>
+```
+
+Whether the value is a member.
+
+#### Commands::smismember
+
+```rust
+pub async fn smismember(
+    &self,
+    key: impl ToRedisArgs,
+    members: impl ToRedisArgs,
+) -> Result<Vec<bool>, Error>
+```
+
+Whether each of the values is a member, in order.
+
+#### Commands::scard
+
+```rust
+pub async fn scard(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+How many members the set has.
+
+#### Commands::srandmember
+
+```rust
+pub async fn srandmember<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+A member chosen at random.
+
+#### Commands::srandmember_multiple
+
+```rust
+pub async fn srandmember_multiple<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    count: isize,
+) -> Result<RV, Error>
+```
+
+`count` distinct members chosen at random, or with a negative `count`
+that many, possibly repeated.
+
+#### Commands::sdiff
+
+```rust
+pub async fn sdiff<RV: FromRedisValue>(&self, keys: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The members of the first set that are in none of the others.
+
+#### Commands::sinter
+
+```rust
+pub async fn sinter<RV: FromRedisValue>(&self, keys: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The members that are in every one of the sets.
+
+#### Commands::sunion
+
+```rust
+pub async fn sunion<RV: FromRedisValue>(&self, keys: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The members that are in any of the sets.
+
+#### Commands::sadd
+
+```rust
+pub async fn sadd(&self, key: impl ToRedisArgs, members: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+Adds the members, returning how many are new.
+
+#### Commands::srem
+
+```rust
+pub async fn srem(&self, key: impl ToRedisArgs, members: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+Removes the members, returning how many there were.
+
+#### Commands::spop
+
+```rust
+pub async fn spop<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+Removes and returns a member chosen at random.
+
+#### Commands::smove
+
+```rust
+pub async fn smove(
+    &self,
+    source: impl ToRedisArgs,
+    destination: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+) -> Result<bool, Error>
+```
+
+Moves a member from one set to another. `false` if it is not in
+`source`.
+
+#### Commands::sdiffstore
+
+```rust
+pub async fn sdiffstore(
+    &self,
+    destination: impl ToRedisArgs,
+    keys: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Stores [`Commands::sdiff`](#commandssdiff) of the sets at `destination`, returning its
+size.
+
+#### Commands::sinterstore
+
+```rust
+pub async fn sinterstore(
+    &self,
+    destination: impl ToRedisArgs,
+    keys: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Stores [`Commands::sinter`](#commandssinter) of the sets at `destination`, returning its
+size.
+
+#### Commands::sunionstore
+
+```rust
+pub async fn sunionstore(
+    &self,
+    destination: impl ToRedisArgs,
+    keys: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Stores [`Commands::sunion`](#commandssunion) of the sets at `destination`, returning its
+size.
+
+#### Commands::sscan
+
+```rust
+pub fn sscan<T: FromRedisValue>(&self, key: impl ToRedisArgs, options: ScanOptions) -> Scan<'a, T>
+```
+
+Iterates over the set's members.
+
+### ReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L566" />
+
+```rust
+pub struct ReadCommands<'a> { /* private fields */ }
+```
+
+The group's commands that only read.
+
+Implements `Clone`, `Copy`.
+
+#### ReadCommands::smembers
+
+```rust
+pub async fn smembers<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+Every member.
+
+#### ReadCommands::sismember
+
+```rust
+pub async fn sismember(
+    &self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+) -> Result<bool, Error>
+```
+
+Whether the value is a member.
+
+#### ReadCommands::smismember
+
+```rust
+pub async fn smismember(
+    &self,
+    key: impl ToRedisArgs,
+    members: impl ToRedisArgs,
+) -> Result<Vec<bool>, Error>
+```
+
+Whether each of the values is a member, in order.
+
+#### ReadCommands::scard
+
+```rust
+pub async fn scard(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+How many members the set has.
+
+#### ReadCommands::srandmember
+
+```rust
+pub async fn srandmember<RV: FromRedisValue>(&self, key: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+A member chosen at random.
+
+#### ReadCommands::srandmember_multiple
+
+```rust
+pub async fn srandmember_multiple<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    count: isize,
+) -> Result<RV, Error>
+```
+
+`count` distinct members chosen at random, or with a negative `count`
+that many, possibly repeated.
+
+#### ReadCommands::sdiff
+
+```rust
+pub async fn sdiff<RV: FromRedisValue>(&self, keys: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The members of the first set that are in none of the others.
+
+#### ReadCommands::sinter
+
+```rust
+pub async fn sinter<RV: FromRedisValue>(&self, keys: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The members that are in every one of the sets.
+
+#### ReadCommands::sunion
+
+```rust
+pub async fn sunion<RV: FromRedisValue>(&self, keys: impl ToRedisArgs) -> Result<RV, Error>
+```
+
+The members that are in any of the sets.
+
+#### ReadCommands::sscan
+
+```rust
+pub fn sscan<T: FromRedisValue>(&self, key: impl ToRedisArgs, options: ScanOptions) -> Scan<'a, T>
+```
+
+Iterates over the set's members.
+
+### Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L566" />
+
+```rust
+pub struct Queue<'a> { /* private fields */ }
+```
+
+The group's commands, queued on a pipeline or a transaction.
+What each replies is read from `exec`, in the order queued.
+
+#### Queue::smembers
+
+```rust
+pub fn smembers(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+Every member.
+
+#### Queue::sismember
+
+```rust
+pub fn sismember(&mut self, key: impl ToRedisArgs, member: impl ToRedisArgs) -> &mut Self
+```
+
+Whether the value is a member.
+
+#### Queue::smismember
+
+```rust
+pub fn smismember(&mut self, key: impl ToRedisArgs, members: impl ToRedisArgs) -> &mut Self
+```
+
+Whether each of the values is a member, in order.
+
+#### Queue::scard
+
+```rust
+pub fn scard(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+How many members the set has.
+
+#### Queue::srandmember
+
+```rust
+pub fn srandmember(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+A member chosen at random.
+
+#### Queue::srandmember_multiple
+
+```rust
+pub fn srandmember_multiple(&mut self, key: impl ToRedisArgs, count: isize) -> &mut Self
+```
+
+`count` distinct members chosen at random, or with a negative `count`
+that many, possibly repeated.
+
+#### Queue::sdiff
+
+```rust
+pub fn sdiff(&mut self, keys: impl ToRedisArgs) -> &mut Self
+```
+
+The members of the first set that are in none of the others.
+
+#### Queue::sinter
+
+```rust
+pub fn sinter(&mut self, keys: impl ToRedisArgs) -> &mut Self
+```
+
+The members that are in every one of the sets.
+
+#### Queue::sunion
+
+```rust
+pub fn sunion(&mut self, keys: impl ToRedisArgs) -> &mut Self
+```
+
+The members that are in any of the sets.
+
+#### Queue::sadd
+
+```rust
+pub fn sadd(&mut self, key: impl ToRedisArgs, members: impl ToRedisArgs) -> &mut Self
+```
+
+Adds the members, returning how many are new.
+
+#### Queue::srem
+
+```rust
+pub fn srem(&mut self, key: impl ToRedisArgs, members: impl ToRedisArgs) -> &mut Self
+```
+
+Removes the members, returning how many there were.
+
+#### Queue::spop
+
+```rust
+pub fn spop(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+Removes and returns a member chosen at random.
+
+#### Queue::smove
+
+```rust
+pub fn smove(
+    &mut self,
+    source: impl ToRedisArgs,
+    destination: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+) -> &mut Self
+```
+
+Moves a member from one set to another. `false` if it is not in
+`source`.
+
+#### Queue::sdiffstore
+
+```rust
+pub fn sdiffstore(&mut self, destination: impl ToRedisArgs, keys: impl ToRedisArgs) -> &mut Self
+```
+
+Stores [`Commands::sdiff`](#commandssdiff) of the sets at `destination`, returning its
+size.
+
+#### Queue::sinterstore
+
+```rust
+pub fn sinterstore(&mut self, destination: impl ToRedisArgs, keys: impl ToRedisArgs) -> &mut Self
+```
+
+Stores [`Commands::sinter`](#commandssinter) of the sets at `destination`, returning its
+size.
+
+#### Queue::sunionstore
+
+```rust
+pub fn sunionstore(&mut self, destination: impl ToRedisArgs, keys: impl ToRedisArgs) -> &mut Self
+```
+
+Stores [`Commands::sunion`](#commandssunion) of the sets at `destination`, returning its
+size.

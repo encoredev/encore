@@ -1,0 +1,6 @@
+# The fixture's check spec: `encore check < check.txt` from this directory.
+
+curl / -f -s
+curl /users/grace -f -s -X POST
+curl /files/x.txt -f -s -X PUT -d hello
+curl /files/x.txt -f -s

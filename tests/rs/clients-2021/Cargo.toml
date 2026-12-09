@@ -1,0 +1,10 @@
+[package]
+name = "encore-clients-fixture-2021"
+version = "0.0.0"
+description = "Compiles Encore's generated service clients with only encore-dev, on edition 2021"
+edition = "2021"
+publish = false
+
+[dependencies]
+# All the generated clients need.
+encore-dev = { path = "../../../sdk/rs/encore" }

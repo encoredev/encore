@@ -1,0 +1,53 @@
+[package]
+name = "encore-infra-emu"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "encore_infra_emu"
+
+[dependencies]
+tokio = { version = "1.38", features = ["rt", "rt-multi-thread", "net", "fs", "io-util", "sync", "macros", "time"] }
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "matched-path", "original-uri", "query", "tokio", "tracing"] }
+http = "1.0"
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+tracing = "0.1"
+async-trait = "0.1"
+regex = "1"
+percent-encoding = "2"
+form_urlencoded = "1"
+mime_guess = "2"
+base64 = "0.22"
+md-5 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+lru = "0.12"
+multer = "3"
+tokio-stream = "0.1"
+# `ReaderStream`, to stream an object out of its file rather than read it whole.
+tokio-util = { version = "0.7", features = ["io"] }
+httparse = "1"
+flate2 = "1"
+walkdir = "2"
+# The local Pub/Sub broker's message store (`nsq::Store`).
+rusqlite = { version = "0.31", features = ["bundled"] }
+# The NSQ wire protocol the local Pub/Sub broker speaks: the client's, so the
+# two cannot drift apart.
+encore-nsq = { path = "../encore_nsq" }
+# The local Redis server behind `redis::Server`. With Lua, which the scripts an
+# app runs on a Redis database need (`EVAL`); it builds a vendored Lua. With
+# persistence, for a run's server to keep its data on disk.
+encore-miniredis = { path = "../encore_miniredis", features = ["lua", "persistence"] }
+# A Redis client, for `redis::Handle`'s writes: they go to the server as a
+# client's commands would, so that what the server keeps around a key (its
+# version for WATCH, what is on disk, what it takes up) follows.
+redis = { version = "1.0", features = ["tokio-comp", "aio"] }
+
+[dev-dependencies]
+tokio = { version = "1.38", features = ["full"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "stream"] }
+gcloud-storage = "1.3"
+tempfile = "3"

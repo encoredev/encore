@@ -1,0 +1,187 @@
+//! Adapter from the daemon's `BuildMessage` wire stream to the Build TUI's
+//! [`BuildEvent`] model (mirrors [`crate::run_ui`]).
+//!
+//! The TUI crate (`encore_build_tui`) is decoupled from the wire: it consumes a
+//! channel of [`BuildEvent`]s and reports [`TuiCommand`](encore_build_tui::TuiCommand)s
+//! back. Here we translate each `BuildMessage` into a `BuildEvent`; the launch
+//! glue (and cancellation-by-dropping-the-stream) lives in `run_build`.
+
+use encore_build_tui::event as ev;
+use encore_build_tui::event::BuildEvent;
+
+use crate::daemon::pb::{BuildMessage, build_message};
+
+/// Translates one wire message into a TUI event. Returns `None` for the
+/// reports of images built (the services' own states already say so) and for
+/// the unspecified/empty message.
+pub fn to_event(msg: BuildMessage) -> Option<BuildEvent> {
+    // Every message carries the daemon's emit time; the log-bearing events keep
+    // it (formatted as a UTC time-of-day) so either renderer can prefix its lines
+    // with a timestamp.
+    let ts = fmt_time(msg.ts);
+    Some(match msg.msg? {
+        build_message::Msg::Started(s) => BuildEvent::Started(ev::BuildInfo {
+            app: s.app,
+            target: target_kind(s.target),
+            service_count: s.service_count,
+        }),
+        build_message::Msg::ServiceState(s) => BuildEvent::ServiceState(ev::ServiceUpdate {
+            service: s.service,
+            state: build_state(s.status),
+            detail: s.detail,
+        }),
+        build_message::Msg::Output(o) => {
+            // The proto carries raw bytes (stdout xor stderr) tagged with the
+            // service. Decode lossily and hand the TUI a trimmed line.
+            let (bytes, is_stderr) = if o.stderr.is_empty() {
+                (o.stdout, false)
+            } else {
+                (o.stderr, true)
+            };
+            let line = String::from_utf8_lossy(&bytes).trim_end().to_string();
+            BuildEvent::Output(ev::OutputChunk {
+                service: o.service,
+                line,
+                is_stderr,
+                ts,
+            })
+        }
+        build_message::Msg::Diagnostic(d) => BuildEvent::Diagnostic(ev::Diagnostic {
+            severity: if d.warning {
+                ev::Severity::Warning
+            } else {
+                ev::Severity::Error
+            },
+            summary: d.summary,
+            rendered: d.rendered,
+            fatal: d.fatal,
+        }),
+        build_message::Msg::Exit(e) => BuildEvent::Exit(e.code),
+        // For deployers reading the stream; the daemon also says where it
+        // wrote the manifest, as output.
+        build_message::Msg::Image(_) => return None,
+    })
+}
+
+/// Formats a build message's emit timestamp as `HH:MM:SS.mmm` (UTC) for the log
+/// prefix, or the empty string when a message carries no timestamp.
+fn fmt_time(ts: Option<prost_types::Timestamp>) -> String {
+    let Some(ts) = ts else {
+        return String::new();
+    };
+    let secs = ts.seconds.rem_euclid(86_400) as u64;
+    let millis = (ts.nanos / 1_000_000).clamp(0, 999) as u64;
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        secs / 3600,
+        (secs / 60) % 60,
+        secs % 60,
+        millis
+    )
+}
+
+fn target_kind(v: i32) -> ev::TargetKind {
+    use crate::daemon::pb::BuildTargetKind as T;
+    match T::try_from(v).unwrap_or(T::Unspecified) {
+        T::Dist | T::Unspecified => ev::TargetKind::Dist,
+        T::Oci => ev::TargetKind::Oci,
+        T::Docker => ev::TargetKind::Docker,
+    }
+}
+
+fn build_state(v: i32) -> ev::BuildState {
+    use crate::daemon::pb::BuildStatus as S;
+    match S::try_from(v).unwrap_or(S::Unspecified) {
+        S::Pending | S::Unspecified => ev::BuildState::Pending,
+        S::Building => ev::BuildState::Building,
+        S::Packaging => ev::BuildState::Packaging,
+        S::Done => ev::BuildState::Done,
+        S::Failed => ev::BuildState::Failed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::pb::{
+        BuildExit, BuildOutput, BuildServiceState, BuildStarted, BuildStatus, BuildTargetKind,
+    };
+
+    #[test]
+    fn maps_started() {
+        let msg = BuildMessage {
+            msg: Some(build_message::Msg::Started(BuildStarted {
+                app: "myapp".into(),
+                target: BuildTargetKind::Docker as i32,
+                service_count: 3,
+            })),
+            ts: None,
+        };
+        match to_event(msg).unwrap() {
+            BuildEvent::Started(i) => {
+                assert_eq!(i.app, "myapp");
+                assert_eq!(i.target, ev::TargetKind::Docker);
+                assert_eq!(i.service_count, 3);
+            }
+            other => panic!("expected Started, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn maps_service_state() {
+        let msg = BuildMessage {
+            msg: Some(build_message::Msg::ServiceState(BuildServiceState {
+                service: "users".into(),
+                status: BuildStatus::Building as i32,
+                detail: None,
+            })),
+            ts: None,
+        };
+        match to_event(msg).unwrap() {
+            BuildEvent::ServiceState(u) => {
+                assert_eq!(u.service, "users");
+                assert_eq!(u.state, ev::BuildState::Building);
+            }
+            other => panic!("expected ServiceState, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn maps_tagged_stderr_output() {
+        let msg = BuildMessage {
+            msg: Some(build_message::Msg::Output(BuildOutput {
+                stdout: Vec::new(),
+                stderr: b"boom\n".to_vec(),
+                service: "email".into(),
+            })),
+            // 01:02:03.400 UTC.
+            ts: Some(prost_types::Timestamp {
+                seconds: 3723,
+                nanos: 400_000_000,
+            }),
+        };
+        match to_event(msg).unwrap() {
+            BuildEvent::Output(o) => {
+                assert_eq!(o.service, "email");
+                assert!(o.is_stderr);
+                assert_eq!(o.line, "boom");
+                assert_eq!(o.ts, "01:02:03.400");
+            }
+            other => panic!("expected Output, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn maps_exit() {
+        let msg = BuildMessage {
+            msg: Some(build_message::Msg::Exit(BuildExit { code: 3 })),
+            ts: None,
+        };
+        assert!(matches!(to_event(msg), Some(BuildEvent::Exit(3))));
+    }
+
+    #[test]
+    fn unstamped_message_formats_to_empty() {
+        assert_eq!(fmt_time(None), "");
+    }
+}

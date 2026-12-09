@@ -1,0 +1,262 @@
+---
+title: "encore.gateway.match"
+toc: true
+---
+
+Request matchers for selecting which requests invoke a gateway middleware.
+
+Encore evaluates a [`Matcher`](/py/runtime/gateway-match#matcher) before a request reaches Python, so unmatched
+requests incur no Python overhead. Matching runs against the original request
+sent by the client, so header edits made by earlier middleware do not affect
+which later middleware are invoked.
+
+Combine matchers with `&`, `|`, and `~`, or with [`all_of`](/py/runtime/gateway-match#all_of), [`any_of`](/py/runtime/gateway-match#any_of), and
+[`not_`](/py/runtime/gateway-match#not_):
+
+```python
+from encore.gateway import match
+
+admin = match.path_prefix("/admin") & ~match.method("OPTIONS")
+bearer = match.header("authorization", match.prefix("Bearer "))
+either = match.service("billing", "orders") | match.route("GET", "/users/{id}")
+```
+
+## Classes
+
+### Cond
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L88" />
+
+```python
+class Cond:
+    def __init__(self, expr: dict[str, Any]) -> None: ...
+```
+
+A condition on a header, query parameter, or cookie value.
+
+Used with [`header`](/py/runtime/gateway-match#header), [`query`](/py/runtime/gateway-match#query), and [`cookie`](/py/runtime/gateway-match#cookie). For repeated fields, every
+condition except [`absent`](/py/runtime/gateway-match#absent) matches if any value satisfies it. Construct with
+the helper functions in this module.
+
+#### Cond.__init__
+
+Wrap a gateway Interest JSON condition expression.
+
+### Matcher
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L46" />
+
+```python
+class Matcher:
+    def __init__(self, expr: dict[str, Any]) -> None: ...
+```
+
+A condition evaluated against incoming gateway requests.
+
+Matches on service, route, HTTP method, path, headers, query parameters, or
+cookies. Construct with the helper functions in this module.
+
+#### Matcher.__init__
+
+Wrap a gateway Interest JSON matcher expression.
+
+## Functions
+
+### absent
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L250" />
+
+```python
+def absent() -> Cond
+```
+
+Match when the field is absent from the request.
+
+### all_of
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L129" />
+
+```python
+def all_of(*matchers: Matcher) -> Matcher
+```
+
+Match requests that satisfy all of `matchers`.
+
+Matches every request when called with no arguments.
+
+### any_of
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L137" />
+
+```python
+def any_of(*matchers: Matcher) -> Matcher
+```
+
+Match requests that satisfy at least one of `matchers`.
+
+Matches no requests when called with no arguments.
+
+### cookie
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L236" />
+
+```python
+def cookie(name: str, cond: Optional[Cond] = None) -> Matcher
+```
+
+Match requests where cookie `name` satisfies `cond`.
+
+When `cond` is `None`, matches if the cookie is present. Names are
+case-sensitive; values are compared as sent.
+
+### equals
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L255" />
+
+```python
+def equals(value: str) -> Cond
+```
+
+Match when the field's value equals `value`.
+
+### header
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L218" />
+
+```python
+def header(name: str, cond: Optional[Cond] = None) -> Matcher
+```
+
+Match requests where header `name` satisfies `cond`.
+
+When `cond` is `None`, matches if the header is present. Header names
+are case-insensitive; values are compared as sent.
+
+### method
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L169" />
+
+```python
+def method(*methods: str) -> Matcher
+```
+
+Match requests using any of the given HTTP `methods` (for example, `"POST"`).
+
+`"GET"` matches `HEAD` requests too, since services answer `HEAD` with
+the `GET` handler; the middleware still sees `HEAD` as the request's
+method.
+
+### not_
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L145" />
+
+```python
+def not_(matcher: Matcher) -> Matcher
+```
+
+Match requests that do not satisfy `matcher` (same as `~matcher`).
+
+### one_of
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L265" />
+
+```python
+def one_of(*values: str) -> Cond
+```
+
+Match when the field's value is one of `values`.
+
+### path
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L179" />
+
+```python
+def path(path: str) -> Matcher
+```
+
+Match requests whose path equals [`path`](/py/runtime/gateway-match#path).
+
+Paths are matched as the gateway router matches them, each segment
+percent-decoded (`/a%3Ab` is `/a:b`), so write [`path`](/py/runtime/gateway-match#path) decoded too.
+A trailing slash is ignored, matching the gateway router's behavior.
+
+### path_glob
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L199" />
+
+```python
+def path_glob(glob: str) -> Matcher
+```
+
+Match requests whose path matches `glob`.
+
+`*` matches a single path segment and `**` matches zero or more
+segments (for example, `/users/*/posts/**`). Like [`path`](/py/runtime/gateway-match#path), it
+matches the path with each segment percent-decoded, so write `glob`
+decoded too.
+
+### path_prefix
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L189" />
+
+```python
+def path_prefix(prefix: str) -> Matcher
+```
+
+Match requests whose path starts with [`prefix`](/py/runtime/gateway-match#prefix) on a segment boundary.
+
+For example, `/admin` matches `/admin` and `/admin/users`, but not
+`/administrators`. Like [`path`](/py/runtime/gateway-match#path), it matches the path with each
+segment percent-decoded, so write [`prefix`](/py/runtime/gateway-match#prefix) decoded too.
+
+### prefix
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L260" />
+
+```python
+def prefix(prefix: str) -> Cond
+```
+
+Match when the field's value starts with [`prefix`](/py/runtime/gateway-match#prefix) (for example, `"Bearer "`).
+
+### present
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L245" />
+
+```python
+def present() -> Cond
+```
+
+Match when the field is present on the request.
+
+### query
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L227" />
+
+```python
+def query(name: str, cond: Optional[Cond] = None) -> Matcher
+```
+
+Match requests where query parameter `name` satisfies `cond`.
+
+When `cond` is `None`, matches if the parameter is present. Names are
+case-sensitive; values are percent-decoded before comparison.
+
+### regex
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L270" />
+
+```python
+def regex(pattern: str) -> Cond
+```
+
+Match when `pattern` matches the field's entire value.
+
+Uses RE2 syntax (not Python's `re`) because Encore evaluates matchers
+before requests reach Python. An invalid pattern causes [`gateway.serve`](/py/runtime/gateway#serve)
+to fail.
+
+### route
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L155" />
+
+```python
+def route(method: Optional[str], template: str) -> Matcher
+```
+
+Match requests routed by the gateway route `template` and HTTP [`method`](/py/runtime/gateway-match#method).
+
+For example, `route("GET", "/users/{id}")`. Pass `method=None` to match
+any HTTP method. Parameter names are ignored during matching, so
+`/users/{user_id}` matches the same route as `/users/{id}`. A method of
+`"GET"` matches `HEAD` requests too, as for [`method`](/py/runtime/gateway-match#method).
+
+### service
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L150" />
+
+```python
+def service(*services: str) -> Matcher
+```
+
+Match requests routed to any of the given `services`.

@@ -1,0 +1,8 @@
+{
+  "name": "configs",
+  "lang": "go",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "configs" }],
+    "expose": [{ "gateway": "api", "path": "/{*rest}" }]
+  }
+}

@@ -1,0 +1,203 @@
+/* What every view shares, in the look of Encore's dashboards: the colours,
+   type and shapes of the webapp's @encoredev/ui, under its names
+   (packages/ui/src/assets/colors.css and global.css). The host gives the
+   light or dark mode, and its fonts where it gives them (--font-sans and
+   --font-mono, set on :root by bridge.js); the colours stay Encore's, so a
+   status or a span reads the same in every host.
+
+   Shared by the CLI's views and Encore Cloud's, which keeps a copy: edit it
+   here, in the encore repo, and sync the copy (see README.md). */
+:root {
+  color-scheme: light dark;
+
+  --bg-base: light-dark(oklch(1 0 0), #111111);
+  /* A quiet fill: table headers, code, a panel's header strip. */
+  --bg-neutral: light-dark(oklch(0.97 0 0), oklch(0.269 0 0));
+  /* A hovered or selected row. */
+  --bg-hover: light-dark(oklch(0.97 0 0), oklch(0.371 0 0));
+  --bg-control: light-dark(oklch(0.922 0 0), oklch(1 0 0 / 15%));
+
+  --text-default: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+  --text-subdued: light-dark(oklch(0.556 0 0), oklch(0.708 0 0));
+
+  --border-default: light-dark(oklch(0.922 0 0), oklch(1 0 0 / 10%));
+  /* A field's edge: 3:1 against the page in both modes. */
+  --border-control: light-dark(oklch(0.64 0 0), oklch(1 0 0 / 36%));
+  --focus: light-dark(oklch(0.556 0 0), oklch(0.708 0 0));
+
+  /* The hues, deep enough to read on white, light enough on Encore black. */
+  --red: light-dark(#dc2626, #f05c48);
+  --green: light-dark(#4d7c0f, #afe401);
+  --yellow: light-dark(#b8860b, #f4bf75);
+  --cyan: light-dark(#0086b3, #66d9ef);
+  --blue: light-dark(#0366d6, #68abfc);
+  --purple: light-dark(#6f42c1, #ae81ff);
+  --teal: light-dark(#0f766e, #4fd1b5);
+
+  --positive: var(--green);
+  --negative: var(--red);
+  --info: var(--blue);
+  /* A warning's dot or tint; its text is --text-warning, which reads on white. */
+  --warning: light-dark(oklch(0.828 0.189 84.429), #f4bf75);
+  --text-warning: light-dark(#8f6a00, #f4bf75);
+
+  /* The trace viewer's hairlines: --border-default is too faint for them. */
+  --trace-rule: light-dark(#8f8f8f, #676767);
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --text-ui: 13px;
+  --text-xs: 12px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 5%);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: var(--bg-base);
+  color: var(--text-default);
+  font-family: var(--font-sans);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+
+main { padding: 12px 14px; }
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  min-height: 32px;
+}
+header h1 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Buttons: outlined; .primary is filled in the text colour. */
+button {
+  font: inherit;
+  font-weight: 500;
+  color: var(--text-default);
+  background: light-dark(var(--bg-base), color-mix(in srgb, var(--bg-control) 30%, transparent));
+  border: 1px solid light-dark(var(--border-default), var(--border-control));
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+  min-height: 32px;
+  padding: 0 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button:hover { background: light-dark(var(--bg-hover), color-mix(in srgb, var(--bg-control) 50%, transparent)); }
+button.primary {
+  background: var(--text-default);
+  color: var(--bg-base);
+  border-color: var(--text-default);
+}
+button.primary:hover { background: color-mix(in srgb, var(--text-default) 90%, transparent); }
+button:disabled { opacity: 0.5; cursor: default; }
+
+/* Fields. */
+input, select, textarea {
+  font: inherit;
+  color: inherit;
+  background: light-dark(transparent, color-mix(in srgb, var(--bg-control) 30%, transparent));
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+  min-height: 32px;
+  padding: 4px 10px;
+}
+input[type="checkbox"] { min-height: 0; padding: 0; box-shadow: none; accent-color: var(--text-default); }
+input::placeholder, textarea::placeholder { color: var(--text-subdued); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+code, .mono { font-family: var(--font-mono); font-size: var(--text-xs); }
+.num { text-align: right; font-family: var(--font-mono); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.muted { color: var(--text-subdued); }
+.danger { color: var(--negative); }
+.success { color: var(--positive); }
+.warning { color: var(--text-warning); }
+.hidden { display: none !important; }
+a { color: var(--text-default); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+
+/* A panel: a bordered box, as the dashboards draw a card. A table in one
+   scrolls sideways rather than squeezing its columns. */
+.panel {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  overflow-x: auto;
+}
+.panel > p { margin: 0; padding: 8px 12px; border-top: 1px solid var(--border-default); }
+
+/* Tables: a quiet header strip and hairlines between the rows. */
+table { width: 100%; border-collapse: collapse; }
+thead { background: color-mix(in srgb, var(--bg-neutral) 40%, transparent); }
+th {
+  text-align: left; font-weight: 400; white-space: nowrap;
+  color: color-mix(in srgb, var(--text-default) 80%, transparent);
+  height: 36px; padding: 0 12px;
+}
+td { height: 36px; padding: 6px 12px; border-top: 1px solid var(--border-default); white-space: nowrap; }
+th.num { font-family: inherit; font-size: inherit; }
+tbody tr[tabindex] { cursor: pointer; }
+tbody tr[tabindex]:hover { background: color-mix(in srgb, var(--bg-neutral) 40%, transparent); }
+tbody tr:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* A status as a tinted badge, or as a dot beside its text. A badge's text
+   is its tone taken a little toward the text colour: 4.5:1 on the tint. */
+.badge {
+  --tone: var(--text-subdued);
+  display: inline-block; white-space: nowrap;
+  font-size: var(--text-xs); font-weight: 500; line-height: 16px;
+  padding: 1px 6px; border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
+  color: color-mix(in srgb, var(--tone) 85%, var(--text-default));
+}
+.badge.ok { --tone: var(--positive); }
+.badge.error { --tone: var(--negative); }
+.badge.info { --tone: var(--info); }
+.badge.warn { --tone: var(--warning); color: var(--text-warning); }
+span.dot {
+  display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%;
+  background: color-mix(in srgb, var(--text-subdued) 50%, transparent);
+}
+span.dot.ok { background: var(--positive); }
+span.dot.warn { background: var(--warning); }
+span.dot.error { background: var(--negative); }
+span.dot.info { background: var(--info); }
+
+/* Code, output and long values. */
+.code {
+  font-family: var(--font-mono); font-size: var(--text-xs); line-height: 20px;
+  padding: 10px 12px; border: 1px solid var(--border-default); border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg-neutral) 40%, transparent);
+  white-space: pre-wrap; word-break: break-word;
+}
+
+.message {
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  color: var(--text-subdued);
+  white-space: pre-wrap;
+}
+.message.error {
+  color: color-mix(in srgb, var(--negative) 85%, var(--text-default));
+  border-color: color-mix(in srgb, var(--negative) 30%, transparent);
+  background: color-mix(in srgb, var(--negative) 5%, transparent);
+}

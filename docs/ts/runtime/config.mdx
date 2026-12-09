@@ -1,20 +1,262 @@
 ---
-title: encore.dev/config
-lang: ts
+title: "@encore.dev/sdk/config"
 toc: true
 ---
 
+## Classes
+
+<!-- symbol-start: Duration -->
+### Duration
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/value.ts#L30" />
+
+A non-negative length of time, written in config files as one or more
+number-and-unit pairs such as `"30s"`, `"250ms"`, or `"1h30m"`. Supported
+units are `ns`, `us`, `ms`, `s`, `m`, and `h` (matching Go's
+`time.ParseDuration`, without a leading sign).
+
+#### Example
+
+```ts
+interface Checkout { paymentTimeout: Duration }
+setTimeout(retry, checkout().paymentTimeout.milliseconds);
+```
+
+#### Properties
+
+##### ~encore.duration?
+
+`readonly optional ~encore.duration?: true`
+
+Type brand used by Encore's parser to identify duration fields in a config
+type. Never set at runtime.
+
+#### Accessors
+
+##### milliseconds
+
+###### Get Signature
+
+`get milliseconds(): number`
+
+Returns the duration in milliseconds (suitable for `setTimeout`).
+
+###### Returns
+
+`number`
+
+##### seconds
+
+###### Get Signature
+
+`get seconds(): number`
+
+Returns the duration in seconds.
+
+###### Returns
+
+`number`
+
+#### Methods
+
+##### toJSON()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/value.ts#L101" />
+
+`toJSON(): string`
+
+###### Returns
+
+`string`
+
+##### toString()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/value.ts#L79" />
+
+`toString(): string`
+
+Formats the duration in config-file syntax (e.g. `"1h30m"`, `"250ms"`, `"0s"`).
+
+###### Returns
+
+`string`
+
+##### ofMilliseconds()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/value.ts#L61" />
+
+`static ofMilliseconds(ms): Duration`
+
+Creates a duration of `ms` milliseconds.
+
+###### Parameters
+
+###### ms
+
+`number`
+
+###### Returns
+
+[`Duration`](#duration)
+
+##### parse()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/value.ts#L44" />
+
+`static parse(text): Duration`
+
+Parses a duration string and throws if the format is invalid.
+
+###### Parameters
+
+###### text
+
+`string`
+
+###### Returns
+
+[`Duration`](#duration)
+
+<!-- symbol-end -->
+
 ## Interfaces
 
+<!-- symbol-start: Config() -->
+### Config()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L47" />
+
+A typed configuration value defined in config files alongside your code and
+hot-reloaded while the app runs. Call the handle to read the current value.
+
+Declare a config with [config](#config-1), passing its TypeScript type as the
+type argument. Encore derives a schema from that type and validates config
+files against it before delivering values to your code.
+
+```ts
+import { config, type Min, type Max, type Duration } from "@encore.dev/sdk/config";
+
+interface Checkout {
+  // Maximum number of items in an order.
+  maxItems: number & Int & Min<1> & Max<500>;
+  currencies?: string[];
+  paymentTimeout: Duration;
+}
+
+export const checkout = config<Checkout>("checkout");
+
+if (items.length > checkout().maxItems) { ... }
+```
+
+# Config files
+
+Values live in a file named after the config — `checkout.config.toml` or
+`.json` — next to the declaring service's `encore.service.json` (or next to
+`encore.app.json` for a shared or global config). Environment-specific
+overlay files override the base file:
+- `checkout.production.config.toml` for all environments of a given type
+- `checkout.@prod-eu.config.toml` for a single named environment
+- `checkout.user.config.toml` (gitignored) for local overrides during
+  `encore run` (ignored in tests)
+
+Calling the config returns a snapshot that remains the same object until the
+value changes. Because values can update at runtime without a restart, call
+the config where you use it rather than caching the result, or subscribe
+with [Config.onChange](#onchange).
+
+#### Type Parameters
+
+##### T
+
+`T`
+
+`Config(): T`
+
+Returns the current config value.
+
+#### Returns
+
+`T`
+
+#### Properties
+
+##### name
+
+`readonly name: string`
+
+The name the config was declared with.
+
+#### Methods
+
+##### onChange()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L61" />
+
+`onChange(listener): () => void`
+
+Registers a `listener` invoked whenever the config value changes while the
+app is running. Returns an unsubscribe function (the subscription stays
+active even if you discard the returned function). Rapid updates are
+coalesced so the listener receives the latest value once. Does not keep
+the process alive.
+
+###### Parameters
+
+###### listener
+
+(`value`) => `void`
+
+###### Returns
+
+() => `void`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ConfigOptions -->
+### ConfigOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L65" />
+
+Options for declaring a config with [config](#config-1).
+
+#### Properties
+
+##### scope?
+
+`optional scope?: "service" | "shared" | "global"`
+
+Controls which services own and can read the config. Must be a string
+literal so Encore can resolve it statically:
+
+- `"service"` (default): scoped to the declaring service, which has its
+  own value. Two services may declare configs with the same name. Must be
+  declared inside a service.
+- `"shared"`: app-wide with a single value; each service that reads it is
+  recorded as a consumer. May be declared outside a service.
+- `"global"`: app-wide with a single value available to every service
+  without tracking per-service usage. May be declared outside a service.
+
+Each config name has a single scope across the app, just like secrets: a
+name declared as `shared` or `global` cannot also be declared as a
+service-scoped config.
+
+##### tags?
+
+`optional tags?: Record<string, string>`
+
+Static string-literal tags that classify the config for policy checks
+(e.g. `{data: "pci"}`). Keys and values may contain lowercase letters,
+digits, `_`, and `-`, up to 63 characters. Keys must start with a letter
+and cannot start with the reserved prefix `encore`. At most 32 tags.
+
+***
+
+<!-- symbol-end -->
+
 <!-- symbol-start: Secret() -->
-### Secret() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/config/secrets.ts#L18" />
+### Secret()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/secrets.ts#L19" />
 
-Secret represents a single secret value that is loaded
-into the application. It is strongly typed for that secret,
-so that you can write functions which expect a specific one.
+Represents a single secret loaded into the application. It is strongly typed
+to its secret name so functions can require a specific secret.
 
-You can use [AnySecret](#anysecret) to represent any secret without knowing
-it's name.
+Use [AnySecret](#anysecret) to accept any secret regardless of its name.
+
+`T` is the secret's value type (only `string` is supported).
 
 #### Example
 
@@ -30,20 +272,38 @@ function doFoo(s: Secret<"foo">): void {
 
 `Name` *extends* `string`
 
-`Secret(): string`
+##### T
 
-Returns the current value of the secret.
+`T` *extends* `string` = `string`
 
-Encore will periodically refresh the value of the secret, so this
-value may change over time and could be stale for upto a couple of
-minutes. If you need to ensure you have the latest value, use
-`latest`.
+`Secret(): T`
+
+Returns the value of the secret.
+
+The value is loaded once per process and does not change while it is
+running; updated values take effect when the service restarts.
+
+Locally (`encore run`, `encore test`), an unset secret returns `""` so
+checks like `if (!apiKey())` can skip unconfigured integrations. In all
+other environments, reading an unset secret throws an `Error` naming it.
 
 #### Returns
 
-`string`
+`T`
 
 #### Properties
+
+##### ~encore.secret?
+
+`readonly optional ~encore.secret?: true`
+
+Type brand used by Encore's parser to detect secret fields inside a config
+type. Never set at runtime.
+
+When used in a config interface, `apiKey: Secret<"StripeKey">` references
+the secret with that name in the config's scope (the declaring service for
+a service config, or the app for a shared or global config). The secret
+itself must still be declared with [secret](#secret-1).
 
 ##### name
 
@@ -51,30 +311,342 @@ minutes. If you need to ensure you have the latest value, use
 
 The name of the secret.
 
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: SecretOptions -->
+### SecretOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/secrets.ts#L58" />
+
+Options for declaring a secret with [secret](#secret-1). Values must be literals
+so Encore's parser can inspect them statically.
+
+#### Properties
+
+##### description?
+
+`optional description?: string`
+
+Human-readable description of the secret (what it is, who issues it, and
+how to rotate it), displayed wherever secret values are managed. A doc
+comment on the declaration takes precedence if both are present.
+
+##### scope?
+
+`optional scope?: "service" | "shared" | "global"`
+
+Controls which services own and can read the secret. Must be a string
+literal so Encore can resolve it statically:
+
+- `"service"` (default): scoped to the declaring service. Two services may
+  declare secrets with the same name and hold independent values, avoiding
+  accidental collisions or silent reuse. Must be declared inside a
+  service; Encore reports an error otherwise.
+- `"shared"`: app-wide and readable from any service, with each reading
+  service recorded as a consumer. May be declared outside a service. Use
+  this only when multiple services genuinely share a value — widening a
+  secret's scope later is easier than narrowing it.
+- `"global"`: app-wide with a single value available to every service
+  without requiring per-service grants. May be declared outside a service.
+
+##### tags?
+
+`optional tags?: Record<string, string>`
+
+Static string-literal tags that classify the secret for policy checks
+(e.g. `{data: "pci"}`). Keys and values may contain lowercase letters,
+digits, `_`, and `-`, up to 63 characters. Keys must start with a letter
+and cannot start with the reserved prefix `encore`. At most 32 tags.
+
 <!-- symbol-end -->
 
 ## Type Aliases
 
 <!-- symbol-start: AnySecret -->
-### AnySecret <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/config/secrets.ts#L39" />
+### AnySecret
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/secrets.ts#L52" />
 
 `type AnySecret = Secret<string>`
 
-AnySecret is a type which can be used to represent any [Secret](#secret)
-without knowing its name.
+Represents any [Secret](#secret) without requiring a specific name.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Int -->
+### Int
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L224" />
+
+```ts
+type Int = {
+  ~encore.int?: true;
+};
+```
+
+Requires a `number` config field to be an integer (`number & Int`). See [Min](#min).
+
+#### Properties
+
+##### ~encore.int?
+
+`readonly optional ~encore.int?: true`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Max -->
+### Max
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L221" />
+
+```ts
+type Max<N> = {
+  ~encore.max?: N;
+};
+```
+
+Requires a `number` config field to be at most `N` (`number & Max<500>`). See [Min](#min).
+
+#### Type Parameters
+
+##### N
+
+`N` *extends* `number`
+
+#### Properties
+
+##### ~encore.max?
+
+`readonly optional ~encore.max?: N`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MaxItems -->
+### MaxItems
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L239" />
+
+```ts
+type MaxItems<N> = {
+  ~encore.max_items?: N;
+};
+```
+
+Requires an array config field to have at most `N` items (`string[] & MaxItems<10>`).
+
+#### Type Parameters
+
+##### N
+
+`N` *extends* `number`
+
+#### Properties
+
+##### ~encore.max\_items?
+
+`readonly optional ~encore.max_items?: N`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MaxLen -->
+### MaxLen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L230" />
+
+```ts
+type MaxLen<N> = {
+  ~encore.max_len?: N;
+};
+```
+
+Requires a `string` config field to be at most `N` characters long (`string & MaxLen<64>`).
+
+#### Type Parameters
+
+##### N
+
+`N` *extends* `number`
+
+#### Properties
+
+##### ~encore.max\_len?
+
+`readonly optional ~encore.max_len?: N`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Min -->
+### Min
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L218" />
+
+```ts
+type Min<N> = {
+  ~encore.min?: N;
+};
+```
+
+Requires a `number` config field to be at least `N`, written as an
+intersection (`number & Min<1>`). Validated by Encore against config files;
+at runtime the field is a plain `number`.
+
+#### Type Parameters
+
+##### N
+
+`N` *extends* `number`
+
+#### Properties
+
+##### ~encore.min?
+
+`readonly optional ~encore.min?: N`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MinItems -->
+### MinItems
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L236" />
+
+```ts
+type MinItems<N> = {
+  ~encore.min_items?: N;
+};
+```
+
+Requires an array config field to have at least `N` items (`string[] & MinItems<1>`).
+
+#### Type Parameters
+
+##### N
+
+`N` *extends* `number`
+
+#### Properties
+
+##### ~encore.min\_items?
+
+`readonly optional ~encore.min_items?: N`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MinLen -->
+### MinLen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L227" />
+
+```ts
+type MinLen<N> = {
+  ~encore.min_len?: N;
+};
+```
+
+Requires a `string` config field to be at least `N` characters long (`string & MinLen<3>`).
+
+#### Type Parameters
+
+##### N
+
+`N` *extends* `number`
+
+#### Properties
+
+##### ~encore.min\_len?
+
+`readonly optional ~encore.min_len?: N`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Pattern -->
+### Pattern
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L233" />
+
+```ts
+type Pattern<S> = {
+  ~encore.pattern?: S;
+};
+```
+
+Requires a `string` config field to match the regular expression `S` (`string & Pattern<"^[A-Z]+$">`).
+
+#### Type Parameters
+
+##### S
+
+`S` *extends* `string`
+
+#### Properties
+
+##### ~encore.pattern?
+
+`readonly optional ~encore.pattern?: S`
 
 <!-- symbol-end -->
 
 ## Functions
 
+<!-- symbol-start: config() -->
+### config()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L104" />
+
+`function config<T>(name, opts?): Config<T>`
+
+Declares a [Config](#config), scoped by default to the declaring service (see
+[ConfigOptions.scope](#scope)). Must be a module-level `export const` with a
+string-literal name.
+
+#### Type Parameters
+
+##### T
+
+`T`
+
+#### Parameters
+
+##### name
+
+`string`
+
+##### opts?
+
+[`ConfigOptions`](#configoptions)
+
+#### Returns
+
+[`Config`](#config)\<`T`\>
+
+#### Example
+
+```ts
+// A config shared by several services.
+export const flags = config<Flags>("flags", {scope: "shared"});
+```
+
+***
+
+<!-- symbol-end -->
+
 <!-- symbol-start: secret() -->
-### secret() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/config/secrets.ts#L50" />
+### secret()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/secrets.ts#L121" />
 
-`function secret<Name>(name): Secret<Name>`
+`function secret<Name>(name, opts?): Secret<Name>`
 
-secret is used to load a single [Secret](#secret) into the application.
+Declares a [Secret](#secret), scoped by default to the declaring service. See
+[SecretOptions.scope](#scope-1) for app-wide secrets.
 
-If you wish to load multiple secrets at once, see `secrets`.
+A doc comment on the declaration (or the `description` option) is shown
+wherever secret values are managed.
 
 #### Type Parameters
 
@@ -88,16 +660,33 @@ If you wish to load multiple secrets at once, see `secrets`.
 
 `StringLiteral`\<`Name`\>
 
+##### opts?
+
+[`SecretOptions`](#secretoptions)
+
 #### Returns
 
 [`Secret`](#secret)\<`Name`\>
 
-#### Example
+#### Examples
 
 ```ts
-loading a single secret
- import {secret} from "encore.dev/config/secrets";
- const foo = secret<"foo">();
+// Loading a single secret.
+import {secret} from "@encore.dev/sdk/config";
+const foo = secret("foo");
+```
+
+```ts
+// A secret shared by several services.
+import {secret} from "@encore.dev/sdk/config";
+const signingKey = secret("SigningKey", {scope: "shared"});
+```
+
+```ts
+// Documenting a secret.
+const apiKey = secret("ApiKey", {
+  description: "Issued by Acme Pay. Rotate it in their portal under Settings → API.",
+});
 ```
 
 

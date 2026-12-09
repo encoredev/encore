@@ -1,0 +1,6 @@
+[postgres]
+default-driver = "external"
+
+[postgres.driver.external]
+type = "external"
+host = "localhost:5432"

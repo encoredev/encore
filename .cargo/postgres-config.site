@@ -1,0 +1,7 @@
+# Read by PostgreSQL's configure as a site script (CONFIG_SITE, set in
+# config.toml). PgDog's pg_internals runs that configure in its build script,
+# only to generate PostgreSQL's headers; nothing it builds links readline or
+# zlib, which only PostgreSQL's own client tools use. Without them a build
+# needs neither library's development files installed.
+with_readline=no
+with_zlib=no

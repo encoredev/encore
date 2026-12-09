@@ -1,0 +1,30 @@
+[package]
+name = "encore-gotypes"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_gotypes"
+path = "src/lib.rs"
+
+[dependencies]
+# The Go syntax parser this crate builds semantics over: the typed goast tree,
+# the FileSet position machinery, and //go:build constraint evaluation.
+encore-goparser = { path = "../encore_goparser" }
+# The incremental layer. This crate owns its own salsa inputs and queries;
+# consumers reach them through `&dyn salsa::Database` (there is no Db trait
+# here — see db.rs).
+salsa = "0.27.0"
+# Internal failures are typed errors; semantic failures are in-band values
+# (Ty::Invalid, ConstResult::Unresolved) and structural problems are
+# Diagnostic values on query results — never accumulated, never panicked.
+thiserror = "1.0.64"
+# `go list -deps -json` output is a stream of JSON objects; these decode the
+# six fields the dependency index needs and nothing else.
+serde = { version = "1.0.188", features = ["derive"] }
+serde_json = "1.0"
+
+[dev-dependencies]
+insta = { version = "1.38.0", features = ["yaml"] }
+# The go-list end-to-end test writes a throwaway module for a real toolchain.
+tempfile = "3"

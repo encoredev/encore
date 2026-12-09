@@ -1,0 +1,22 @@
+// The frontend client's tsconfig (sdk/frontend/tsconfig.json), for TypeDoc
+// (typedoc.frontend.json). TypeDoc runs on this package's TypeScript, which
+// predates the `DOM.AsyncIterable` lib the frontend names, and can't extend a
+// config naming it; `DOM.Iterable` is enough to read the declarations.
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "include": ["../../frontend/**/*.ts"],
+  "exclude": ["../../frontend/dist/**", "../../frontend/**/*.test.ts"],
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "rootDir": "../../frontend",
+    "noEmit": true,
+    "strict": true,
+    "allowSyntheticDefaultImports": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "types": []
+  }
+}

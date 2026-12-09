@@ -1,0 +1,18 @@
+encore-infra-proxy
+
+The Postgres pooler an Encore container image runs, as /encore/bin/infra-proxy,
+when its services use SQL databases.
+
+It embeds PgDog (https://github.com/pgdogdev/pgdog) through Encore's fork of
+it (https://github.com/encoredev/pgdog). PgDog is licensed under the GNU Affero
+General Public License, version 3, and so is this program as a whole; the
+license is in LICENSE, beside this file. The Encore source files it is built
+from are also licensed under the Mozilla Public License 2.0 on their own.
+
+Its complete source is public, at the Encore release this copy comes from:
+
+- Encore: https://github.com/encoredev/encore, at that release's tag. The
+  program is the crate crates/encore_infra_proxy, with the workspace crates it
+  depends on, and is built with `cargo xtask build-image-bins`.
+- PgDog: https://github.com/encoredev/pgdog, at the revision that release's
+  Cargo.lock names.

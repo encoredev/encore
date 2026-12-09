@@ -1,0 +1,13 @@
+[project]
+name = "reqctx-propagation-frontend"
+version = "0.1.0"
+description = "The frontend service of the Request Context propagation fixture"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi",
+    "encore-dev[httpx]",
+]
+
+# The Python SDK from the repo, with the separately built native runtime.
+[tool.uv.sources]
+encore-dev = { path = "../../../../sdk/py/infra", editable = true }

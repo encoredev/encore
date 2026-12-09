@@ -1,0 +1,10 @@
+# Merged into code scanning's default setup through the repository property
+# `github-codeql-config-file` (repo settings → custom properties).
+#
+# `#[napi]` structs expand to FFI glue that reconstructs `&mut Self` from a raw
+# pointer handed back by Node; CodeQL cannot prove the pointer valid and flags
+# every exported class. The query is excluded repo-wide: filters cannot be
+# scoped by path.
+query-filters:
+  - exclude:
+      id: rust/access-invalid-pointer

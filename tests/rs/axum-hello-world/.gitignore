@@ -1,0 +1,6 @@
+/target
+/.encore
+/dist
+
+# Encore
+secrets.user.toml

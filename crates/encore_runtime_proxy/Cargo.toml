@@ -1,0 +1,43 @@
+[package]
+name = "encore-runtime-proxy"
+version = "0.1.0"
+description = "The Encore runtime reverse proxy, routing requests to hosted services"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+[lib]
+name = "encore_runtime_proxy"
+path = "src/lib.rs"
+
+[dependencies]
+async-trait = "0.1"
+bytes = "1.12.1"
+# The headers the platform sends a cron job's run with, which mark one in the
+# feed. No features: only its constants are used.
+encore-reqauth = { path = "../encore_reqauth" }
+# The propagation check's mark and verdicts, shared with the gateway and the
+# SDK core. No features: it is plain functions.
+encore-telemetry = { path = "../encore_telemetry", version = "0.1.0" }
+http = "1.0"
+# With rustls, as encore-gateway has it: the two link into one binary, the
+# CLI, and pingora takes one TLS stack.
+pingora = { version = "0.9", features = ["proxy", "rustls"] }
+thiserror = "1.0"
+tokio = { version = "1.38", features = ["net", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+
+[dev-dependencies]
+# An HTTP/2 client and server for the h2c end-to-end test, which asserts the
+# proxy carries a gRPC-shaped call (streams + trailers) through untouched.
+h2 = "0.4"
+tokio = { version = "1.38", features = [
+    "io-util",
+    "macros",
+    "net",
+    "rt",
+    "rt-multi-thread",
+    "sync",
+    "time",
+] }

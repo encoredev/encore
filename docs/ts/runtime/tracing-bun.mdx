@@ -1,0 +1,40 @@
+---
+title: "@encore.dev/sdk/tracing/bun"
+toc: true
+---
+
+## Functions
+
+<!-- symbol-start: instrument() -->
+### instrument()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/tracing/bun.ts#L16" />
+
+`function instrument<WebSocketData, R>(options): Options<WebSocketData, R>`
+
+Instruments the callable routes and fetch fallback of one Bun server.
+Pass the returned options to Bun.serve (or server.reload). Does not mutate
+the supplied options, patch Bun, or instrument static routes or WebSocket
+messages. An upgrade handler may return without a Response.
+
+#### Type Parameters
+
+##### WebSocketData
+
+`WebSocketData` = `undefined`
+
+##### R
+
+`R` *extends* `string` = `never`
+
+#### Parameters
+
+##### options
+
+`Options`\<`WebSocketData`, `R`\>
+
+#### Returns
+
+`Options`\<`WebSocketData`, `R`\>
+
+
+<!-- symbol-end -->

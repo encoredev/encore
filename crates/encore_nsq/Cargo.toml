@@ -1,0 +1,26 @@
+[package]
+name = "encore-nsq"
+version = "0.1.0"
+description = "An NSQ client for Encore's Pub/Sub, and the NSQ protocol it shares with the local broker"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+# Encore-unaware: the SDK core publishes and subscribes through it, and the
+# local broker (`encore-infra-emu`) speaks its `protocol`. Publishes go to any
+# of several nsqds, found directly or through nsqlookupd.
+
+[dependencies]
+# Message bodies, and the buffers commands are written to.
+bytes = "1.5.0"
+# nsqlookupd's HTTP API. rustls, no OpenSSL.
+reqwest = { version = "0.13", default-features = false, features = ["query", "rustls"] }
+# IDENTIFY's body and answer, and nsqlookupd's answers.
+serde = { version = "1.0.193", features = ["derive"] }
+serde_json = "1.0.108"
+thiserror = "1.0.64"
+tokio = { version = "1.35.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tracing = "0.1.40"
+
+[dev-dependencies]
+tokio = { version = "1.35.1", features = ["full", "test-util"] }

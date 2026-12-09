@@ -1,0 +1,435 @@
+{
+  "resources": {
+    "frontends": {
+      "nextjs": {
+        "def": {
+          "gateways": ["api"],
+          "language": "TYPESCRIPT"
+        },
+        "name": "nextjs",
+        "service": "nextjs"
+      },
+      "spa": {
+        "def": {
+          "envVars": [
+            {
+              "name": "API_URL",
+              "records": [
+                {}
+              ]
+            },
+            {
+              "name": "PORT",
+              "records": [
+                {},
+                {},
+                {}
+              ]
+            }
+          ],
+          "gateways": ["api"],
+          "language": "TYPESCRIPT"
+        },
+        "name": "spa",
+        "static": {}
+      }
+    },
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "typescript"
+          }
+        ]
+      }
+    },
+    "metrics": {
+      "go.greetings": {
+        "counter": {},
+        "description": "Greetings served, by whether they were seeded.",
+        "labels": [
+          {
+            "description": "Seeded is whether it was read from the database, rather than the default.",
+            "key": "seeded"
+          }
+        ],
+        "name": "go.greetings",
+        "service": {
+          "service": "go"
+        },
+        "unit": "{greeting}"
+      },
+      "greeting.size": {
+        "description": "Size of a served greeting in bytes.",
+        "histogram": {},
+        "name": "greeting.size",
+        "shared": {},
+        "unit": "By"
+      },
+      "greetings.served": {
+        "counter": {},
+        "description": "Greetings served by every service. Declared here alone: the other\nservices bind it by name.",
+        "labels": [
+          {
+            "description": "\"database\" or \"default\".",
+            "key": "source"
+          }
+        ],
+        "name": "greetings.served",
+        "shared": {},
+        "unit": "{greeting}"
+      },
+      "python.greetings": {
+        "counter": {},
+        "description": "Greetings served.",
+        "labels": [
+          {
+            "description": "Whether it was read from the database, rather than the default.",
+            "key": "seeded"
+          }
+        ],
+        "name": "python.greetings",
+        "service": {
+          "service": "python"
+        },
+        "unit": "{greeting}"
+      },
+      "rust.greetings": {
+        "counter": {},
+        "description": "Greetings served, by whether they were seeded.",
+        "labels": [
+          {
+            "description": "Whether it was read from the database, rather than the default.",
+            "key": "seeded"
+          }
+        ],
+        "name": "rust.greetings",
+        "service": {
+          "service": "rust"
+        },
+        "unit": "{greeting}"
+      },
+      "typescript.greetings": {
+        "counter": {},
+        "description": "Greetings served, by whether they were seeded.",
+        "labels": [
+          {
+            "description": "Whether it was read from the database, rather than the default.",
+            "key": "seeded"
+          }
+        ],
+        "name": "typescript.greetings",
+        "service": {
+          "service": "typescript"
+        },
+        "unit": "{greeting}"
+      }
+    },
+    "services": {
+      "go": {
+        "def": {
+          "language": "GO",
+          "resourceUsage": {
+            "envVars": [
+              {
+                "name": "ENCORE_SERVICE",
+                "records": [
+                  {}
+                ]
+              },
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              },
+              {
+                "name": "PORT",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "metrics": [
+              {
+                "metric": "greetings.served",
+                "records": [
+                  {}
+                ]
+              },
+              {
+                "metric": "greeting.size",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "go_db",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "go"
+      },
+      "nextjs": {
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {
+            "envVars": [
+              {
+                "name": "API_URL",
+                "records": [
+                  {}
+                ]
+              }
+            ]
+          }
+        },
+        "name": "nextjs"
+      },
+      "python": {
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {
+            "envVars": [
+              {
+                "name": "ENCORE_SERVICE",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "metrics": [
+              {
+                "metric": "greetings.served",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "python_db",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "python"
+      },
+      "rust": {
+        "def": {
+          "language": "RUST",
+          "resourceUsage": {
+            "envVars": [
+              {
+                "name": "ENCORE_SERVICE",
+                "records": [
+                  {}
+                ]
+              },
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              },
+              {
+                "name": "PORT",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "metrics": [
+              {
+                "metric": "greetings.served",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "rust_db",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "rust"
+      },
+      "typescript": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "typescript",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {
+            "envVars": [
+              {
+                "name": "ENCORE_SERVICE",
+                "records": [
+                  {}
+                ]
+              },
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              },
+              {
+                "name": "PORT",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "metrics": [
+              {
+                "metric": "greetings.served",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "services": [
+              {
+                "records": [
+                  {
+                    "operations": [
+                      {
+                        "baseUrl": {}
+                      }
+                    ]
+                  }
+                ],
+                "service": "go"
+              },
+              {
+                "records": [
+                  {
+                    "operations": [
+                      {
+                        "baseUrl": {}
+                      }
+                    ]
+                  }
+                ],
+                "service": "python"
+              },
+              {
+                "records": [
+                  {
+                    "operations": [
+                      {
+                        "baseUrl": {}
+                      }
+                    ]
+                  }
+                ],
+                "service": "rust"
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "typescript_db",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "typescript"
+      }
+    },
+    "sqlDatabases": {
+      "go_db": {
+        "def": {
+          "doc": "db is this service's database. Encore's static analysis discovers the\ndeclaration, provisions the database, and applies the migrations in\n./migrations before the service starts. Each service in this app owns a\ndistinctly-named database so the four run side by side without colliding.",
+          "migrations": [
+            {
+              "description": "create_greetings",
+              "file": {},
+              "isUp": true,
+              "number": "1"
+            }
+          ],
+          "migrationsDir": {}
+        },
+        "name": "go_db"
+      },
+      "python_db": {
+        "def": {
+          "migrations": [
+            {
+              "description": "create_greetings",
+              "file": {},
+              "isUp": true,
+              "number": "1"
+            }
+          ],
+          "migrationsDir": {}
+        },
+        "name": "python_db"
+      },
+      "rust_db": {
+        "def": {
+          "migrations": [
+            {
+              "description": "create_greetings",
+              "file": {},
+              "isUp": true,
+              "number": "1"
+            }
+          ],
+          "migrationsDir": {}
+        },
+        "name": "rust_db"
+      },
+      "typescript_db": {
+        "def": {
+          "doc": "db is this service's database. Encore's static analysis discovers the\ndeclaration, provisions it, and applies the migrations in ./migrations before\nthe service starts. Each service in this app owns a distinctly-named database\nso the four run side by side without colliding.",
+          "migrations": [
+            {
+              "description": "create_greetings",
+              "file": {},
+              "isUp": true,
+              "number": "1"
+            }
+          ],
+          "migrationsDir": {}
+        },
+        "name": "typescript_db"
+      }
+    }
+  }
+}

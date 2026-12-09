@@ -1,0 +1,53 @@
+{
+  "resources": {
+    "contextFields": {
+      "user": {
+        "def": {},
+        "jsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"],\"additionalProperties\":false}",
+        "name": "user"
+      }
+    },
+    "gateways": {
+      "edge": {
+        "cors": {},
+        "name": "edge",
+        "routes": [
+          {
+            "path": "/users",
+            "service": "users"
+          },
+          {
+            "path": "/users/{*rest}",
+            "service": "users"
+          }
+        ],
+        "service": "edge"
+      }
+    },
+    "services": {
+      "edge": {
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {}
+        },
+        "name": "edge"
+      },
+      "users": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "users",
+              "prefix": "/users"
+            }
+          }
+        ],
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {}
+        },
+        "name": "users"
+      }
+    }
+  }
+}

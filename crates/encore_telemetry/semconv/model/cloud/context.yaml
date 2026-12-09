@@ -1,0 +1,10 @@
+file_format: definition/2
+attributes:
+  - key: encore.ctx
+    type: template[string]
+    stability: development
+    brief: The JSON value of an opt-in traced Request Context field.
+    note: >
+      The key is `encore.ctx.<name>`, where `<name>` is the declared field
+      name. These application-defined values may have high cardinality.
+    examples: ['"acme"', '{"id":42}']

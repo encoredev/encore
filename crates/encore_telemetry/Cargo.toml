@@ -1,0 +1,178 @@
+[package]
+name = "encore-telemetry"
+version = "0.1.0"
+description = "Telemetry for Encore: semantic conventions, OTLP, the log format and console writer, and the runtime's trace and metrics pipeline"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+[lib]
+name = "encore_telemetry"
+path = "src/lib.rs"
+# Generated docs quote proto snippets that are not Rust.
+doctest = false
+
+# `semconv` is always built. Each feature adds a module and what it needs, so
+# that, say, the parser's semantic conventions don't build an HTTP client.
+[features]
+# `otlp`: OTLP messages, gRPC services, and neutral items.
+otlp = ["dep:prost", "dep:tonic", "dep:tonic-prost"]
+# `otlp::server`: owned gRPC transport and public health.
+server = [
+    "otlp",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:libc",
+    "hyper-util/service",
+    "hyper-util/server-auto",
+    "dep:thiserror",
+    "dep:tokio",
+    "tokio/net",
+    "dep:tokio-util",
+    "tokio-util/rt",
+    "dep:tonic-health",
+]
+server-tls = ["server", "dep:rustls", "dep:tokio-rustls"]
+# `otlp::export`: destinations, and delivery with batching and retries.
+export = [
+    "otlp",
+    "dep:async-trait",
+    "dep:hyper-rustls",
+    "dep:hyper-util",
+    "dep:prost-types",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tower",
+    "dep:tracing",
+    "dep:webpki-roots",
+]
+# `otlp::export::destination_from_proto`: destinations from a runtime config.
+runtime-config = ["cloud-auth", "dep:encore-runtimecfg"]
+# Workload credentials are not linked by the base export feature.
+cloud-auth = ["export", "dep:aws-config", "dep:aws-credential-types", "dep:aws-sigv4", "dep:aws-smithy-http-client", "dep:gcloud-auth", "dep:sha2"]
+# `redaction`: apply runtime recording policy to telemetry copies.
+redaction = ["dep:encore-runtimecfg", "dep:flate2", "dep:form_urlencoded", "dep:http", "dep:prost-reflect", "dep:serde", "dep:serde_json"]
+# `log_format`: encoding and parsing log lines.
+# `Encoder::for_cloud` with `runtime-config`.
+log-format = ["dep:chrono", "dep:colored", "dep:serde_json"]
+# `console`: the console writer. Linked into the SDK core's host libraries and
+# the static musl binaries (supervisor, gateway, infra proxy): no C code.
+console = ["log-format", "dep:libc", "dep:parking_lot", "dep:serde_json"]
+# `console::tracing`, a `tracing_subscriber` layer writing events.
+console-tracing = ["console", "dep:tracing", "dep:tracing-subscriber"]
+# `console::testing::Shared`, an output tests read back.
+console-testing = ["console"]
+# The trace and metrics pipeline: the crate's root.
+pipeline = [
+    "runtime-config",
+    "dep:async-trait",
+    "dep:encore-os",
+    "dep:encore-runtimecfg",
+    "dep:futures-util",
+    "dep:log",
+    "dep:opentelemetry",
+    "dep:percent-encoding",
+    "dep:rand",
+    "dep:rustc-hash",
+    "dep:serde_json",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tokio-util",
+]
+
+[dependencies]
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"], optional = true }
+aws-config = { version = "=1.12.0", default-features = false, features = ["rt-tokio", "credentials-process", "sso"], optional = true }
+aws-credential-types = { version = "=1.3.0", optional = true }
+aws-sigv4 = { version = "=1.6.0", default-features = false, features = ["sign-http"], optional = true }
+aws-smithy-http-client = { version = "=1.5.0", default-features = false, features = ["rustls-aws-lc"], optional = true }
+gcloud-auth = { version = "=1.5.0", default-features = false, features = ["external-account", "jwt-aws-lc-rs", "rustls-tls"], optional = true }
+sha2 = { version = "0.10", optional = true }
+async-trait = { version = "0.1", optional = true }
+chrono = { version = "0.4.31", default-features = false, features = ["clock", "std"], optional = true }
+colored = { version = "2.1.0", optional = true }
+encore-os = { path = "../encore_os", version = "0.1.0", optional = true }
+# The pipeline's resource, and `Environment.cloud`, which picks the log
+# encoder.
+encore-runtimecfg = { path = "../encore_runtimecfg", version = "0.1.0", optional = true }
+flate2 = { version = "1", optional = true }
+form_urlencoded = { version = "1", optional = true }
+futures-util = { version = "0.3.31", optional = true }
+http = { version = "1", optional = true }
+log = { version = "0.4.20", optional = true }
+opentelemetry = { version = "0.33", default-features = false, features = ["trace", "logs", "metrics"], optional = true }
+# The console writer's output lock, which spins before it parks.
+parking_lot = { version = "0.12", optional = true }
+percent-encoding = { version = "2.3.1", optional = true }
+prost = { version = "0.14", optional = true }
+prost-reflect = { version = "0.16", optional = true }
+# `google.rpc.RetryInfo` in gRPC status details.
+prost-types = { version = "0.14", optional = true }
+hyper = { version = "1", features = ["server", "http2"], optional = true }
+# TLS is rustls with `aws-lc-rs`, named where each client is built
+# (`otlp::export::tls`): it has the post-quantum key exchange `ring` lacks,
+# and naming one keeps rustls from having to pick between the two. See
+# DEVELOPING.md.
+hyper-rustls = { version = "0.27", default-features = false, features = [
+    "http2",
+    "logging",
+    "native-tokio",
+    "tls12",
+], optional = true }
+# Names the gRPC connector's type.
+hyper-util = { version = "0.1", features = ["client-legacy", "tokio"], optional = true }
+rand = { version = "0.8.5", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
+rustc-hash = { version = "2.1", optional = true }
+rustls = { version = "0.23", default-features = false, features = [
+    "aws_lc_rs",
+    "logging",
+    "prefer-post-quantum",
+    "std",
+    "tls12",
+], optional = true }
+serde = { version = "1", optional = true }
+# Floats parse back to the value they were printed from.
+serde_json = { version = "1.0.108", features = ["float_roundtrip", "raw_value"], optional = true }
+thiserror = { version = "1.0.64", optional = true }
+tokio = { version = "1.38", features = ["macros", "rt", "sync", "time"], optional = true }
+tokio-util = { version = "0.7.10", optional = true }
+tonic = { version = "0.14", optional = true }
+tonic-health = { version = "0.14", optional = true }
+# The codec the generated OTLP services encode with.
+tonic-prost = { version = "0.14", optional = true }
+tower = { version = "0.5", features = ["util"], optional = true }
+# Export diagnostics use the application's tracing subscriber.
+tracing = { version = "0.1", optional = true }
+tracing-subscriber = { version = "0.3", default-features = false, features = [
+    "registry",
+    "std",
+], optional = true }
+webpki-roots = { version = "1", optional = true }
+
+# Unix accept errors, console fork handling, and stderr without std's lock.
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
+[dev-dependencies]
+bytes = "1.5"
+h2 = "0.4"
+http = "1"
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "matched-path", "original-uri", "query", "tokio", "tracing"] }
+proptest = "1.7.0"
+prost-types = "0.14"
+rcgen = "0.14"
+tempfile = "3"
+tokio = { version = "1.38", features = ["full", "test-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+# Match the Python SDK's transitive Tonic TLS features.
+tonic = { version = "0.14", features = ["tls-native-roots", "tls-aws-lc"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = [
+    "registry",
+    "std",
+] }
+# Local tests enable every feature. Keep this self-dependency path-only so
+# packaging does not require this package to already exist in the registry.
+encore-telemetry = { path = ".", features = ["pipeline", "console-tracing", "console-testing", "redaction"] }

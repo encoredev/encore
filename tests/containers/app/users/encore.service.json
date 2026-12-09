@@ -1,0 +1,16 @@
+{
+  "name": "users",
+  "lang": "go",
+  "build": {
+    "cmd": ["sh", "-c", "CGO_ENABLED=0 GOOS=linux go build -o \"$ENCORE_OUTPUT_DIR/users\" ."],
+    "docker": { "base_image": "docker.io/library/busybox:glibc" }
+  },
+  "start": ["/app/users"],
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/users" }],
+    "expose": [
+      { "gateway": "api", "path": "/users" },
+      { "gateway": "api", "path": "/users/{*rest}" }
+    ]
+  }
+}

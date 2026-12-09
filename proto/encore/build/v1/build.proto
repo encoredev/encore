@@ -1,0 +1,252 @@
+syntax = "proto3";
+
+package encore.build.v1;
+
+option go_package = "encr.dev/proto/encore/build/v1";
+
+// BuildInfo is what one `encore build` produced: a graph of image layers,
+// each service's place in it, and the images built from it.
+//
+// `encore build --metadata-out` writes it as `build_info`, beside the app
+// metadata the build was made from (`meta`, an encore.parser.meta.v2.Data)
+// and its `repo_info`.
+//
+// An image for any set of the services is made from the graph: each
+// service's layer and every layer it requires, stacked base first, under a
+// container spec naming that set's processes.
+message BuildInfo {
+  // The source revision the build was made from, when known.
+  optional string revision = 1;
+  // The version of Encore that built it.
+  string encore_version = 2;
+  // The platform every layer was built for, e.g. "linux/amd64".
+  string platform = 3;
+  // Each service's own layer, by service name. The service needs that layer
+  // and every layer it requires. A service of an image the docker buildx
+  // backend built has none, since buildx reports no layers.
+  map<string, string> services = 4;
+  // Every layer of the graph, by digest.
+  map<string, Layer> layers = 5;
+  // The images the build delivered, each one composition of the graph.
+  repeated Image images = 6;
+  // The static frontends (encore.frontend.json) the build built, sorted by
+  // name: none unless it was asked to (`--frontends-out`, or `dist`'s own
+  // directory). A deployer serves their files where it likes, such as from a
+  // CDN; no image holds them.
+  repeated Frontend frontends = 7;
+}
+
+// Frontend is the files the build made of a static frontend.
+message Frontend {
+  // The frontend's name.
+  string name = 1;
+  // The absolute path of the directory its files were written to:
+  // <frontends-out>/<name>.
+  string path = 2;
+  // The digest of its files, "sha256:<hex>": of each file, in the order of
+  // their paths relative to `path` ('/'-separated, compared as bytes), its
+  // path, a NUL byte, its size as an unsigned 64-bit little-endian integer
+  // and its contents. The same files make the same digest wherever they
+  // were written.
+  string digest = 3;
+  // The absolute path of the JSON file of how its files are to be served:
+  // <frontends-out>/<name>.serving.json, beside `path` rather than in it. Its
+  // object has "gateways" (the gateways the frontend calls, which its
+  // rewrites and its content security policy's "encore://gateways" sources
+  // name) and its serving rules: "trailing_slash" ("auto", "always" or
+  // "never"), and when set "not_found", "redirects", "rewrites", "headers",
+  // "content_security_policy" and "files" (build ADR 0009).
+  string serving = 4;
+}
+
+// Layer is one node of the graph.
+message Layer {
+  LayerKind kind = 1;
+  // The layers it needs beneath it, by digest. Empty for a base image, and
+  // for a layer that runs on nothing else.
+  repeated string requires = 2;
+
+  oneof content {
+    // A layer the build made.
+    Blob blob = 3;
+    // A whole base image. Its layers, and its config (such as PATH and the
+    // user), come from its registry.
+    BaseImage base = 4;
+  }
+}
+
+// Blob is a layer the build made, stored by its digest.
+message Blob {
+  // The uncompressed tar's digest, as an image config's diff_ids name it.
+  string diff_id = 1;
+  // The compressed blob's size, in bytes.
+  int64 size = 2;
+  // The blob's media type, in the base image's format (OCI or Docker).
+  string media_type = 3;
+}
+
+// BaseImage is an image the build stacked its layers on. Its graph key is the
+// digest of its manifest for the build's platform.
+message BaseImage {
+  // Where it is pulled from, e.g. "gcr.io/distroless/cc-debian13:nonroot".
+  string reference = 1;
+}
+
+// Image is an image the build delivered.
+message Image {
+  // The image's name: its image group's, or its single service's.
+  string name = 1;
+  // Where it was delivered: the tag it was pushed or loaded as. Absent for an
+  // untagged OCI layout.
+  optional string reference = 2;
+  // Its manifest's digest. Absent when the build does not know it, as with
+  // the docker buildx backend.
+  optional string digest = 3;
+  // The services it runs, by name.
+  repeated string services = 4;
+  // Its layers, bottom first, by digest: its base image as one entry, the
+  // graph's layers, and its container spec. Empty when the build does not
+  // know them, as with the docker buildx backend.
+  repeated string layers = 5;
+}
+
+// LayerKind is what a layer holds.
+enum LayerKind {
+  LAYER_KIND_UNSPECIFIED = 0;
+  // A base image.
+  LAYER_KIND_BASE = 1;
+  // Encore's own binaries under /encore/bin: the supervisor, the gateway and
+  // the infra proxy. The same for every image built with one Encore release.
+  LAYER_KIND_RUNTIME = 2;
+  // A service's installed third-party dependencies, such as node_modules or
+  // Python packages.
+  LAYER_KIND_DEPENDENCIES = 3;
+  // Static assets that ship beside a service.
+  LAYER_KIND_EMBEDDED = 4;
+  // A service's compiled code: a binary, a JavaScript bundle, or Python
+  // source.
+  LAYER_KIND_COMPILED = 5;
+  // The container spec at /encore/container.pb: the processes an image runs.
+  // Made per image, for its set of services, so it is in no service's graph.
+  LAYER_KIND_CONFIG = 6;
+}
+
+// ConfigValues is every value the app's configs can have in an environment a
+// deployer, such as Encore Cloud, deploys the build to: resolved from the
+// app's config files by the build, which has them, for a deployer, which does
+// not.
+//
+// `encore build --metadata-out` writes it as `config_values` when the app
+// declares configs. There is a target for each environment type a deployer
+// deploys to (development, preview and production) without an `@<name>`
+// overlay, and one for each type and each name the files have an `@<name>`
+// overlay for. An environment's values are those of the target of its type
+// and name, or failing that the one of its type without a name.
+//
+// A value never holds a field that reads a secret: setting one is an error.
+// The runtime puts each in from the schema, reading the secret it names.
+message ConfigValues {
+  repeated ConfigTarget targets = 1;
+}
+
+// ConfigTarget is the values of every declared config in the environments of
+// a type and name.
+message ConfigTarget {
+  // The environment type: "development", "preview" or "production".
+  string env_type = 1;
+  // The environment name whose `@<name>` overlays apply. Empty: none do.
+  string env_name = 2;
+  // Each declared config's value, sorted by service, with the app's own
+  // first, then by name. Empty when `errors` is not.
+  repeated ConfigValue values = 3;
+  // Why the values can't be used, each with the file and place it is about:
+  // a deploy to an environment of this target is refused with them.
+  repeated string errors = 4;
+  // Where each declared config's value comes from in this target: the files
+  // it is layered from, and which one set each field. Listed whether or not
+  // the values are valid, since a wrong value's place in its file is what
+  // fixing it needs. A config no file sets has none. Sorted as `values`.
+  repeated ConfigSources sources = 5;
+  // What is wrong with the values, structured, and what is worth a warning:
+  // each error of `errors` with the file and place and config it is about,
+  // and the warnings, which refuse nothing. Sorted by file, then place.
+  repeated ConfigDiagnostic diagnostics = 6;
+}
+
+// ConfigDiagnostic is something wrong with config values.
+message ConfigDiagnostic {
+  // A warning refuses nothing; an error refuses a deploy to the target.
+  bool warning = 1;
+  // What is wrong, without where: that is the other fields.
+  string message = 2;
+  // The file it is in, relative to the app root; empty when it is in none
+  // (a required field no layer sets).
+  string file = 3;
+  // 1-based; 0 when not known.
+  uint32 line = 4;
+  uint32 column = 5;
+  // The config it is about, when it is about one: "<service>.<name>" or
+  // "<name>".
+  string config = 6;
+}
+
+// ConfigSources is where one config's value in a target comes from.
+message ConfigSources {
+  // The config's name.
+  string name = 1;
+  // The service a service's own config is of. Absent for a shared or global
+  // config, as in ConfigValue.
+  optional string service = 2;
+  // The files the value is layered from, lowest first. Never a user override
+  // (`*.user.config.*`), which no build applies.
+  repeated ConfigLayer layers = 3;
+  // Where each value in the merged value was set, by JSON pointer, sorted:
+  // its scalars, arrays and empty objects, each with the layer that set it
+  // last. A field no layer sets takes its default in code, and has none.
+  repeated ConfigOrigin origins = 4;
+}
+
+// ConfigLayer is one file a config's value is layered from.
+message ConfigLayer {
+  // Relative to the app root.
+  string file = 1;
+  Kind kind = 2;
+  // The environment type or name the overlay is for; empty for the base file.
+  string environment = 3;
+  // What the file itself sets, a JSON document: the patch merged onto the
+  // layers below it, where `null` deletes. A value the file writes into a
+  // field that reads a secret, which config never sets, is "<redacted>".
+  bytes value = 4;
+  // Where each value the file sets is written, by JSON pointer, sorted: its
+  // scalars, arrays, empty objects and nulls. `layer` is this layer's index.
+  repeated ConfigOrigin origins = 5;
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_BASE = 1;
+    KIND_ENV_TYPE = 2;
+    KIND_ENV_NAME = 3;
+  }
+}
+
+// ConfigOrigin says which layer set one value, and where.
+message ConfigOrigin {
+  // A JSON pointer into the value: a scalar, an array or an empty object.
+  string pointer = 1;
+  // Which of ConfigSources.layers.
+  uint32 layer = 2;
+  // 1-based; 0 when not known.
+  uint32 line = 3;
+  uint32 column = 4;
+}
+
+// ConfigValue is one config's value.
+message ConfigValue {
+  // The config's name.
+  string name = 1;
+  // The service a service's own config is of. Absent for a shared or global
+  // config. The two are separate namespaces, as in the runtime config.
+  optional string service = 2;
+  // The value: a JSON document.
+  bytes value = 3;
+}

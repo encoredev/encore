@@ -1,0 +1,18 @@
+#!/bin/sh
+# Runs the Go driver against $CONFORMANCE_TARGET: the transcript on stdout;
+# the build's output, as everything else, goes to stderr. The Go SDK links
+# the SDK core statically, from the platform's runtime module, which go.mod
+# replaces with the checkout's (sdk/go/runtime/<platform>), as a build of
+# Encore that is no release does: the archive is built and staged there
+# first if it is not yet.
+set -e
+cd "$(dirname "$0")"
+root=../../../..
+platform="$(go env GOOS)-$(go env GOARCH)"
+if [ ! -e "$root/sdk/go/runtime/$platform/libencore_sdk_core_gateway.a" ]; then
+	(cd "$root" && cargo xtask build-go-runtime) >&2
+fi
+bin="${TMPDIR:-/tmp}/encore-grpc-conformance-go-$$"
+trap 'rm -f "$bin"' EXIT
+go build -o "$bin" . >&2
+"$bin"

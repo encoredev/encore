@@ -1,0 +1,757 @@
+---
+title: "encore.metrics"
+toc: true
+---
+
+Metrics: counters, gauges, and histograms for application telemetry.
+
+Declare a metric as a module-level variable and record observations wherever
+the measured event occurs:
+
+```python
+from encore import metrics
+
+orders = metrics.Counter("orders_placed", description="Orders placed.")
+queued = metrics.UpDownCounter("jobs_queued", unit="{job}")
+oven = metrics.Gauge("oven_temperature", unit="Cel")
+latency = metrics.Histogram("order_latency", unit="s", buckets=[0.1, 1, 10])
+
+orders.increment()
+queued.add(12)
+oven.set(180.5)
+latency.record(0.25)
+```
+
+- [`Counter`](/py/runtime/metrics#counter): a monotonically increasing total.
+- [`UpDownCounter`](/py/runtime/metrics#updowncounter): a total that can increase or decrease.
+- [`Gauge`](/py/runtime/metrics#gauge): the current value of a measurement.
+- [`Histogram`](/py/runtime/metrics#histogram): the distribution of recorded values.
+
+Metric names must start with a letter and contain only letters, digits, `_`,
+`.`, `-`, and `/`. `name`, `unit`, `description`, and `buckets`
+must be literals so Encore's static analyzer can read them. Specify `unit` in
+the format you want exported (UCUM is recommended, such as `"s"`, `"By"`,
+or `"{request}"`). A histogram's `buckets` specify upper bounds.
+
+**Scope**
+
+A metric's `scope` controls which services can record to it, just like
+secrets:
+
+- `scope="service"` (default): belongs to the declaring service; only that
+  service may record to it. Names are unique within the service and exported as
+  `<service>.<name>`.
+- `scope="shared"`: shared across services under a single app-wide name. Each
+  service that records to it is tracked as a writer.
+- `scope="global"`: available app-wide. Any code (including libraries outside
+  services) can record to it without recording per-service usage.
+
+Like `name`, `scope` must be a string literal:
+
+```python
+requests = metrics.Counter("requests", scope="shared", unit="{request}")
+```
+
+Declare each shared or global metric once in the app. Other Python modules
+import the declaration directly; code in another language binds it by name
+using `named()` on the matching class ([`Counter.named`](/py/runtime/metrics#counternamed),
+`CounterGroup[L].named`, etc.), inheriting the declaration's labels, unit,
+description, buckets, and unprefixed name:
+
+```python
+SERVED = CounterGroup[Served].named("greetings.served")
+```
+
+To pass a metric to another function, pass a reference via `ref()`:
+
+```python
+count(SIGNUPS.ref())
+```
+
+**Labels**
+
+Metric groups ([`CounterGroup`](/py/runtime/metrics#countergroup), [`UpDownCounterGroup`](/py/runtime/metrics#updowncountergroup), [`GaugeGroup`](/py/runtime/metrics#gaugegroup),
+[`HistogramGroup`](/py/runtime/metrics#histogramgroup)) work with any scope and maintain a separate series for each
+combination of label values. Define labels with a `TypedDict` or dataclass
+using `snake_case` keys:
+
+```python
+from typing import TypedDict
+
+class Outcome(TypedDict):
+    method: str
+    status: int
+
+requests = metrics.CounterGroup[Outcome]("requests_handled")
+
+requests.with_labels({"method": "GET", "status": 200}).increment()
+```
+
+Or with a dataclass:
+
+```python
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Outcome:
+    method: str
+    status: int
+
+requests.with_labels(Outcome(method="GET", status=200)).increment()
+```
+
+Label values must be `str`, `int`, or `bool`; any other type raises
+`TypeError`. Because every distinct label combination creates a separate time
+series, use labels only for bounded values (such as status codes or regions),
+not unbounded identifiers like user IDs.
+
+Under `encore test`, metrics are recorded normally but not exported.
+
+**OpenTelemetry**
+
+Encore declarations use instruments from the `encore.sdk` meter. Obtain a meter
+from Encore's provider for standard OpenTelemetry metrics API calls:
+
+```python
+from encore.metrics import meter_provider
+
+meter = meter_provider().get_meter("orders")
+orders = meter.create_counter("orders_placed", unit="{order}")
+orders.add(1, attributes={"outcome": "success"})
+```
+
+These instruments are exported alongside Encore metrics with their names
+unchanged. A meter's instrumentation scope is distinct from an Encore metric's
+service/shared/global scope, and the process resource identifies the recording
+service. Use the standard API for observable instruments or attributes beyond
+Encore's label types.
+
+Encore declarations always use the cached, owned meter provider, independent
+of the global provider. Pass [`meter_provider()`](/py/runtime/metrics#meter_provider) directly to instrumentation,
+or opt in once if your app owns global OpenTelemetry setup:
+
+```python
+from opentelemetry import metrics
+
+metrics.set_meter_provider(meter_provider())
+```
+
+Encore leaves the global meter and logger providers unchanged, including in
+[`encore.run`](/py/runtime/encore-dev#run) and server middleware.
+
+## Classes
+
+### Counter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L349" />
+
+```python
+class Counter(_Counter, _Named):
+    def __init__(
+        self,
+        name: str,
+        *,
+        scope: _Scope = "service",
+        unit: str = "",
+        description: str = "",
+        tags: Optional[Mapping[str, str]] = None,
+    ) -> None: ...
+```
+
+A monotonically increasing counter (for example, total requests or bytes processed).
+
+Declare at module level; `scope` determines which services may record to it.
+
+#### Counter.__init__
+
+Declare a metric.
+
+**Args**
+
+- `name` (`str`): The metric's name.
+- `scope` (`_Scope`): Ownership scope as a string literal: `"service"` (only the
+  declaring service records to it), `"shared"` (services
+  binding it by name may record to it), or `"global"` (shared
+  across the entire app).
+- `unit` (`str`): Unit of measurement (for example, `"ms"` or `"By"`).
+- `description` (`str`): Human-readable description of what the metric measures.
+- `tags` (`Optional[Mapping[str, str]]`): Optional key-value metadata for Encore policies (for example,
+  `{"data": "pci"}`). Up to 32 entries. Keys and values must
+  be at most 63 characters of lowercase letters, digits, `_`,
+  and `-`; keys must start with a letter and may not start
+  with `encore`. Must be a dict of string literals (read by
+  Encore's static analyzer and ignored at runtime).
+
+#### Counter.increment
+
+```python
+def increment(self) -> None
+```
+
+Increment the counter by 1.
+
+#### Counter.add
+
+```python
+def add(self, amount: float) -> None
+```
+
+Add `amount` to the counter.
+
+Negative values are ignored because counters are monotonic.
+
+#### Counter.ref
+
+```python
+def ref(self) -> _R
+```
+
+Return a reference to this metric that can be passed to helper functions.
+
+Encore's static analyzer tracks which services record to a metric from
+direct references; call `ref()` when passing a metric handle around.
+
+#### Counter.named
+
+```python
+@classmethod
+def named(cls, name: str) -> _N
+```
+
+Bind a `"shared"` or `"global"` metric declared elsewhere by `name`.
+
+The metric may be declared in another service or language. It inherits
+the declaration's unit, description, and bucket boundaries, and uses
+`name` without a service prefix.
+
+**Args**
+
+- `name` (`str`): The declared metric name as a string literal.
+
+### CounterGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L377" />
+
+```python
+class CounterGroup(_Group[_L, Counter], _Named):
+    def __init__(
+        self,
+        name: str,
+        *,
+        scope: _Scope = "service",
+        unit: str = "",
+        description: str = "",
+        tags: Optional[Mapping[str, str]] = None,
+    ) -> None: ...
+```
+
+A [`Counter`](/py/runtime/metrics#counter) partitioned by label type `L` (a `TypedDict` or dataclass).
+
+#### CounterGroup.__init__
+
+Declare a labeled metric group with the same options as a single metric.
+
+#### CounterGroup.with_labels
+
+```python
+def with_labels(self, labels: _L) -> _M
+```
+
+Return a metric handle bound to `labels`.
+
+Cache the returned handle on hot paths to avoid rebuilding label
+attributes on every recording.
+
+#### CounterGroup.ref
+
+```python
+def ref(self) -> _R
+```
+
+Return a reference to this metric group that can be passed to helper functions.
+
+Encore's static analyzer tracks which services record to a metric from
+direct references; call `ref()` when passing a group handle around.
+
+#### CounterGroup.named
+
+```python
+@classmethod
+def named(cls, name: str) -> _N
+```
+
+Bind a `"shared"` or `"global"` metric declared elsewhere by `name`.
+
+The metric may be declared in another service or language. It inherits
+the declaration's unit, description, and bucket boundaries, and uses
+`name` without a service prefix.
+
+**Args**
+
+- `name` (`str`): The declared metric name as a string literal.
+
+### Gauge
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L363" />
+
+```python
+class Gauge(_Gauge, _Named):
+    def __init__(
+        self,
+        name: str,
+        *,
+        scope: _Scope = "service",
+        unit: str = "",
+        description: str = "",
+        tags: Optional[Mapping[str, str]] = None,
+    ) -> None: ...
+```
+
+A metric representing the latest point-in-time value (for example, current memory usage).
+
+Declare at module level; `scope` determines which services may record to it.
+
+#### Gauge.__init__
+
+Declare a metric.
+
+**Args**
+
+- `name` (`str`): The metric's name.
+- `scope` (`_Scope`): Ownership scope as a string literal: `"service"` (only the
+  declaring service records to it), `"shared"` (services
+  binding it by name may record to it), or `"global"` (shared
+  across the entire app).
+- `unit` (`str`): Unit of measurement (for example, `"ms"` or `"By"`).
+- `description` (`str`): Human-readable description of what the metric measures.
+- `tags` (`Optional[Mapping[str, str]]`): Optional key-value metadata for Encore policies (for example,
+  `{"data": "pci"}`). Up to 32 entries. Keys and values must
+  be at most 63 characters of lowercase letters, digits, `_`,
+  and `-`; keys must start with a letter and may not start
+  with `encore`. Must be a dict of string literals (read by
+  Encore's static analyzer and ignored at runtime).
+
+#### Gauge.set
+
+```python
+def set(self, value: float) -> None
+```
+
+Set the gauge's current value to `value`.
+
+#### Gauge.ref
+
+```python
+def ref(self) -> _R
+```
+
+Return a reference to this metric that can be passed to helper functions.
+
+Encore's static analyzer tracks which services record to a metric from
+direct references; call `ref()` when passing a metric handle around.
+
+#### Gauge.named
+
+```python
+@classmethod
+def named(cls, name: str) -> _N
+```
+
+Bind a `"shared"` or `"global"` metric declared elsewhere by `name`.
+
+The metric may be declared in another service or language. It inherits
+the declaration's unit, description, and bucket boundaries, and uses
+`name` without a service prefix.
+
+**Args**
+
+- `name` (`str`): The declared metric name as a string literal.
+
+### GaugeGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L389" />
+
+```python
+class GaugeGroup(_Group[_L, Gauge], _Named):
+    def __init__(
+        self,
+        name: str,
+        *,
+        scope: _Scope = "service",
+        unit: str = "",
+        description: str = "",
+        tags: Optional[Mapping[str, str]] = None,
+    ) -> None: ...
+```
+
+A [`Gauge`](/py/runtime/metrics#gauge) partitioned by label type `L` (a `TypedDict` or dataclass).
+
+#### GaugeGroup.__init__
+
+Declare a labeled metric group with the same options as a single metric.
+
+#### GaugeGroup.with_labels
+
+```python
+def with_labels(self, labels: _L) -> _M
+```
+
+Return a metric handle bound to `labels`.
+
+Cache the returned handle on hot paths to avoid rebuilding label
+attributes on every recording.
+
+#### GaugeGroup.ref
+
+```python
+def ref(self) -> _R
+```
+
+Return a reference to this metric group that can be passed to helper functions.
+
+Encore's static analyzer tracks which services record to a metric from
+direct references; call `ref()` when passing a group handle around.
+
+#### GaugeGroup.named
+
+```python
+@classmethod
+def named(cls, name: str) -> _N
+```
+
+Bind a `"shared"` or `"global"` metric declared elsewhere by `name`.
+
+The metric may be declared in another service or language. It inherits
+the declaration's unit, description, and bucket boundaries, and uses
+`name` without a service prefix.
+
+**Args**
+
+- `name` (`str`): The declared metric name as a string literal.
+
+### Histogram
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L370" />
+
+```python
+class Histogram(_Histogram, _Named):
+    def __init__(
+        self,
+        name: str,
+        *,
+        scope: _Scope = "service",
+        unit: str = "",
+        description: str = "",
+        buckets: Optional[Sequence[float]] = None,
+        tags: Optional[Mapping[str, str]] = None,
+    ) -> None: ...
+```
+
+A metric tracking the distribution of recorded values (for example, request latency or upload size).
+
+Declare at module level; `scope` determines which services may record to it.
+
+#### Histogram.__init__
+
+Declare a histogram metric.
+
+**Args**
+
+- `name` (`str`): The metric's name.
+- `scope` (`_Scope`): Ownership scope as a string literal: `"service"`,
+  `"shared"`, or `"global"`.
+- `unit` (`str`): Unit of measurement (for example, `"ms"` or `"By"`).
+- `description` (`str`): Human-readable description of what the metric measures.
+- `buckets` (`Optional[Sequence[float]]`): Optional ascending bucket upper bounds. Recorded values
+  fall into the first bucket whose bound is `>= value` (or the
+  overflow bucket past the last bound). Uses OpenTelemetry's
+  default buckets when omitted.
+- `tags` (`Optional[Mapping[str, str]]`): Optional key-value metadata for Encore policies (for example,
+  `{"data": "pci"}`). Up to 32 entries. Keys and values must
+  be at most 63 characters of lowercase letters, digits, `_`,
+  and `-`; keys must start with a letter and may not start
+  with `encore`. Must be a dict of string literals (read by
+  Encore's static analyzer and ignored at runtime).
+
+#### Histogram.record
+
+```python
+def record(self, value: float) -> None
+```
+
+Record a sample `value` in the histogram.
+
+#### Histogram.ref
+
+```python
+def ref(self) -> _R
+```
+
+Return a reference to this metric that can be passed to helper functions.
+
+Encore's static analyzer tracks which services record to a metric from
+direct references; call `ref()` when passing a metric handle around.
+
+#### Histogram.named
+
+```python
+@classmethod
+def named(cls, name: str) -> _N
+```
+
+Bind a `"shared"` or `"global"` metric declared elsewhere by `name`.
+
+The metric may be declared in another service or language. It inherits
+the declaration's unit, description, and bucket boundaries, and uses
+`name` without a service prefix.
+
+**Args**
+
+- `name` (`str`): The declared metric name as a string literal.
+
+### HistogramGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L395" />
+
+```python
+class HistogramGroup(_HistogramGroup[_L, Histogram], _Named):
+    def __init__(
+        self,
+        name: str,
+        *,
+        scope: _Scope = "service",
+        unit: str = "",
+        description: str = "",
+        buckets: Optional[Sequence[float]] = None,
+        tags: Optional[Mapping[str, str]] = None,
+    ) -> None: ...
+```
+
+A [`Histogram`](/py/runtime/metrics#histogram) partitioned by label type `L` (a `TypedDict` or dataclass).
+
+#### HistogramGroup.__init__
+
+Declare a labeled histogram group with the same options as [`Histogram`](/py/runtime/metrics#histogram).
+
+#### HistogramGroup.with_labels
+
+```python
+def with_labels(self, labels: _L) -> _M
+```
+
+Return a metric handle bound to `labels`.
+
+Cache the returned handle on hot paths to avoid rebuilding label
+attributes on every recording.
+
+#### HistogramGroup.ref
+
+```python
+def ref(self) -> _R
+```
+
+Return a reference to this metric group that can be passed to helper functions.
+
+Encore's static analyzer tracks which services record to a metric from
+direct references; call `ref()` when passing a group handle around.
+
+#### HistogramGroup.named
+
+```python
+@classmethod
+def named(cls, name: str) -> _N
+```
+
+Bind a `"shared"` or `"global"` metric declared elsewhere by `name`.
+
+The metric may be declared in another service or language. It inherits
+the declaration's unit, description, and bucket boundaries, and uses
+`name` without a service prefix.
+
+**Args**
+
+- `name` (`str`): The declared metric name as a string literal.
+
+### MeterProvider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_provider.py#L216" />
+
+```python
+class MeterProvider(metrics.MeterProvider):
+    def __init__(self, backend: Backend) -> None: ...
+```
+
+Encore's meter provider, managing one `Meter` per instrumentation scope.
+
+Use [`meter_provider()`](/py/runtime/metrics#meter_provider) to access the process-wide instance. Invokes all
+registered observable instrument callbacks together when the runtime
+collects metrics.
+
+#### MeterProvider.get_meter
+
+```python
+def get_meter(
+    self,
+    name: str,
+    version: Optional[str] = None,
+    schema_url: Optional[str] = None,
+    attributes: types.Attributes = None,
+) -> Meter
+```
+
+### UpDownCounter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L356" />
+
+```python
+class UpDownCounter(_UpDownCounter, _Named):
+    def __init__(
+        self,
+        name: str,
+        *,
+        scope: _Scope = "service",
+        unit: str = "",
+        description: str = "",
+        tags: Optional[Mapping[str, str]] = None,
+    ) -> None: ...
+```
+
+A counter that can increase or decrease (for example, in-flight requests or queue depth).
+
+Declare at module level; `scope` determines which services may record to it.
+
+#### UpDownCounter.__init__
+
+Declare a metric.
+
+**Args**
+
+- `name` (`str`): The metric's name.
+- `scope` (`_Scope`): Ownership scope as a string literal: `"service"` (only the
+  declaring service records to it), `"shared"` (services
+  binding it by name may record to it), or `"global"` (shared
+  across the entire app).
+- `unit` (`str`): Unit of measurement (for example, `"ms"` or `"By"`).
+- `description` (`str`): Human-readable description of what the metric measures.
+- `tags` (`Optional[Mapping[str, str]]`): Optional key-value metadata for Encore policies (for example,
+  `{"data": "pci"}`). Up to 32 entries. Keys and values must
+  be at most 63 characters of lowercase letters, digits, `_`,
+  and `-`; keys must start with a letter and may not start
+  with `encore`. Must be a dict of string literals (read by
+  Encore's static analyzer and ignored at runtime).
+
+#### UpDownCounter.increment
+
+```python
+def increment(self) -> None
+```
+
+Increment the counter by 1.
+
+#### UpDownCounter.decrement
+
+```python
+def decrement(self) -> None
+```
+
+Decrement the counter by 1.
+
+#### UpDownCounter.add
+
+```python
+def add(self, amount: float) -> None
+```
+
+Add `amount` (positive or negative) to the counter.
+
+#### UpDownCounter.ref
+
+```python
+def ref(self) -> _R
+```
+
+Return a reference to this metric that can be passed to helper functions.
+
+Encore's static analyzer tracks which services record to a metric from
+direct references; call `ref()` when passing a metric handle around.
+
+#### UpDownCounter.named
+
+```python
+@classmethod
+def named(cls, name: str) -> _N
+```
+
+Bind a `"shared"` or `"global"` metric declared elsewhere by `name`.
+
+The metric may be declared in another service or language. It inherits
+the declaration's unit, description, and bucket boundaries, and uses
+`name` without a service prefix.
+
+**Args**
+
+- `name` (`str`): The declared metric name as a string literal.
+
+### UpDownCounterGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L383" />
+
+```python
+class UpDownCounterGroup(_Group[_L, UpDownCounter], _Named):
+    def __init__(
+        self,
+        name: str,
+        *,
+        scope: _Scope = "service",
+        unit: str = "",
+        description: str = "",
+        tags: Optional[Mapping[str, str]] = None,
+    ) -> None: ...
+```
+
+An [`UpDownCounter`](/py/runtime/metrics#updowncounter) partitioned by label type `L` (a `TypedDict` or dataclass).
+
+#### UpDownCounterGroup.__init__
+
+Declare a labeled metric group with the same options as a single metric.
+
+#### UpDownCounterGroup.with_labels
+
+```python
+def with_labels(self, labels: _L) -> _M
+```
+
+Return a metric handle bound to `labels`.
+
+Cache the returned handle on hot paths to avoid rebuilding label
+attributes on every recording.
+
+#### UpDownCounterGroup.ref
+
+```python
+def ref(self) -> _R
+```
+
+Return a reference to this metric group that can be passed to helper functions.
+
+Encore's static analyzer tracks which services record to a metric from
+direct references; call `ref()` when passing a group handle around.
+
+#### UpDownCounterGroup.named
+
+```python
+@classmethod
+def named(cls, name: str) -> _N
+```
+
+Bind a `"shared"` or `"global"` metric declared elsewhere by `name`.
+
+The metric may be declared in another service or language. It inherits
+the declaration's unit, description, and bucket boundaries, and uses
+`name` without a service prefix.
+
+**Args**
+
+- `name` (`str`): The declared metric name as a string literal.
+
+## Functions
+
+### meter_provider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_provider.py#L273" />
+
+```python
+def meter_provider() -> MeterProvider
+```
+
+Return the process-wide Encore [`MeterProvider`](/py/runtime/metrics#meterprovider) backed by the native runtime.

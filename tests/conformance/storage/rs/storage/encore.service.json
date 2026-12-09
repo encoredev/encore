@@ -1,0 +1,8 @@
+{
+  "name": "storage",
+  "lang": "rust",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "storage" }],
+    "expose": [{ "gateway": "api", "path": "/{*rest}" }]
+  }
+}

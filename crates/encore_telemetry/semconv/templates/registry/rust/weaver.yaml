@@ -1,0 +1,24 @@
+whitespace_control:
+  trim_blocks: true
+  lstrip_blocks: true
+templates:
+  - template: semconv.rs.j2
+    application_mode: single
+    file_name: semconv.rs
+    filter: >
+      .registry as $r
+      | .refinements as $f
+      | {
+          attributes: (
+            [$r.attributes[]]
+            + ([$r.spans[].attributes[]?, $r.events[].attributes[]?, $r.metrics[].attributes[]?,
+                $f.spans[].attributes[]?,
+                $r.attribute_groups[].attributes[]?,
+                $r.entities[].identity[]?, $r.entities[].description[]?]
+               | map(select(.provenance.source != null and .stability == "stable"
+                            and ((.type | type) != "string" or (.type | startswith("template") | not)))))
+            | unique_by(.key)
+          ),
+          events: ([$r.events[].name] | sort),
+          metrics: ([$r.metrics[] | {name, brief}] | sort_by(.name))
+        }

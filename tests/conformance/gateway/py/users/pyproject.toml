@@ -1,0 +1,10 @@
+[project]
+name = "users"
+version = "0.1.0"
+description = "The users service of the gateway conformance app: answers with its path and x-user"
+requires-python = ">=3.14"
+dependencies = ["encore-dev"]
+
+# Use the local pure Python SDK with the separately built native runtime.
+[tool.uv.sources]
+encore-dev = { path = "../../../../../sdk/py/infra", editable = true }

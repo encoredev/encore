@@ -1,0 +1,295 @@
+---
+title: "encore.clients"
+toc: true
+---
+
+Clients for calling the app's services, and generated client error types.
+
+To call another service manually, import the adapter for your HTTP client
+library. Each adapter re-exports this module and provides `service_client(service)`,
+returning a client configured with the service's base URL and automatic
+Request Context propagation:
+
+```python
+from encore.clients import httpx as clients
+
+billing = clients.service_client("billing")
+response = await billing.get("/invoices")
+```
+
+Available adapters: [`encore.clients.httpx`](/py/runtime/clients-httpx), [`encore.clients.requests`](/py/runtime/clients-requests),
+[`encore.clients.aiohttp`](/py/runtime/clients-aiohttp), and [`encore.clients.niquests`](/py/runtime/clients-niquests). Install the
+matching extra first (for example, `pip install 'encore-dev[httpx]'`). To
+look up a service's base URL instead, use [`encore.env.service`](/py/runtime/env#service).
+
+Under `encore test`, other services are not running. Base URLs are still
+available so module-level clients can be constructed normally, but calls fail
+with `501 Not Implemented` identifying the service and path—mock the client
+in unit tests instead.
+
+**Generated clients**
+
+When a service lists another service under `clients` in
+`encore.service.json`, Encore generates typed clients under
+`encore_gen.clients.<service>` (one module per declared API). Operations are
+exposed as module-level async functions:
+
+```python
+from encore_gen.clients import catalog
+
+product = await catalog.openapi.get_product("xyz")
+```
+
+Failed calls raise [`CallError`](/py/runtime/clients#callerror) regardless of the underlying API protocol:
+
+```python
+from encore.errs import ErrCode
+from encore.clients import CallError
+
+try:
+    product = await catalog.openapi.get_product("xyz")
+except CallError as error:
+    if error.code is not ErrCode.NOT_FOUND:
+        raise
+    product = None
+```
+
+Use [`unless_not_found`](/py/runtime/clients#unless_not_found) as a shorthand when a missing resource should return
+`None`:
+
+```python
+product = await unless_not_found(catalog.openapi.get_product("xyz"))
+```
+
+Every call accepts per-call `timeout` (in seconds) and `headers` overrides:
+
+```python
+product = await catalog.openapi.get_product("xyz", timeout=2.0)
+```
+
+Generated clients share connection pools managed by the SDK, so creating a
+client with custom defaults is lightweight. Connections bound to an event loop
+are closed automatically when the loop shuts down (such as at the end of
+`asyncio.run` or [`encore.run`](/py/runtime/encore-dev#run)). OpenAPI and GraphQL clients require
+[`httpx`](/py/runtime/clients-httpx) (`pip install 'encore-dev[httpx]'`); gRPC clients require
+`connectrpc` and `protobuf-py` (`pip install 'encore-dev[grpc]'`).
+
+**Outbound tracing**
+
+The SDK creates a caller-side OpenTelemetry `CLIENT` span only for a
+known service origin, with a valid sampled parent and no explicit
+`traceparent` on the outgoing request. The adapter sends the child context;
+otherwise it preserves explicit trace headers and can still propagate the
+parent without creating a span. It never starts a root span for these calls.
+
+Generated OpenAPI and GraphQL clients, the [`httpx`](/py/runtime/clients-httpx) transports, the
+[`requests`](/py/runtime/clients-requests) adapter, and Encore-created [`aiohttp`](/py/runtime/clients-aiohttp) sessions normally trace
+through response headers or a send failure. Custom [`aiohttp`](/py/runtime/clients-aiohttp) `raise_for_status`
+callbacks run before completion, so their body reads can be part of the span.
+HTTP instrumentation skips gRPC, WebSocket upgrades, and external calls.
+Standalone [`aiohttp`](/py/runtime/clients-aiohttp) middleware and the [`niquests`](/py/runtime/clients-niquests) adapter only propagate
+context. The SDK uses the origin to decide whether to trace or propagate;
+it does not infer a destination service for spans.
+
+Generated gRPC clients with the default transport instead trace through RPC
+completion, failure, cancellation, or explicit stream closure. When you stop
+reading a stream early, use `aclose()` or `contextlib.aclosing()` to close
+it promptly. The span records `encore.grpc.status_code` for a valid wire
+`grpc-status` from trailers, or from initial metadata on a trailers-only
+response. Local failures without a wire status omit the attribute. Caller-supplied gRPC HTTP
+clients own their instrumentation.
+
+## Classes
+
+### ClientDefault
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L110" />
+
+```python
+class ClientDefault
+```
+
+Sentinel type for [`CLIENT_DEFAULT`](/py/runtime/clients#client_default).
+
+### Headers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L122" />
+
+```python
+class Headers(Mapping[str, str]):
+    def __init__(self, items: Iterable[tuple[str, str]] = ()) -> None: ...
+```
+
+Case-insensitive multi-value HTTP/gRPC response headers or trailers.
+
+#### Headers.__init__
+
+Initialize [`Headers`](/py/runtime/clients#headers) from an iterable of `(name, value)` pairs.
+
+#### Headers.get_list
+
+```python
+def get_list(self, key: str) -> list[str]
+```
+
+Return all values for header `key` (case-insensitive).
+
+#### Headers.multi_items
+
+```python
+def multi_items(self) -> list[tuple[str, str]]
+```
+
+Return all `(name, value)` header pairs, preserving duplicates.
+
+### ResponseInfo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L171" />
+
+```python
+class ResponseInfo:
+    def __init__(self) -> None: ...
+```
+
+Response metadata captured from a service call via `response_info=...`.
+
+A [`ResponseInfo`](/py/runtime/clients#responseinfo) instance is mutated in place for a single call and must
+not be shared concurrently across in-flight calls; create a fresh instance
+per concurrent call.
+
+**Attributes**
+
+- `status` (`int`): HTTP status code of the response, or `0` if no response was received.
+- `headers` ([`Headers`](/py/runtime/clients#headers)): Response headers (initial metadata for gRPC calls).
+- `trailers` ([`Headers`](/py/runtime/clients#headers)): Response trailers (trailing metadata for gRPC calls; empty for HTTP/GraphQL calls).
+
+#### ResponseInfo.__init__
+
+Initialize an empty [`ResponseInfo`](/py/runtime/clients#responseinfo) with status `0`.
+
+## Exceptions
+
+### CallError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L210" />
+
+```python
+class CallError(Exception):
+    def __init__(
+        self,
+        code: ErrCode,
+        message: str,
+        status: Optional[int] = None,
+        details: Optional[list[Any]] = None,
+    ) -> None: ...
+```
+
+Raised when a service call fails or receives an error response.
+
+**Attributes**
+
+- `code`: The Encore error code—from the service's Encore error body or
+  gRPC status, `UNAVAILABLE` if no response was received,
+  `DEADLINE_EXCEEDED` if the timeout expired, or mapped from the
+  HTTP status code (for example, 404 -&gt; `NOT_FOUND`). For gRPC
+  calls, task cancellation produces `CANCELED`, and an exception
+  from a client request stream produces `UNAVAILABLE` with the
+  exception chained as `__cause__`.
+- `message`: Human-readable error message from the service or client.
+- `status`: HTTP status code of the response, or Encore's default HTTP
+  status for `code` (for gRPC/GraphQL errors). `0` when no
+  response was received or the call failed before sending.
+- `details` (`list[Any]`): Decoded protobuf error details attached to a gRPC status
+  (falling back to `protobuf.wkt.Any` for unknown types). Empty
+  for non-gRPC errors.
+
+#### CallError.__init__
+
+Initialize a [`CallError`](/py/runtime/clients#callerror).
+
+**Args**
+
+- `code` (`ErrCode`): The Encore error code.
+- `message` (`str`): Human-readable description of the failure.
+- `status` (`Optional[int]`): HTTP status code. Defaults to `code.http_status`.
+- `details` (`Optional[list[Any]]`): Optional list of gRPC error detail messages.
+
+### GraphQLRequestError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L254" />
+
+```python
+class GraphQLRequestError(CallError):
+    def __init__(
+        self,
+        code: ErrCode,
+        message: str,
+        errors: list[dict[str, Any]],
+        status: Optional[int] = None,
+    ) -> None: ...
+```
+
+Raised when a GraphQL response contains errors (any partial data is discarded).
+
+`code` is set from the first error's `extensions.code` if it matches an
+Encore error code, or `ErrCode.UNKNOWN` otherwise.
+
+**Attributes**
+
+- `errors`: Raw GraphQL error objects from the response (each a dict with
+  `message` and optionally `path`, `locations`, and
+  `extensions`).
+
+#### GraphQLRequestError.__init__
+
+Initialize a [`GraphQLRequestError`](/py/runtime/clients#graphqlrequesterror).
+
+**Args**
+
+- `code` (`ErrCode`): The Encore error code.
+- `message` (`str`): Human-readable description of the failure.
+- `errors` (`list[dict[str, Any]]`): Raw GraphQL error dicts returned by the server.
+- `status` (`Optional[int]`): HTTP status code. Defaults to `code.http_status`.
+
+## Functions
+
+### unless_not_found
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L285" />
+
+```python
+async def unless_not_found(call: Awaitable[_T]) -> Optional[_T]
+```
+
+Await `call`, returning `None` if it raises a `NOT_FOUND` [`CallError`](/py/runtime/clients#callerror).
+
+Useful when looking up a resource that may not exist:
+
+```python
+product = await unless_not_found(catalog.openapi.get_product("xyz"))
+```
+
+**Args**
+
+- `call` (`Awaitable[_T]`): An awaitable service call.
+
+**Returns**
+
+- `Optional[_T]`: The result of `call`, or `None` if it failed with
+  `ErrCode.NOT_FOUND`.
+
+**Raises**
+
+- `Exception`: Re-raises any other error unchanged.
+
+## Attributes
+
+### CLIENT_DEFAULT
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L119" />
+
+```python
+CLIENT_DEFAULT = ClientDefault()
+```
+
+Sentinel meaning "use the client's default timeout" (`None` disables the timeout).
+
+## Modules
+
+- [`encore.clients.aiohttp`](/py/runtime/clients-aiohttp): [`encore.clients`](/py/runtime/clients) adapter for [`aiohttp`](/py/runtime/clients-aiohttp).
+- [`encore.clients.httpx`](/py/runtime/clients-httpx): [`encore.clients`](/py/runtime/clients) adapter for [`httpx`](/py/runtime/clients-httpx).
+- [`encore.clients.niquests`](/py/runtime/clients-niquests): [`encore.clients`](/py/runtime/clients) adapter for [`niquests`](/py/runtime/clients-niquests).
+- [`encore.clients.requests`](/py/runtime/clients-requests): [`encore.clients`](/py/runtime/clients) adapter for [`requests`](/py/runtime/clients-requests).

@@ -1,0 +1,196 @@
+---
+source: crates/encore_goparser/tests/golden.rs
+expression: rust_json
+---
+{
+  "ast": {
+    "Comments": null,
+    "Decls": [
+      {
+        "Body": null,
+        "Doc": null,
+        "End": {
+          "filename": "",
+          "offset": 0,
+          "line": 0,
+          "column": 0
+        },
+        "Name": {
+          "End": {
+            "filename": "input.go",
+            "offset": 16,
+            "line": 2,
+            "column": 7
+          },
+          "Name": "f",
+          "NamePos": {
+            "filename": "input.go",
+            "offset": 15,
+            "line": 2,
+            "column": 6
+          },
+          "Pos": {
+            "filename": "input.go",
+            "offset": 15,
+            "line": 2,
+            "column": 6
+          },
+          "node": "*go/ast.Ident"
+        },
+        "Pos": {
+          "filename": "input.go",
+          "offset": 10,
+          "line": 2,
+          "column": 1
+        },
+        "Recv": null,
+        "Type": {
+          "End": {
+            "filename": "",
+            "offset": 0,
+            "line": 0,
+            "column": 0
+          },
+          "Func": {
+            "filename": "input.go",
+            "offset": 10,
+            "line": 2,
+            "column": 1
+          },
+          "Params": {
+            "Closing": {
+              "filename": "input.go",
+              "offset": 20,
+              "line": 2,
+              "column": 11
+            },
+            "End": {
+              "filename": "",
+              "offset": 0,
+              "line": 0,
+              "column": 0
+            },
+            "List": null,
+            "Opening": {
+              "filename": "input.go",
+              "offset": 16,
+              "line": 2,
+              "column": 7
+            },
+            "Pos": {
+              "filename": "input.go",
+              "offset": 16,
+              "line": 2,
+              "column": 7
+            },
+            "node": "*go/ast.FieldList"
+          },
+          "Pos": {
+            "filename": "input.go",
+            "offset": 10,
+            "line": 2,
+            "column": 1
+          },
+          "Results": null,
+          "TypeParams": null,
+          "node": "*go/ast.FuncType"
+        },
+        "node": "*go/ast.FuncDecl"
+      }
+    ],
+    "Doc": null,
+    "End": {
+      "filename": "",
+      "offset": 0,
+      "line": 0,
+      "column": 0
+    },
+    "FileEnd": {
+      "filename": "input.go",
+      "offset": 20,
+      "line": 2,
+      "column": 11
+    },
+    "FileStart": {
+      "filename": "input.go",
+      "offset": 0,
+      "line": 1,
+      "column": 1
+    },
+    "GoVersion": "",
+    "Imports": null,
+    "Name": {
+      "End": {
+        "filename": "input.go",
+        "offset": 9,
+        "line": 1,
+        "column": 10
+      },
+      "Name": "p",
+      "NamePos": {
+        "filename": "input.go",
+        "offset": 8,
+        "line": 1,
+        "column": 9
+      },
+      "Pos": {
+        "filename": "input.go",
+        "offset": 8,
+        "line": 1,
+        "column": 9
+      },
+      "node": "*go/ast.Ident"
+    },
+    "Package": {
+      "filename": "input.go",
+      "offset": 0,
+      "line": 1,
+      "column": 1
+    },
+    "Pos": {
+      "filename": "input.go",
+      "offset": 0,
+      "line": 1,
+      "column": 1
+    },
+    "node": "*go/ast.File"
+  },
+  "errors": [
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 18,
+        "line": 2,
+        "column": 9
+      },
+      "message": "expected ')', found '{'"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 20,
+        "line": 2,
+        "column": 11
+      },
+      "message": "expected ')', found 'EOF'"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 20,
+        "line": 2,
+        "column": 11
+      },
+      "message": "expected ';', found 'EOF'"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 20,
+        "line": 2,
+        "column": 11
+      },
+      "message": "missing ',' in parameter list"
+    }
+  ]
+}

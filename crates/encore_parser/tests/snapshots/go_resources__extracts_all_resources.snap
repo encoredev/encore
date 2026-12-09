@@ -1,0 +1,93 @@
+---
+source: crates/encore_parser/tests/go_resources.rs
+expression: metadata
+---
+services:
+  - name: orders
+    lang: go
+    doc: ~
+    build:
+      type: go
+      package: "."
+    run:
+      type: go
+      package: "."
+    test:
+      type: go
+      packages:
+        - "./..."
+    api: []
+    frontend: ~
+    gateway: ~
+    workers: []
+    docker: ~
+    root_dir: "[app-root]"
+resources:
+  - bind_name: Orders
+    doc: Orders is the orders topic.
+    kind: pub_sub_topic
+    name: orders
+    delivery_guarantee: exactly-once
+    ordered: true
+  - bind_name: OrdersSub
+    kind: pub_sub_subscription
+    name: process-orders
+    topic: Orders
+    topic_target: ~
+    ack_deadline_ms: 30000
+    message_retention_ms: 604800000
+    min_retry_backoff_ms: 10000
+    max_retry_backoff_ms: 600000
+    max_attempts: 10
+    max_concurrency: 5
+    filter: ~
+    worker: ~
+  - bind_name: DB
+    kind: sql_database
+    name: orders_db
+    migrations_path: "./migrations"
+    migrations_source: ~
+    migrations_dir: "[app-root]/migrations"
+  - bind_name: Uploads
+    kind: bucket
+    name: uploads
+    versioned: true
+    public: false
+    storage_class: standard
+    lifecycle: []
+    retention_days: ~
+    object_retention: false
+  - bind_name: Cleanup
+    kind: cron_job
+    name: cleanup
+    title: Nightly cleanup
+    path: /internal/cleanup
+    service_name: orders
+    schedule:
+      type: every
+      minutes: 1440
+  - bind_name: Requests
+    kind: metric
+    name: requests_total
+    metric_kind: counter
+    scope: service
+    service_name: orders
+  - bind_name: Latency
+    kind: metric
+    name: request_latency
+    metric_kind: gauge
+    labels:
+      - key: method
+    scope: service
+    service_name: orders
+  - bind_name: Sessions
+    kind: redis_database
+    name: sessions
+    persistent: false
+  - bind_name: Ledger
+    kind: redis_database
+    name: ledger
+    persistent: true
+service_apis: []
+frontends: []
+gateways: []

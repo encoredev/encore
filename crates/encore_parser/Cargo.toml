@@ -1,0 +1,158 @@
+[package]
+name = "encore-parser"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_parser"
+path = "src/lib.rs"
+
+# A minimal CLI for manually testing the parser against real codebases.
+[[bin]]
+name = "encore-parse"
+path = "src/bin/encore-parse.rs"
+
+[features]
+# Timing spans over the parse's phases and, through salsa's `detailed-trace`,
+# over every query, for finding where a large app's parse spends its time.
+# `encore-parse --trace` prints a summary of them. Off by default, so normal
+# builds carry no tracing code.
+tracing = ["dep:tracing", "dep:tracing-subscriber", "salsa/detailed-trace"]
+
+[dependencies]
+salsa = "0.27.0"
+
+# The `tracing` feature's spans, and the subscriber `encore-parse --trace`
+# summarizes them with.
+tracing = { version = "0.1", optional = true }
+tracing-subscriber = { version = "0.3", optional = true, default-features = false, features = ["registry", "std"] }
+
+# Unicode general categories, for the secret-name rule: it follows Go's
+# `unicode.IsLetter`/`IsDigit` (L and Nd), which `char`'s own predicates are
+# broader than. Already in the tree through other dependencies.
+unicode-properties = { version = "0.1.4", default-features = false, features = ["general-category"] }
+
+# Typed errors for the session layer's `go list` runner (house style: no anyhow).
+thiserror = "1.0"
+
+# Gitignore-syntax matching and the seeded directory walk for filesystem
+# discovery (`discover`/`session`). The same engine ripgrep uses; honors
+# `.gitignore` and a custom `.encoreignore` of identical syntax.
+ignore = "0.4"
+globset = "0.4"
+
+# Encore's in-spec API annotations (gateway exposure, sensitivity), read as
+# client generation reads them. Generation itself is the daemon's (ADR 0019).
+encore-api-annotations = { path = "../encore_api_annotations" }
+
+# The names of the metrics Encore records itself, which an app's cannot take.
+encore-telemetry = { path = "../encore_telemetry" }
+
+# Redis's command table: a Redis command's ACL categories and whether it
+# writes, which say what a command family's commands are granted.
+encore-redis-commands = { path = "../encore_redis_commands" }
+encore-pubsub-filter = { path = "../encore_pubsub_filter" }
+
+# Generated meta v2 protobuf types (`metapb`), the target of `to_proto`.
+encore-lib = { path = "../encore_lib" }
+# Reads and checks the policies of encore.policy.json and encore.domain.json.
+encore-policy = { path = "../encore_policy" }
+encore-runtimecfg = { path = "../encore_runtimecfg" }
+
+# Generic Go syntax parser (layer 1) — the Go analogue of oxc. Encore-unaware;
+# the `go` frontend builds resource extraction on top of its AST.
+encore-goparser = { path = "../encore_goparser" }
+# The Go semantic layer (packages, names, declaration types, constants) both
+# Go frontends resolve through. Owns its own salsa inputs; the workspace
+# mirrors Go files into it (see src/go_workspace.rs).
+encore-gotypes = { path = "../encore_gotypes" }
+# The API Framework's analyses: Go's declarative endpoints (ADR 0023) and
+# TypeScript's `api()` ones (ADR 0010), read through the semantic layers into
+# one model.
+encore-goapi = { path = "../encore_goapi" }
+encore-tsapi = { path = "../encore_tsapi" }
+encore-apimodel = { path = "../encore_apimodel" }
+# The TypeScript semantic layer, for its doc-comment reader (the `ts/`
+# frontend attaches doc comments to the resources it discovers).
+encore-tstypes = { path = "../encore_tstypes" }
+
+# Generic Rust syntax parser (layer 1) — the Rust analogue of oxc/encore-goparser.
+# The `rs` frontend builds resource extraction on top of syn's typed AST.
+# `span-locations` makes `Span::byte_range()` accurate when we parse from a string
+# (outside a proc-macro), giving the byte offsets `SourceRange` needs directly.
+syn = { version = "2", features = ["full", "visit", "visit-mut", "extra-traits"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+# Used to render a parsed file's doc-stripped token stream into the canonical
+# structural string the incremental firewall compares (ignores whitespace and
+# comments, captures every meaningful change).
+quote = "1"
+
+# Generic TypeScript syntax parser (layer 1) — oxc, the same parser the
+# `rolldown` bundler in `encore-ts-build` uses, so the workspace carries a
+# single TypeScript parser. Pinned exactly to the version rolldown resolves to,
+# so cargo unifies on one copy of oxc. `oxc_semantic` replaces swc's resolver
+# (symbol/reference tables + the parent links the reference walk climbs).
+oxc_allocator = "=0.138.0"
+oxc_ast = "=0.138.0"
+oxc_ast_visit = "=0.138.0"
+oxc_parser = "=0.138.0"
+oxc_semantic = "=0.138.0"
+oxc_span = "=0.138.0"
+
+# Generic Python syntax parser (layer 1) — the Python analogue of oxc/syn. The
+# `py` frontend builds resource extraction on top of ruff's typed AST; `TextRange`
+# gives byte offsets directly, and `ruff_python_ast::comparable` provides the
+# location-ignoring structural equality the incremental firewall compares.
+# Pinned exactly: ruff's component crates are published without semver guarantees.
+ruff_python_parser = "=0.0.2"
+ruff_python_ast = "=0.0.2"
+ruff_text_size = "=0.0.2"
+
+# Config-literal decoding over the oxc AST (the oxc port of tsparser's
+# swc-bound `litparser`).
+encore-litparser = { version = "0.1.0", path = "../encore_litparser" }
+encore-litparser-derive = { version = "0.1.0", path = "../encore_litparser_derive" }
+
+serde = { version = "1.0.188", features = ["derive"] }
+# Parsing `encore.service.json` service-definition files. `raw_value` gives
+# the position of a config value, to put a diagnostic on it.
+serde_json = { version = "1.0", features = ["raw_value"] }
+# Reading the dependency tables of `pyproject.toml` (and `Cargo.toml`): which
+# local directories an app's code is compiled from (ADR 0005).
+toml = "0.8"
+# A config's schema: the IR its type is lowered to, rendered as JSON Schema.
+# With `files`, the config files a session reads values from, layered and
+# checked as everything else that reads them does.
+encore-appconfig = { path = "../encore_appconfig", features = ["files"] }
+# Checks a config constraint's `pattern` compiles, with the engine the
+# validator runs it with.
+regex = "1"
+# Rustc-style diagnostic rendering in the `encore-parse` CLI.
+annotate-snippets = "0.12.16"
+# Terminal styling for the `explain` output, shared with the CLI so plain-text
+# output is styled the same way everywhere. (The diagnostic snippets above are
+# styled by annotate-snippets itself.)
+console = "0.16"
+
+# --- API spec parsing (`apispec`) ---
+# YAML frontend for OpenAPI documents (parsed into `serde_json::Value` and
+# stored as canonical JSON). Maintained fork of the archived `serde_yaml`.
+serde_yaml_ng = "0.10"
+# GraphQL SDL parsing: error-resilient CST with positions, built for tooling.
+apollo-parser = "0.8"
+# Pure-Rust protobuf compiler for gRPC entries — compiles `.proto` sources to a
+# `FileDescriptorSet` with an in-memory file resolver (no system protoc), and
+# bundles the google well-known types. 0.7 = the prost 0.13 line, matching
+# encore-lib's generated metapb types.
+protox = "0.9"
+prost = "0.14"
+prost-types = "0.14"
+# Route-conflict detection: axum's router, whose insert-time `Conflict` error
+# is exactly the overlapping-route diagnostic (same technique as tsparser).
+# Using workspace version to make sure it's consistent with encore_gateway
+matchit = { workspace = true }
+
+[dev-dependencies]
+insta = { version = "1.38.0", features = ["yaml", "glob", "redactions"] }
+# Real on-disk app trees for the filesystem-backed `session` tests.
+tempfile = "3"

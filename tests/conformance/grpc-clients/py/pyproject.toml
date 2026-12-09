@@ -1,0 +1,12 @@
+[project]
+name = "grpc-clients-conformance-py"
+version = "0.1.0"
+description = "The Python driver of the conformance suite for generated gRPC clients"
+requires-python = ">=3.11"
+dependencies = [
+    "encore-dev[grpc]",
+]
+
+# The Python SDK from the repo, with the separately built native runtime.
+[tool.uv.sources]
+encore-dev = { path = "../../../../sdk/py/infra", editable = true }

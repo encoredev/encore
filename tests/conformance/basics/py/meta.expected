@@ -1,0 +1,216 @@
+{
+  "resources": {
+    "buckets": {
+      "files": {
+        "def": {},
+        "name": "files"
+      }
+    },
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "basics"
+          }
+        ]
+      }
+    },
+    "pubsubSubscriptions": {
+      "events.record-events": {
+        "ackDeadline": "30000000000",
+        "def": {
+          "serviceName": "basics"
+        },
+        "messageRetention": "604800000000000",
+        "name": "record-events",
+        "retryPolicy": {
+          "maxAttempts": "100",
+          "maxBackoff": "600000000000",
+          "minBackoff": "10000000000"
+        },
+        "topic": "events"
+      }
+    },
+    "pubsubTopics": {
+      "events": {
+        "def": {},
+        "json": {
+          "struct": {
+            "fields": [
+              {
+                "name": "id",
+                "schema": {
+                  "string": {}
+                }
+              }
+            ]
+          }
+        },
+        "name": "events"
+      }
+    },
+    "redisDatabases": {
+      "cache": {
+        "def": {},
+        "name": "cache"
+      }
+    },
+    "secrets": {
+      "greeter.Greeting": {
+        "def": {
+          "doc": "The greeting greeter opens with, such as Hello."
+        },
+        "local": {
+          "service": "greeter"
+        },
+        "name": "Greeting"
+      }
+    },
+    "services": {
+      "basics": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "basics",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {
+            "buckets": [
+              {
+                "bucket": "files",
+                "records": [
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  }
+                ]
+              }
+            ],
+            "pubsubSubscriptions": [
+              {
+                "records": [
+                  {
+                    "operations": ["RECEIVE"]
+                  }
+                ],
+                "subscription": "record-events",
+                "topic": "events"
+              }
+            ],
+            "pubsubTopics": [
+              {
+                "records": [
+                  {
+                    "operations": ["PUBLISH"]
+                  }
+                ],
+                "topic": "events"
+              }
+            ],
+            "redisDatabases": [
+              {
+                "database": "cache",
+                "records": [
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_READ"]
+                  }
+                ]
+              }
+            ],
+            "services": [
+              {
+                "records": [
+                  {
+                    "operations": [
+                      {
+                        "baseUrl": {}
+                      }
+                    ]
+                  }
+                ],
+                "service": "greeter"
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "basics",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "basics"
+      },
+      "greeter": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "greeter",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {
+            "secrets": [
+              {
+                "records": [
+                  {}
+                ],
+                "secret": "greeter.Greeting"
+              }
+            ]
+          }
+        },
+        "name": "greeter"
+      }
+    },
+    "sqlDatabases": {
+      "basics": {
+        "def": {
+          "migrations": [
+            {
+              "description": "create_tables",
+              "file": {},
+              "isUp": true,
+              "number": "1"
+            }
+          ],
+          "migrationsDir": {}
+        },
+        "name": "basics"
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "extends": ["./typedoc.json"],
+  "entryPoints": ["../../frontend/mod.ts"],
+  "tsconfig": "./tsconfig.frontend-docs.json",
+  "out": "../../../target/typedoc/frontend",
+  "name": "@encore.dev/frontend",
+  "intentionallyNotExported": []
+}

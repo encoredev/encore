@@ -1,0 +1,1001 @@
+{
+  "resources": {
+    "gateways": {
+      "api": {
+        "cors": {
+          "staticAllowedHeaders": ["accept-language", "x-token"],
+          "staticExposedHeaders": ["x-greeting"]
+        },
+        "name": "api",
+        "routes": [
+          {
+            "methods": ["GET", "HEAD", "POST"],
+            "path": "/orders",
+            "service": "orders"
+          },
+          {
+            "methods": ["GET", "HEAD"],
+            "path": "/orders/customers",
+            "service": "orders"
+          },
+          {
+            "methods": ["GET", "HEAD"],
+            "path": "/orders/healthz",
+            "service": "orders"
+          },
+          {
+            "methods": ["GET", "HEAD"],
+            "path": "/orders/streams",
+            "service": "orders"
+          },
+          {
+            "methods": ["POST"],
+            "path": "/admin/purge",
+            "service": "users"
+          },
+          {
+            "methods": ["GET", "HEAD"],
+            "path": "/chat/{room}",
+            "service": "users"
+          },
+          {
+            "methods": ["GET", "HEAD"],
+            "path": "/countdown",
+            "service": "users"
+          },
+          {
+            "methods": ["GET", "HEAD"],
+            "path": "/files/{*path}",
+            "service": "users"
+          },
+          {
+            "methods": ["POST"],
+            "path": "/hook",
+            "service": "users"
+          },
+          {
+            "methods": ["POST"],
+            "path": "/login",
+            "service": "users"
+          },
+          {
+            "methods": ["GET", "HEAD"],
+            "path": "/recall",
+            "service": "users"
+          },
+          {
+            "methods": ["POST"],
+            "path": "/remember",
+            "service": "users"
+          },
+          {
+            "methods": ["GET", "HEAD"],
+            "path": "/sum",
+            "service": "users"
+          },
+          {
+            "methods": ["POST"],
+            "path": "/tags",
+            "service": "users"
+          },
+          {
+            "methods": ["GET", "HEAD", "POST"],
+            "path": "/users",
+            "service": "users"
+          },
+          {
+            "methods": ["GET", "HEAD"],
+            "path": "/users/{id}",
+            "service": "users"
+          }
+        ]
+      }
+    },
+    "services": {
+      "orders": {
+        "apiSpecs": [
+          {
+            "encore": {
+              "endpoints": [
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Place places an order.",
+                    "handler": "main.Service.Place"
+                  },
+                  "name": "Place",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "orders"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["POST"],
+                        "request": {
+                          "json": {
+                            "ref": {
+                              "typeId": 3
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {
+                            "typeId": 2
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "List lists the orders placed.",
+                    "handler": "main.Service.List"
+                  },
+                  "name": "List",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "orders"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {
+                            "typeId": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Customers says how many users there are to take orders from, asking the\nusers service's private Count endpoint with its generated client.",
+                    "handler": "main.Service.Customers"
+                  },
+                  "name": "Customers",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "orders"
+                        },
+                        {
+                          "value": "customers"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {}
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Streams calls each of the users service's streams with its client.",
+                    "handler": "main.Service.Streams"
+                  },
+                  "name": "Streams",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "orders"
+                        },
+                        {
+                          "value": "streams"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {
+                            "typeId": 4
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "handler": "main.health.Healthz"
+                  },
+                  "name": "Healthz",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "orders"
+                        },
+                        {
+                          "value": "healthz"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {}
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "def": {
+          "language": "GO",
+          "resourceUsage": {
+            "services": [
+              {
+                "records": [
+                  {
+                    "operations": [
+                      {
+                        "serviceClient": {}
+                      }
+                    ]
+                  }
+                ],
+                "service": "users"
+              }
+            ]
+          }
+        },
+        "name": "orders"
+      },
+      "users": {
+        "apiSpecs": [
+          {
+            "encore": {
+              "endpoints": [
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Get returns a user by ID.",
+                    "handler": "main.Service.Get"
+                  },
+                  "name": "Get",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "users"
+                        },
+                        {
+                          "type": "PARAM",
+                          "value": "id",
+                          "valueSchema": {
+                            "int": {}
+                          }
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "header": {
+                          "fields": [
+                            {
+                              "name": "Accept-Language",
+                              "optional": true,
+                              "schema": {
+                                "string": {}
+                              },
+                              "srcName": "Locale"
+                            }
+                          ]
+                        },
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {
+                      "header": {
+                        "fields": [
+                          {
+                            "name": "X-Greeting",
+                            "optional": true,
+                            "schema": {
+                              "description": "Greeting says hello in the caller's language.",
+                              "string": {}
+                            },
+                            "srcName": "Greeting"
+                          }
+                        ]
+                      },
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "id",
+                                "schema": {
+                                  "int": {}
+                                },
+                                "srcName": "ID"
+                              },
+                              {
+                                "name": "name",
+                                "schema": {
+                                  "string": {}
+                                },
+                                "srcName": "Name"
+                              },
+                              {
+                                "name": "email",
+                                "optional": true,
+                                "schema": {
+                                  "string": {}
+                                },
+                                "srcName": "Email"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "1024",
+                    "doc": "Create adds a user. Its request body holds at most 1 KiB.",
+                    "handler": "main.Service.Create"
+                  },
+                  "name": "Create",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "users"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["POST"],
+                        "request": {
+                          "json": {
+                            "ref": {
+                              "typeId": 8
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "response": {
+                      "httpStatus": {
+                        "name": "Status"
+                      },
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "id",
+                                "schema": {
+                                  "int": {}
+                                },
+                                "srcName": "ID"
+                              },
+                              {
+                                "name": "name",
+                                "schema": {
+                                  "string": {}
+                                },
+                                "srcName": "Name"
+                              },
+                              {
+                                "name": "email",
+                                "optional": true,
+                                "schema": {
+                                  "string": {}
+                                },
+                                "srcName": "Email"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Login sets a session cookie.",
+                    "handler": "main.Service.Login",
+                    "sensitive": true
+                  },
+                  "name": "Login",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "login"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["POST"]
+                      }
+                    ],
+                    "response": {
+                      "cookie": {
+                        "fields": [
+                          {
+                            "name": "session",
+                            "optional": true,
+                            "schema": {
+                              "description": "Session is set with its options.",
+                              "string": {}
+                            },
+                            "srcName": "Session"
+                          }
+                        ]
+                      },
+                      "response": {
+                        "json": {
+                          "struct": {
+                            "fields": [
+                              {
+                                "name": "name",
+                                "schema": {
+                                  "string": {}
+                                },
+                                "srcName": "Name"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "File echoes the rest of its path.",
+                    "handler": "main.Service.File"
+                  },
+                  "name": "File",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "files"
+                        },
+                        {
+                          "type": "WILDCARD",
+                          "value": "path",
+                          "valueSchema": {
+                            "string": {}
+                          }
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {
+                            "typeId": 9
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "List lists users, those whose name is q if given.",
+                    "handler": "main.Service.List"
+                  },
+                  "name": "List",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "users"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"],
+                        "query": {
+                          "fields": [
+                            {
+                              "name": "limit",
+                              "optional": true,
+                              "schema": {
+                                "int": {}
+                              },
+                              "srcName": "Limit"
+                            },
+                            {
+                              "name": "q",
+                              "optional": true,
+                              "schema": {
+                                "string": {}
+                              },
+                              "srcName": "Name"
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {
+                            "typeId": 10
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Count counts the users. It is private, for the app's other services, at\n/users.Count (GET and POST).",
+                    "handler": "main.Service.Count"
+                  },
+                  "name": "Count",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "users.Count"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET", "POST"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {
+                            "typeId": 7
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Ping is private: no gateway exposes it.",
+                    "handler": "main.Service.Ping"
+                  },
+                  "name": "Ping",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "users.Ping"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET", "POST"]
+                      }
+                    ],
+                    "response": {}
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Hook takes the request itself.",
+                    "handler": "main.Service.Hook"
+                  },
+                  "name": "Hook",
+                  "rawHttp": {
+                    "httpMethods": ["POST"],
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "hook"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Tag says what a body's object holds: its keys, and whether one is admin.\nA member named __proto__ is a member like any other.",
+                    "handler": "main.Service.Tag"
+                  },
+                  "name": "Tag",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "tags"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["POST"],
+                        "request": {
+                          "json": {
+                            "ref": {
+                              "typeId": 13
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {
+                            "typeId": 14
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Remember sets cookies: one whose value holds +, / and =, and a date.",
+                    "handler": "main.Service.Remember"
+                  },
+                  "name": "Remember",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "remember"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["POST"]
+                      }
+                    ],
+                    "response": {
+                      "cookie": {
+                        "fields": [
+                          {
+                            "name": "token",
+                            "optional": true,
+                            "schema": {
+                              "string": {}
+                            },
+                            "srcName": "Token"
+                          },
+                          {
+                            "name": "seen",
+                            "optional": true,
+                            "schema": {
+                              "string": {
+                                "format": "DATE_TIME"
+                              }
+                            },
+                            "srcName": "Seen"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Recall reads back the cookies Remember set: its token, and whether its\ndate is the one set.",
+                    "handler": "main.Service.Recall"
+                  },
+                  "name": "Recall",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "recall"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "cookie": {
+                          "fields": [
+                            {
+                              "name": "token",
+                              "optional": true,
+                              "schema": {
+                                "string": {}
+                              },
+                              "srcName": "Token"
+                            },
+                            {
+                              "name": "seen",
+                              "optional": true,
+                              "schema": {
+                                "string": {
+                                  "format": "DATE_TIME"
+                                }
+                              },
+                              "srcName": "Seen"
+                            }
+                          ]
+                        },
+                        "methods": ["GET"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {
+                            "typeId": 11
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "doc": "Chat answers each message with one.",
+                    "handler": "main.Service.Chat"
+                  },
+                  "name": "Chat",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "chat"
+                        },
+                        {
+                          "type": "PARAM",
+                          "value": "room",
+                          "valueSchema": {
+                            "string": {}
+                          }
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "header": {
+                          "fields": [
+                            {
+                              "name": "X-Token",
+                              "optional": true,
+                              "schema": {
+                                "description": "Token is a header, which a page passes as a WebSocket subprotocol.",
+                                "string": {}
+                              },
+                              "srcName": "Token"
+                            }
+                          ]
+                        },
+                        "methods": ["GET"],
+                        "query": {
+                          "fields": [
+                            {
+                              "name": "name",
+                              "optional": true,
+                              "schema": {
+                                "string": {}
+                              },
+                              "srcName": "Name"
+                            }
+                          ]
+                        },
+                        "request": {
+                          "stream": {
+                            "ref": {
+                              "typeId": 6
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "stream": {
+                          "ref": {
+                            "typeId": 5
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "doc": "Sum adds up the numbers it is sent, until it is sent a zero.",
+                    "handler": "main.Service.Sum"
+                  },
+                  "name": "Sum",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "sum"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"],
+                        "request": {
+                          "stream": {
+                            "int": {}
+                          }
+                        }
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {
+                            "typeId": 12
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "doc": "Countdown counts down to one.",
+                    "handler": "main.Service.Countdown"
+                  },
+                  "name": "Countdown",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "countdown"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["GET"],
+                        "query": {
+                          "fields": [
+                            {
+                              "name": "from",
+                              "optional": true,
+                              "schema": {
+                                "int": {}
+                              },
+                              "srcName": "From"
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "stream": {
+                          "int": {}
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "def": {
+                    "allowUnauthenticated": true,
+                    "bodyLimit": "2097152",
+                    "doc": "Purge forgets every user.",
+                    "handler": "apiframework/users/admin.Admin.Purge"
+                  },
+                  "name": "purge",
+                  "typedHttp": {
+                    "path": {
+                      "segments": [
+                        {
+                          "value": "admin"
+                        },
+                        {
+                          "value": "purge"
+                        }
+                      ]
+                    },
+                    "request": [
+                      {
+                        "methods": ["POST"]
+                      }
+                    ],
+                    "response": {
+                      "response": {
+                        "json": {
+                          "ref": {
+                            "typeId": 16
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "def": {
+          "language": "GO",
+          "resourceUsage": {}
+        },
+        "name": "users"
+      }
+    }
+  }
+}

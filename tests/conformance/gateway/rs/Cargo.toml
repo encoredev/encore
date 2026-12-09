@@ -1,0 +1,5 @@
+# Its own workspace: the repository's would unify encore-dev's `gateway`
+# feature into every crate it builds.
+[workspace]
+members = ["edge", "users"]
+resolver = "3"

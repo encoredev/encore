@@ -1,0 +1,26 @@
+[package]
+name = "encore-goapi"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_goapi"
+path = "src/lib.rs"
+
+[dependencies]
+# The Go semantic layer: packages, declarations with their `//x:y` pragma
+# lines, signatures and struct fields, on salsa. This crate adds the Encore
+# meaning of the API Framework on top: endpoints, their wire encodings and
+# their schemas.
+encore-gotypes = { path = "../encore_gotypes" }
+# Go's `strconv.Unquote`, which reads a struct tag's values.
+encore-goparser = { path = "../encore_goparser" }
+# The API framework's model, shared with the TypeScript analysis.
+encore-apimodel = { path = "../encore_apimodel" }
+# The analysis is a salsa query over the semantic layer's own inputs; its
+# results are plain data that `encore_parser`'s graph stores.
+salsa = "0.27.0"
+serde = { version = "1.0.188", features = ["derive"] }
+
+[dev-dependencies]
+insta = { version = "1.38.0", features = ["yaml"] }

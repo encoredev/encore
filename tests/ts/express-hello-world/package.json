@@ -1,0 +1,19 @@
+{
+  "name": "express-hello-world",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun run index.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@encore.dev/sdk": "file:../../../sdk/ts/infra",
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.4",
+    "@types/express": "^5.0.0",
+    "vitest": "^3.1.3"
+  }
+}

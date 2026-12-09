@@ -1,0 +1,8 @@
+{
+  // Compiles the clients and the test for `node --test`.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "dist"
+  }
+}

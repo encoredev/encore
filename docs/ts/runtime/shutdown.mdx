@@ -1,0 +1,478 @@
+---
+title: "@encore.dev/sdk/shutdown"
+toc: true
+---
+
+Graceful shutdown on `SIGTERM` or `SIGINT`.
+
+When a shutdown signal arrives, Encore stops accepting new Pub/Sub messages,
+waits for in-flight message handlers and application work to finish, closes
+managed resources, flushes metrics and telemetry, and exits. If cleanup
+finishes within the shutdown deadline, the process exits with
+`process.exitCode` (0 unless set by the application); otherwise it exits
+with 1. A second `SIGINT` (Ctrl-C) skips waiting for application work and
+forces immediate cleanup.
+
+Use [onShutdown](#onshutdown) to drain servers or close frameworks cleanly:
+
+```typescript
+import { onShutdown } from "@encore.dev/sdk/shutdown";
+
+const server = app.listen(port);
+onShutdown(() => new Promise((resolve) => server.close(() => resolve())));
+```
+
+If your framework has its own shutdown hooks, invoke them inside
+`onShutdown` instead of registering separate signal handlers. For example,
+with NestJS (instead of `enableShutdownHooks()`):
+
+`onShutdown(() => app.close())`
+
+For in-flight background work that isn't a shutdown callback, delay cleanup
+with [hold](#hold) or [waitUntil](#waituntil). With `using`, a hold is released
+automatically when the block exits:
+
+```typescript
+import * as shutdown from "@encore.dev/sdk/shutdown";
+
+async function processJob(job: Job) {
+  using _ = shutdown.hold();
+  await handle(job);
+}
+```
+
+Encore begins resource cleanup once all holds are released or the shutdown
+deadline expires, whichever comes first. [signal](#signal-1) aborts when shutdown
+starts; each callback's `ctx.signal` aborts when cleanup starts.
+
+If an application registers its own signal listener without using Encore's
+shutdown APIs (such as NestJS's `enableShutdownHooks()`), Encore stops
+taking new work immediately and waits for the application to re-raise the
+signal, exit, or drain its event loop before cleaning up. The process then
+exits with the application's own exit code, or with 1 if the shutdown
+deadline expires first.
+
+Database connections owned by third-party pools (such as `pg` or Drizzle)
+stay open until the application closes them or the process exits.
+
+## Classes
+
+<!-- symbol-start: ShutdownError -->
+### ShutdownError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L22" />
+
+Thrown when Encore's resource cleanup fails or a shutdown API is called invalidly.
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+
+`new ShutdownError(message?): ShutdownError`
+
+###### Parameters
+
+###### message?
+
+`string`
+
+###### Returns
+
+[`ShutdownError`](#shutdownerror)
+
+###### Inherited from
+
+`Error.constructor`
+
+##### Constructor
+
+`new ShutdownError(message?, options?): ShutdownError`
+
+###### Parameters
+
+###### message?
+
+`string`
+
+###### options?
+
+`ErrorOptions`
+
+###### Returns
+
+[`ShutdownError`](#shutdownerror)
+
+###### Inherited from
+
+`Error.constructor`
+
+##### Constructor
+
+`new ShutdownError(message?, options?): ShutdownError`
+
+###### Parameters
+
+###### message?
+
+`string`
+
+###### options?
+
+`ErrorOptions`
+
+###### Returns
+
+[`ShutdownError`](#shutdownerror)
+
+###### Inherited from
+
+`Error.constructor`
+
+#### Properties
+
+##### name
+
+`name: string = 'ShutdownError'`
+
+###### Overrides
+
+`Error.name`
+
+<!-- symbol-end -->
+
+## Interfaces
+
+<!-- symbol-start: ShutdownContext -->
+### ShutdownContext
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L37" />
+
+Context passed to an [onShutdown](#onshutdown) callback.
+
+#### Properties
+
+##### deadline
+
+`deadline: number`
+
+Timestamp when the shutdown deadline expires, in milliseconds since the
+Unix epoch (matching `Date.now()`).
+
+##### signal
+
+`signal: AbortSignal`
+
+Aborts when resource cleanup begins (either because the shutdown deadline
+expired or because cleanup was forced), even if the callback is still running.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ShutdownHold -->
+### ShutdownHold
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L32" />
+
+A hold that delays Encore resource cleanup until [release](#release) is called
+or the shutdown deadline expires. Calling `release()` more than once is a
+no-op. Implements `Disposable` so `using` releases it automatically at the
+end of a scope.
+
+#### Extends
+
+- `Disposable`
+
+#### Methods
+
+##### release()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L33" />
+
+`release(): void`
+
+###### Returns
+
+`void`
+
+<!-- symbol-end -->
+
+## Type Aliases
+
+<!-- symbol-start: ShutdownCallback -->
+### ShutdownCallback
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L48" />
+
+`type ShutdownCallback = (ctx) => void | Promise<void>`
+
+Callback invoked when shutdown begins. Resource cleanup waits for any
+returned promise to settle (up to the shutdown deadline).
+
+#### Parameters
+
+##### ctx
+
+[`ShutdownContext`](#shutdowncontext)
+
+#### Returns
+
+`void` \| `Promise`\<`void`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ShutdownPhase -->
+### ShutdownPhase
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L12" />
+
+`type ShutdownPhase = "not-started" | "started" | "cleanup" | "completed"`
+
+Current phase of Encore's graceful shutdown:
+
+- `not-started`: shutdown has not begun.
+- `started`: Pub/Sub intake has stopped; Encore is waiting for in-flight
+  message handlers and application holds to finish.
+- `cleanup`: Encore is closing managed resources and flushing telemetry.
+- `completed`: cleanup has finished (whether it succeeded or timed out).
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ShutdownResult -->
+### ShutdownResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L19" />
+
+`type ShutdownResult = "success" | "timeout"`
+
+Outcome of a completed shutdown: `'success'` if cleanup finished within the
+shutdown deadline, or `'timeout'` if the deadline expired. A failed cleanup
+rejects with [ShutdownError](#shutdownerror).
+
+<!-- symbol-end -->
+
+## Variables
+
+<!-- symbol-start: signal -->
+### signal
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L109" />
+
+`const signal: AbortSignal = startAbort.signal`
+
+Aborts as soon as shutdown begins: Encore stops accepting new Pub/Sub
+messages, and your application should stop accepting new work as well.
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: begin() -->
+### begin()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L194" />
+
+`function begin(): void`
+
+Initiates graceful shutdown (idempotent): stops Pub/Sub intake, aborts
+[signal](#signal-1), and invokes all registered [onShutdown](#onshutdown) callbacks.
+Encore cleans up resources once every hold is released or the shutdown
+deadline expires. Outside tests, `SIGTERM` and `SIGINT` call this
+automatically.
+
+#### Returns
+
+`void`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: cleanup() -->
+### cleanup()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L222" />
+
+`function cleanup(): Promise<void>`
+
+Resolves once resource cleanup begins (because the app drained, the
+shutdown deadline expired, or cleanup was forced). Awaiting this promise
+does not keep the event loop alive.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: completed() -->
+### completed()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L229" />
+
+`function completed(): Promise<ShutdownResult>`
+
+Resolves with the shutdown result once cleanup completes (even after the
+deadline), or rejects with [ShutdownError](#shutdownerror) if cleanup failed. Once
+shutdown has begun, awaiting this keeps the event loop alive.
+
+#### Returns
+
+`Promise`\<[`ShutdownResult`](#shutdownresult)\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: finish() -->
+### finish()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L245" />
+
+`function finish(): Promise<ShutdownResult>`
+
+Initiates shutdown if it has not begun yet, waits for application holds and
+Encore resource cleanup to complete, and returns the shutdown result.
+Leaves exiting the process to the caller.
+
+#### Returns
+
+`Promise`\<[`ShutdownResult`](#shutdownresult)\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: forceCleanup() -->
+### forceCleanup()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L254" />
+
+`function forceCleanup(): void`
+
+Starts resource cleanup immediately without waiting for application holds
+or in-flight Pub/Sub handlers. Work still running may encounter closed
+resources.
+
+#### Returns
+
+`void`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: hold() -->
+### hold()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L138" />
+
+`function hold(): ShutdownHold`
+
+Delays Encore's resource cleanup until the returned hold is released or the
+shutdown deadline expires. If called after the application has already
+drained or cleanup has begun, returns an already-released hold and logs a
+warning.
+
+#### Returns
+
+[`ShutdownHold`](#shutdownhold)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: onShutdown() -->
+### onShutdown()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L171" />
+
+`function onShutdown(callback): Disposable`
+
+Registers `callback` to run when shutdown begins (or immediately if shutdown
+has already begun), delaying resource cleanup until it settles. Disposing
+the returned handle unregisters the callback.
+
+#### Parameters
+
+##### callback
+
+[`ShutdownCallback`](#shutdowncallback)
+
+#### Returns
+
+`Disposable`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: phase() -->
+### phase()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L209" />
+
+`function phase(): ShutdownPhase`
+
+Returns the current shutdown phase.
+
+#### Returns
+
+[`ShutdownPhase`](#shutdownphase)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: started() -->
+### started()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L215" />
+
+`function started(): Promise<void>`
+
+Resolves once shutdown has begun and Pub/Sub intake has stopped. Awaiting
+this promise does not keep the event loop alive.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: waitUntil() -->
+### waitUntil()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L159" />
+
+`function waitUntil(work): void`
+
+Delays resource cleanup until `work` settles. Any rejection is logged.
+
+#### Parameters
+
+##### work
+
+`PromiseLike`\<`unknown`\>
+
+#### Returns
+
+`void`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: watchSignals() -->
+### watchSignals()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L267" />
+
+`function watchSignals(): void`
+
+Installs signal listeners for `SIGTERM` and `SIGINT` (and daemon stop
+requests on Windows) to drive graceful shutdown and exit once cleanup
+completes. Exits with `process.exitCode` (0 unless set) if cleanup succeeds
+within the deadline, or 1 otherwise. A second `SIGINT` forces cleanup.
+
+Subsequent calls are no-ops, and nothing is installed in test mode.
+
+#### Returns
+
+`void`
+
+
+<!-- symbol-end -->

@@ -1,0 +1,1416 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/clickhouse.proto";
+import "encore/daemon/v3/common.proto";
+import "encore/daemon/v3/postgres.proto";
+
+// Workspaces is everything that acts on one workspace: what it is doing, the
+// stream that keeps a client up to date with it, and what a client can ask of
+// it.
+//
+// The daemon opens a workspace when something first needs the app and keeps
+// it open between clients: from its being opened to its being closed is a
+// session (see Sessions, which also stops one). Opening parses the app and
+// keeps the parse current as the source changes; GetMetadata opens a
+// workspace that is not open, and so do test runs and builds. A workspace
+// serves the app — its namespace entered, its listeners and emulators up,
+// though no service started — once something needs to reach it: Attach and
+// Call open and serve the workspace, and a request of an open one that starts
+// something serves it first. The rest of what is asked of a session —
+// Rebuild, Retry, Warm, Reset — is asked of one that is open, and says so if
+// it is not.
+service Workspaces {
+  // GetState reports what the workspace is doing right now. It never opens
+  // anything: an app that is not open is reported as that.
+  rpc GetState(GetStateRequest) returns (State);
+
+  // GetMetadata returns the parsed app: its services, endpoints and schemas,
+  // as the source is when asked (a file written a moment before included).
+  rpc GetMetadata(GetMetadataRequest) returns (Metadata);
+
+  // GetTestCommands says how to run the tests of the app's services: each
+  // selected service's command, from its test strategy. Like GetMetadata it
+  // reads the app's parse, and so opens the workspace without serving it.
+  rpc GetTestCommands(GetTestCommandsRequest) returns (GetTestCommandsResponse);
+
+  // Attach brings a client up to date with the workspace and keeps it there.
+  // The first message says how things stand; every one after is something
+  // that happened since. The client is attached for as long as it reads the
+  // stream, and ending it detaches: what only this client kept up is stopped,
+  // and the session goes on serving.
+  //
+  // A client attaches to the workspace's session if it is open, and opens
+  // one if it is not; `session` says otherwise. The session it opens has its
+  // app port where the client's `ports` say. Given for a session that is open
+  // with its app port elsewhere, they are FailedPrecondition, saying where it
+  // is: the session's app port is its own until it closes.
+  rpc Attach(AttachRequest) returns (stream AttachMessage);
+
+  // Rebuild replaces stale services with a build of the source as it is now.
+  // The daemon never does this on its own: a change to the source only marks
+  // what it affects as stale (see Stale), and each client decides when the
+  // rebuild is worth it. The new build comes up beside the running one and
+  // takes over once it is ready; if it fails, the previous build keeps
+  // serving.
+  rpc Rebuild(RebuildRequest) returns (RebuildResponse);
+
+  // Retry tries again to start a unit that failed.
+  rpc Retry(RetryRequest) returns (RetryResponse);
+
+  // Warm starts a cold service now, rather than on its first request.
+  rpc Warm(WarmRequest) returns (WarmResponse);
+
+  // Stop stops a service or frontend now. Either starts again when
+  // something next needs it, as a cold one does: a frontend on the next
+  // connection to its URL. A unit the app does not declare is NotFound.
+  rpc Stop(StopUnitRequest) returns (StopUnitResponse);
+
+  // Restart starts a service or frontend again. A running service is
+  // replaced by a build of the source as it is now, which comes up beside it
+  // and takes over once ready, as in a rebuild; one that is down is started.
+  // A frontend, and a service hosting one, keeps its port. A unit the app
+  // does not declare is NotFound.
+  rpc Restart(RestartUnitRequest) returns (RestartUnitResponse);
+
+  // Reset stops every service and frontend and starts what the clients keep
+  // up again, in the environment given.
+  rpc Reset(ResetWorkspaceRequest) returns (ResetWorkspaceResponse);
+
+  // Screenshot takes a picture of a running frontend's page as a browser
+  // shows it, with a headless browser found on this machine: Google Chrome,
+  // Chromium, Microsoft Edge, Brave or Firefox, the first found in that
+  // order. A machine with none of them is answered with no picture, not an
+  // error. Only the app's own frontends are loaded: the request names one,
+  // not a URL. A frontend that is not running is started by loading its
+  // page; one the app is not serving is FailedPrecondition, and one the app
+  // does not declare, NotFound.
+  //
+  // The latest picture of each frontend is kept: see ScreenshotRequest.latest.
+  rpc Screenshot(ScreenshotRequest) returns (ScreenshotResponse);
+
+  // Call makes an HTTP request to the app and returns the response with what
+  // the request caused. Whatever it needs is started first.
+  rpc Call(CallRequest) returns (CallResponse);
+
+  // CallGrpc calls one of the app's gRPC methods, and streams back the
+  // response's headers, each response message as it arrives, and the call's
+  // status. The daemon only carries the call: messages go both ways
+  // protobuf-encoded, and the caller encodes and decodes them from the
+  // service's descriptors. A browser cannot send a request stream, so every
+  // request message is sent before the request side is closed: a unary or
+  // server-streaming call sends one, a client-streaming or bidirectional
+  // call a list. Like Call, it starts whatever it needs first. Ending the
+  // stream cancels the call.
+  rpc CallGrpc(CallGrpcRequest) returns (stream CallGrpcMessage);
+
+  // TriggerCronJob runs one of the app's cron jobs now, as the platform runs it
+  // when it is due: a POST for the job's path to the service that declares
+  // it, with the headers the platform's gateway hands the service —
+  // `x-encore-meta-caller: encore:platform`, `x-encore-cron-trigger: manual`,
+  // and the run's id in `x-encore-cron-execution` and `x-request-id`. Like
+  // Call, it starts whatever it needs first, and answers with what the run
+  // caused. Whether the job also runs on schedule (see ListCronJobs) makes no
+  // difference to it.
+  //
+  // - NOT_FOUND: the app declares no such job.
+  // - FAILED_PRECONDITION: the app's source does not parse, or its metadata
+  //   does not say which service and path the job requests.
+  rpc TriggerCronJob(TriggerCronJobRequest) returns (TriggerCronJobResponse);
+
+  // ListCronJobs lists the app's cron jobs, and whether each runs on schedule
+  // during the workspace's sessions. Like GetMetadata it reads the app's
+  // parse.
+  //
+  // While a session of the workspace is open and serving, the daemon runs
+  // each job that runs locally when it is due, in UTC, as the platform does:
+  // a POST for its path with `x-encore-cron-trigger: scheduled`. Nothing
+  // runs while no session is open, and a run missed then is not made up.
+  // A job runs locally when its declaration says so (`run_in.local`), unless
+  // the workspace overrides that (see SetCronJobOverride).
+  //
+  // - FAILED_PRECONDITION: the app's source does not parse.
+  rpc ListCronJobs(ListCronJobsRequest) returns (ListCronJobsResponse);
+
+  // SetCronJobOverride sets whether a cron job runs on schedule during the
+  // workspace's sessions, whatever its declaration says, or clears the
+  // override so the declaration decides again. Kept in the daemon's
+  // database, for this workspace alone, across sessions and restarts; an
+  // open session follows it from the next minute.
+  //
+  // - NOT_FOUND: the app declares no such job.
+  // - FAILED_PRECONDITION: the app's source does not parse.
+  // - UNAVAILABLE: the daemon has no database to keep it in.
+  rpc SetCronJobOverride(SetCronJobOverrideRequest) returns (SetCronJobOverrideResponse);
+
+  // Prepare does the setup a command needs before it starts, and reports
+  // anything the developer should know about it. For `encore test` and
+  // `encore exec`, which replace the CLI with the developer's command: the
+  // runtime inside it talks to the daemon afterwards, when there is no CLI
+  // left to tell.
+  rpc Prepare(PrepareRequest) returns (PrepareResponse);
+}
+
+message GetStateRequest {
+  WorkspaceRef workspace = 1;
+  // Whether to include State.stats_history.
+  bool stats_history = 2;
+}
+
+// State is what a workspace is doing right now.
+message State {
+  string app_root = 1;
+  // The app's id: its Encore Cloud id when linked, else the key this machine
+  // knows it by.
+  string app_id = 2;
+  // The infra namespace the app's local infrastructure is isolated by.
+  string namespace = 3;
+  // Whether the daemon has the workspace open. When false only `cursor` and
+  // the identity are set: the app has a history, and nothing running.
+  bool open = 4;
+  // The last record committed when this state was taken. Following from here
+  // misses nothing and repeats nothing.
+  uint64 cursor = 5;
+  // Set once the workspace serves the app. An open workspace without it has
+  // the app parsed and nothing else.
+  Started started = 6;
+  Gateways gateways = 7;
+  repeated UnitState units = 8;
+  repeated InfraState infra = 9;
+  repeated PostgresDatabaseState postgres_databases = 10;
+  repeated Problem problems = 11;
+  Stats stats = 12;
+  // The running services on a build older than the source.
+  repeated string stale = 13;
+  // The requests in flight.
+  repeated RequestStarted requests = 14;
+  repeated Client clients = 15;
+  repeated Job jobs = 17;
+  // The workspace's name within the app. See Workspace.name.
+  string workspace = 18;
+  // What names the workspace in a WorkspaceRef. See Workspace.ref.
+  string ref = 19;
+  // Where an agent reaches the daemon's MCP server, over Streamable HTTP,
+  // from this machine: one endpoint for every app, whose tools are told the
+  // app by its directory. Empty when the daemon is not serving HTTP.
+  string mcp_url = 20;
+  // The id of the workspace's session ("s-4f2a9c"); empty when it is not
+  // open. See Session.
+  string session = 21;
+  // Why each stale service is.
+  repeated StaleReasons stale_reasons = 22;
+  // The usage samples of the last few minutes, oldest first, when asked for
+  // (see GetStateRequest.stats_history). The latest is also `stats`.
+  repeated Stats stats_history = 23;
+  // The latest policy report, if the app has been parsed.
+  PolicyReport policy_report = 24;
+  repeated ClickHouseDatabaseState clickhouse_databases = 25;
+}
+
+// Client is a client attached to a workspace.
+message Client {
+  uint64 id = 1;
+  // Who it says it is ("encore run", "mcp").
+  string name = 2;
+  // The services it keeps up.
+  repeated string services = 3;
+  // Whether it keeps the frontends up.
+  bool frontends = 4;
+  // Whether what is running was started in this client's environment.
+  bool environment = 5;
+}
+
+// Job is a piece of work the daemon runs for a client: a test run.
+message Job {
+  string id = 1;
+  // "test".
+  string kind = 2;
+  // "running", "passed", "failed" or "cancelled".
+  string state = 3;
+  // The command line, for people.
+  string title = 4;
+  uint64 started_unix_ms = 5;
+  // Unset while it is running.
+  optional uint64 ended_unix_ms = 6;
+  optional int32 exit_code = 7;
+  // Where its output is: the entry to query logs by.
+  string entry = 8;
+}
+
+message GetMetadataRequest {
+  WorkspaceRef workspace = 1;
+  // The revision the client already has. If it is still the current one the
+  // answer says so and carries nothing else.
+  string have_revision = 2;
+}
+
+// Metadata is the parsed app.
+message Metadata {
+  // Changes whenever the metadata does, and only then.
+  string revision = 1;
+  // Whether `revision` is the one the client said it has. The rest is then
+  // empty.
+  bool unchanged = 2;
+  // A binary `encore.parser.meta.v2.Data`. Bytes rather than the message, so
+  // that this protocol does not carry the parser's whole schema with it.
+  bytes data = 3;
+  // A binary `encore.parser.meta.v2.RepoInfo`: what the `PathRef`s and
+  // `TypeSet` indices in `data` resolve against.
+  bytes repo_info = 4;
+}
+
+message GetTestCommandsRequest {
+  WorkspaceRef workspace = 1;
+  // A service-set expression, under the app's aliases, selecting the
+  // services. Every service when empty.
+  string services = 2;
+  // Run the tests so that they leave machine-readable results, when set.
+  TestReporting reporting = 3;
+  // The client's own environment, each entry "KEY=VALUE": what preparing the
+  // commands runs in, such as the package installs that bring a service's
+  // SDK up to this Encore's or put missing packages in place. See
+  // BuildRequest.environ.
+  repeated string environ = 4;
+}
+
+// TestReporting is where `encore test --report-dir` wants the tests' results.
+message TestReporting {
+  // An absolute directory. Each service's results go in a directory of its
+  // own under it, named for the service.
+  string dir = 1;
+  // Measure line coverage too.
+  bool coverage = 2;
+}
+
+message GetTestCommandsResponse {
+  repeated TestCommand commands = 1;
+  // What preparing the commands did that the caller is told of, a line each:
+  // a service whose dependency on the SDK became this Encore's, a problem
+  // writing the generated clients.
+  repeated string notes = 2;
+}
+
+// TestCommand is how one service's tests are run, or one system test suite's.
+message TestCommand {
+  // The service's name, or the suite's.
+  string service = 1;
+  // The service's or suite's root directory, where the command runs.
+  string root_dir = 2;
+  // The program and its arguments. Empty when the service has no test
+  // command.
+  repeated string argv = 3;
+  // The environment the command needs on top of the caller's own: what the
+  // app's .env files set for the service but for names the caller's
+  // environment sets, each secret a value reads in place (one with no value
+  // for tests is left out, with a note), and over it what the service's test
+  // strategy sets. Tests that run as no service, as a system test suite's,
+  // get what the app root's files set, less the values that read a secret.
+  map<string, string> env = 4;
+  // The language of the service's test strategy: go, rust, python,
+  // typescript, script or custom.
+  string language = 5;
+  // What the command leaves behind for the reporting the request asked for.
+  // Unset without reporting.
+  TestOutputs outputs = 6;
+  // Whether these are a system test suite's tests: they run as no service,
+  // against the app's test session.
+  bool suite = 7;
+  // The service's `test.before`: run to completion before the command, in
+  // root_dir; its failure fails the service's tests. Unset when it has none,
+  // as a suite or frontend never does.
+  TestHook before = 8;
+  // The service's `test.after`: run once the command has passed; its
+  // failure fails the service's tests.
+  TestHook after = 9;
+  // Why the tests fail without running, when they cannot run: the packages
+  // they need could not be installed. Empty when they can run.
+  string failed = 10;
+  // Why running argv would only run `encore test` again, when it would: a
+  // package.json script that runs `encore test` with no command of its own.
+  // Empty otherwise. It fails the tests, unless the caller runs a command of
+  // its own in argv's place.
+  string recursive = 11;
+}
+
+// TestHook is a command line, run by the platform's shell (sh -c on Unix,
+// cmd.exe /d /s /c on Windows) in the target's root_dir, in the command's
+// environment with env over it.
+message TestHook {
+  string command = 1;
+  map<string, string> env = 2;
+}
+
+// TestOutputs are the files a test command writes, as absolute paths. A path
+// is empty when the command writes no such file: its strategy cannot produce
+// one yet, or the request did not ask for it. A command that fails early may
+// write none of them.
+message TestOutputs {
+  // The service's own directory under TestReporting.dir, which the caller
+  // empties before the run.
+  string dir = 1;
+  // The runner's name, e.g. pytest.
+  string runner = 2;
+  // A JUnit XML report.
+  string junit = 3;
+  // Line coverage in lcov's format.
+  string lcov = 4;
+  // The runner's configuration, not its strategy, decides what the command
+  // writes (a TypeScript service's test script): the caller finds the
+  // reports in dir after the run, and junit and lcov are where it puts them.
+  bool search = 5;
+}
+
+message AttachRequest {
+  WorkspaceRef workspace = 1;
+  // Who is attaching ("encore run", "dashboard"), for the other clients of
+  // the workspace to see.
+  string client = 2;
+  // Carry on after this cursor instead of from how things stand: for a client
+  // whose stream dropped, which has everything up to here already. The first
+  // message then carries no state.
+  optional uint64 cursor = 3;
+  // What the client keeps running for as long as it is attached. Unset keeps
+  // nothing up: the client watches.
+  KeepUp keep_up = 4;
+  // Where the session this client opens has its app port. Unset leaves it
+  // to the app's `run.listen` setting. See Ports.
+  Ports ports = 5;
+  // The client's own environment, each entry "KEY=VALUE". Services, frontends
+  // and their lifecycle commands start from it if this client is what starts
+  // the app's first one; an app with something already running keeps the
+  // environment that was started in. The daemon outlives any one client and
+  // holds whatever environment the shell that started it had, so without
+  // this an app would see stale values for everything set per shell — PATH
+  // above all. Empty means "not supplied": the daemon's own is used.
+  repeated string environ = 6;
+  // Restart whatever is running before attaching, so that it runs in this
+  // client's environment.
+  bool reset = 7;
+  // Whether the client means to follow a change to the source with a
+  // rebuild. Unset is the app's `run.watch` setting, which defaults to true.
+  // The daemon rebuilds nothing either way; this is so that the setting is
+  // read in one place, and the answer is in Attached.
+  optional bool watch = 8;
+  // Whether gateways redact Sensitive Values in the app's traces, as in
+  // deployed environments, rather than record them as sent. Applied as the
+  // environment is: if this client is what starts the app's first service,
+  // or resets it. Unset keeps the app's setting, recording them as sent
+  // until a client says otherwise.
+  optional bool redact = 9;
+  // Which session to attach to: the workspace's if it is open, else one
+  // opened for it, unless this says otherwise.
+  SessionChoice session = 10;
+}
+
+// SessionChoice is which session an Attach attaches to.
+enum SessionChoice {
+  // The workspace's session if it is open, else one opened for it.
+  SESSION_CHOICE_UNSPECIFIED = 0;
+  // The workspace's session, which is open: NotFound if it is not.
+  SESSION_CHOICE_OPEN = 1;
+  // A new session: the workspace's is stopped first, if it is open, and one
+  // is opened, with this client's ports and environment. What the stopped
+  // one kept in memory is lost; its Postgres cluster is left for the new one.
+  SESSION_CHOICE_NEW = 2;
+}
+
+// KeepUp is what a client keeps running while it is attached.
+message KeepUp {
+  // A service-set expression selecting the services. Empty is the app's
+  // `run.default-services` setting, which defaults to all of them.
+  string services = 1;
+  // Whether to start the frontends at once, and keep them up too. Otherwise
+  // each starts on the first connection to its URL, and is stopped when it
+  // has been idle for a while, as a service is.
+  bool frontends = 2;
+}
+
+// Ports is where a client wants the app port of a session it opens: a
+// session owns its app port from opening to closing, and every client
+// reaches the app there. Without a port, the session takes the port its
+// workspace's last session had if it is free, else `run.listen`'s (4000
+// unless set), else the first free one above that; without a host, it
+// listens on `run.listen`'s interface.
+//
+// The entries are as the CLI's flags take them, unparsed: the daemon knows
+// the app's `run.listen` settings, which these are applied over. An entry
+// naming a gateway is refused: gateways have no ports of their own.
+message Ports {
+  // Each entry is a host ("0.0.0.0") or a host:port pair ("0.0.0.0:4000"),
+  // optionally prefixed with a gateway name and "=" ("admin=0.0.0.0:4001").
+  // An unprefixed entry is for the app's default gateway, and there may be at
+  // most one of those. A port given here wins over one in `port` for the same
+  // gateway.
+  repeated string listen = 1;
+  // Each entry is a port ("4000"), optionally prefixed with a gateway name
+  // ("admin=4001").
+  repeated string port = 2;
+}
+
+// AttachMessage is one message of an Attach stream.
+message AttachMessage {
+  oneof msg {
+    // First: who the client is, and how things stand.
+    Attached attached = 1;
+    // Something that happened. It is stored, and has a `seq`.
+    Event event = 2;
+    // A sample of something that is not stored — what each unit is costing
+    // the machine, an infra resource's live counts. It has no `seq`, and the
+    // next one says the same thing more recently.
+    Event refresh = 3;
+    // Something the daemon has to say to this client alone.
+    Notice notice = 4;
+    // Last: the session ended.
+    Closed closed = 5;
+  }
+}
+
+message Attached {
+  uint64 client_id = 1;
+  // How things stand, valid at `state.cursor`: every event after it follows.
+  // Unset when the client gave a cursor to carry on from.
+  State state = 2;
+  // The variables that differ between the environment the client brought and
+  // the one the app is running in, when it was already running. Not applied
+  // unless the client resets.
+  repeated string environment_differs = 3;
+  // Whether a change to the source is to be followed by a rebuild. See
+  // AttachRequest.watch.
+  bool watch = 4;
+  // How things stand, again, as the events that say so, each with the time
+  // it was reported and no `seq`: a unit that is settled is one event, and
+  // one on its way up is a start that is still going. For a client that
+  // shows a feed of what happens rather than a state, which has somewhere to
+  // put an event and nowhere to put a state. Set and unset as `state` is.
+  repeated Event standing = 5;
+}
+
+message Notice {
+  string text = 1;
+  // Whether it says that something is wrong.
+  bool warning = 2;
+}
+
+message Closed {
+  // The session's exit code, when it ended with one.
+  optional int32 exit_code = 1;
+}
+
+// Event is one thing that happened in a workspace: a line a service logged,
+// or something the daemon observed.
+message Event {
+  // The older API's RunMessage is relayed here byte for byte, so each case
+  // keeps its field number there; its cases this API has no place for are
+  // reserved.
+  reserved 6, 17, 19;
+  oneof kind {
+    Started started = 1;
+    UnitState unit = 2;
+    InfraState infra = 3;
+    RequestStarted request_started = 4;
+    RequestEnded request_ended = 5;
+    LogLine log = 7;
+    Output output = 8;
+    Diagnostic diagnostic = 9;
+    Exit exit = 10;
+    Gateways gateways = 11;
+    PostgresDatabaseState postgres_database = 12;
+    // Only ever a refresh: never stored.
+    Stats stats = 13;
+    Reload reload = 14;
+    Problem problem = 15;
+    ProblemResolved problem_resolved = 16;
+    Stale stale = 18;
+    Propagation propagation = 20;
+    PolicyReport policy_report = 21;
+    ClickHouseDatabaseState clickhouse_database = 22;
+  }
+  // When the daemon observed it, in milliseconds since the Unix epoch.
+  uint64 time_unix_ms = 100;
+  // Its place in everything the workspace's app has done: a cursor. 0 for
+  // what is not stored.
+  uint64 seq = 101;
+  // The entry it belongs to ("req/4f2a91c0", "job/test-3"), or empty.
+  string entry = 102;
+}
+
+// Output is a chunk of what a process wrote, tagged with the unit that wrote
+// it ("" for what the session says about itself).
+message Output {
+  bytes stdout = 1;
+  bytes stderr = 2;
+  string unit = 3;
+  // Whether the unit's build step wrote this, rather than its main process.
+  bool build = 4;
+  // For a session-level line: the developer should see it. Most of what the
+  // session says about itself repeats what the structured messages report
+  // and can be left out; this marks the lines that say something they don't.
+  bool notice = 5;
+}
+
+// Exit reports that the session has torn down, with the process exit code.
+message Exit {
+  int32 code = 1;
+}
+
+// UnitStatus mirrors the process manager's unit lifecycle. For a service,
+// ACTIVE means ready: it is accepting connections, not merely spawned.
+enum UnitStatus {
+  UNIT_STATUS_UNSPECIFIED = 0;
+  UNIT_STATUS_INACTIVE = 1;
+  UNIT_STATUS_STARTING = 2;
+  UNIT_STATUS_ACTIVE = 3;
+  UNIT_STATUS_RELOADING = 4;
+  UNIT_STATUS_STOPPING = 5;
+  UNIT_STATUS_FAILED = 6;
+  // The unit's build step is running; nothing has been spawned yet. Only units
+  // with a build step pass through it.
+  UNIT_STATUS_BUILDING = 7;
+}
+
+// Started announces the session's identity and entry point.
+message Started {
+  string app = 1;
+  string namespace = 2;
+  reserved 3; // was gateway_url; superseded by Gateways, which arrives once
+              // the app is parsed and its gateways are known.
+  // Whether the session watches the source tree. Whether a client follows a
+  // change with a rebuild is the client's: see Attached.watch.
+  bool watch = 4;
+  // The base URL of the service proxy, where `/<service>/<path>` reaches
+  // `<path>` on that service. Empty if not known.
+  string proxy_url = 5;
+  // Where the dev dashboard shows this app. Empty when the session has none.
+  string dashboard_url = 6;
+  // How long a service nothing needs is left running before it is stopped,
+  // in milliseconds. 0 when services are never stopped for being idle.
+  uint64 service_idle_ms = 7;
+}
+
+// Gateways reports the app's gateways and where each is reachable. Sent once
+// the gateways are up, which is after the first successful parse: a gateway's
+// CORS policy comes from its `encore.gateway.json`, so none can start before
+// the app has been read.
+message Gateways {
+  // Gateway name -> base URL. Empty for an app that declares no gateway.
+  map<string, string> urls = 1;
+  // The app's only gateway, when it has exactly one: what a call naming no
+  // gateway goes to. Empty otherwise: an app has no default gateway (parser
+  // ADR 0020).
+  string default_gateway = 2;
+}
+
+// UnitState reports a service or frontend lifecycle change, plus metrics.
+message UnitState {
+  string name = 1;
+  bool frontend = 2; // false = backend service, true = frontend dev server
+  UnitStatus state = 3;
+  optional uint32 port = 4;
+  // A frontend's browser URL. Empty: it has none any more (a service that
+  // stopped hosting one); absent: no news.
+  optional string url = 5;
+  optional uint64 reqs = 6;
+  optional uint64 errs = 7;
+  optional uint64 p95_ms = 8;
+  // A short tag for what the unit is written in or run with ("ts", "go", "rs",
+  // "py"), when known.
+  string lang = 9;
+  // What made the unit start. Set on the transition that begins a start.
+  Cause cause = 10;
+  // The unit is up, but on the build from before the last change: the new one
+  // failed to build or start.
+  bool previous_build = 11;
+  // When it entered its state, in milliseconds since the Unix epoch: since
+  // when it has been up, say. Set in a state; an event's own time says when.
+  uint64 since_unix_ms = 12;
+  // The command that runs it, as declared, with any `${port}` placeholder
+  // left in. Empty when not known.
+  string command = 13;
+  // What the daemon adds to its environment, besides what it starts with. For
+  // a frontend: its port and address, and the URL of each gateway it uses,
+  // under each name its bundler reads.
+  map<string, string> env = 14;
+  // How many times it has been started in this session: its first start, a
+  // retry, a restart and a rebuild coming up beside the running build each
+  // count one.
+  uint32 starts = 15;
+  // How its process last ended, once one has.
+  UnitExit last_exit = 16;
+  // The service or frontend is no longer in the app: a change removed or
+  // renamed it, and whatever ran of it has been stopped. A consumer forgets it.
+  bool removed = 17;
+  // Where a web surface is where `*.localhost` does not resolve: its own
+  // port, as `url` is its name on the app port. Empty and absent as `url`.
+  optional string fallback_url = 18;
+}
+
+// UnitExit is how a unit's process ended.
+message UnitExit {
+  // The exit code, when the process exited on its own.
+  optional int32 code = 1;
+  ExitReason reason = 2;
+  // When, in milliseconds since the Unix epoch.
+  uint64 at_unix_ms = 3;
+}
+
+// ExitReason says why a unit's process ended.
+enum ExitReason {
+  EXIT_REASON_UNSPECIFIED = 0;
+  // It exited on its own, cleanly or with a non-zero code.
+  EXIT_REASON_EXITED = 1;
+  // A signal ended it, not the daemon's.
+  EXIT_REASON_SIGNALED = 2;
+  // It could not be spawned.
+  EXIT_REASON_START_FAILED = 3;
+  // Its build failed, so nothing was spawned.
+  EXIT_REASON_BUILD_FAILED = 4;
+  // The daemon stopped it: asked to, for being idle, or to replace it.
+  EXIT_REASON_STOPPED = 5;
+  // It did not come up in time, and the daemon stopped it.
+  EXIT_REASON_NOT_READY = 6;
+}
+
+// Cause says why a unit started.
+message Cause {
+  // The request held at the proxy for this start, if one was.
+  optional uint64 request_id = 1;
+  // The reason in words ("service set", "warm", "delivery on order-created").
+  string text = 2;
+}
+
+// PostgresDatabaseState reports one Postgres database changing state. Each
+// starts on first use, on its own.
+message PostgresDatabaseState {
+  string name = 1;
+  UnitStatus state = 2;
+  // The services that declare this database. A database starts when one of
+  // them first connects, and the connection doesn't say for which request.
+  repeated string services = 3;
+  // What the start did, once it is up.
+  string detail = 4;
+  // How long the start took, once it is up or has failed.
+  uint64 duration_ms = 5;
+  // When it entered its state, in milliseconds since the Unix epoch: since
+  // when it has been up, say. Set in a state; an event's own time says when.
+  uint64 since_unix_ms = 6;
+  // The migrations on disk that the database, while up, has not applied:
+  // added since it started, or undone since. Oldest first. A database that is
+  // not up has none: starting it applies them. Only `number`, `filename` and
+  // `description` are set.
+  repeated PostgresMigration pending_migrations = 7;
+  // The database is no longer in the app: a change removed or renamed it. Its
+  // data is kept. A consumer forgets it.
+  bool removed = 8;
+}
+
+// ClickHouseDatabaseState reports one ClickHouse database changing state.
+// Each starts on its first request, on its own. Its fields are numbered as
+// PostgresDatabaseState's.
+message ClickHouseDatabaseState {
+  string name = 1;
+  UnitStatus state = 2;
+  // The services that use this database.
+  repeated string services = 3;
+  // What the start did, once it is up.
+  string detail = 4;
+  // How long the start took, once it is up or has failed.
+  uint64 duration_ms = 5;
+  // When it entered its state, in milliseconds since the Unix epoch.
+  uint64 since_unix_ms = 6;
+  // The migrations on disk that the database, while up, has not applied.
+  // Only `number`, `filename` and `description` are set.
+  repeated ClickHouseMigration pending_migrations = 7;
+  // The database is no longer in the app. A consumer forgets it.
+  bool removed = 8;
+}
+
+// Stats is a sample of what each running unit is costing the machine.
+message Stats {
+  repeated UnitStats units = 1;
+  // When the sample was taken, in milliseconds since the Unix epoch.
+  uint64 at_unix_ms = 2;
+}
+
+// UnitStats is one unit's usage, summed over its whole process tree.
+message UnitStats {
+  string name = 1;
+  // Percent of one core, so a busy multi-threaded build reads above 100.
+  float cpu_pct = 2;
+  uint64 mem_bytes = 3;
+  // The OS process id of its main process: the one the daemon started, whose
+  // tree the usage covers.
+  optional uint32 pid = 4;
+  // For a service: the requests in it now, and when one last came or went, in
+  // milliseconds since the Unix epoch. A service with none in flight is
+  // stopped once it has been idle for Started.service_idle_ms, unless a
+  // client keeps it up.
+  uint32 in_flight = 5;
+  uint64 last_active_unix_ms = 6;
+  // Whether it is a frontend: a service may have a frontend's name.
+  bool frontend = 7;
+}
+
+// Reload marks a batch of file changes starting or finishing being applied.
+// The two halves share an id.
+message Reload {
+  uint64 id = 1;
+  // false = the reload began, true = it is over.
+  bool ended = 2;
+  // The files that changed, relative to the app root. Set when it begins.
+  repeated string paths = 3;
+  // The running services and frontends the change left stale (see Stale),
+  // until a client asks for a rebuild (Workspaces.Rebuild). Set when it ends.
+  repeated string affected = 4;
+  // How many services the app has. Set when it ends.
+  uint32 total = 5;
+  // How many errors the change has. Non-zero means it was not applied.
+  uint32 errors = 6;
+  // The change added or removed a frontend: like a stale service, a rebuild
+  // (Workspaces.Rebuild) applies it. Set when it ends.
+  bool frontends_changed = 7;
+  // How many of `affected` are frontends; the rest are services. Set when it
+  // ends.
+  uint32 affected_frontends = 8;
+}
+
+// ProblemKind is the kind of trouble a Problem reports.
+enum ProblemKind {
+  PROBLEM_KIND_UNSPECIFIED = 0;
+  // The app doesn't parse.
+  PROBLEM_KIND_PARSE = 1;
+  // A unit's build step failed.
+  PROBLEM_KIND_BUILD = 2;
+  // A unit was spawned and exited, or never became ready.
+  PROBLEM_KIND_STARTUP = 3;
+  // A unit that was up went down on its own.
+  PROBLEM_KIND_CRASH = 4;
+  // A Postgres database's migrations failed to apply.
+  PROBLEM_KIND_POSTGRES_MIGRATION = 5;
+  // The app's config values don't satisfy their schemas. Running services
+  // keep the last valid values.
+  PROBLEM_KIND_CONFIG = 6;
+  // A ClickHouse database's migrations failed to apply.
+  PROBLEM_KIND_CLICKHOUSE_MIGRATION = 7;
+}
+
+// ResourceKind is a kind of resource an app declares.
+enum ResourceKind {
+  RESOURCE_KIND_UNSPECIFIED = 0;
+  RESOURCE_KIND_SERVICE = 1;
+  RESOURCE_KIND_FRONTEND = 2;
+  RESOURCE_KIND_POSTGRES_DATABASE = 3;
+  RESOURCE_KIND_TOPIC = 4;
+  RESOURCE_KIND_SUBSCRIPTION = 5;
+  RESOURCE_KIND_BUCKET = 6;
+  // A Redis database, which a cache cluster is too.
+  RESOURCE_KIND_REDIS_DATABASE = 7;
+  RESOURCE_KIND_CRON_JOB = 8;
+  RESOURCE_KIND_SECRET = 9;
+  RESOURCE_KIND_GATEWAY = 10;
+  RESOURCE_KIND_CLICKHOUSE_DATABASE = 11;
+}
+
+// ResourceRef names one resource of the app, by its Encore name: what a
+// dashboard links to the resource's page by.
+message ResourceRef {
+  ResourceKind kind = 1;
+  string name = 2;
+  // The resource it is part of, for one that is part of another: a
+  // subscription's topic. Empty otherwise.
+  string parent = 3;
+}
+
+// Problem is something wrong with the session that stays wrong until it is
+// fixed. Reporting an id again updates that problem in place.
+message Problem {
+  string id = 1;
+  // The service or frontend it concerns; empty for the app as a whole, and
+  // for a problem with another kind of resource (see `resource`).
+  string unit = 2;
+  ProblemKind kind = 3;
+  // One line.
+  string summary = 4;
+  // The evidence: a rendered diagnostic, or the tail of the unit's output. As
+  // for a terminal: it may carry ANSI styling.
+  string detail = 5;
+  // The command that failed, if one did.
+  string command = 6;
+  optional int32 exit_code = 7;
+  // How many times in a row this has now failed.
+  uint32 attempts = 8;
+  // The unit is still serving, on the build from before the change.
+  bool previous_build = 9;
+  // `detail` without the styling. See Diagnostic.plain.
+  string detail_plain = 10;
+  // The resource the problem is with, when it is with one: the service or
+  // frontend `unit` names, or another resource, such as a Postgres database
+  // whose migrations failed. Unset for the app as a whole. A client that shows a
+  // resource can show its problems there.
+  ResourceRef resource = 11;
+}
+
+// Stale reports which running services are behind the source: the complete
+// set, replacing whatever was reported before. A stale service keeps
+// answering from the build it has until a client asks for a rebuild
+// (Workspaces.Rebuild) or it is stopped — a service always starts from the
+// source as it is. A frontend's dev server follows its own source, and is
+// among them, by its name, when how it is launched changed
+// (STALE_KIND_CONFIG): its gateways, or the variables the app's .env files
+// set, say. A gateway Encore serves is never stale: each change reconfigures
+// it.
+message Stale {
+  repeated string services = 1;
+  // Why each of them is stale.
+  repeated StaleReasons reasons = 2;
+}
+
+// StaleReasons is why one running service is stale: every way it is behind.
+message StaleReasons {
+  string service = 1;
+  repeated StaleReason reasons = 2;
+}
+
+// StaleReason is one way a running service is behind.
+message StaleReason {
+  StaleKind kind = 1;
+  // For STALE_KIND_SECRETS: the secrets whose values changed, by name. Never
+  // their values.
+  repeated string secrets = 2;
+  // For STALE_KIND_CONFIG of a frontend's dev server: what it would be
+  // launched with otherwise now, in this order — "dev" (its dev command or
+  // the hooks around it), "root_dir" (its root directory), "gateways" (the
+  // keys of its encore.frontend.json), "dotenv" (the variables the app's .env
+  // files set). Empty when not said, as for a service.
+  repeated string changed = 3;
+}
+
+// StaleKind is what a running service is behind on.
+enum StaleKind {
+  STALE_KIND_UNSPECIFIED = 0;
+  // It was built from older source than there is now.
+  STALE_KIND_SOURCE = 1;
+  // What the daemon runs it with — its runtime config, its command, the
+  // variables the app's .env files set; a frontend's gateways — has changed.
+  // For a frontend's dev server or a service that hosts a frontend, which
+  // follow their own source.
+  STALE_KIND_CONFIG = 2;
+  // A secret it uses has a different value now from the one it started with.
+  STALE_KIND_SECRETS = 3;
+}
+
+// ProblemResolved reports that a problem went away.
+message ProblemResolved {
+  string id = 1;
+}
+
+// Propagation reports calls a service made that did not carry the context of
+// the request they were made for — its trace, its Request Context — as the
+// service proxy's propagation check judged them (encore_gateway ADR 0003):
+// the first such call from a caller to a service's path, then at most one
+// report every ten minutes, counting the calls since the last.
+message Propagation {
+  // `untraced`, `detached` or `context_dropped`, as `encore.propagation`.
+  string verdict = 1;
+  // The service called.
+  string callee = 2;
+  // The caller the call named in its metadata; empty when it named none.
+  string caller = 3;
+  string method = 4;
+  // The path within the called service.
+  string path = 5;
+  // The trace (hex) the call carried; empty when it carried none.
+  string trace_id = 6;
+  // How many such calls this report counts, this one included.
+  uint64 count = 7;
+}
+
+// InfraKind identifies a local infrastructure resource.
+enum InfraKind {
+  INFRA_KIND_UNSPECIFIED = 0;
+  INFRA_KIND_POSTGRES = 1;
+  INFRA_KIND_OBJECTS = 2;
+  INFRA_KIND_PUBSUB = 3;
+  INFRA_KIND_TRACES = 4;
+  // The local Redis server, which holds every Redis database.
+  INFRA_KIND_REDIS = 5;
+  // The local ClickHouse server, which holds every ClickHouse database.
+  INFRA_KIND_CLICKHOUSE = 6;
+}
+
+// InfraState reports an infra resource's state, stats, and connection info.
+message InfraState {
+  InfraKind kind = 1;
+  UnitStatus state = 2;
+  optional string endpoint = 3;
+  string summary = 4;
+  optional string uri = 5;
+  repeated InfraChild children = 6;
+}
+
+// InfraChild is one database, bucket, or topic within an infra resource.
+message InfraChild {
+  string name = 1;
+  string status = 2;
+  optional string warn = 3;
+  bool active = 4;
+  optional string uri = 5;
+}
+
+// RequestSource is what triggered a request.
+enum RequestSource {
+  REQUEST_SOURCE_UNSPECIFIED = 0;
+  REQUEST_SOURCE_HTTP = 1;
+  REQUEST_SOURCE_PUBSUB = 2;
+  REQUEST_SOURCE_CRON = 3;
+}
+
+// RequestStarted marks a request entering a service (proxy/pubsub spine).
+message RequestStarted {
+  uint64 id = 1;
+  string trace_id = 2;
+  RequestSource source = 3;
+  string method = 4;
+  string path = 5;
+  string service = 6;
+  string ts = 7;
+  // This request's own span (hex): the one the proxy put in `traceparent`.
+  string span_id = 8;
+  // The span that made this request (hex), when the caller sent a
+  // `traceparent` — which a service of this session calling another does.
+  // Empty for a request from outside.
+  string parent_span_id = 9;
+  // The id of the system test the request is made for, in a test session:
+  // what its Request Context field `encore-test` holds. Empty for a request
+  // that carries none, and for a delivery, whose message says.
+  string test_id = 10;
+}
+
+// RequestEnded reports a request completing (proxy-observed).
+message RequestEnded {
+  uint64 id = 1;
+  uint32 status = 2;
+  uint64 duration_ms = 3;
+  bool error = 4;
+  // How much of the duration the request spent held at the proxy, waiting for
+  // its service to start.
+  uint64 held_ms = 5;
+}
+
+// LogLevel is a structured log level.
+enum LogLevel {
+  LOG_LEVEL_UNSPECIFIED = 0;
+  LOG_LEVEL_TRACE = 1;
+  LOG_LEVEL_DEBUG = 2;
+  LOG_LEVEL_INFO = 3;
+  LOG_LEVEL_WARN = 4;
+  LOG_LEVEL_ERROR = 5;
+}
+
+// Field is one structured field on a log line.
+message Field {
+  string key = 1;
+  string value = 2;
+}
+
+// LogLine is a structured log line (parsed from the SDK's JSONL).
+message LogLine {
+  string service = 1;
+  LogLevel level = 2;
+  string message = 3;
+  repeated Field fields = 4;
+  string ts = 5;
+  // The trace and span the line was logged under (hex), when the SDK had a
+  // request in hand. Empty otherwise.
+  string trace_id = 6;
+  string span_id = 7;
+  // The logger that wrote it: the record's instrumentation scope name, or
+  // empty.
+  string logger = 8;
+}
+
+// The app's policies, as its latest parse judged it: each policy that can't
+// be read, and each one something in the app breaks. Policies never fail the
+// parse: what they find is reported beside it. Sent whole whenever it
+// changes, replacing the last; empty when every policy holds, or the app has
+// none.
+//
+// Wire-identical to the older API's RunPolicyReport, which the Event relays.
+message PolicyReport {
+  repeated PolicyFinding findings = 1;
+  // How many policies the app declares that can be read.
+  uint32 policies = 2;
+}
+
+// One thing a policy found: a policy that can't be read, or a subject that
+// breaks one.
+message PolicyFinding {
+  Kind kind = 1;
+  // Whether it stops a deploy: a policy that can't be read, or a broken
+  // policy whose effect is "deny". False for a "warn" policy's.
+  bool blocking = 2;
+  // The policy's name. Empty for a problem that is no one policy's.
+  string policy = 3;
+  // The id of the domain the policy belongs to: "" for the app's own, in
+  // encore.app.json.
+  string domain = 4;
+  // What breaks it, as `encore policy eval --subject` takes it:
+  // "service:billing", "resource_link:reports->postgres_database:ledger".
+  // Empty for a policy that can't be read.
+  string subject = 5;
+  // One line, unstyled.
+  string message = 6;
+  // As the daemon renders it for a terminal: with the source, styled.
+  string rendered = 7;
+  // Where it is, relative to the app root: what breaks the policy (the
+  // subject's declaration, or a link's first use), or what is wrong with it.
+  string file = 8;
+  uint32 line = 9;
+  // `rendered` without the styling, for a client that is not a terminal.
+  string plain = 10;
+  // Why a subject breaks the policy: each field that decided it, with its
+  // value, and where in the code that comes from. Empty for a policy that
+  // can't be read, or couldn't be decided.
+  repeated PolicyRelated related = 11;
+  // What `file`:`line` shows, in a few words: the use in code that decided
+  // it ("reports writes ledger here"), or where the deciding value is set.
+  // Empty when it is just the subject's declaration, or the policy that
+  // can't be read.
+  string label = 12;
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // The policy can't be read: a bad field, or an expression that can't
+    // work.
+    INVALID = 1;
+    // A subject breaks the policy.
+    VIOLATION = 2;
+  }
+}
+
+// One reason a subject breaks a policy: "`self.access` is WRITE: writes it
+// here", and where, relative to the app root (empty and 0 when it is
+// nowhere in particular).
+message PolicyRelated {
+  string message = 1;
+  string file = 2;
+  uint32 line = 3;
+}
+
+// Diagnostic is a compile/parse diagnostic, a crashed service, or an infra
+// failure — a Problem.
+message Diagnostic {
+  bool warning = 1; // false = error, true = warning
+  // One line, unstyled.
+  string summary = 2;
+  // The diagnostic as the daemon renders it for a terminal: with ANSI styling
+  // and hyperlinks.
+  string rendered = 3;
+  bool fatal = 4; // fatal means nothing can run
+  // `rendered` without the styling, for a client that is not a terminal.
+  // Every client is sent the same event, so it carries both.
+  string plain = 5;
+}
+
+message RebuildRequest {
+  WorkspaceRef workspace = 1;
+  // The services to rebuild. Empty rebuilds everything that is stale.
+  repeated string services = 2;
+  // Answer once the new builds have taken over or failed, instead of once
+  // they are under way.
+  bool wait = 3;
+}
+
+message RebuildResponse {
+  // Whether there was anything to rebuild.
+  bool started = 1;
+  // With `wait`: the services still stale afterwards, because their build
+  // failed.
+  repeated string stale = 2;
+}
+
+message RetryRequest {
+  WorkspaceRef workspace = 1;
+  // The service or frontend to retry. Empty retries everything that failed.
+  string unit = 2;
+}
+
+message RetryResponse {}
+
+message WarmRequest {
+  WorkspaceRef workspace = 1;
+  // The service to start. Empty starts every cold service.
+  string service = 2;
+}
+
+message WarmResponse {}
+
+message StopUnitRequest {
+  WorkspaceRef workspace = 1;
+  // The service or frontend to stop.
+  string unit = 2;
+}
+
+message StopUnitResponse {}
+
+message RestartUnitRequest {
+  WorkspaceRef workspace = 1;
+  // The service or frontend to restart.
+  string unit = 2;
+}
+
+message RestartUnitResponse {}
+
+message ResetWorkspaceRequest {
+  WorkspaceRef workspace = 1;
+  // The environment to restart in, each entry "KEY=VALUE". See
+  // AttachRequest.environ.
+  repeated string environ = 2;
+  // The attached client the environment is from now on said to be of, as
+  // Attached.client_id gave it. 0 when the caller is not attached.
+  uint64 client_id = 3;
+  // Whether gateways redact Sensitive Values from here on; unset keeps the
+  // app's setting. See AttachRequest.redact.
+  optional bool redact = 4;
+}
+
+message ResetWorkspaceResponse {}
+
+message ScreenshotRequest {
+  WorkspaceRef workspace = 1;
+  // The frontend's name. A frontend a service hosts has the service's.
+  string frontend = 2;
+  // The browser window's size, in CSS pixels. 0 takes 1280 by 800; larger
+  // than 3840 by 2160 takes that.
+  uint32 width = 3;
+  uint32 height = 4;
+  // A picture of the same page at the same size, begun at most this long
+  // ago, may be answered instead of a new one: one being taken counts. 0
+  // always takes a new one.
+  uint32 max_age_ms = 5;
+  // Answer with the latest picture taken of the frontend instead of taking
+  // one. The daemon keeps the latest of each frontend of each checkout, over
+  // the frontend's restarts and its own, so that it can be shown while the
+  // frontend is not running, or while a new one is taken. The frontend need
+  // not be running, nor the workspace open. NotFound when none has been
+  // taken.
+  bool latest = 6;
+}
+
+message ScreenshotResponse {
+  // The page as a PNG, the size of the window. Empty when no browser was
+  // found.
+  bytes png = 1;
+  // The browser that took it ("Google Chrome"). Empty when none was found.
+  string browser = 2;
+  // The page it is of.
+  string url = 3;
+  uint32 width = 4;
+  uint32 height = 5;
+  // When it was begun, in milliseconds since the Unix epoch.
+  uint64 taken_at_unix_ms = 6;
+  // Why there is no picture, when there is none, and what to do about it:
+  // no browser was found, and the browser/chromium component would be one.
+  string missing = 7;
+}
+
+message CallRequest {
+  WorkspaceRef workspace = 1;
+  // The HTTP method. Defaults to GET.
+  string method = 2;
+  // The path, query included. Starts with '/'.
+  string path = 3;
+  // The service to call directly, through the service proxy. Empty goes
+  // through a gateway instead.
+  string service = 4;
+  // The gateway to call through when `service` is empty. Empty is the app's
+  // default gateway.
+  string gateway = 5;
+  map<string, string> headers = 6;
+  bytes body = 7;
+  // Rebuild the services that are stale before calling, and wait for the new
+  // builds. Without it the call is answered by whatever build is running.
+  bool rebuild = 8;
+  // The caller's environment, each entry "KEY=VALUE", used if the call is what
+  // starts the app's first service. See AttachRequest.environ.
+  repeated string environ = 9;
+  // Give up after this long. 0 means the default (60 seconds).
+  uint32 timeout_seconds = 10;
+  // Who is calling, for the other clients of the workspace to see.
+  string client = 11;
+}
+
+message CallResponse {
+  uint32 status = 1;
+  map<string, string> headers = 2;
+  bytes body = 3;
+  // The request's trace id (hex), when the proxy gave it one.
+  string trace_id = 4;
+  // The request's entry in the feed ("req/4f2a91c0"), when it is known.
+  string entry = 5;
+  // What the request caused, oldest first: its log lines, the calls it made,
+  // the cold starts it waited for.
+  repeated Event events = 6;
+  // The cursor just before the request's first event, or before the request
+  // when it has none: what follows it is the call's events and what came
+  // after.
+  uint64 cursor = 7;
+  // The services that were stale when the call was made, so that the answer
+  // may not reflect the source. Empty after a successful rebuild.
+  repeated string stale = 8;
+  uint64 duration_ms = 9;
+  // The problems open when the call returned: source that does not parse, a
+  // build that fails, a service that crashed. With one open, the answer may
+  // have come from a build older than the source.
+  repeated Problem problems = 10;
+  // The response's headers in the order they came, a repeated one (such as
+  // Set-Cookie) once for each value. `headers` keeps one value of each.
+  repeated HttpHeader header_list = 11;
+}
+
+message HttpHeader {
+  string name = 1;
+  string value = 2;
+}
+
+message TriggerCronJobRequest {
+  WorkspaceRef workspace = 1;
+  // The job's name.
+  string job = 2;
+  // The run's id, which the platform sends the same each time it sends one
+  // run, and a job's endpoint can take as an idempotency key. Empty makes a
+  // new one; sending one again runs the job as the platform's retry of that
+  // run would.
+  string execution_id = 3;
+  // As in CallRequest.
+  bool rebuild = 4;
+  repeated string environ = 5;
+  uint32 timeout_seconds = 6;
+  string client = 7;
+}
+
+message TriggerCronJobResponse {
+  // When the job runs where the app is deployed, as the app's metadata says:
+  // "every:<minutes>" or "schedule:<cron expression>".
+  string schedule = 1;
+  // The service the job's request went to, and its path.
+  string service = 2;
+  string path = 3;
+  // The run's id it was sent with.
+  string execution_id = 4;
+  // The job's endpoint's answer, and what the run caused.
+  CallResponse call = 5;
+}
+
+message ListCronJobsRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ListCronJobsResponse {
+  // By name.
+  repeated CronJob jobs = 1;
+}
+
+// CronJob is one of the app's cron jobs, and whether it runs on schedule in
+// the workspace.
+message CronJob {
+  string name = 1;
+  // Its title, if it has one.
+  string title = 2;
+  // When it runs, as the app's metadata says: "every:<minutes>" or
+  // "schedule:<cron expression>".
+  string schedule = 3;
+  // The service its request goes to, and the path.
+  string service = 4;
+  string path = 5;
+  // Whether its declaration has it run locally (`run_in.local`): false when
+  // the declaration does not say.
+  bool declared_local = 6;
+  // The workspace's override of that, if it has one.
+  optional bool override_local = 7;
+  // Whether it runs on schedule during the workspace's sessions: the
+  // override if there is one, else the declaration.
+  bool run_locally = 8;
+  // When it next runs on schedule, if it runs locally and a session of the
+  // workspace is serving; 0 otherwise.
+  uint64 next_run_unix_ms = 9;
+}
+
+message SetCronJobOverrideRequest {
+  WorkspaceRef workspace = 1;
+  // The job's name.
+  string job = 2;
+  // Whether the job runs on schedule during the workspace's sessions.
+  // Unset clears the override: the job's declaration decides.
+  optional bool run_locally = 3;
+}
+
+message SetCronJobOverrideResponse {
+  // The job, as it now is.
+  CronJob job = 1;
+}
+
+message CallGrpcRequest {
+  WorkspaceRef workspace = 1;
+  // The service the method is on.
+  string service = 2;
+  // The method's request path, "/pkg.Service/Method".
+  string method = 3;
+  // The request messages, protobuf-encoded.
+  repeated bytes messages = 4;
+  // The request's metadata, sent as HTTP/2 headers.
+  map<string, string> metadata = 5;
+  // The call's deadline, sent as grpc-timeout. 0 means none: the call runs
+  // until it ends or the stream is ended, as a long server stream might.
+  uint32 timeout_ms = 6;
+  // The caller's environment, as in CallRequest.environ.
+  repeated string environ = 7;
+  // Who is calling, for the other clients of the workspace to see.
+  string client = 8;
+}
+
+// CallGrpcMessage is one step of a gRPC call: the response's headers, then
+// each response message, and last the call's status. A call that fails
+// before it has a response has only the status.
+message CallGrpcMessage {
+  oneof msg {
+    GrpcHeaders headers = 1;
+    // A response message, protobuf-encoded.
+    bytes message = 2;
+    GrpcStatus status = 3;
+  }
+}
+
+message GrpcHeaders {
+  repeated HttpHeader headers = 1;
+  // The call's trace id (hex).
+  string trace_id = 2;
+}
+
+message GrpcStatus {
+  // The gRPC status code; 0 is OK. A failure on the way to the service is
+  // given the code it would have had from a gRPC client: UNAVAILABLE when
+  // the app cannot be reached, UNIMPLEMENTED for a 404, DEADLINE_EXCEEDED.
+  uint32 code = 1;
+  string message = 2;
+  repeated HttpHeader trailers = 3;
+  // From sending the request to the call's end.
+  uint64 duration_ms = 4;
+  // The response's HTTP status, 0 if there was none. Anything but 200 means
+  // the call did not reach a gRPC server: no such service or method.
+  uint32 http_status = 5;
+}
+
+message PrepareRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message PrepareResponse {
+  // Setup problems the command will run despite — a secret value that could
+  // not be fetched, say. The CLI prints these; the daemon has no terminal of
+  // its own.
+  repeated string warnings = 1;
+  // What names the workspace: what the command's runtime sends back when it
+  // asks the daemon for its infrastructure. See Workspace.ref.
+  string ref = 2;
+}

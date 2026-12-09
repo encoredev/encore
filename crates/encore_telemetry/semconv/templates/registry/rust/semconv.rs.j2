@@ -1,0 +1,44 @@
+{%- macro doc(text) -%}
+/// {{ text | trim | replace("\n", " ") }}
+{%- endmacro -%}
+//! Encore semantic conventions: attribute keys (Encore's own and the stable
+//! upstream ones Encore references), enum values, event names, and metric
+//! names.
+//!
+//! Generated from `semconv/model/` by `semconv/weaver.sh generate`; do not
+//! edit.
+
+/// Attribute keys.
+pub mod attr {
+{% for a in ctx.attributes %}
+    {{ doc(a.brief) }}
+    pub const {{ a.key | screaming_snake_case }}: &str = "{{ a.key }}";
+{% endfor %}
+}
+
+/// Values of enum attributes, one module per attribute.
+pub mod value {
+{% for a in ctx.attributes if a.type is mapping and a.type.members is defined %}
+    /// Values of [`super::attr::{{ a.key | screaming_snake_case }}`].
+    pub mod {{ a.key | snake_case }} {
+    {% for m in a.type.members %}
+        pub const {{ m.id | screaming_snake_case }}: &str = "{{ m.value }}";
+    {% endfor %}
+    }
+{% endfor %}
+}
+
+/// Event names (`event.name` of log-based events).
+pub mod event {
+{% for e in ctx.events %}
+    pub const {{ e | screaming_snake_case }}: &str = "{{ e }}";
+{% endfor %}
+}
+
+/// Metric names (Encore's own and the stable upstream ones Encore imports).
+pub mod metric {
+{% for m in ctx.metrics %}
+    {{ doc(m.brief) }}
+    pub const {{ m.name | screaming_snake_case }}: &str = "{{ m.name }}";
+{% endfor %}
+}

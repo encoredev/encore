@@ -1,0 +1,249 @@
+---
+title: "sdk.encore.dev/v2/redaction"
+toc: true
+---
+
+Package redaction applies deployed policy to telemetry copies, not live data.
+
+## Types
+
+### GRPC
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L160" />
+
+```go
+type GRPC struct {
+	// contains filtered or unexported fields
+}
+```
+
+#### GRPC.Request
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L190" />
+
+```go
+func (g GRPC) Request(input GRPCInput) (GRPCResult, error)
+```
+
+#### GRPC.Response
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L195" />
+
+```go
+func (g GRPC) Response(input GRPCResponseInput) (GRPCResponseResult, error)
+```
+
+### GRPCInput
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L165" />
+
+```go
+type GRPCInput struct {
+	Metadata http.Header
+	Message  []byte
+}
+```
+
+GRPCInput contains original metadata in HTTP wire form, including base64 for binary entries, and an optional unframed protobuf message. Nil skips capture; a non-nil empty slice captures an empty message.
+
+### GRPCResponseInput
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L171" />
+
+```go
+type GRPCResponseInput struct {
+	Metadata http.Header
+	Message  []byte
+	Trailers http.Header
+}
+```
+
+GRPCResponseInput includes response-only trailers in HTTP wire form.
+
+### GRPCResponseResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L184" />
+
+```go
+type GRPCResponseResult struct {
+	Metadata http.Header
+	Message  *Payload
+	Trailers http.Header
+}
+```
+
+GRPCResponseResult includes safe response trailers.
+
+### GRPCResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L178" />
+
+```go
+type GRPCResult struct {
+	Metadata http.Header
+	Message  *Payload
+}
+```
+
+GRPCResult contains only safe telemetry. Nil Message means capture was skipped.
+
+### HTTP
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L89" />
+
+```go
+type HTTP struct {
+	// contains filtered or unexported fields
+}
+```
+
+#### HTTP.Request
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L112" />
+
+```go
+func (h HTTP) Request(input HTTPInput) (HTTPResult, error)
+```
+
+#### HTTP.RequestURL
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L104" />
+
+```go
+func (h HTTP) RequestURL() (RequestURL, error)
+```
+
+#### HTTP.Response
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L116" />
+
+```go
+func (h HTTP) Response(input HTTPInput) (HTTPResult, error)
+```
+
+### HTTPInput
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L93" />
+
+```go
+type HTTPInput struct {
+	Headers http.Header
+	Body    []byte
+}
+```
+
+HTTPInput contains original wire headers and an optional complete body. Nil Body skips capture; a non-nil empty slice captures an empty body.
+
+### HTTPResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L99" />
+
+```go
+type HTTPResult struct {
+	Headers http.Header
+	Body    *Payload
+}
+```
+
+HTTPResult contains only safe telemetry. Nil Body means capture was skipped.
+
+### Payload
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L38" />
+
+```go
+type Payload struct {
+	Kind      PayloadKind `json:"kind"`
+	Body      []byte      `json:"body"`
+	Truncated bool        `json:"truncated"`
+	Reason    string      `json:"reason"`
+}
+```
+
+Payload is safe to record.
+
+### PayloadKind
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L29" />
+
+```go
+type PayloadKind string
+```
+
+PayloadKind describes whether telemetry contains a payload.
+
+```go
+const (
+	Recorded PayloadKind = "recorded"
+	Withheld PayloadKind = "withheld"
+	Omit     PayloadKind = "omit"
+)
+```
+
+### Redactor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L15" />
+
+```go
+type Redactor struct{}
+```
+
+Redactor uses the current service's runtime policy.
+
+#### New
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L18" />
+
+```go
+func New() Redactor
+```
+
+New returns a redactor for the current service.
+
+#### Redactor.GRPC
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L153" />
+
+```go
+func (Redactor) GRPC(method protoreflect.MethodDescriptor) GRPC
+```
+
+GRPC uses the method's protobuf descriptor to select deployed policy.
+
+#### Redactor.HTTP
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L85" />
+
+```go
+func (Redactor) HTTP(method, pathAndQuery string) HTTP
+```
+
+HTTP resolves policy using the original path and query.
+
+#### Redactor.Topic
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L214" />
+
+```go
+func (Redactor) Topic(name string) Topic
+```
+
+### RequestURL
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L22" />
+
+```go
+type RequestURL struct {
+	Route *string `json:"route"`
+	Path  *string `json:"path"`
+	Query *string `json:"query"`
+}
+```
+
+RequestURL contains safe URL components. Nil values must not be replaced with originals. Path and Query are separate; Query excludes the leading '?'.
+
+### Topic
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L216" />
+
+```go
+type Topic struct {
+	// contains filtered or unexported fields
+}
+```
+
+#### Topic.Delivery
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L224" />
+
+```go
+func (t Topic) Delivery(subscription string, original []byte) (Payload, error)
+```
+
+Delivery redacts a delivery payload using the subscription's deployed policy.
+
+#### Topic.Publish
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/redaction/redaction.go#L219" />
+
+```go
+func (t Topic) Publish(original []byte) (Payload, error)
+```
+
+Publish redacts a publish payload using the topic's deployed policy.

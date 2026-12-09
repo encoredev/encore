@@ -1,0 +1,8 @@
+{
+  "name": "jobs",
+  "lang": "python",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "jobs" }],
+    "expose": [{ "gateway": "api", "path": "/{*rest}" }]
+  }
+}

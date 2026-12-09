@@ -1,0 +1,8 @@
+{
+  "name": "pubsub",
+  "lang": "rust",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "pubsub" }],
+    "expose": [{ "gateway": "api", "path": "/{*rest}" }]
+  }
+}

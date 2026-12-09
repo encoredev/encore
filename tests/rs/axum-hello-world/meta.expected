@@ -1,0 +1,395 @@
+{
+  "resources": {
+    "buckets": {
+      "uploads": {
+        "def": {},
+        "name": "uploads"
+      }
+    },
+    "cronJobs": {
+      "reset-visits": {
+        "def": {
+          "doc": "Forgets the front page's visits, so its count is of the day.",
+          "schedule": "schedule:0 0 * * *",
+          "targetPath": "/internal/reset-visits",
+          "targetService": "axum-hello-world",
+          "title": "Reset the visit count"
+        },
+        "name": "reset-visits"
+      }
+    },
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "axum-hello-world"
+          }
+        ]
+      }
+    },
+    "metrics": {
+      "add_user_attempts": {
+        "counter": {},
+        "description": "Attempts to add a user, by how they went. Shared: another service could\nrecord to it too, and this one is recorded as doing so.",
+        "labels": [
+          {
+            "key": "ok"
+          }
+        ],
+        "name": "add_user_attempts",
+        "shared": {}
+      },
+      "add_user_duration": {
+        "description": "How long adding a user takes. Global: anything may record to it.",
+        "global": {},
+        "histogram": {
+          "buckets": [0.001, 0.01, 0.1, 1.0]
+        },
+        "name": "add_user_duration",
+        "unit": "s"
+      },
+      "axum-hello-world.users_added": {
+        "counter": {},
+        "description": "Users added.",
+        "name": "axum-hello-world.users_added",
+        "service": {
+          "service": "axum-hello-world"
+        },
+        "unit": "{user}"
+      }
+    },
+    "pubsubSubscriptions": {
+      "user-added.greet": {
+        "ackDeadline": "30000000000",
+        "def": {
+          "serviceName": "axum-hello-world"
+        },
+        "messageRetention": "604800000000000",
+        "name": "greet",
+        "retryPolicy": {
+          "maxAttempts": "100",
+          "maxBackoff": "600000000000",
+          "minBackoff": "10000000000"
+        },
+        "topic": "user-added"
+      }
+    },
+    "pubsubTopics": {
+      "audit": {
+        "def": {},
+        "name": "audit",
+        "ordered": true
+      },
+      "user-added": {
+        "def": {},
+        "name": "user-added"
+      }
+    },
+    "redisDatabases": {
+      "ledger": {
+        "def": {
+          "persistent": true
+        },
+        "name": "ledger"
+      },
+      "visits": {
+        "def": {},
+        "name": "visits"
+      }
+    },
+    "secrets": {
+      "Greeting": {
+        "def": {},
+        "name": "Greeting",
+        "shared": {}
+      },
+      "License": {
+        "def": {},
+        "global": {},
+        "name": "License"
+      },
+      "axum-hello-world.SigningKey": {
+        "def": {},
+        "local": {
+          "service": "axum-hello-world"
+        },
+        "name": "SigningKey"
+      }
+    },
+    "services": {
+      "axum-hello-world": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "axum_hello_world",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "RUST",
+          "resourceUsage": {
+            "buckets": [
+              {
+                "bucket": "uploads",
+                "records": [
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT"]
+                  },
+                  {
+                    "operations": ["LIST_OBJECTS"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["LIST_OBJECTS"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT"]
+                  }
+                ]
+              }
+            ],
+            "envVars": [
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              },
+              {
+                "name": "PORT",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "metrics": [
+              {
+                "metric": "add_user_attempts",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "pubsubSubscriptions": [
+              {
+                "records": [
+                  {
+                    "operations": ["RECEIVE"]
+                  }
+                ],
+                "subscription": "greet",
+                "topic": "user-added"
+              }
+            ],
+            "pubsubTopics": [
+              {
+                "records": [
+                  {
+                    "operations": ["PUBLISH"]
+                  }
+                ],
+                "topic": "user-added"
+              },
+              {
+                "records": [
+                  {
+                    "operations": ["PUBLISH"]
+                  }
+                ],
+                "topic": "audit"
+              }
+            ],
+            "redisDatabases": [
+              {
+                "database": "visits",
+                "records": [
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["GENERIC_WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["GENERIC_READ"]
+                  },
+                  {
+                    "operations": ["READ"]
+                  },
+                  {
+                    "operations": ["PUBSUB_PUBLISH"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["HASH_READ"]
+                  },
+                  {
+                    "operations": ["GENERIC_WRITE"]
+                  },
+                  {
+                    "operations": ["HASH_WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_READ"]
+                  },
+                  {
+                    "operations": ["HASH_READ"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  }
+                ]
+              },
+              {
+                "database": "ledger",
+                "records": [
+                  {
+                    "operations": ["READ", "WRITE"]
+                  },
+                  {
+                    "operations": ["READ", "WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_READ"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["READ", "WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["GENERIC_READ"]
+                  },
+                  {
+                    "operations": ["STRING_READ"]
+                  }
+                ]
+              }
+            ],
+            "secrets": [
+              {
+                "records": [
+                  {},
+                  {},
+                  {}
+                ],
+                "secret": "Greeting"
+              },
+              {
+                "records": [
+                  {}
+                ],
+                "secret": "axum-hello-world.SigningKey"
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "helloworld",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "axum-hello-world"
+      }
+    },
+    "sqlDatabases": {
+      "helloworld": {
+        "def": {
+          "migrations": [
+            {
+              "description": "create_users",
+              "file": {},
+              "isUp": true,
+              "number": "1"
+            }
+          ],
+          "migrationsDir": {}
+        },
+        "name": "helloworld"
+      }
+    }
+  }
+}

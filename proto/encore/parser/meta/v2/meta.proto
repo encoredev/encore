@@ -1,0 +1,335 @@
+syntax = "proto3";
+
+package encore.parser.meta.v2;
+
+import "encore/parser/api/v1/api.proto";
+import "encore/parser/meta/v2/resource.proto";
+import "encore/parser/source/v1/source.proto";
+
+option go_package = "encr.dev/proto/encore/parser/meta/v2";
+
+// Data is the application metadata.
+message Data {
+  Resources resources = 1;
+  // The version control revision the app was parsed at (e.g. a git commit
+  // hash). Empty when the app is not under version control or the revision is
+  // unknown.
+  string revision = 2;
+  repeated string experiments = 3;
+}
+
+// RepoInfo contains type and source code information for a given repo.
+message RepoInfo {
+  api.v1.TypeSet type_set = 2;
+  optional source.v1.Index source_index = 3;
+}
+
+message Resources {
+  map<string, Service> services = 1;
+  map<string, Gateway> gateways = 2;
+  map<string, SQLDatabase> sql_databases = 3;
+  map<string, Bucket> buckets = 4;
+  map<string, PubSubTopic> pubsub_topics = 5;
+
+  // Keyed by "<topic>.<subscription>"
+  map<string, PubSubSubscription> pubsub_subscriptions = 6;
+
+  map<string, CronJob> cron_jobs = 9;
+  map<string, Metric> metrics = 10;
+  map<string, Secret> secrets = 11;
+  map<string, Frontend> frontends = 12;
+  // The app's Redis databases, including the cache clusters of the SDKs that
+  // declare those: each cluster is one Redis database.
+  map<string, RedisDatabase> redis_databases = 13;
+  // Keyed like secrets: "<service>.<name>" for a service's own config, the
+  // name alone for a shared or global one.
+  map<string, Config> configs = 14;
+  // The app's Request Context fields, by name: they are app-wide.
+  map<string, ContextField> context_fields = 15;
+  // The environment variables read in files no service or frontend owns
+  // (shared library code): which service runs that code is not known from
+  // the source alone. A service's own reads are in its `ResourceUsage`, a
+  // frontend's in its `FrontendDef`.
+  repeated EnvVarUsage unowned_env_vars = 16;
+  // Set by the app root's `.env` and `.env.local`, for every service. A
+  // service's own (`ServiceDef.dotenv`) take precedence over these.
+  repeated DotEnvVar dotenv = 17;
+  // The app's domains, by id (see `Domain.id`).
+  map<string, Domain> domains = 18;
+  // The app's ClickHouse databases, by name.
+  map<string, ClickHouseDatabase> clickhouse_databases = 19;
+}
+
+// A domain: a directory of the app holding an `encore.domain.json`, and
+// everything under it. The services and resources declared under it are in
+// it, as their `domain` says. Domains nest: one in another's directory is in
+// it, so a system is a domain in a domain.
+message Domain {
+  // The names of the domains it is in, outermost first, and its own, joined
+  // by "/": "billing/payments". Unique in the app.
+  string id = 1;
+  // Its own name: "payments".
+  string name = 2;
+  // The id of the domain it is in. Empty for a domain in none.
+  string parent = 3;
+  // Its `encore.domain.json`.
+  source.v1.SpanRef defined_at = 4;
+  // The directory of its `encore.domain.json`, which it is.
+  source.v1.PathRef root_dir = 5;
+  // Its `description`.
+  optional string doc = 6;
+  // Its own tags. What it is in does not tag it.
+  map<string, string> tags = 7;
+}
+
+message Service {
+  // The name of the service.
+  string name = 1;
+
+  optional ServiceDef def = 2;
+
+  // The APIs the service declares it exposes, in config order.
+  repeated api.v1.ApiSpec api_specs = 3;
+}
+
+message ServiceDef {
+  source.v1.SpanRef defined_at = 1;
+  source.v1.PathRef root_dir = 2;
+  Lang language = 3;
+  optional string doc = 4;
+  ResourceUsage resource_usage = 5;
+  // Set by the `.env` and `.env.local` beside its `encore.service.json`,
+  // for this service alone.
+  repeated DotEnvVar dotenv = 6;
+  // The service's Workers: its long-running processes that serve no
+  // requests, each run beside its main process with the service's identity,
+  // secrets and infrastructure. By name.
+  repeated Worker workers = 7;
+  // The service has no main process (`"run": "none"`): it runs only its
+  // Workers, serves no requests, and is no cron job's target.
+  bool workers_only = 8;
+  // The id of the innermost domain whose directory holds the service's
+  // root directory, that directory included. Empty when none does.
+  string domain = 9;
+  // Its `tags` in `encore.service.json`: key/value classification for
+  // policies to read. Its own: its domain's tags are the domain's.
+  map<string, string> tags = 10;
+  // 11 was shutdown_timeout, the main process's own graceful shutdown: a
+  // service's main process takes the deployment's (a Worker still has its
+  // own).
+  reserved 11;
+  reserved "shutdown_timeout";
+}
+
+// A Worker: a long-running process of a Service that serves no requests,
+// declared in the `workers` section of its `encore.service.json`. It runs
+// the Service's code from an entrypoint of its own, as the Service. Within
+// the app it is `<service>.<worker>`.
+message Worker {
+  string name = 1;
+  optional string doc = 2;
+  Instances instances = 3;
+  // How long the Worker may take to stop once told to, in nanoseconds.
+  // Unset: the deployment's graceful shutdown.
+  optional int64 shutdown_timeout = 4;
+
+  // How many of the Worker may run at once.
+  enum Instances {
+    // Any number: a deployer runs as many as it likes, with its service or
+    // in compute of its own.
+    INSTANCES_ANY = 0;
+    // At most one: its code must not run twice at once. A deployer runs it
+    // as a single replica of its own, stopping the old one before starting
+    // the new one. Best effort: code that depends on it takes a lock.
+    INSTANCES_ONE = 1;
+  }
+}
+
+enum Lang {
+  UNKNOWN = 0;
+  GO = 1;
+  TYPESCRIPT = 2;
+  RUST = 3;
+  PYTHON = 4;
+}
+
+// --- Frontends ---
+
+// A Frontend is a web-delivered application surface. Every frontend gets the
+// frontend delivery features (domain allocation, load balancing, asset
+// serving, image optimization) regardless of what computes it; the `host`
+// says what does.
+message Frontend {
+  string name = 1;
+  optional FrontendDef def = 2;
+  oneof host {
+    // No server-side component: the frontend's code runs only in end-user
+    // browsers, and its deploy artifact is static assets. Every frontend
+    // declared by an encore.frontend.json is static.
+    StaticHost static = 3;
+    // The named Service hosts this frontend (declared via the `frontend`
+    // section of its encore.service.json). A frontend with any server-side
+    // code is hosted by a service. It is reached as the service is, through
+    // the gateways whose routes reach the service (gateway ADR 0008): a
+    // deployer gives it their origins in the runtime config.
+    string service = 4;
+  }
+}
+
+message FrontendDef {
+  source.v1.SpanRef defined_at = 1;
+  source.v1.PathRef root_dir = 2;
+  Lang language = 3;
+  optional string doc = 4;
+  // The environment variables the frontend's code reads. A service-hosted
+  // frontend's are its service's, in the service's `ResourceUsage`.
+  repeated EnvVarUsage env_vars = 5;
+  // The id of the innermost domain whose directory holds its root
+  // directory, that directory included. Empty when none does.
+  string domain = 6;
+  // Its `tags` in `encore.frontend.json`: key/value classification for
+  // policies to read. A service-hosted frontend's are its service's.
+  map<string, string> tags = 7;
+  // The gateways it calls, sorted: its `gateways` in encore.frontend.json,
+  // or in its service's `frontend` section. Each gets a client in it, and,
+  // unless the gateway's CORS is off, allows its every origin with
+  // credentials (parser ADR 0020): whoever writes the runtime config adds the
+  // frontend's origins in the environment to the gateway's credentialed
+  // origins.
+  repeated string gateways = 8;
+}
+
+message StaticHost {}
+
+// --- Gateways ---
+
+message Gateway {
+  string name = 1;
+  optional GatewayCORS cors = 2;
+  // What the gateway exposes: the routes of every endpoint exposed on it,
+  // across all services. This is the app's one record of gateway exposure.
+  //
+  // It describes this parse. A deployed gateway routes by the routes of the
+  // services it deploys, each from the metadata of the build that built it,
+  // since independently built services need not match any one parse.
+  repeated GatewayRoute routes = 3;
+  // Where the gateway is declared: its encore.gateway.json, or the
+  // encore.service.json of the Service hosting it. Absent for the implicit
+  // default gateway an app gets when it declares none.
+  optional source.v1.SpanRef defined_at = 4;
+  // The auth handler that authenticates the gateway's requests. Absent when
+  // the gateway has none.
+  optional api.v1.EncoreAuthHandler auth_handler = 5;
+  // The Service hosting this gateway, which takes the Service's name
+  // (declared via the `gateway` section of its encore.service.json): its code
+  // runs at the edge, and it is in `Resources.services` too. Absent for a
+  // stock gateway, which Encore's own gateway serves with no code of the
+  // app's.
+  optional string service = 6;
+  // The id of the innermost domain whose directory holds its root directory
+  // (its `encore.gateway.json`'s, or its service's), that directory
+  // included. Empty when none does.
+  string domain = 7;
+  // Its `tags` in `encore.gateway.json`: key/value classification for
+  // policies to read. A service-hosted gateway's are its service's.
+  map<string, string> tags = 8;
+  // Deprecated: never set now. An app has no default gateway: every expose
+  // rule names its gateway (parser ADR 0020).
+  //
+  // Whether it was the app's default gateway (`"default": true`), which a
+  // bare `expose: true` exposed on. Kept for the metadata of builds made
+  // before.
+  bool default = 9 [deprecated = true];
+  // How the gateway handles non-canonical public request paths (gateway ADR
+  // 0009). Absent means the defaults (reject for both).
+  optional GatewayPaths paths = 10;
+  // How the gateway refuses unsafe requests a page of another origin sends
+  // (gateway ADR 0010). Absent means the check is on, trusting only the
+  // origins its CORS policy allows and exempting no path.
+  optional GatewayCSRF csrf = 11;
+}
+
+// GatewayRoute is one route a gateway exposes.
+message GatewayRoute {
+  // The path template, in matchit syntax: literal segments, "{name}" for one
+  // segment, and "{*rest}" as the last segment for the rest of the path. The
+  // catch-all does not cover the path it hangs off, so a passthrough is
+  // recorded as both its mount point and the catch-all beneath it ("/llm" and
+  // "/llm/{*rest}"). gRPC routes are the literal "/pkg.Service/Method".
+  string path = 1;
+  // The uppercase HTTP methods the route answers.
+  repeated string methods = 2;
+  // The name of the service that serves the route.
+  string service = 3;
+  // Where on the service the gateway sends a request matching `path`: a
+  // template in the same syntax, filled from the parameters `path` binds
+  // (parser ADR 0020). Empty when it is `path` itself, as for every route of
+  // a build made before rewrites.
+  string service_path = 4;
+}
+
+// The fields keep their numbers: the platform reads this message from the
+// metadata of builds old and new. New fields take new numbers.
+message GatewayCORS {
+  bool debug = 1;
+  repeated string allow_headers = 2;
+  repeated string expose_headers = 3;
+  // Empty for any origin, as when the gateway lists none.
+  repeated string allow_origins_without_credentials = 4;
+  // The origins allowed with credentials, as listed. Never "*": a
+  // credentialed request is allowed only from the origins named, these and
+  // those of the frontends that list the gateway (FrontendDef.gateways).
+  repeated string allow_origins_with_credentials = 5;
+  // Static headers computed from endpoint schemas exposed on this gateway.
+  repeated string static_allowed_headers = 6;
+  repeated string static_exposed_headers = 7;
+  // Deprecated: never set now. Credentials are allowed only from the origins
+  // in allow_origins_with_credentials and those of the frontends that list
+  // the gateway (FrontendDef.gateways).
+  //
+  // Every origin, with credentials: what `{"unsafe": "*"}` said. The parser
+  // refuses it (gateway ADR 0006); kept for the metadata of builds made
+  // before.
+  bool unsafe_allow_all_origins_with_credentials = 8 [deprecated = true];
+  // The gateway's CORS handling is off (`"cors": false`): it answers no
+  // preflight, routing each to the service serving its path, Middleware
+  // included, and adds no CORS header to a response, which keeps the
+  // service's. Every other field is then empty.
+  bool disabled = 9;
+  // 10 was allow_frontends, the frontends whose origins were allowed with
+  // credentials: read the frontends' FrontendDef.gateways instead, skipping
+  // a gateway whose CORS is disabled.
+  reserved 10;
+  reserved "allow_frontends";
+}
+
+// How a gateway handles public request paths that services behind it could
+// split or resolve differently (gateway ADR 0009).
+message GatewayPaths {
+  enum Action {
+    // Defaults to reject.
+    ACTION_UNSPECIFIED = 0;
+    // Refuse the request with 400 invalid_argument.
+    ACTION_REJECT = 1;
+    // Rewrite to the canonical form before routing, Middleware, and forwarding.
+    ACTION_NORMALIZE = 2;
+  }
+
+  // How `%2F` / `%2f` is handled. Defaults to reject.
+  Action encoded_slashes = 1;
+  // How consecutive slashes (`//`) are handled. Defaults to reject.
+  Action duplicate_slashes = 2;
+}
+
+// A gateway's check of where a browser's unsafe request comes from (gateway
+// ADR 0010).
+message GatewayCSRF {
+  // Turns the check off.
+  bool disabled = 1;
+  // Origins trusted to send unsafe requests besides those the gateway's CORS
+  // policy allows, each exactly as a browser sends Origin.
+  repeated string trusted_origins = 2;
+  // Paths exempt from the check, written decoded: an exact path, or every
+  // path under one ending in "/".
+  repeated string insecure_bypass_patterns = 3;
+}

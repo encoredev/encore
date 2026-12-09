@@ -1,0 +1,8 @@
+# The fixture's check spec: `encore check < check.txt` from this directory.
+
+# No token: the Authenticate Middleware answers 401.
+curl /users/me -s -w "\n%{http_code}\n" --no-fail
+# Alice, as the users service reads her from the request's context.
+curl /users/me -f -s -H "Authorization: Bearer alice-token"
+# A client cannot set a field: the gateway strips the header.
+curl /users/me -f -s -H "Authorization: Bearer bob-token" -H "x-encore-meta-ctx-user: eyJpZCI6Im1hbGxvcnkifQ"

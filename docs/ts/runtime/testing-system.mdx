@@ -1,0 +1,1122 @@
+---
+title: "@encore.dev/sdk/testing: system"
+toc: true
+---
+
+System tests: end-to-end tests that run against the full Encore application
+rather than inside a single service.
+
+While a service test runs in isolation (calls to other services are not
+routed and Pub/Sub messages are not delivered automatically), tests in a
+system test suite — a directory containing `encore.systest.json` — run
+against a live test session of the app. Services start lazily on first use
+with your test secrets, test configs, and session-scoped infrastructure:
+
+```ts
+import {serviceClient} from "@encore.dev/sdk/clients";
+import {Database} from "@encore.dev/sdk/storage/postgres";
+import {system} from "@encore.dev/sdk/testing";
+
+const orders = serviceClient("orders");
+const billing = Database.named("billing");
+
+test("placing an order charges the card", async () => {
+  const res = await orders.fetch("/orders", {
+    method: "POST",
+    body: JSON.stringify({sku: "tee", qty: 2}),
+  });
+  const order = await res.json();
+  // Wait for billing's subscription to process the order event.
+  await system.settled();
+
+  const row = await billing.queryRow`
+    SELECT amount FROM charges WHERE order_id = ${order.id}`;
+  expect(row?.amount).toBe(4000);
+});
+```
+
+System tests can call any service and access any resource in the app (via
+`*.named(...)` or by importing a service's declaration).
+
+## Data isolation and fixtures
+
+By default, each test gets its own isolated copy of every database (with
+migrations applied), Redis database, and object bucket. Any work services
+perform on behalf of the test operates on that test's data, allowing tests to
+run in parallel without interfering with one another.
+
+You can also start tests from a `fixture`: its setup calls the app, waits for
+resulting work to finish, and snapshots all databases, buckets, and Redis
+databases so every test loading the fixture gets its own copy.
+
+Background work not tied to a request (such as a worker polling loop) runs
+against the session's shared data. To test that work, set `"data": "shared"`
+in `encore.systest.json` so tests share that data as well.
+
+## Pub/Sub and telemetry
+
+Messages published during a system test are delivered to real subscriptions
+in their declaring services. Wait for asynchronous work to finish with
+[settled](#settled) instead of calling `deliver()`.
+
+Each test has an ID propagated across all requests and Pub/Sub messages it
+triggers. On failure, Encore prints the trace tree of what the test caused
+in the app (supported automatically in Vitest and `node --test`, and in any
+runner when wrapped with `scoped`).
+
+Configure your test runner adapter (e.g. `@encore.dev/sdk/testing/vitest`)
+and run tests with `encore test` or directly with your runner inside the
+suite directory.
+
+## Classes
+
+<!-- symbol-start: Telemetry -->
+### Telemetry
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L164" />
+
+What a test session recorded for one test.
+
+#### Properties
+
+##### logs
+
+`readonly logs: readonly Log[]`
+
+The lines the services logged in those traces, and what Encore
+captured of their requests, by time.
+
+##### spans
+
+`readonly spans: readonly Span<What>[]`
+
+Every span of every trace the test caused, by start: the test's own
+trace, and that of each delivery of a message published for it.
+
+##### testId
+
+`readonly testId: string`
+
+The test's id.
+
+#### Methods
+
+##### deliveries()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L230" />
+
+`deliveries(filter?): Span<DeliveryWhat>[]`
+
+The deliveries of messages to subscriptions, an attempt each, in
+order.
+
+###### Parameters
+
+###### filter?
+
+`Partial`\<`Omit`\<[`DeliveryWhat`](#deliverywhat), `"type"`\>\>
+
+###### Returns
+
+[`Span`](#span)\<[`DeliveryWhat`](#deliverywhat)\>[]
+
+##### errors()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L254" />
+
+`errors(): string[]`
+
+What went wrong in what the test caused, a line each: requests answered
+with a server error, spans that failed, deliveries the handler did not
+handle, calls between services that lost their request's context, and
+lines logged as errors.
+
+###### Returns
+
+`string`[]
+
+##### lostContext()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L265" />
+
+`lostContext(): LostContext[]`
+
+The calls between services that lost their request's context, and with
+it the test: those a service made for the test, then those only known
+to have been made while it ran, each kind of call once. A test that
+finds its own data without what it expected finds why here. The tree
+(`toString`) lists them under it.
+
+###### Returns
+
+[`LostContext`](#lostcontext-1)[]
+
+##### publishes()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L224" />
+
+`publishes(filter?): Span<PublishWhat>[]`
+
+The messages published, in order.
+
+###### Parameters
+
+###### filter?
+
+`Partial`\<`Omit`\<[`PublishWhat`](#publishwhat), `"type"`\>\>
+
+###### Returns
+
+[`Span`](#span)\<[`PublishWhat`](#publishwhat)\>[]
+
+##### queries()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L219" />
+
+`queries(filter?): Span<QueryWhat>[]`
+
+The queries run on the app's databases, in order.
+
+###### Parameters
+
+###### filter?
+
+`Partial`\<`Omit`\<[`QueryWhat`](#querywhat), `"type"`\>\>
+
+###### Returns
+
+[`Span`](#span)\<[`QueryWhat`](#querywhat)\>[]
+
+##### requests()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L214" />
+
+`requests(filter?): Span<RequestWhat>[]`
+
+The requests services were handed, and gateways took, in order.
+
+###### Parameters
+
+###### filter?
+
+`Partial`\<`Omit`\<[`RequestWhat`](#requestwhat), `"type"`\>\>
+
+###### Returns
+
+[`Span`](#span)\<[`RequestWhat`](#requestwhat)\>[]
+
+##### shape()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L275" />
+
+`shape(): string`
+
+The tree without what differs between runs — ids, times, how long
+anything took, cold starts — for a snapshot of which services a flow
+touches, and in what order. Spans beside each other that overlap in
+time are listed by name, so concurrent calls give one shape.
+
+###### Returns
+
+`string`
+
+##### toString()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L284" />
+
+`toString(): string`
+
+What the test caused, as a tree: each request and what the service did
+for it, then each delivery, with statuses and how long each took. What
+a failed test prints.
+
+###### Returns
+
+`string`
+
+<!-- symbol-end -->
+
+## Interfaces
+
+<!-- symbol-start: Browser -->
+### Browser
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L233" />
+
+Handle to the current test's managed Chromium instance (see [browser](#browser-1)).
+
+#### Properties
+
+##### recording
+
+`readonly recording: string | null`
+
+Path to the self-contained HTML recording file written when the test ends,
+replaying page frames alongside test steps and backend telemetry, or `null`
+if recording is disabled.
+
+##### wsEndpoint
+
+`readonly wsEndpoint: string`
+
+Chrome DevTools Protocol WebSocket endpoint for connecting tools such as
+Puppeteer (`connect`) or Playwright (`connectOverCDP`).
+
+#### Methods
+
+##### step()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L266" />
+
+`step<R>(name, fn): Promise<R>`
+
+Groups the actions and network requests inside `fn` under a named step in
+test telemetry and browser recordings (including the call site). Returns
+the result of `fn`, marking the step failed if `fn` throws.
+
+Browser adapters (`@encore.dev/sdk/testing/playwright` and `puppeteer`)
+record individual page calls automatically; use `step` for custom CDP tools
+or to group multiple calls under a higher-level label.
+
+###### Type Parameters
+
+###### R
+
+`R`
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### fn
+
+() => `R` \| `Promise`\<`R`\>
+
+###### Returns
+
+`Promise`\<`R`\>
+
+###### Example
+
+```ts
+await browser.step("pay with a saved card", async () => {
+  await page.click("#saved-card");
+  await page.click("#pay");
+});
+```
+
+##### url()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L250" />
+
+`url(name): string`
+
+Returns the URL a browser page uses to reach gateway or frontend `name`
+(matching the local `encore run` origin, transparently routed to the test
+session).
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+`string`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: BrowserOptions -->
+### BrowserOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L219" />
+
+Options for [browser](#browser-1).
+
+#### Extended by
+
+- [`ConnectOptions`](/ts/runtime/testing-playwright#connectoptions)
+- [`ConnectOptions`](/ts/runtime/testing-puppeteer#connectoptions)
+
+#### Properties
+
+##### args?
+
+`optional args?: string[]`
+
+Additional command-line flags passed to Chromium.
+
+##### record?
+
+`optional record?: "failed" | "all" | "off"`
+
+Controls when browser recordings are saved: `'failed'` (failed tests or
+runners that do not report outcomes), `'all'`, or `'off'`. Defaults to
+`ENCORE_TEST_RECORD` if set, otherwise `'failed'`.
+
+##### window?
+
+```ts
+optional window?: {
+  height: number;
+  width: number;
+};
+```
+
+Browser viewport/window size in CSS pixels. Defaults to 1280×800.
+
+###### height
+
+`height: number`
+
+###### width
+
+`width: number`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: DeliveryWhat -->
+### DeliveryWhat
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L68" />
+
+A message delivered to a subscription: one attempt.
+
+#### Properties
+
+##### attempt
+
+`attempt: number`
+
+Which delivery of the message it is: 1 the first.
+
+##### handled
+
+`handled: boolean`
+
+Whether the handler handled it.
+
+##### messageId
+
+`messageId: string`
+
+##### subscription
+
+`subscription: string`
+
+##### topic
+
+`topic: string`
+
+##### type
+
+`type: "delivery"`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: HopWhat -->
+### HopWhat
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L81" />
+
+Encore's own doing on a request's way: sending it on, or holding it
+while its service starts. Part of the request.
+
+#### Properties
+
+##### type
+
+`type: "hop"`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Log -->
+### Log
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L141" />
+
+A line a service logged, or something Encore captured of a request.
+
+#### Properties
+
+##### attributes
+
+`attributes: Record<string, unknown>`
+
+##### body
+
+`body: string`
+
+##### eventName
+
+`eventName: string`
+
+The name of the event it is, for one that is no line; empty for a
+line.
+
+##### level
+
+`level: string`
+
+`error`, `warn`, `info`, `debug` or `trace`; empty when unknown.
+
+##### service
+
+`service: string`
+
+##### spanId
+
+`spanId: string`
+
+##### timeUnixNanos
+
+`timeUnixNanos: bigint`
+
+##### traceId
+
+`traceId: string`
+
+Empty for a line logged outside any span.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: LostContext -->
+### LostContext
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L327" />
+
+A call between services that did not carry its request's context, and so
+not the test: what the service called did for it, it did on the data the
+services share, not on the test's.
+
+#### Properties
+
+##### caller?
+
+`readonly optional caller?: string`
+
+The service that made the call, when it is known.
+
+##### method
+
+`readonly method: string`
+
+##### ofTest
+
+`readonly ofTest: boolean`
+
+Whether the call is known to be the test's: one in its trace. Not one
+only known to have been made while it ran, which may be another
+test's running beside it.
+
+##### path
+
+`readonly path: string`
+
+##### service
+
+`readonly service: string`
+
+The service called.
+
+##### verdict
+
+`readonly verdict: string`
+
+How it was lost: `context_dropped` for a call in its request's trace
+without its Request Context, `detached` for one in a trace of its own,
+`untraced` for one with no trace.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: OtherWhat -->
+### OtherWhat
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L86" />
+
+Anything else: a span of the app's own, a cache command, a connect.
+
+#### Properties
+
+##### type
+
+`type: "other"`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: PublishWhat -->
+### PublishWhat
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L61" />
+
+A message published to a topic.
+
+#### Properties
+
+##### messageId
+
+`messageId: string`
+
+##### topic
+
+`topic: string`
+
+##### type
+
+`type: "publish"`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: QueryWhat -->
+### QueryWhat
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L52" />
+
+A query a service, or the test, ran on a database.
+
+#### Properties
+
+##### database
+
+`database: string`
+
+##### statement
+
+`statement: string`
+
+##### summary
+
+`summary: string`
+
+What it does to what (`INSERT charges`).
+
+##### type
+
+`type: "query"`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: RequestWhat -->
+### RequestWhat
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L28" />
+
+A request Encore handed a service, or took at a gateway: recorded by
+Encore where it hands the request over, whether or not the service records
+a span of its own.
+
+#### Properties
+
+##### caller?
+
+`optional caller?: string`
+
+Who made it: the service whose span it is under, `test` for the test
+itself, none when its parent is not among the spans.
+
+##### coldStartNanos?
+
+`optional coldStartNanos?: number`
+
+How long it was held for its service to start, if it was, in
+nanoseconds.
+
+##### endpoint?
+
+`optional endpoint?: string`
+
+The endpoint it matched, by name, when known.
+
+##### method
+
+`method: string`
+
+##### path
+
+`path: string`
+
+##### propagation?
+
+`optional propagation?: string`
+
+Whether a call between services carried its request's context
+(`propagated`), as Encore judged it, when it did.
+
+##### route?
+
+`optional route?: string`
+
+The route it matched, when the service's API spec says.
+
+##### service
+
+`service: string`
+
+The service it was handed to, or the gateway that took it.
+
+##### status
+
+`status: number`
+
+The response's status; 0 when none was sent.
+
+##### type
+
+`type: "request"`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: SettledOptions -->
+### SettledOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L111" />
+
+Options for [settled](#settled).
+
+#### Properties
+
+##### timeout?
+
+`optional timeout?: number`
+
+Maximum wait time in milliseconds. Defaults to 30,000 ms (30 seconds).
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Span -->
+### Span
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L114" />
+
+One span.
+
+#### Type Parameters
+
+##### W
+
+`W` *extends* [`What`](#what-1) = [`What`](#what-1)
+
+#### Properties
+
+##### attributes
+
+`attributes: Record<string, unknown>`
+
+##### endUnixNanos
+
+`endUnixNanos: bigint`
+
+##### events
+
+`events: SpanEvent[]`
+
+##### kind
+
+`kind: SpanKind`
+
+##### links
+
+`links: SpanLink[]`
+
+The spans it is linked to: a delivery's, to the publish of its
+message.
+
+##### name
+
+`name: string`
+
+##### parentSpanId?
+
+`optional parentSpanId?: string`
+
+None for the root of a trace.
+
+##### scope
+
+`scope: string`
+
+The instrumentation scope that recorded it.
+
+##### service
+
+`service: string`
+
+The service that recorded it: the app's name for the test's own
+spans.
+
+##### spanId
+
+`spanId: string`
+
+##### startUnixNanos
+
+`startUnixNanos: bigint`
+
+##### status
+
+`status: SpanStatus`
+
+##### statusMessage
+
+`statusMessage: string`
+
+Empty unless the status says.
+
+##### traceId
+
+`traceId: string`
+
+##### what
+
+`what: W`
+
+What the span is of.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: SpanEvent -->
+### SpanEvent
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L101" />
+
+An event of a span.
+
+#### Properties
+
+##### attributes
+
+`attributes: Record<string, unknown>`
+
+##### name
+
+`name: string`
+
+##### timeUnixNanos
+
+`timeUnixNanos: bigint`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: SpanLink -->
+### SpanLink
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L108" />
+
+A link to another span.
+
+#### Properties
+
+##### spanId
+
+`spanId: string`
+
+##### traceId
+
+`traceId: string`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: TelemetryOptions -->
+### TelemetryOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L181" />
+
+Options for [telemetry](#telemetry-1).
+
+#### Properties
+
+##### settle?
+
+`optional settle?: boolean`
+
+Wait for the app to settle (as in [settled](#settled)) before reading recorded
+telemetry so all triggered work is captured. Set to `false` to read a
+snapshot immediately. Defaults to `true`.
+
+##### timeout?
+
+`optional timeout?: number`
+
+Maximum time to wait for settling, in milliseconds. Defaults to 30,000 ms.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: TestWhat -->
+### TestWhat
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L18" />
+
+The test itself: the root of its trace.
+
+#### Properties
+
+##### name
+
+`name: string`
+
+##### type
+
+`type: "test"`
+
+<!-- symbol-end -->
+
+## Type Aliases
+
+<!-- symbol-start: Filter -->
+### Filter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L161" />
+
+`type Filter<W> = Partial<Omit<W, "type">>`
+
+Which spans of a kind to list: those whose [Span.what](#what) has each
+value given. `{service: "orders", status: 200}` matches the requests the
+`orders` service answered with a 200.
+
+#### Type Parameters
+
+##### W
+
+`W` *extends* [`What`](#what-1)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: SpanKind -->
+### SpanKind
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L11" />
+
+`type SpanKind = "internal" | "server" | "client" | "producer" | "consumer"`
+
+A span's kind.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: SpanStatus -->
+### SpanStatus
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L15" />
+
+`type SpanStatus = "unset" | "ok" | "error"`
+
+A span's status.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: What -->
+### What
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L91" />
+
+```ts
+type What = 
+  | TestWhat
+  | RequestWhat
+  | QueryWhat
+  | PublishWhat
+  | DeliveryWhat
+  | HopWhat
+  | OtherWhat;
+```
+
+What a span is of, with what a test asks of one.
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: browser() -->
+### browser()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L295" />
+
+`function browser(options?): Promise<Browser>`
+
+Starts (or returns) a headless Chromium instance managed by Encore for the
+current system test, automatically closed when the test ends.
+
+The managed browser integrates directly with the test session:
+- Pages reach frontends and APIs at their usual `encore run` URLs (such as
+  `http://localhost:4000`), transparently routed to the test session.
+- Every app request from a page carries the test ID, so backend work uses the
+  test's isolated data and is waited on by [settled](#settled).
+- Browser actions, page requests, console errors, uncaught page exceptions,
+  and failed requests are captured in [telemetry](#telemetry-1) alongside backend
+  spans.
+- Page sessions are recorded to an HTML file on failure (see
+  [Browser.recording](#recording)).
+
+Prefer the Playwright (`@encore.dev/sdk/testing/playwright`) or Puppeteer
+(`@encore.dev/sdk/testing/puppeteer`) adapters when using those libraries;
+use this function directly for other Chrome DevTools Protocol clients.
+Encore downloads the `browser/chromium` component automatically on first use.
+
+#### Parameters
+
+##### options?
+
+[`BrowserOptions`](#browseroptions)
+
+#### Returns
+
+`Promise`\<[`Browser`](#browser)\>
+
+#### Example
+
+```ts
+const {wsEndpoint, url} = await system.browser();
+const browser = await puppeteer.connect({browserWSEndpoint: wsEndpoint});
+const page = await browser.newPage();
+await page.goto(url("web"));
+```
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: headers() -->
+### headers()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L176" />
+
+`function headers(): Record<string, string>`
+
+Returns lowercase HTTP headers that bind a custom client's request to the
+current test (carrying the test ID Request Context field and active trace
+span).
+
+#### Returns
+
+`Record`\<`string`, `string`\>
+
+#### Example
+
+```ts
+const res = await fetch(`${system.url("api")}/health`, {
+  headers: system.headers(),
+});
+```
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: settled() -->
+### settled()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L136" />
+
+`function settled(options?): Promise<void>`
+
+Waits until all asynchronous work triggered by the current test has finished
+— no requests are in flight to services or gateways, and no Pub/Sub messages
+are queued, in progress, or awaiting retry. Rejects after 30 seconds (or
+`options.timeout`) with details of what is still pending.
+
+Only work tagged with the current test's propagated ID is tracked, so
+parallel tests do not block one another and unrelated background activity is
+ignored. If a service fails to propagate request context on an outgoing call,
+that work loses the test ID, runs outside the test's isolated data, and is
+flagged in [telemetry](#telemetry-1).
+
+In suites configured with `"data": "shared"`, `settled()` waits for all
+in-flight work across the app. Fire-and-forget work that continues after a
+handler has already responded is not tracked.
+
+#### Parameters
+
+##### options?
+
+[`SettledOptions`](#settledoptions)
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Example
+
+```ts
+await orders.fetch("/orders", {method: "POST", body}); // publishes `order-placed`
+await system.settled();                                // billing has handled it
+```
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: telemetry() -->
+### telemetry()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L208" />
+
+`function telemetry(options?): Promise<Telemetry>`
+
+Returns all telemetry recorded by the app for the current test (waiting for
+[settled](#settled) by default): every span triggered across services,
+inter-service requests, and Pub/Sub deliveries, along with their logs.
+
+Inspect typed span details via [Span.what](#what) (requests, queries,
+publishes, deliveries). Converting the result to a string renders the same
+trace tree printed on test failure, and [Telemetry.shape](#shape) strips
+run-specific values for snapshot testing.
+
+#### Parameters
+
+##### options?
+
+[`TelemetryOptions`](#telemetryoptions)
+
+#### Returns
+
+`Promise`\<[`Telemetry`](#telemetry)\>
+
+#### Example
+
+```ts
+const recorded = await system.telemetry();
+expect(recorded.requests({service: "catalog"})).toHaveLength(1);
+expect(recorded.deliveries().every(d => d.what.handled)).toBe(true);
+expect(recorded.errors()).toEqual([]);
+```
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: url() -->
+### url()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L153" />
+
+`function url(name): string`
+
+Returns the URL of gateway or frontend `name` in the current test session,
+for use with custom clients (such as WebSockets). Frontends start lazily on
+first connection.
+
+Encore SDK clients and generated gateway clients automatically attach the
+current test context. For custom HTTP clients, pass [headers](#headers) on each
+request.
+
+#### Parameters
+
+##### name
+
+`string`
+
+#### Returns
+
+`string`
+
+#### Example
+
+```ts
+import {Client} from "./encore_gen/gateway/api";
+const api = new Client();
+```
+
+
+<!-- symbol-end -->

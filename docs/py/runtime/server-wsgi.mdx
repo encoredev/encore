@@ -1,0 +1,71 @@
+---
+title: "encore.server.wsgi"
+toc: true
+---
+
+WSGI middleware for synchronous apps such as Flask and Django.
+
+Wrap your WSGI application:
+
+```python
+from encore.server import wsgi
+
+app = wsgi.Middleware(flask_app)
+```
+
+For each request, the middleware:
+
+- Extracts incoming Request Context fields (see [`encore.reqctx`](/py/runtime/reqctx)) so handlers
+  can read them and [`encore.clients`](/py/runtime/clients) clients propagate them downstream.
+- When `tracing=True` (the default), continues the incoming trace with a
+  `SERVER` span recorded through Encore's tracer provider without modifying
+  global OpenTelemetry providers.
+
+Without a deployed route, the span is named after the HTTP method alone.
+
+Coexists with OpenTelemetry's own WSGI middleware: when wrapped inside it, the
+outer middleware owns the request span and Encore only attaches Request Context
+fields; when wrapped outside it, Encore records the `SERVER` span and the
+inner middleware records a child span beneath it.
+
+## Classes
+
+### Middleware
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/server/wsgi.py#L57" />
+
+```python
+class Middleware:
+    def __init__(self, app: WSGIApp, *, tracing: bool = True) -> None: ...
+```
+
+WSGI middleware that attaches Request Context and records request spans.
+
+#### Middleware.__init__
+
+Wrap a WSGI application.
+
+**Args**
+
+- `app` (`WSGIApp`): The WSGI application to wrap.
+- `tracing` (`bool`): Whether to record a `SERVER` span for each request using
+  Encore's tracer provider (leaving global providers unchanged).
+
+#### Middleware.app
+
+```python
+app = app
+```
+
+#### Middleware.tracing
+
+```python
+tracing = tracing
+```
+
+#### Middleware.__call__
+
+```python
+def __call__(self, environ: Environ, start_response: StartResponse) -> Iterable[bytes]
+```
+
+Handle a single WSGI request.

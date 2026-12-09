@@ -1,0 +1,16 @@
+"""A product in the catalog."""
+type Product {
+  id: ID!
+  name: String!
+  price: Int!
+}
+
+type Query {
+  """Look up a product by id."""
+  product(id: ID!): Product
+}
+
+type Mutation {
+  """Rename a product."""
+  renameProduct(id: ID!, name: String!): Product!
+}

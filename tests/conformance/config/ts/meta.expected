@@ -1,0 +1,94 @@
+{
+  "resources": {
+    "configs": {
+      "configs.settings": {
+        "def": {},
+        "jsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"greeting\":{\"type\":\"string\"},\"max_items\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":500},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"timeout\":{\"type\":\"string\",\"x-encore-format\":\"duration\",\"pattern\":\"^([0-9]+(\\\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$\"},\"feature\":{\"type\":\"object\",\"properties\":{\"enabled\":{\"type\":\"boolean\"},\"level\":{\"type\":\"integer\"}},\"required\":[\"enabled\",\"level\"],\"additionalProperties\":false},\"motto\":{\"type\":\"string\"},\"api_key\":{\"x-encore-secret\":\"ApiKey\",\"description\":\"Read from the secret ApiKey.\"}},\"required\":[\"greeting\",\"max_items\",\"tags\",\"timeout\",\"feature\"],\"additionalProperties\":false}",
+        "local": {
+          "service": "configs"
+        },
+        "name": "settings"
+      },
+      "flags": {
+        "def": {},
+        "jsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"new_checkout\":{\"type\":\"boolean\"}},\"required\":[\"new_checkout\"],\"additionalProperties\":false}",
+        "name": "flags",
+        "shared": {}
+      }
+    },
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "configs"
+          }
+        ]
+      }
+    },
+    "secrets": {
+      "configs.ApiKey": {
+        "def": {
+          "doc": "The API key, which `settings.api_key` reads."
+        },
+        "local": {
+          "service": "configs"
+        },
+        "name": "ApiKey"
+      }
+    },
+    "services": {
+      "configs": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "configs",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {
+            "configs": [
+              {
+                "config": "configs.settings",
+                "records": [
+                  {},
+                  {}
+                ]
+              },
+              {
+                "config": "flags",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "envVars": [
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "secrets": [
+              {
+                "records": [
+                  {},
+                  {}
+                ],
+                "secret": "configs.ApiKey"
+              }
+            ]
+          }
+        },
+        "name": "configs"
+      }
+    }
+  }
+}

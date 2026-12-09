@@ -1,0 +1,397 @@
+{
+  "resources": {
+    "buckets": {
+      "public-uploads": {
+        "def": {},
+        "name": "public-uploads",
+        "public": true
+      },
+      "uploads": {
+        "def": {},
+        "name": "uploads"
+      },
+      "versioned-uploads": {
+        "def": {},
+        "name": "versioned-uploads",
+        "versioned": true
+      }
+    },
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "fastapi-hello-world"
+          }
+        ]
+      }
+    },
+    "metrics": {
+      "fastapi-hello-world.greetings": {
+        "counter": {},
+        "description": "Greetings sent.",
+        "labels": [
+          {
+            "description": "Whether a user was greeted, rather than the world.",
+            "key": "known"
+          }
+        ],
+        "name": "fastapi-hello-world.greetings",
+        "service": {
+          "service": "fastapi-hello-world"
+        },
+        "unit": "{greeting}"
+      }
+    },
+    "pubsubSubscriptions": {
+      "orders.process-orders": {
+        "ackDeadline": "30000000000",
+        "def": {
+          "serviceName": "fastapi-hello-world"
+        },
+        "messageRetention": "604800000000000",
+        "name": "process-orders",
+        "retryPolicy": {
+          "maxAttempts": "4",
+          "maxBackoff": "1000000000",
+          "minBackoff": "1000000000"
+        },
+        "topic": "orders"
+      }
+    },
+    "pubsubTopics": {
+      "orders": {
+        "def": {},
+        "name": "orders"
+      }
+    },
+    "redisDatabases": {
+      "rds": {
+        "def": {},
+        "name": "rds"
+      }
+    },
+    "services": {
+      "fastapi-hello-world": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "fastapi_hello_world",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {
+            "buckets": [
+              {
+                "bucket": "uploads",
+                "records": [
+                  {
+                    "operations": ["LIST_OBJECTS", "READ_OBJECT_CONTENTS", "WRITE_OBJECT", "UPDATE_OBJECT_METADATA", "GET_OBJECT_METADATA", "DELETE_OBJECT", "WRITE_OBJECT_IF_MATCH", "DELETE_OBJECT_IF_MATCH", "SIGNED_UPLOAD_URL", "SIGNED_DOWNLOAD_URL"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT_IF_MATCH"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT_IF_MATCH"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT_IF_MATCH"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT_IF_MATCH"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["LIST_OBJECTS"]
+                  },
+                  {
+                    "operations": ["LIST_OBJECTS"]
+                  },
+                  {
+                    "operations": ["LIST_OBJECTS"]
+                  },
+                  {
+                    "operations": ["LIST_OBJECTS"]
+                  },
+                  {
+                    "operations": ["LIST_OBJECTS"]
+                  },
+                  {
+                    "operations": ["LIST_OBJECTS"]
+                  },
+                  {
+                    "operations": ["SIGNED_UPLOAD_URL"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["SIGNED_DOWNLOAD_URL"]
+                  },
+                  {
+                    "operations": ["SIGNED_UPLOAD_URL"]
+                  },
+                  {
+                    "operations": ["SIGNED_DOWNLOAD_URL"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  }
+                ]
+              },
+              {
+                "bucket": "public-uploads",
+                "records": [
+                  {
+                    "operations": ["LIST_OBJECTS", "READ_OBJECT_CONTENTS", "WRITE_OBJECT", "UPDATE_OBJECT_METADATA", "GET_OBJECT_METADATA", "DELETE_OBJECT", "WRITE_OBJECT_IF_MATCH", "DELETE_OBJECT_IF_MATCH", "SIGNED_UPLOAD_URL", "SIGNED_DOWNLOAD_URL"]
+                  },
+                  {
+                    "operations": ["GET_PUBLIC_URL"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["GET_PUBLIC_URL"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  }
+                ]
+              },
+              {
+                "bucket": "versioned-uploads",
+                "records": [
+                  {
+                    "operations": ["LIST_OBJECTS", "READ_OBJECT_CONTENTS", "WRITE_OBJECT", "UPDATE_OBJECT_METADATA", "GET_OBJECT_METADATA", "DELETE_OBJECT", "WRITE_OBJECT_IF_MATCH", "DELETE_OBJECT_IF_MATCH", "SIGNED_UPLOAD_URL", "SIGNED_DOWNLOAD_URL"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  }
+                ]
+              }
+            ],
+            "pubsubSubscriptions": [
+              {
+                "records": [
+                  {
+                    "operations": ["RECEIVE"]
+                  }
+                ],
+                "subscription": "process-orders",
+                "topic": "orders"
+              }
+            ],
+            "redisDatabases": [
+              {
+                "database": "rds",
+                "records": [
+                  {
+                    "operations": ["READ", "WRITE"]
+                  },
+                  {
+                    "operations": ["READ"]
+                  }
+                ]
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "helloworld",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "fastapi-hello-world"
+      }
+    },
+    "sqlDatabases": {
+      "helloworld": {
+        "def": {
+          "migrations": [
+            {
+              "description": "create_users",
+              "file": {},
+              "isUp": true,
+              "number": "1"
+            }
+          ],
+          "migrationsDir": {}
+        },
+        "name": "helloworld"
+      }
+    }
+  }
+}

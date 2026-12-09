@@ -1,0 +1,146 @@
+---
+title: "encore.testing.playwright"
+toc: true
+---
+
+Drive a system test's browser with Playwright.
+
+[`connect()`](/py/runtime/testing-playwright#connect) attaches Playwright to the Chromium instance Encore runs for the
+current test (see [`encore.testing.system.browser`](/py/runtime/testing-system#browser-1)). Pages reach the app at
+its `encore run` URLs inside the test session, requests carry the test's
+context, and browser activity is recorded:
+
+```python
+from playwright.async_api import async_playwright, expect
+from encore.testing import playwright as browsers, system
+
+async def test_pays_from_the_browser():
+    async with async_playwright() as p:
+        browser = await browsers.connect(p.chromium)
+        page = await browser.new_page()
+        await page.goto((await system.browser()).url("web"))
+        await page.get_by_role("button", name="Pay").click()
+        await expect(page.get_by_text("Thanks!")).to_be_visible()
+        await system.settled()
+```
+
+Use [`sync_connect()`](/py/runtime/testing-playwright#sync_connect) with Playwright's synchronous API.
+
+Each Playwright call is automatically reported with its source statement and
+location, so recordings and test telemetry show which line triggered each
+browser action and request:
+
+```python
+page.get_by_role("button", name="Pay").click()   test_checkout.py:14
+  click button "Pay"
+    POST http://localhost:4000/orders 500
+      POST orders /orders 500
+```
+
+Because Playwright drives Encore's Chromium over the Chrome DevTools Protocol
+(`connect_over_cdp`), you do not need to run `playwright install`.
+
+With pytest-playwright
+    In a system test suite, the `page` and `context` fixtures automatically
+    use Encore's per-test browser without launching a separate browser:
+
+```python
+    import pytest
+    from playwright.sync_api import Page, expect
+
+    pytestmark = pytest.mark.encore(frontend="web")  # page.goto("/") opens it
+
+    def test_pays_from_the_browser(page: Page):
+        page.goto("/")
+        page.get_by_role("button", name="Pay").click()
+        expect(page.get_by_text("Thanks!")).to_be_visible()
+
+Configure behavior with the ``encore`` marker: ``frontend`` sets
+``base_url`` to that frontend's address, ``record`` controls when
+recordings are saved, and ``browser=False`` falls back to
+pytest-playwright's own browser outside the test session. The
+``encore_browser`` fixture provides the test's ``system.Browser`` (for
+looking up other frontend or gateway URLs).
+```
+
+This module does not import Playwright; it operates on the instance you pass.
+
+## Functions
+
+### connect
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/playwright.py#L92" />
+
+```python
+async def connect(
+    chromium: _AsyncChromium[_B],
+    *,
+    record: Optional[Literal["failed", "all", "off"]] = None,
+    args: Optional[Sequence[str]] = None,
+    window: Optional[tuple[int, int]] = None,
+    **options: Any,
+) -> _B
+```
+
+Connect Playwright's async `chromium` to the current test's browser.
+
+Starts the browser if it is not running yet and returns Playwright's
+`Browser`. Encore stops the browser when the test ends; closing the
+Playwright handle only disconnects from it.
+
+**Args**
+
+- `chromium` (`_AsyncChromium[_B]`): Playwright's async `chromium` browser type (from
+  `async_playwright()`).
+- `record` (`Optional[Literal["failed", "all", "off"]]`): When to keep the browser recording; see `system.browser`.
+- `args` (`Optional[Sequence[str]]`): Extra command-line arguments for Chromium.
+- `window` (`Optional[tuple[int, int]]`): Browser window size as `(width, height)` in CSS pixels.
+- `**options` (`Any`): Additional keyword arguments passed to
+  `connect_over_cdp` (such as `slow_mo` or `timeout`).
+
+**Raises**
+
+- `RuntimeError`: If the process is not running system tests, no test is
+  active, or the browser could not be started.
+
+### sync_connect
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/playwright.py#L126" />
+
+```python
+def sync_connect(
+    chromium: _SyncChromium[_B],
+    *,
+    record: Optional[Literal["failed", "all", "off"]] = None,
+    args: Optional[Sequence[str]] = None,
+    window: Optional[tuple[int, int]] = None,
+    **options: Any,
+) -> _B
+```
+
+Connect Playwright's sync `chromium` to the current test's browser.
+
+Blocking equivalent of [`connect`](/py/runtime/testing-playwright#connect) for Playwright's synchronous API:
+
+```python
+from playwright.sync_api import sync_playwright
+
+def test_pays_from_the_browser():
+    with sync_playwright() as p:
+        browser = browsers.sync_connect(p.chromium)
+        page = browser.new_page()
+        ...
+```
+
+**Args**
+
+- `chromium` (`_SyncChromium[_B]`): Playwright's sync `chromium` browser type (from
+  `sync_playwright()`).
+- `record` (`Optional[Literal["failed", "all", "off"]]`): When to keep the browser recording; see `system.browser`.
+- `args` (`Optional[Sequence[str]]`): Extra command-line arguments for Chromium.
+- `window` (`Optional[tuple[int, int]]`): Browser window size as `(width, height)` in CSS pixels.
+- `**options` (`Any`): Additional keyword arguments passed to
+  `connect_over_cdp`.
+
+**Raises**
+
+- `RuntimeError`: If the process is not running system tests, no test is
+  active, or the browser could not be started.

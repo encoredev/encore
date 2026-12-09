@@ -1,0 +1,98 @@
+{
+  "resources": {
+    "configs": {
+      "configs.settings": {
+        "def": {
+          "doc": "settings is the service's own config, layered from its files for the\nenvironment."
+        },
+        "jsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"description\":\"settings is the service's own config, layered from its files for the\\nenvironment.\",\"type\":\"object\",\"properties\":{\"greeting\":{\"type\":\"string\"},\"max_items\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":500},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"timeout\":{\"type\":\"string\",\"x-encore-format\":\"duration\",\"pattern\":\"^([0-9]+(\\\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$\"},\"feature\":{\"$ref\":\"#/$defs/Feature\"},\"motto\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"null\"}],\"description\":\"Motto is optional, as a pointer: no file sets it.\"},\"api_key\":{\"x-encore-secret\":\"ApiKey\",\"description\":\"Read from the secret ApiKey.\"}},\"required\":[\"greeting\",\"max_items\",\"tags\",\"timeout\",\"feature\"],\"additionalProperties\":false,\"$defs\":{\"Feature\":{\"type\":\"object\",\"properties\":{\"enabled\":{\"type\":\"boolean\"},\"level\":{\"type\":\"integer\",\"minimum\":-9223372036854775808,\"maximum\":9223372036854775807}},\"required\":[\"enabled\",\"level\"],\"additionalProperties\":false}}}",
+        "local": {
+          "service": "configs"
+        },
+        "name": "settings"
+      },
+      "flags": {
+        "def": {
+          "doc": "flags has one value for the whole app, written beside encore.app.json."
+        },
+        "jsonSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"description\":\"flags has one value for the whole app, written beside encore.app.json.\",\"type\":\"object\",\"properties\":{\"new_checkout\":{\"type\":\"boolean\"}},\"required\":[\"new_checkout\"],\"additionalProperties\":false}",
+        "name": "flags",
+        "shared": {}
+      }
+    },
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "configs"
+          }
+        ]
+      }
+    },
+    "secrets": {
+      "configs.ApiKey": {
+        "def": {
+          "doc": "ApiKey is the service's secret that settings' api_key reads. A config\nnever sets a secret, so it is declared here, as any secret is."
+        },
+        "local": {
+          "service": "configs"
+        },
+        "name": "ApiKey"
+      }
+    },
+    "services": {
+      "configs": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "configs",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "GO",
+          "resourceUsage": {
+            "configs": [
+              {
+                "config": "configs.settings",
+                "records": [
+                  {},
+                  {}
+                ]
+              },
+              {
+                "config": "flags",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "envVars": [
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "secrets": [
+              {
+                "records": [
+                  {},
+                  {}
+                ],
+                "secret": "configs.ApiKey"
+              }
+            ]
+          }
+        },
+        "name": "configs"
+      }
+    }
+  }
+}

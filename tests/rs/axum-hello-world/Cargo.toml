@@ -1,0 +1,19 @@
+[package]
+name = "axum-hello-world"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The native Rust SDK (linked directly, no FFI). Provides the object-storage
+# bucket declaration + runtime, backed locally by the GCS emulator.
+encore-dev = { path = "../../../sdk/rs/encore" }
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+
+[dev-dependencies]
+# For the tests that stream objects: a stream to upload from, and a reader's
+# `read_to_string`.
+futures-util = "0.3"
+tokio = { version = "1", features = ["io-util"] }

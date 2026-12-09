@@ -1,0 +1,8 @@
+greeting = "hello"
+max_items = 10
+tags = ["a", "b"]
+timeout = "1m30s"
+
+[feature]
+enabled = false
+level = 1

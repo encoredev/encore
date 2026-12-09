@@ -1,0 +1,201 @@
+---
+source: crates/encore_parser/tests/to_proto.rs
+expression: "blocks.join(\"\\n\\n\")"
+---
+# bucket uploads
+Bucket {
+    name: "uploads",
+    def: Some(
+        BucketDef {
+            defined_at: None,
+            doc: None,
+            domain: "",
+            tags: {},
+        },
+    ),
+    versioned: true,
+    public: false,
+    storage_class: Standard,
+    lifecycle: [],
+    retention_days: None,
+    object_retention: false,
+}
+
+# cron_job cleanup
+CronJob {
+    name: "cleanup",
+    def: Some(
+        CronJobDef {
+            defined_at: None,
+            title: Some(
+                "Nightly cleanup",
+            ),
+            doc: None,
+            schedule: "every:1440",
+            target_service: "orders",
+            target_path: "/internal/cleanup",
+            domain: "",
+            tags: {},
+            run_in: None,
+        },
+    ),
+}
+
+# metric request_latency
+Metric {
+    name: "request_latency",
+    defined_at: None,
+    description: None,
+    unit: None,
+    labels: [
+        Label {
+            key: "method",
+            description: None,
+        },
+    ],
+    domain: "",
+    tags: {},
+    scope: Some(
+        Global(
+            GlobalScope,
+        ),
+    ),
+    kind: Some(
+        Gauge(
+            Gauge,
+        ),
+    ),
+}
+
+# metric requests_total
+Metric {
+    name: "requests_total",
+    defined_at: None,
+    description: None,
+    unit: None,
+    labels: [],
+    domain: "",
+    tags: {},
+    scope: Some(
+        Global(
+            GlobalScope,
+        ),
+    ),
+    kind: Some(
+        Counter(
+            Counter,
+        ),
+    ),
+}
+
+# pubsub_subscription orders.process-orders
+PubSubSubscription {
+    topic: "orders",
+    name: "process-orders",
+    def: Some(
+        PubSubSubscriptionDef {
+            service_name: "",
+            defined_at: None,
+            doc: None,
+            scrub_payload: [],
+            worker: None,
+            domain: "",
+            tags: {},
+        },
+    ),
+    ack_deadline: 60000000000,
+    message_retention: 604800000000000,
+    retry_policy: Some(
+        RetryPolicy {
+            min_backoff: 10000000000,
+            max_backoff: 600000000000,
+            max_attempts: 100,
+        },
+    ),
+    max_concurrency: Some(
+        5,
+    ),
+    filter: None,
+}
+
+# pubsub_topic orders
+PubSubTopic {
+    name: "orders",
+    def: Some(
+        PubSubTopicDef {
+            defined_at: None,
+            doc: Some(
+                "The orders topic.",
+            ),
+            scrub_payload: [],
+            domain: "",
+            tags: {},
+        },
+    ),
+    delivery_guarantee: ExactlyOnce,
+    ordered: true,
+    payload: None,
+}
+
+# redis_database ledger
+RedisDatabase {
+    name: "ledger",
+    def: Some(
+        RedisDatabaseDef {
+            defined_at: None,
+            doc: None,
+            persistent: true,
+            domain: "",
+            tags: {},
+        },
+    ),
+}
+
+# redis_database primary
+RedisDatabase {
+    name: "primary",
+    def: Some(
+        RedisDatabaseDef {
+            defined_at: None,
+            doc: None,
+            persistent: false,
+            domain: "",
+            tags: {},
+        },
+    ),
+}
+
+# secret ApiKey
+Secret {
+    name: "ApiKey",
+    def: Some(
+        SecretDef {
+            defined_at: None,
+            doc: None,
+            domain: "",
+            tags: {},
+        },
+    ),
+    value_schema: None,
+    scope: Some(
+        Shared(
+            SharedScope,
+        ),
+    ),
+}
+
+# sql_database orders_db
+SqlDatabase {
+    name: "orders_db",
+    def: Some(
+        SqlDatabaseDef {
+            defined_at: None,
+            doc: None,
+            migrations: [],
+            allow_non_sequential_migrations: false,
+            migrations_dir: None,
+            domain: "",
+            tags: {},
+        },
+    ),
+}

@@ -1,0 +1,22 @@
+listen = "127.0.0.1:14337"
+
+[auth]
+type = "jwt"
+public_key = "telemetry-public-key.pem"
+
+[sampling]
+source = "jwt"
+
+[destinations]
+source = "config"
+
+[[destinations.targets]]
+id = "collector"
+protocol = "otlp_grpc"
+endpoint = "http://127.0.0.1:14327"
+auth = { type = "forward" }
+
+[sampler]
+max_inflight_requests = 32
+max_tenant_inflight_requests = 16
+fixed_collector_workers = 4

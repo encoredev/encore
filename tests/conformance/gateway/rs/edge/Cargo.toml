@@ -1,0 +1,13 @@
+[package]
+name = "edge"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+encore-dev = { path = "../../../../../sdk/rs/encore", features = ["gateway"] }
+log = "0.4"
+tracing = "0.1"
+tracing-log = { version = "0.2", default-features = false, features = ["std", "log-tracer"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

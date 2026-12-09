@@ -1,0 +1,51 @@
+[package]
+name = "encore-sdk-core-gateway"
+version = "0.1.0"
+description = "The Encore SDK core with the Gateway Core, for gateway programs"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+[lib]
+name = "encore_sdk_core_gateway"
+path = "src/lib.rs"
+# The gateway variant of the SDK core's native library, which the Go SDK links
+# under the `encore_gateway` build tag, is built on its own by `cargo xtask
+# build-go-runtime` with `cargo rustc --crate-type staticlib`, without
+# the LLVM bitcode an rlib's build would embed in it (see encore_sdk_core's
+# Cargo.toml).
+crate-type = ["lib"]
+
+[features]
+# The C ABI (src/ffi.rs, and the SDK core's), and its header, regenerated at
+# build time: what the Go SDK links. A Rust program, whose Middleware
+# implement the Gateway Core's trait, has no use for it.
+ffi = ["encore-sdk-core/ffi", "dep:cbindgen"]
+# The SDK core's infrastructure providers, as its features of the same names.
+aws = ["encore-sdk-core/aws"]
+gcp = ["encore-sdk-core/gcp"]
+local = ["encore-sdk-core/local"]
+# All of them, for the native library the Go SDK links, as the SDK core's
+# defaults are; the Rust SDK takes none, and the providers it asks for.
+default = ["ffi", "aws", "gcp", "local"]
+
+[dependencies]
+async-trait = "0.1"
+bytes = "1"
+encore-gateway = { path = "../encore_gateway", version = "0.1.0" }
+encore-sdk-core = { path = "../encore_sdk_core", version = "0.1.0", default-features = false, features = [
+    "test-orchestration",
+] }
+# The propagation mark the views of requests carry.
+encore-telemetry = { path = "../encore_telemetry", version = "0.1.0" }
+log = "0.4"
+thiserror = "1.0"
+tokio = { version = "1.38", features = ["macros", "rt", "sync", "time"] }
+# Host bridges explicitly install the SDK core's host subscriber.
+tracing = "0.1"
+
+[build-dependencies]
+cbindgen = { version = "0.29", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1.38", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

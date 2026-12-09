@@ -1,0 +1,116 @@
+---
+title: "encore.tracing"
+toc: true
+---
+
+Distributed tracing for application work.
+
+Create a span around an operation:
+
+```python
+from encore import tracing
+
+with tracing.span("load user") as span:
+    span.set_attribute("user.id", user_id)
+    user = await load_user(user_id)
+```
+
+A span becomes current inside the block and ends on exit. Nested spans inherit
+its trace; uncaught exceptions are recorded, mark it as failed, and propagate.
+Use regular `with` blocks in async code too.
+
+**OpenTelemetry**
+
+Spans share OpenTelemetry context. For standard trace API calls, obtain a tracer
+from Encore's provider:
+
+```python
+from encore.tracing import tracer_provider
+
+tracer = tracer_provider().get_tracer(__name__)
+```
+
+Optional library and framework instrumentation comes from the standard
+`opentelemetry-instrumentation-*` packages, e.g.
+`FastAPIInstrumentor().instrument_app(app, tracer_provider=tracer_provider())`.
+
+Encore uses its own cached provider for SDK-created spans rather than
+OpenTelemetry's global provider. [`encore.run`](/py/runtime/encore-dev#run) and [`encore.start()`](/py/runtime/encore-dev#start) register
+it as the global tracer provider when the app has registered none, so
+`opentelemetry.trace.get_tracer` and instrumentation packages record into the
+app's traces with no setup; `tracing=False` leaves the global unset. The
+global meter and logger providers are left as they are.
+
+OpenTelemetry takes one registration: an app with a tracer provider of its own
+registers it before calling either, and passes [`tracer_provider()`](/py/runtime/tracing#tracer_provider) to the
+instrumentation it wants recorded by Encore. FastAPI's native telemetry
+accepts `FastAPI(telemetry={"tracer_provider": tracer_provider()})`.
+
+Third-party spans are not automatically redacted, even when using this provider,
+and may record raw paths, URLs, queries, or headers. When relying on deployed
+request metadata redaction, use Encore-owned request spans without separate
+request instrumentation, and redact any custom telemetry copies before
+recording.
+
+## Classes
+
+### TracerProvider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/tracing/_provider.py#L16" />
+
+```python
+class TracerProvider(trace.TracerProvider):
+    def __init__(self, backend: Backend) -> None: ...
+```
+
+Encore's OpenTelemetry tracer provider, caching one tracer per instrumentation scope.
+
+Use [`tracer_provider()`](/py/runtime/tracing#tracer_provider) to get the process-wide instance.
+
+#### TracerProvider.get_tracer
+
+```python
+def get_tracer(
+    self,
+    instrumenting_module_name: str,
+    instrumenting_library_version: Optional[str] = None,
+    schema_url: Optional[str] = None,
+    attributes: types.Attributes = None,
+) -> Tracer
+```
+
+## Functions
+
+### span
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/tracing/__init__.py#L59" />
+
+```python
+def span(
+    name: str,
+    *,
+    attributes: types.Attributes = None,
+) -> ContextManager[trace.Span]
+```
+
+Start a current span and end it when the block exits.
+
+The span shares OpenTelemetry context with instrumentation and logs. An
+uncaught exception is recorded, marks the span as failed, and propagates.
+Use a regular `with` block in synchronous or asynchronous code.
+
+**Args**
+
+- `name` (`str`): The operation being traced.
+- `attributes` (`types.Attributes`): Initial span attributes.
+
+**Returns**
+
+- `ContextManager[trace.Span]`: A context manager yielding the OpenTelemetry span.
+
+### tracer_provider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/tracing/_provider.py#L40" />
+
+```python
+def tracer_provider() -> TracerProvider
+```
+
+Return Encore's tracer provider backed by the runtime's telemetry pipeline.

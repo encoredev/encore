@@ -1,0 +1,13 @@
+[project]
+name = "greeter"
+version = "0.1.0"
+description = "The greeter service of the conformance app: greets with its secret"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi",
+    "encore-dev",
+]
+
+# Use the local pure Python SDK with the separately built native runtime.
+[tool.uv.sources]
+encore-dev = { path = "../../../../../sdk/py/infra", editable = true }

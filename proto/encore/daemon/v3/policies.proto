@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+import "encore/daemon/v3/workspaces.proto";
+
+// Policies is an app's policies: rules about its parts and the links between
+// them, written in CEL over the policy model (encore.policy.v1), in the
+// `policies` lists of its encore.app.json and its domains'
+// encore.domain.json.
+//
+// Every RPC parses the app if its workspace is not open, so none needs a
+// session, and none serves the app.
+service Policies {
+  // Check reads the app's policies and judges the app by them: the report
+  // `encore run` streams, for a workspace that need not be running.
+  rpc Check(CheckPoliciesRequest) returns (CheckPoliciesResponse);
+
+  // List lists the app's policies that can be read, and how many subjects
+  // break each.
+  rpc List(ListPoliciesRequest) returns (ListPoliciesResponse);
+
+  // Eval evaluates one CEL expression as a policy's would be, for one
+  // subject: to try an expression, or see why a subject breaks a policy.
+  rpc Eval(EvalPolicyRequest) returns (EvalPolicyResponse);
+}
+
+message CheckPoliciesRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message CheckPoliciesResponse {
+  PolicyReport report = 1;
+}
+
+message ListPoliciesRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ListPoliciesResponse {
+  repeated PolicyInfo policies = 1;
+}
+
+// A policy the app declares, as it was read.
+message PolicyInfo {
+  string name = 1;
+  // The id of the domain it belongs to: "" for the app's own.
+  string domain = 2;
+  // The kinds of subject it judges: "service", "resource_link".
+  repeated string subjects = 3;
+  // "deny" or "warn".
+  string effect = 4;
+  optional string match = 5;
+  string require = 6;
+  optional string message = 7;
+  // Where it is declared, relative to the app root.
+  string file = 8;
+  uint32 line = 9;
+  // How many subjects break it.
+  uint32 violations = 10;
+}
+
+message EvalPolicyRequest {
+  WorkspaceRef workspace = 1;
+  // The CEL expression, as a policy's `match` or `require` is written.
+  string expression = 2;
+  // The subject bound as `self`, as a report names it: "service:billing",
+  // "resource_link:reports->postgres_database:ledger". Unset: the expression
+  // reads only `app` and `domain`.
+  optional string subject = 3;
+  // The id of the domain bound as `domain`: "" for the root, as for the
+  // app's own policies.
+  string domain = 4;
+}
+
+message EvalPolicyResponse {
+  oneof result {
+    // What it evaluated to, as JSON.
+    string value = 1;
+    // Why it could not be checked or evaluated.
+    string error = 2;
+  }
+  // What the checker makes of it: "bool", "string", "Resource".
+  string type = 3;
+}

@@ -1,0 +1,36 @@
+[package]
+name = "encore-browser"
+version = "0.1.0"
+description = "The browser Encore runs for a system test: a recorded Chromium behind a DevTools Protocol proxy"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+[lib]
+name = "encore_browser"
+path = "src/lib.rs"
+
+[dependencies]
+base64 = "0.22"
+bytes = "1.12.1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+http = "1.0"
+http-body-util = "0.1"
+# The proxy the browser's requests go through, and the endpoint a test's
+# tool connects to: HTTP/1 only, as a browser speaks to a proxy.
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "1.0"
+tokio = { version = "1.38", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+# The DevTools Protocol is JSON over a WebSocket. The version axum has, so
+# the CLI links one. No TLS: both ends are on this machine.
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
+tokio-util = "0.7"
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1.38", features = ["macros", "rt-multi-thread"] }

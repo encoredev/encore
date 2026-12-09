@@ -1,0 +1,59 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+// The daemon's API.
+//
+// One protocol for every client: the CLI speaks it as gRPC over the daemon's
+// local socket, and the dev dashboard as Connect from a browser. A browser
+// cannot send a request stream, so every RPC is unary or server-streaming.
+//
+// Two things hold throughout:
+//
+// - A request about an app says which checkout of it with a WorkspaceRef.
+// - A read returns what was asked for and a cursor, and a stream takes a
+//   cursor and carries on from it. What happened is an Event wherever it is
+//   read: live, followed, or queried.
+//
+// Messages the daemon also keeps as its own (encore.daemon.v2's
+// internal.proto) have the same field numbers there, so that one decodes as
+// the other.
+
+// WorkspaceRef names one checkout of one app.
+message WorkspaceRef {
+  oneof by {
+    // The app's root directory: what the CLI has, from where it was run.
+    string app_root = 1;
+    // "<app-id>#<workspace>", or "<app-id>" alone for the app's `default`
+    // workspace: what a dashboard has, from its URL. See Workspace.ref.
+    string ref = 2;
+  }
+  // Read or change the data of another infra namespace than the checkout's
+  // own. For the requests that are about stored data — telemetry, databases,
+  // objects — and ignored by the rest.
+  string namespace = 3;
+  // Read what the checkout's test session recorded, the session its system
+  // tests run against, rather than what the session `encore run` attaches to
+  // did: the two store their telemetry apart. For the requests that read
+  // telemetry, and ignored by the rest.
+  bool test_session = 4;
+}
+
+// CommandEvent is a single message in the output stream of a command.
+message CommandEvent {
+  oneof msg {
+    CommandOutput output = 1;
+    CommandExit exit = 2;
+  }
+}
+
+// CommandOutput is a chunk of output from a running command.
+message CommandOutput {
+  bytes stdout = 1;
+  bytes stderr = 2;
+}
+
+// CommandExit reports that a command has exited.
+message CommandExit {
+  int32 code = 1; // exit code
+}

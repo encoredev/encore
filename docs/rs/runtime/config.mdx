@@ -1,0 +1,289 @@
+---
+title: "encore::config"
+toc: true
+---
+
+Application configuration: typed values read by a service, defined in TOML or JSON
+files beside the code and updated dynamically while the app runs.
+
+```rust
+use encore::config::{Config, ConfigType, Duration};
+use serde::Deserialize;
+
+#[derive(Deserialize, ConfigType)]
+struct Checkout {
+    /// Maximum number of items allowed in a single order.
+    #[config(min = 1, max = 500)]
+    max_items: u32,
+    #[serde(default)]
+    promo: Option<Promo>,
+    payment_timeout: Duration,
+}
+
+static CHECKOUT: Config<Checkout> = Config::new("checkout");
+
+fn too_many(items: usize) -> bool {
+    items > CHECKOUT.get().max_items as usize
+}
+```
+
+Your Rust type defines the schema. Encore extracts it from the source code —
+including fields, types, Serde attributes, `#[config(...)]` constraints, and doc
+comments — and validates every value before the service sees it. Validation runs
+when you edit a file under `encore run`, during deployment, and at service startup
+(the service refuses to start with an invalid config). Because of this,
+[`Config::get`](#configget) cannot fail.
+
+## Scope
+
+A config's declaration determines which services can access it, just like
+[secrets](/rs/runtime/secrets):
+
+- `Config::new("checkout")` belongs to the service that declares it. Two
+  services can each declare a config with the same name and hold separate values.
+  It must be declared inside a service.
+- `Config::new("checkout").shared()` defines a single app-wide value. Any
+  service may read it, and each service that does is recorded as using it.
+- `Config::new("checkout").global()` defines a single app-wide value available
+  to every service without tracking per-service usage.
+
+A config name has a single scope across the app, just like a secret: a name
+declared as shared or global cannot also be declared as a service-scoped config.
+
+Both the name and scope must be written directly in the declaration so Encore can
+parse them statically.
+
+## Values
+
+Config values live in a file named after the config — `checkout.config.toml` or
+`checkout.config.json` — next to the declaring service's `encore.service.json`
+(or next to `encore.app.json` for shared or global configs). Environment-specific
+overlay files are merged on top field by field using JSON Merge Patch (tables
+merge, other values replace, and `null` deletes):
+
+```text
+checkout.config.toml              every environment
+checkout.production.config.toml   environments of a type: local, test,
+                                  development, preview, production
+checkout.@prod-eu.config.toml     the environment named prod-eu
+checkout.user.config.toml         your local overrides, applied on `encore run` only
+```
+
+Keep user override files out of version control; they apply only to your local
+`encore run` sessions and never to tests. Any field not set in a config file uses
+its code default (`#[serde(default)]` or `Option`).
+
+## Snapshots and live updates
+
+[`Config::get`](#configget) returns a [`Value`](#value), which is a cheap-to-clone snapshot that
+dereferences to `T`. Config values can change while the app is running — editing
+a config file under `encore run` pushes the new value to the service within a
+second without restarting. Because each snapshot preserves the value from when it
+was created, hold onto one for as long as you need consistency (for example,
+across a single request) and call `get` again for the next. To rebuild derived
+objects like clients or connection pools on updates, register a callback with
+[`Config::on_change`](#configon_change).
+
+## Secrets
+
+A config field can reference a secret instead of holding a plain value:
+
+```rust
+#[derive(Deserialize, ConfigType)]
+struct Stripe {
+    endpoint: String,
+    #[config(secret = "StripeKey")]
+    api_key: encore::secrets::Secret,
+}
+
+let key = CHECKOUT.get().stripe.api_key.value();
+```
+
+The referenced secret must share the config's scope: a service config reads a
+service secret, a shared config reads a shared secret, and a global config reads
+a global secret. The secret must be declared in code like any other secret
+(`Secret::new("StripeKey")` in the service, or with `.shared()` / `.global()`
+for app-wide secrets); referencing an undeclared secret is an error. Do not set
+secret fields in config files — their values are managed per environment as
+secrets.
+
+## Tests
+
+Under `encore test`, configs load values from the `test` environment overlay.
+Individual tests can override a config value in isolation using
+[`testing::set_config`](/rs/runtime/testing#set_config).
+
+## Structs
+
+### Value
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/config.rs#L149" />
+
+```rust
+pub struct Value<T>(/* private field */);
+```
+
+An immutable snapshot of a config's value at the time it was read.
+
+Dereferences to `T` so you can access fields directly. Cloning is cheap and
+shares the underlying value.
+
+Implements `Clone`, `Debug`, `Deref`.
+
+### Config
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/config.rs#L289" />
+
+```rust
+pub struct Config<T>(/* private field */);
+```
+
+A typed configuration handle declared as a module-level `static`:
+`static CHECKOUT: Config<Checkout> = Config::new("checkout");`.
+
+See the [module documentation](/rs/runtime/config) for schema rules, file layouts, and live
+updates. By default [`Config::new`](#confignew) declares a service-scoped config; call
+[`shared`](#configshared) or [`global`](#configglobal) for app-wide scope.
+
+#### Config::new
+
+```rust
+impl<T: ConfigType> Config<T> {
+    pub const fn new(name: &'static str) -> Self;
+}
+```
+
+Declares a config with the given `name`.
+
+This constructor is `const` so it can initialize a module-scope `static`,
+and nothing is read until [`get`](#configget) is called. `name` must be a
+string literal so Encore can parse it statically.
+
+#### Config::shared
+
+```rust
+impl<T: ConfigType> Config<T> {
+    pub const fn shared(self) -> Self;
+}
+```
+
+Declares the config with shared app-wide scope rather than service scope.
+
+Any service may read a shared config, and each service that does is
+recorded as using it. See [scope](/rs/runtime/config).
+
+#### Config::global
+
+```rust
+impl<T: ConfigType> Config<T> {
+    pub const fn global(self) -> Self;
+}
+```
+
+Declares the config with global app-wide scope, making it available to
+every service without tracking per-service usage. See [scope](/rs/runtime/config).
+
+#### Config::tag
+
+```rust
+impl<T: ConfigType> Config<T> {
+    pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self;
+}
+```
+
+Attaches a key/value tag to the config (for example, `.tag("data", "pci")`)
+for policy and governance tooling.
+
+Call once per tag with unique keys. Both `key` and `value` must be string
+literals so Encore can parse them statically. Keys must start with a letter,
+contain only lowercase letters, digits, `_`, and `-`, and must not start
+with `encore` (reserved for Encore's own tags). Values use the same
+character set or may be empty. Each key and value is at most 63 characters,
+and a config may have at most 32 tags.
+
+```rust
+static CHECKOUT: Config<Checkout> = Config::new("checkout").tag("team", "payments");
+```
+
+#### Config::name
+
+```rust
+impl<T: ConfigType> Config<T> {
+    pub const fn name(&self) -> &'static str;
+}
+```
+
+Returns the name this config was declared with.
+
+#### Config::get
+
+```rust
+impl<T: ConfigType> Config<T> {
+    pub fn get(&self) -> Value<T>;
+}
+```
+
+Returns a snapshot of the config's current value. See [`Value`](#value).
+
+#### Config::on_change
+
+```rust
+impl<T: ConfigType> Config<T> {
+    pub fn on_change(&self, f: impl Fn(Value<T>) + Send + Sync + 'static);
+}
+```
+
+Registers a callback `f` invoked whenever the config value changes while
+the process is running.
+
+Rapid consecutive updates are coalesced so `f` receives the latest value.
+Callbacks run on the runtime's threads, so keep `f` fast and spawn async
+tasks for any blocking or I/O work.
+
+### Duration
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/config.rs#L380" />
+
+```rust
+pub struct Duration(pub std::time::Duration);
+```
+
+A duration parsed from human-readable config strings such as `"30s"`,
+`"250ms"`, `"1h30m"`, or `"1.5h"`.
+
+Supported units are `ns`, `us` (or `µs`), `ms`, `s`, `m`, and `h`.
+Dereferences to `std::time::Duration`.
+
+Implements `Clone`, `Copy`, `Debug`, `Default`, `Deref`, `Deserialize<'de>`, `Eq`, `From<Duration>`, `Hash`, `Ord`, `PartialEq`, `PartialOrd`, `Serialize`.
+
+## Traits
+
+### ConfigType
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/config.rs#L138" />
+
+```rust
+pub trait ConfigType: DeserializeOwned + Send + Sync + 'static {}
+```
+
+Marker trait for types that can be used with [`Config`](#config).
+
+Derive it with `#[derive(ConfigType)]` alongside Serde's `Deserialize`.
+
+## Macros
+
+### ConfigType
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore-macros/src/lib.rs#L349" />
+
+```rust
+#[derive(ConfigType)]
+// helper attributes: #[config]
+```
+
+Derives [`ConfigType`](#configtype) for a config struct or enum, and
+enables `#[config(...)]` validation attributes on its fields:
+
+- `min = N`, `max = N`: minimum and maximum allowed numeric values.
+- `min_len = N`, `max_len = N`: minimum and maximum string length in characters.
+- `pattern = "regex"`: regular expression that a string must match.
+- `min_items = N`, `max_items = N`: minimum and maximum number of items in a list.
+- `secret = "Name"`: binds the field to a declared secret; see the
+  [module documentation](/rs/runtime/config).
+
+See `encore::config::ConfigType`.

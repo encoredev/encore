@@ -1,0 +1,126 @@
+{
+  "resources": {
+    "buckets": {
+      "uploads": {
+        "def": {
+          "doc": "uploads is the hello-world object-storage bucket. Encore's static analysis\ndiscovers this declaration and provisions it — locally, via the built-in GCS\nemulator — before the service starts."
+        },
+        "name": "uploads"
+      }
+    },
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "hello-world"
+          }
+        ]
+      }
+    },
+    "metrics": {
+      "hello-world.users_added": {
+        "counter": {},
+        "description": "Users added.",
+        "name": "hello-world.users_added",
+        "service": {
+          "service": "hello-world"
+        },
+        "unit": "{user}"
+      },
+      "upload.size": {
+        "description": "Size of a stored upload in bytes.",
+        "histogram": {},
+        "name": "upload.size",
+        "shared": {},
+        "unit": "By"
+      }
+    },
+    "services": {
+      "hello-world": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "go_hello_world",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "GO",
+          "resourceUsage": {
+            "buckets": [
+              {
+                "bucket": "uploads",
+                "records": [
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  }
+                ]
+              }
+            ],
+            "envVars": [
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              },
+              {
+                "name": "PORT",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "metrics": [
+              {
+                "metric": "upload.size",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "helloworld",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "hello-world"
+      }
+    },
+    "sqlDatabases": {
+      "helloworld": {
+        "def": {
+          "doc": "db is the hello-world database. Encore's static analysis discovers this\ndeclaration, provisions the database, and applies the migrations in\n./migrations before the service starts.",
+          "migrations": [
+            {
+              "description": "create_users",
+              "file": {},
+              "isUp": true,
+              "number": "1"
+            }
+          ],
+          "migrationsDir": {}
+        },
+        "name": "helloworld"
+      }
+    }
+  }
+}

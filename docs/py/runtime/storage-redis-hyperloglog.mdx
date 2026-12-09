@@ -1,0 +1,91 @@
+---
+title: "encore.storage.redis.hyperloglog"
+toc: true
+---
+
+Redis HyperLogLog commands for fixed-memory cardinality estimation.
+
+Keys are strings without Encore prefixes. Elements accept bytes, str, int,
+float, or RedisValue implementations.
+
+## Classes
+
+### Interface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/hyperloglog.py#L35" />
+
+```python
+class Interface(ReadOnlyInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Read and write HyperLogLog commands.
+
+#### Interface.pfadd
+
+```python
+async def pfadd(self, key: str, *elements: Value) -> bool
+```
+
+Add elements to a HyperLogLog, creating the key if needed.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `*elements` (`Value`): Elements to add; passing none creates an empty
+  HyperLogLog if the key does not exist.
+
+**Returns**
+
+- `bool`: `True` if the internal representation changed, `False` otherwise.
+
+**Raises**
+
+- `ServerError`: If the key does not hold a HyperLogLog.
+
+#### Interface.pfmerge
+
+```python
+async def pfmerge(self, destination: str, *sources: str) -> None
+```
+
+Merge `destination` and `sources` into `destination`.
+
+**Args**
+
+- `destination` (`str`): The destination key, without an Encore key prefix.
+- `*sources` (`str`): Source keys to merge into `destination`.
+
+**Raises**
+
+- `ServerError`: If any key does not hold a HyperLogLog.
+
+### ReadOnlyInterface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/hyperloglog.py#L14" />
+
+```python
+class ReadOnlyInterface(CommandInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Read-only HyperLogLog commands.
+
+#### ReadOnlyInterface.pfcount
+
+```python
+async def pfcount(self, key: str, *keys: str) -> int
+```
+
+Return the estimated number of distinct elements across one or more keys.
+
+**Args**
+
+- `key` (`str`): The first database key, without an Encore key prefix.
+- `*keys` (`str`): Additional database keys whose union is counted.
+
+**Returns**
+
+- `int`: The estimated cardinality, or 0 if none of the keys exist.
+
+**Raises**
+
+- `ServerError`: If a key does not hold a HyperLogLog.

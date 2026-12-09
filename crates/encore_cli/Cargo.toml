@@ -1,0 +1,234 @@
+[package]
+name = "encore-cli"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "encore"
+path = "src/main.rs"
+
+[dependencies]
+# The process-wide rustls provider, `aws-lc-rs`, installed at the start of
+# `main`: it has the post-quantum key exchange `ring` lacks, and naming one
+# keeps rustls from having to pick between the two. See DEVELOPING.md.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+anyhow = "1.0"
+ignore = "0.4"
+# Workspace member patterns (`apps/*`), matched to find the workspace a
+# TypeScript service's package is installed from (`daemon/build/install.rs`).
+# Already built for `ignore`.
+globset = "0.4"
+which = "8.0.4"
+async-trait = "0.1"
+# Encodes the runtime config proto for the `ENCORE_RUNTIME_CONFIG` env var, in the
+# standard base64 form the runtime decodes (see runtimes/core).
+base64 = "0.21.5"
+# Timestamps the daemon's secret cache file carries, in the shape the Go
+# daemon's cache used — the two share a file, so the format is not ours alone.
+chrono = { version = "0.4", default-features = false, features = ["std", "serde", "clock"] }
+clap = { version = "4.5", features = ["derive", "env", "string"] }
+clap_complete = "4.6.3"
+dirs = "5.0"
+# Hands a test runner its working directory without Windows' verbatim
+# prefix. Already in the tree.
+dunce = "1.0.5"
+# Downloading and checking components (see `components`). The TLS stack is
+# encore-platform's.
+hex = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["stream"] }
+# Decode streamed JSON-RPC replies from the Cloud MCP.
+eventsource-stream = "0.2"
+# Unpacking components (see `components`): their archives are tarballs, and
+# both are already in the dependency tree.
+tar = "0.4"
+flate2 = "1"
+# The official Agent Client Protocol SDK: how `encore migrate` talks to
+# coding agents (`daemon/migrate/acp.rs`). Pinned exactly, as Zed pins it:
+# the protocol is still moving (v2 renames methods).
+agent-client-protocol = "=3.4.0"
+sha2 = "0.10"
+# Ordering release versions for `encore version upgrade`: alpha.9 < alpha.17.
+semver = "1"
+# Finding the suites in the JUnit reports a test script writes, to merge them
+# as written (`test_report::gather`). In the tree already, through the AWS SDK.
+xmlparser = "0.13"
+# The browser a test session runs for a system test: a recorded Chromium
+# behind a DevTools Protocol proxy.
+encore-browser = { path = "../encore_browser" }
+encore-clientgen = { path = "../encore_clientgen" }
+encore-daemon-api = { path = "../encore_daemon_api" }
+encore-devdash = { path = "../encore_devdash" }
+# The daemon's API is served and called with connectrpc: see `encore_daemon_api`,
+# which pins the same version.
+connectrpc = { version = "=0.7.0", default-features = false, features = ["server", "client", "axum"] }
+buffa = "=0.7.1"
+# The part of the API a browser reaches: the routes beside the dashboard's
+# frontend, and which origins may call them. axum is what `encore_devdash`
+# serves the frontend with.
+axum = "0.8"
+tower-http = { version = "0.6", features = ["cors"] }
+# Object URLs are signed with the key of a self-signed certificate the daemon
+# keeps (rcgen makes it, ring checks a signature), so that they need nothing
+# kept in memory and outlive a restart. Both are in the tree already.
+rcgen = "0.14"
+ring = "0.17"
+# App config: the files a config's value is layered from, and the live file a
+# running service watches for new values.
+encore-appconfig = { path = "../encore_appconfig", features = ["files"] }
+encore-gateway = { path = "../encore_gateway" }
+# The headers the platform sends a cron job's run with, which `encore cron
+# run` sends too.
+encore-reqauth = { path = "../encore_reqauth" }
+encore-infra-emu = { path = "../encore_infra_emu" }
+encore-lib = { path = "../encore_lib" }
+# The CRI format of process log files.
+encore-log-files = { path = "../encore_log_files" }
+# A run's log collector: its services' output, stored and shown in the run TUI.
+encore-log-collector = { path = "../encore_log_collector" }
+# The local ClickHouse server's client: provisioning, migrations (the
+# `clickhouse` feature of encore-migrate) and the explorer.
+encore-clickhouse = { path = "../encore_clickhouse" }
+encore-migrate = { path = "../encore_migrate", features = ["sqlite", "clickhouse"] }
+encore-os = { path = "../encore_os" }
+encore-parser = { path = "../encore_parser" }
+encore-pubsub-filter = { path = "../encore_pubsub_filter" }
+# The infra config `encore build infracfg` writes, and its tests map
+# the way the supervisor does.
+encore-runtimecfg = { path = "../encore_runtimecfg" }
+# Encore Cloud credentials and the platform client, behind `encore auth`.
+encore-platform = { path = "../encore_platform" }
+encore-procmgr = { path = "../encore_procmgr" }
+encore-runtime-proxy = { path = "../encore_runtime_proxy" }
+# The TLS an external Postgres cluster is reached with, as the runtime reaches
+# a database: rustls, without OpenSSL.
+encore-sqlproxy = { path = "../encore_sqlproxy" }
+# Local runs' process metrics; OTLP trace and log types for the local
+# telemetry store and `encore trace`; reading the log format.
+encore-telemetry = { path = "../encore_telemetry", features = ["pipeline", "log-format", "server"] }
+# Bundling + node_modules assembly for the TypeScript build strategy (isolates
+# the heavy `rolldown` dependency tree in its own crate).
+encore-ts-build = { path = "../encore_ts_build" }
+# Daemonless assembly of container images for `encore build docker`/`oci`
+# (isolates the registry/OCI dependency tree in its own crate).
+encore-docker-build = { path = "../encore_docker_build" }
+encore-run-tui = { path = "../encore_run_tui" }
+# The run's event model, and what turns it into the NDJSON and plain-text
+# renderings of `encore run` and `encore logs`.
+encore-run-model = { path = "../encore_run_model" }
+# The interactive `encore build` terminal UI (structured, collapsible per-service
+# logs). The CLI maps the daemon's BuildMessage stream into its BuildEvents.
+encore-build-tui = { path = "../encore_build_tui" }
+http = "1.0"
+# `Workspaces.CallGrpc` speaks cleartext HTTP/2 (prior knowledge, as gRPC
+# without TLS needs) to the run's service proxy and reads the response's
+# trailers, neither of which reqwest can do. Already in the dependency tree
+# through reqwest and axum.
+# HTTP/1.1, client and server: the session's ClickHouse proxy, which
+# forwards ClickHouse's HTTP interface. Already compiled in the tree for axum.
+hyper = { version = "1", features = ["client", "server", "http1", "http2"] }
+http-body-util = "0.1"
+# Reads the ClickHouse proxy's request parameters. Already in the tree
+# through reqwest.
+url = { version = "2.5", features = ["serde"] }
+# Decodes an external database's connection string's user and password.
+percent-encoding = "2"
+bytes = "1"
+hyper-util = { version = "0.1", features = ["tokio"] }
+libc = "0.2"
+# Filesystem watching for `encore run --watch`. notify is the cross-platform
+# fsnotify/FSEvents binding; the watcher debounces bursts itself, so that a
+# fence can cut the wait short (see `daemon::run::watch`).
+notify = "6"
+prost = "0.14"
+prost-reflect = { version = "0.16", features = ["serde"] }
+prost-types = "0.14"
+# The daemon's SQLite management database (apps + infra namespaces), reusing the
+# Go CLI's `~/.config/encore/encore.db`. `bundled` compiles libsqlite3 from
+# source, matching `encore-migrate`'s SQLite backend.
+rusqlite = { version = "0.31", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# Suggests the name a mistyped `--service`/`--env` probably meant. Already in the
+# tree via clap and dialoguer, which use it for the same purpose.
+strsim = "0.11"
+# Reads CPU and memory use of each service's process tree for the run UI.
+# Already in the tree via the runtimes; only the process table is needed.
+sysinfo = { version = "0.37.2", default-features = false, features = ["system"] }
+thiserror = "1.0"
+# Parse/format config values for the `encore settings` commands. Matches the
+# version `encore-lib`'s config system exposes in its public API.
+toml_edit = "0.22"
+# Reads and rewrites the user's kubeconfig for `encore platform kubernetes configure`,
+# preserving the entries Encore did not put there.
+serde_yaml_ng = "0.10"
+tokio = { version = "1.38", features = [
+    "fs",
+    "io-util",
+    "macros",
+    "net",
+    "process",
+    "rt",
+    "rt-multi-thread",
+    "signal",
+    "time",
+] }
+tokio-stream = { version = "0.1", features = ["net"] }
+# `compat`: the ACP SDK (below) reads and writes through `futures` I/O.
+tokio-util = { version = "0.7", features = ["compat"] }
+# Used by the daemon to create local databases and run their migrations against
+# the Postgres cluster, and (via the local fork's `proxy` module) to back
+# the `encore postgres` proxy. Local clusters are plaintext; an external one
+# may require TLS, through `postgres-rustls`.
+tokio-postgres = { workspace = true }
+postgres-rustls = { workspace = true }
+# Names the `StartupData` type the proxy's ClientBouncer routes on,
+# from the same local fork as tokio-postgres.
+postgres-protocol = { workspace = true }
+tonic = "0.14"
+tonic-health = "0.14"
+# The codec the generated daemon service encodes with.
+tonic-prost = "0.14"
+# `service_fn`, `ServiceExt`: the daemon's socket and its services.
+tower = { version = "0.4", features = ["util"] }
+tracing = "0.1"
+tempfile = "3"
+# The anonymous telemetry id: a random UUID, as the Go CLI generates. Already in
+# the tree beneath the SDK.
+uuid = { version = "1", features = ["v4"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Rotating daemon log file. A backgrounded daemon has no stderr to speak of, so
+# the file is the only record of what it did.
+tracing-appender = "0.2"
+console = "0.16"
+# The pickers and confirmations the commands put to a terminal. Default
+# features off: `editor` and `password` pull in tempfile and zeroize for
+# prompts nothing here uses — secrets are read through `term::read_secret`.
+dialoguer = { version = "0.12.0", default-features = false }
+# The `encore service new` template picker: the same versions as the run and
+# build TUIs, so nothing new is compiled.
+ratatui = "0.30"
+crossterm = "0.29"
+# Whether the terminal's background is light (an OSC 11 query), so the
+# palette, written for a dark one, can switch to its light counterpart.
+terminal-colorsaurus = "1.0"
+cap-std = "3"
+cap-fs-ext = "3"
+cap-tempfile = "3"
+
+# The allocator on Linux and macOS (see `main.rs`): on Linux, glibc's malloc
+# fragments across its per-thread arenas and rarely returns memory, which the
+# long-lived daemon needs; on macOS, it parses faster. Already in the tree: the
+# supervisor and gateway use it in images.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+# An in-process HTTP/2 server for `Workspaces.CallGrpc`'s tests.
+hyper = { version = "1", features = ["server", "http2"] }
+reqwest = { version = "0.13", default-features = false }
+# `ws`, for a fake Encore Cloud to tunnel database connections through.
+axum = { version = "0.8", features = ["ws"] }
+
+[build-dependencies]
+# Without its default `cleanup-markdown`, which rewrites proto comments.
+tonic-prost-build = { version = "0.14", default-features = false, features = ["transport"] }

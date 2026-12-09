@@ -1,0 +1,366 @@
+# Encore Cloud SDK application development
+
+## Application model
+
+Encore orchestrates infrastructure for ordinary application frameworks. Preserve
+an existing application's framework, routes, dependency versions, and conventions.
+Use the Cloud SDK for resources. Do not replace a framework app with Encore v1's
+API framework or copy v1 code from old examples (`encore.app` without `.json`,
+imports from `encore.dev/...` such as `encore.dev/api`).
+
+The app root contains `encore.app.json` (HuJSON: comments and trailing commas
+allowed). Every service directory contains `encore.service.json` (strict JSON).
+Start a new `encore.service.json`, `encore.gateway.json` or `encore.frontend.json`
+with `"$schema"` set to `https://encore.dev/schemas/service.schema.json`,
+`gateway.schema.json` or `frontend.schema.json` there, for editors to check it.
+A service declares `name`, `lang`, how it is built and run when its language's
+defaults don't fit (its target, `dev`, `build`, `start`), and its `api`.
+The language values are `go`, `typescript`, `python`, and `rust`.
+Bind the server to `ENCORE_LISTEN_ADDR` supplied by Encore. Do not hardcode a
+port and assume the gateway will find it. Keep existing startup/shutdown handling.
+
+A service's `api` object has `specs` (what the service serves) and `expose` rules
+(what gateways route to it). Exposure controls what a gateway routes, not who may
+call an endpoint. Other services (and the local app port) can reach unexposed
+endpoints too, so authenticate in handlers that require it.
+Each `specs` entry has a `type`:
+- `{"type":"http","prefix":"/web"}` forwards everything at or below the prefix
+  to the service. `name` defaults to the last path segment and must be a valid
+  identifier; set it explicitly for `/` or segments containing dashes or dots,
+  e.g. `"name":"static_files"`.
+- `{"type":"openapi","spec":"openapi.yaml"}`: every operation needs an
+  `operationId`.
+- `{"type":"grpc","protos":"proto"}` serves the gRPC services defined under that
+  directory.
+- `{"type":"graphql","schema":"schema.graphql"}` mounts at `/graphql`.
+Each `expose` rule names its `gateway` and one of:
+- `"path"`, a route template (such as `/users/{id}` or a trailing `{*rest}`):
+  matching requests go to the service at the same path. An HTTP prefix `/web`
+  uses `{"gateway":"api","path":"/web"}` and `{"gateway":"api","path":"/web/{*rest}"}`;
+  a `/` prefix uses `{"gateway":"api","path":"/{*rest}"}`.
+- `"src"` and `"dst"`, a rewrite: `{"gateway":"api","src":"/api/posts/{id}",
+  "dst":"/posts/{id}"}`. `dst` can only reference parameters bound by `src`.
+- `"grpc"`, fully qualified gRPC services or methods defined in the service's
+  protos: `{"gateway":"api","grpc":["shop.v1.ProductService","shop.v1.OrderService.Get"]}`.
+Two services routed at the same path on one gateway conflict (ENC0029). A spec
+does not expose anything on its own; only expose rules route to it. Omit `api`
+for a service whose main process serves nothing; `"api": false` means no main
+process at all and is only for a service that runs nothing but workers.
+Nothing can be exposed until a gateway is declared: `{"name":"api"}` in an
+`encore.gateway.json` file, or a service's `gateway` section (below). Place the
+file in its own directory or in a service's own directory, never inside or above a service's (ENC0020): with a service at the
+app root, that leaves the app root itself. There is no default gateway, so
+every rule must name its gateway. A gateway's own `expose` list accepts the same
+rules, naming `service` instead of `gateway`. Gateway CORS lives under `cors`
+(`allow_origins_with_credentials`, `allow_headers`, `expose_headers`); requests
+without credentials are allowed from any origin, and `"cors": false` turns it off.
+A browser's cross-origin write (not GET/HEAD/OPTIONS) gets 403 unless CORS allows
+the origin with its credentials or `csrf.trusted_origins` or
+`csrf.insecure_bypass_patterns` match (`"csrf": false` disables this).
+For middleware (auth, rate limits, header changes), give a service a `gateway`
+section instead: same keys except `name`, named after the service, which serves
+nothing else. Middleware sees only public requests the gateway routes. Pass the
+authenticated user downstream in a Request Context field, which services receive
+through the SDK's tracing instrumentation or `reqctx` helpers; the service that
+owns a record still decides who may act on it.
+Names of services, gateways, and frontends share one namespace: lowercase
+letters, digits, and hyphens.
+List the services a service calls in `"clients":["billing"]` to generate typed
+clients into its `encore_gen/` directory (`src/encore_gen/` in Rust);
+`encore gen clients` regenerates them, and `encore run` keeps them current.
+Clients cover typed specs (OpenAPI, gRPC, GraphQL, and the Encore API
+framework); call an `http` prefix spec through the SDK's service client by name.
+
+Background processes are the manifest's `workers` (the language section shows
+the target key). A worker serves no HTTP but otherwise is the service, and a
+subscription naming it is consumed there. Workers need no feature flag.
+
+## Frontends
+
+A static frontend (browser-only, such as a Vite SPA) is a directory with
+`encore.frontend.json`: `{"name":"web","lang":"typescript","gateways":["api"]}`.
+`encore run`, `encore build`, and `encore test` run its `dev`, `build`, and
+`test` package scripts; it is served at `http://web.localhost:4000/`. A frontend
+with server-side code (Next.js) is a service with `"frontend":{"gateways":["api"]}`.
+Each listed gateway with typed-spec endpoints gets a Gateway Client in
+`encore_gen/gateway/<gateway>.ts`. Install `@encore.dev/frontend` at the
+version `encore version` prints and pass the URL Encore sets as
+`ENCORE_GATEWAY_URL_<NAME>` (also with `VITE_`, `NEXT_PUBLIC_`, `PUBLIC_`,
+`NUXT_PUBLIC_`, and `VUE_APP_` prefixes):
+
+    import { Client } from "./encore_gen/gateway/api";
+    export const client = new Client({ baseURL: import.meta.env.VITE_ENCORE_GATEWAY_URL_API });
+
+It throws `APIError` for error responses (`GraphQLRequestError` and
+`GraphQLSubscriptionError` for GraphQL errors). Listing a gateway also allows the
+frontend's origins in its CORS. To host static frontends yourself,
+`encore build dist --gateway-url api=<url>` writes `dist/frontends/<name>/` with
+that URL built in (or use `--gateway-url-template`); with neither, the
+variable is unset.
+
+## WebSockets and shared room state
+
+Expose the framework's WebSocket route through a gateway. The gateway forwards
+the HTTP upgrade to the service. Put a browser frontend's gateway in its
+`gateways` list so its origin can open authenticated connections. The gateway
+checks the handshake's Origin against its CORS policy. It accepts its own host
+and clients that omit Origin; a cross-origin handshake carrying cookies or an
+Authorization header needs an origin allowed credentials. When gateway CORS is
+disabled the service must check browser origins itself. Authenticate each
+connection and authorize access to the requested room.
+
+An open socket stays with the instance that accepted it. Other players in the
+room, and clients that reconnect after deployment or a timeout, can reach
+another instance. The manifest's `workers.<name>.instances: "one"` applies
+only to that worker. HTTP services have no equivalent instance or affinity
+setting. Have clients reconnect with backoff and resume from a state version.
+Idle and request timeouts depend on the deployment and its load balancer.
+
+For shared rooms, store a versioned snapshot in Postgres or a persistent Redis
+database. Use a Redis pub/sub channel per room to fan out changes to connected
+instances; subscribers can miss messages during a disconnect, so reload the
+snapshot on reconnect. When one instance runs the room simulation, acquire a
+time-limited lease and check its owner token atomically on renewal and state
+writes so a previous owner cannot overwrite its successor's updates.
+
+## Infrastructure and configuration
+
+Declare resources at module/package scope with literal names and configuration
+that Encore's static parser can discover. Import resource modules at startup.
+Keep migrations in the configured directory (resolved relative to the file
+declaring the database, without escaping that directory) using numbered SQL
+migration files such as `1_create_users.up.sql`. Parameterize SQL; do not
+interpolate user input.
+Do not replace managed databases, buckets, or topics with process memory or files.
+Use resource access references when passing resources to helpers, following the
+installed SDK's API so Encore can infer permissions.
+
+Pub/Sub is asynchronous and normally at-least-once. Make side effects idempotent
+where required; do not assume delivery order without an ordered topic/key. Inspect
+the language's message wrapper rather than treating it as the raw payload.
+A subscription's max attempts count deliveries before dead-lettering; on GCP
+the minimum is 5, so a lower value still retries there.
+Validate untrusted inputs using the application's framework or explicit decoders;
+type annotations alone do not validate incoming data.
+
+Secret values belong in gitignored `secrets.user.toml` at the app root;
+`encore secret set` reads a value from stdin. For a service's own secret, use
+`encore secret set <service>.<Name>`; its TOML entry belongs in the
+service's table, `[<service>]`. Shared and global secrets use `[shared]`. Never
+commit secret values.
+Tests read placeholder values from the committed `secrets.test.toml` (same format),
+overridden per machine by gitignored `secrets.test.user.toml`; a secret in
+neither gets the value a run would. Never put real credentials in the committed file.
+Where a secret is declared, document what it is, who issues it, and how to rotate
+it using the SDK's `description` option (or a doc comment in Go, TypeScript, and
+Rust). This description is shown wherever the secret is managed.
+Config values live in `<name>.config.toml` or `.json` beside the declaring
+service manifest, or beside the app manifest for shared and global config.
+Overlays are `<name>.<type>.config.toml` for an environment type (`local`,
+`test`, `development`, `preview`, `production`) and `<name>.@<envname>.config.toml`
+for a single named environment; developer overrides use `<name>.user.config.toml`.
+Use `encore config set` to change a value.
+Do not edit generated `.encore/` or `encore_gen/` files.
+
+## Verify changes
+
+Run the app with `encore run`; this supplies runtime configuration and provisions
+local resources. Locally, a single app port (4000 by default) serves components
+by name: `http://localhost:4000/<name>/<path>` (or
+`http://<name>.localhost:4000/<path>`) reaches either a gateway (exposed routes
+only) or a service (all endpoints, exposed or not). A service-hosted gateway is
+the `<name>.localhost` form; the path form reaches its service. `/` lists them.
+The app port has no authentication; keep it on loopback, as it is by default.
+Use `encore debug meta --format json` to inspect discovery.
+`encore check` boots a fresh instance and accepts a request spec on stdin, e.g.:
+
+    curl /health -fsS
+
+Each line is a curl command with a URL relative to the app's single gateway. A
+status of 400 or above fails the command; add `--no-fail` where an error status
+is expected. A successful curl exit alone does not prove response correctness:
+check status, body, and side effects.
+Run tests with `encore test` (`--services orders` for a subset,
+`--services 'kind(suite)'` for system tests). Each test gets its own database,
+bucket, and Redis namespace; in a service's tests other services answer 501 and
+publishes are recorded, not delivered (helpers below).
+For a full restart, use `encore run new`. Exiting `encore run` detaches and
+leaves the session running (`encore run stop` stops it). Locally, a cron job runs
+on schedule while a session is active only if it is configured to run locally
+(the MCP `cron_set` tool overrides this per checkout). Trigger a cron job
+manually with `encore cron trigger <name>` or by calling its POST handler.
+Inspect emitted counters with `encore metrics get <service>.<metric> --since 5m`.
+Use bounded polling for asynchronous effects, and test error paths and existing
+routes as well as the new behavior. Report commands actually run and any blockers.
+
+Use the APIs below for routine setup. For an unresolved signature or error,
+search the installed package for that symbol and read its declaration/example;
+avoid dumping whole SDK modules or surveying unrelated resources. Batch
+independent lookups, then implement and verify. The installed SDK takes precedence
+if its version differs from these examples. Use `<command> --help` for unfamiliar
+CLI flags. `encore mcp` (stdio) serves local and Encore Cloud tools; no separate
+Cloud MCP is needed. Show the user an authorization link a Cloud call returns,
+then retry; `encore mcp login` grants or changes Cloud access. Use MCP tools only
+if connected.
+For depth on middleware, workers, frontends, testing, policies, deploys, or
+migrating from Encore v1, see Encore's skills (`npx skills add encoredev/skills`).
+Encore records infrastructure telemetry through its own providers; run/start also
+make its tracer provider and propagator OpenTelemetry's globals (see below).
+
+## Rust
+
+The Cargo package is `encore-dev`; its library is `encore` (keep that name: the
+SDK's macros refer to it). The SDK covers infrastructure only: keep Axum or the
+application's existing HTTP framework, and respect `Cargo.toml` and `Cargo.lock`.
+The manifest's `"bin"` names the `[[bin]]` to run when there are several. Encore
+builds with cargo (`--release` for `encore build`), keeps `encore-dev` at the
+CLI's version (a release refuses an older exact `=` pin: use the matching CLI,
+or update the pin and `Cargo.lock`), and enables `local`, `aws`, and `gcp`
+itself; enable only `gateway`, `protobuf`, or `chromiumoxide` when used.
+
+Serve the router with `encore::run`: it listens on `ENCORE_LISTEN_ADDR`
+(HTTP/1.1 and h2c), records each request's span and Request Context, installs
+Encore's log and trace layers, starts registered subscriptions, and drains on
+shutdown. The service receives the full path, its `http` prefix included.
+
+    #[tokio::main]
+    async fn main() -> Result<(), encore::Error> {
+        let app = axum::Router::new().nest("/orders", routes());
+        encore::run(app).await // also takes tonic::service::Routes
+    }
+
+A process without HTTP ends `main` with `encore::run_worker().await`. To keep
+`axum::serve`, call `encore::start()?` first, bind `encore::listen_addr()`, add
+`.layer(encore::telemetry::http::layer())` (without it traces break and
+`Field::get()` returns `None`), serve with
+`.with_graceful_shutdown(encore::shutdown::signal())` (call `signal()` at
+startup, or SIGTERM cuts off in-flight requests), and exit with
+`std::process::exit(encore::shutdown::drained().await.code())`.
+
+Declare resources as module-level statics built by their `const` constructors,
+with literal names and options chained onto `new(..)`; never in a `let`,
+`LazyLock`, or helper function:
+
+    use encore::storage::postgres::{self, Database};
+    use encore::objects::{self, Bucket};
+    static DB: Database = Database::new("orders").migrations("./migrations");
+    static UPLOADS: Bucket = Bucket::new("uploads");
+
+`named("orders")` (on `Database`, `Bucket`, `Topic`, Redis and ClickHouse
+databases, and `reqctx::Field`) binds a resource declared elsewhere, in any
+language, and takes no options. Migrations are relative to the declaring file
+(`src/main.rs` keeps them in `src/migrations`). Encore reads access from calls on
+the static, so pass helpers a handle instead: `DB.read()`/`write()`/`admin()`
+(accept `&impl postgres::Queryable`), `UPLOADS.reference::<objects::perms::Uploader>()`,
+`TOPIC.reference::<pubsub::perms::Publisher>()`, or Redis `CACHE.read()`/`write()`.
+
+Postgres, bucket, and ClickHouse errors (`postgres::Error`, `objects::Error`,
+`clickhouse::Error`) do not convert into `encore::Error`, so a bare `?` will not
+compile where `encore::Error` is returned. Map them with a fitting error code:
+
+    let row = DB.query_opt("SELECT name FROM users WHERE id = $1", &[&id]).await
+        .map_err(|e| encore::Error::internal(e.to_string()))?;
+    let name: Option<String> = row.map(|row| row.get("name"));
+
+Query methods follow tokio-postgres: `query`, `query_one` (else
+`Error::NoRows`/`TooManyRows`), `execute(sql, &[&v])`; prefer `row.try_get(..)`
+to `row.get(..)`, which panics on a type mismatch. Match `postgres::Error::Database(DatabaseError { code:
+ErrorCode::UniqueViolation, .. })` for conflicts. Transactions:
+`let tx = DB.transaction().await?`, the same methods on `tx`, then
+`tx.commit().await` (dropping `tx` rolls back). For sqlx or Diesel, connect with
+`DB.connection_string()?` and keep schema changes in Encore's migrations.
+Objects: `UPLOADS.upload(key, bytes).await` (chain `.content_type(..)` before
+`.await`), and `UPLOADS.download(key).await?.bytes().await` for a `Vec<u8>`; the
+download handle also has `size()` and `revision()`, and a missing object is
+`Err(objects::Error::NotFound)`.
+
+ClickHouse (`encore::storage::clickhouse::Database`) is declared like Postgres;
+parameters are typed in the SQL: `EVENTS.read().query("... WHERE kind =
+{kind:String}").param("kind", kind).fetch_all::<Event>().await`. Insert with
+`EVENTS.insert("events", &rows).await`. Use `chrono::DateTime<Utc>`; there are no
+transactions, so pass `.setting(k, v)` per call.
+
+Pub/Sub uses `encore::pubsub::{Topic, OrderedTopic, Subscription, Message,
+PublishOptions}`. Derive `Serialize, Deserialize` on the event:
+
+    static SIGNUPS: Topic<Signup> = Topic::new("signups");
+
+    #[encore::pubsub::register]
+    static WELCOME: Subscription<Signup> =
+        Subscription::new(&SIGNUPS, "send-welcome", send_welcome)
+            .max_attempts(5) // deliveries before dead-lettering: 1-100, default 100
+            .filter(r#"attrs.source != "import""#);
+    async fn send_welcome(msg: Message<Signup>) -> Result<(), encore::Error> { .. }
+
+`register` makes `encore::run`, `run_worker`, or `start` start it. Options (also `min_backoff`,
+`max_backoff`, `ack_deadline`, `max_concurrency`) take literals. Returning `Err`
+retries with backoff. `msg` has `id`, `data`, `attributes`, and
+`delivery_attempt`. Publish with `SIGNUPS.publish(&event).await?` (returns the message
+ID), or `publish_with(&event, PublishOptions::new().attribute("source", "import"))`
+to set filter attributes. An `OrderedTopic` takes a non-empty key:
+`publish(&event, &key)`. A subscription declared in a library target starts only
+in a binary that links its module (`use my_crate::subscriptions as _;`).
+
+A worker is another `[[bin]]` of the package: `"workers":{"mailer":{"bin":"mailer",
+"instances":"one"}}`; share code through `src/lib.rs`. Chain `.worker("mailer")`
+onto its subscriptions. Its `main` awaits `encore::run_worker()`, or calls
+`encore::start()?` and runs a loop that selects on `encore::shutdown::signal()`
+and exits with `drained().await.code()`.
+
+Common declarations (paths under `encore`). Configs, secrets, and metrics belong
+to the declaring service; chain `.shared()` for an app-wide value granted to the
+services that use it, or `.global()` for every service:
+
+| Resource | Declaration | Use |
+|---|---|---|
+| Redis | `static CACHE: storage::redis::Database = storage::redis::Database::new("cache");` (`.persistent()` to disable eviction) | `CACHE.string().set(key, v).await?`; `CACHE.string().get::<Option<String>>(key).await?`; `CACHE.generic().del(key).await?`. Call commands on the group expression, never a stored group |
+| Secret | `static KEY: secrets::Secret = secrets::Secret::new("ApiKey");` | `KEY.value()` derefs to `String`; read it where used, never cache or log it. An unset secret reads `""` locally and panics in deployed environments |
+| Config | `static SETTINGS: config::Config<Settings> = config::Config::new("settings");` | `SETTINGS.get()` returns a snapshot that derefs to `Settings`; `SETTINGS.on_change(callback)` to rebuild derived clients. Derive `serde::Deserialize, config::ConfigType`; use `config::Duration` (`"30s"`), not `std::time::Duration` |
+| Metrics | `static REQUESTS: metrics::Counter = metrics::Counter::new("requests_total");` Also `UpDownCounter`, `Gauge`, `Histogram` (`.unit("s")`, `.buckets(&[..])`), and `CounterGroup<L>` with `#[derive(metrics::Labels)]` on `L` | `REQUESTS.increment()`, `.add(n)`, `.set(v)`, `.record(v)`; `GROUP.with(&L { .. }).increment()`. Keep labels low-cardinality |
+| Cron | `static CLEANUP: cron::Job = cron::Job::new("cleanup", "/internal/cleanup", cron::Schedule::Every("1h"));` (or `Schedule::Cron("0 4 * * *")`; `.run_in_local(true)` to run under `encore run`) | Route POST `CLEANUP.path()` on the top-level router (not inside `nest`); dedupe runs on the `cron::IDEMPOTENCY_KEY_HEADER` header |
+| Request Context | `static USER: reqctx::Field<User> = reqctx::Field::new("user");` (`.pubsub()` carries it on published messages) | `USER.get()` returns `Option<User>`; `USER.scope(&user, fut)?.await` sets it for outbound calls |
+
+Call another service with `encore::clients`, not a plain HTTP client, so trace
+and Request Context propagate. Pass the service name as a string literal in a
+direct call (ENC0038); the same holds for `encore::env::service("billing")`,
+`encore::env::gateway("api")` and `encore::env::frontend("web")`, which return
+the component (`.url` is its base URL without a trailing slash; a gateway or
+frontend also has `.origins`) and panic if the app has none of that name:
+
+    static BILLING: encore::clients::ServiceClient = encore::clients::ServiceClient::new("billing");
+    let resp = BILLING.get("/invoices").send().await; // reqwest::Result<Response>
+
+With `"clients":["billing"]`, Encore writes `src/encore_gen/`: declare
+`mod encore_gen;` at the crate root and call
+`encore_gen::clients::billing::<entry>::<operation>(..).await?` (e.g.
+`billing::openapi::get_invoice(id)`); its error converts into `encore::Error`,
+and `.unless_not_found()` (`clients::UnlessNotFound`) turns `NotFound` into
+`None`. Spawned tasks need `fut.with_current_context()` to keep trace and
+Request Context.
+
+For gateway auth, a service with `"gateway": {}` in its manifest (and no `api`)
+enables the `gateway` feature, implements `encore::gateway::Middleware` (under
+`#[gateway::async_trait]`), and its `main` awaits `gateway::serve([gateway::register(
+"auth", Hooks::REQUEST, Auth).matching(gateway::matcher::path_prefix("/api"))])`.
+`on_request(&self, req: &RequestView)` reads `req.header(..)` and returns
+`Ok(gateway::reject(ErrCode::Unauthenticated, ".."))` or
+`Ok(gateway::proceed().set_field(&USER, &user)?.into())`. It sees only public
+requests the gateway routes; services still check `USER.get()`.
+
+Tests are ordinary `#[tokio::test]` functions run by `encore test` (`cargo test`).
+Subscriptions and cron jobs do not run. Assert on `encore::testing::published(&SIGNUPS)?` and run a handler with
+`encore::testing::deliver(&WELCOME).await?` (returns the count handled; no retry
+policy). Override values for one test with `encore::testing::set_secret(&KEY,
+"x")?` and `set_config(&SETTINGS, serde_json::json!({..}))?`. Declare seed data
+with `encore::fixture! { static SEEDED = async { ..; Ok(()) }; }` and call
+`SEEDED.load().await?` before the test's first resource use. A crate with `encore.systest.json` runs system tests against the whole app: wait
+for async work with `encore::testing::system::settled().await?`.
+
+`tracing::info!` and `log::info!` are recorded through the layers `run`,
+`run_worker`, and `start` install (never hold a span guard across `.await`).
+`run`, `run_worker`, and `start` also replace OTel's global tracer provider and
+propagator, even one the app set first: to keep yours, call `start` and register
+yours after it. An app with its own subscriber calls
+`encore::builder().without_logging().without_tracing().start()?` and adds
+`encore::telemetry::tracing::layer()`. Pass `encore::metrics::meter_provider()`
+to OTel metrics explicitly. Run `cargo fmt`, `cargo check`, and tests.

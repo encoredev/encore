@@ -1,0 +1,10 @@
+{
+  "name": "nextjs",
+  "lang": "typescript",
+  "frontend": {
+    "gateways": ["api"]
+  },
+  "dev": {
+    "cmd": ["bun", "run", "dev"]
+  }
+}

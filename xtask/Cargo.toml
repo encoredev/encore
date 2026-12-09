@@ -1,0 +1,28 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+tempfile = "3.27.0"
+serde_json = "1.0"
+thiserror = "1.0"
+semver = "1.0"
+toml_edit = { version = "0.22", features = ["serde"] }
+sha2 = "0.10"
+pyo3-introspection = "=0.29.2"
+prost-build = "0.14"
+# Without its default `cleanup-markdown`, which rewrites proto comments.
+tonic-prost-build = { version = "0.14", default-features = false, features = ["transport"] }
+# The descriptors the runtime config's JSON readers are attached from, and the
+# names prost gives the types they describe.
+prost-types = "0.14"
+heck = "0.5"
+# The types of rustdoc's JSON output, which `cargo xtask docs` renders as the
+# Rust SDK's API reference. Each release reads one format version, written by
+# a range of nightlies: pinned exactly, and bumped together with `NIGHTLY` in
+# src/docs_rust.rs (which says how).
+rustdoc-types = "=0.61.0"

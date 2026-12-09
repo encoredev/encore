@@ -1,0 +1,38 @@
+[package]
+name = "encore-lib"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_lib"
+path = "src/lib.rs"
+
+[dependencies]
+prost = "0.14"
+prost-types = "0.14"
+# The runtime config types, re-exported as `runtimepb`.
+encore-runtimecfg = { path = "../encore_runtimecfg" }
+thiserror = "1.0"
+# Used only for the `include_proto!` macro that pulls in the generated
+# parser/runtime message types (these packages define no gRPC services).
+tonic = "0.14"
+# Configuration system (jj-style layered config). `toml_edit` is
+# format-preserving so `encore settings set` can keep user comments/formatting;
+# the `serde` feature provides typed `Deserialize` access to resolved values.
+toml_edit = { version = "0.22", features = ["serde"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+dirs = "5.0"
+# Format-preserving edits to `encore.app.json`, in manifest::hujson. A lossless JSONC
+# syntax tree, so setting the app id keeps every comment, the key order and the
+# indentation — the JSON counterpart to what `toml_edit` does for the settings
+# files. `cst` is the only feature needed, and it pulls in no dependencies.
+jsonc-parser = { version = "0.33.1", features = ["cst"] }
+tempfile = "3"
+# `paths::canonicalize`: `std::fs::canonicalize`, but with no `\\?\` on a
+# Windows path that needs none.
+dunce = "1.0"
+
+[build-dependencies]
+# Without its default `cleanup-markdown`, which rewrites proto comments.
+tonic-prost-build = { version = "0.14", default-features = false, features = ["transport"] }

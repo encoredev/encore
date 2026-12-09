@@ -1,0 +1,107 @@
+[package]
+name = "encore-platform"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_platform"
+path = "src/lib.rs"
+
+[dependencies]
+# Resolves the user-level config directory the credential file lives in, shared
+# with the daemon's management database.
+encore-lib = { path = "../encore_lib" }
+# The credential file's `expiry` is an RFC 3339 timestamp written by the Go CLI.
+# No `serde` feature: the encoding has Go-specific quirks, so it is handled by
+# this crate's own serde adapter rather than chrono's.
+chrono = { version = "0.4", default-features = false, features = [
+    "std",
+    # `Utc::now`, to decide whether a token has expired and to turn the refresh
+    # endpoint's relative `expires_in` into an absolute expiry.
+    "clock",
+] }
+# The HTTP client. rustls rather than native-tls so the build needs no system
+# OpenSSL, matching encore_devdash's choice; no `json` feature because the
+# platform's response envelope is decoded by hand for better error messages.
+# The TLS configuration is `tls`'s, which names `aws-lc-rs`, as reqwest's own
+# does.
+#
+# `gzip` is not an optimisation here but a requirement. The platform compresses
+# any reply over 10KB (`api.OK`) and sets `Content-Encoding: gzip` *without*
+# checking whether the client asked for it, so a client that cannot decompress
+# cannot read those replies at all — it sees gzip's leading bytes and reports
+# invalid JSON. `GET /user/apps` crosses that threshold on a real account.
+reqwest = { version = "0.13", default-features = false, features = [
+    "form",
+    "gzip",
+    "query",
+    "rustls",
+    "http2",
+] }
+# PKCE for the device-authorization flow: a random verifier, and its SHA-256
+# challenge in base64url. Versions match those already used elsewhere in the
+# workspace.
+base64 = "0.22"
+rand = "0.8"
+sha2 = "0.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# Atomic credential-file replacement: a temporary file in the same directory,
+# created 0600, renamed over the target.
+tempfile = "3"
+thiserror = "1.0"
+# Request/response diagnostics. Bodies are deliberately never logged.
+tracing = "0.1"
+# `time` for the retry backoff's sleep; `sync` for the mutex that serializes
+# token refreshes.
+tokio = { version = "1.38", features = ["sync", "time"] }
+# Naming `ParseError` when the configured platform URL is unusable.
+url = "2"
+# Percent-encodes the ids and names that go into request paths. Already in the
+# tree beneath `url` and `reqwest`; a direct dependency because declaring the
+# safe character set once, declaratively, is what keeps three call sites from
+# disagreeing about it. See `config::path_segment`.
+percent-encoding = "2"
+# The version axum already pulls into this workspace, so one is linked. Its
+# TLS configuration is the crate's own (`tls`), like reqwest's.
+tokio-tungstenite = { version = "0.29", default-features = false, features = [
+    "connect",
+    "handshake",
+    "rustls-tls-webpki-roots",
+] }
+# TLS for both clients: rustls with `aws-lc-rs`, trusting the webpki roots and
+# the system's, built in `tls`. `aws-lc-rs` is named: it has the post-quantum
+# key exchange `ring` lacks, and naming one keeps rustls from having to pick
+# between the two. See DEVELOPING.md.
+rustls = { version = "0.23", default-features = false, features = [
+    "aws_lc_rs",
+    "prefer-post-quantum",
+    "std",
+    "tls12",
+    "logging",
+] }
+webpki-roots = "1"
+# The system's trusted roots (the keychain on macOS, the certificate store on
+# Windows, OpenSSL's bundle on Linux), for networks that re-sign TLS with a
+# root of their own, such as corporate proxies and endpoint protection. Already
+# in the tree through `encore_sqlproxy`.
+rustls-native-certs = "0.8"
+# `StreamExt::next` for reading the log socket; `sink` for splitting a
+# database tunnel into the halves that send and receive.
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+
+[dev-dependencies]
+# Lets the fake platform compress its replies the way the real one does, so the
+# client's ability to read them is actually exercised.
+flate2 = "1"
+# A real HTTP server for the client tests: canned responses, recorded requests.
+# `ws` so the log stream is exercised against an actual WebSocket handshake
+# rather than a stub of one.
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1.38", features = [
+    "rt-multi-thread",
+    "macros",
+    "net",
+    "time",
+    "sync",
+] }

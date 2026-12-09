@@ -1,0 +1,82 @@
+version = 1
+revision = 5
+requires-python = ">=3.14"
+
+[[package]]
+name = "encore-dev"
+version = "0.1.0"
+source = { editable = "../../../../../sdk/py/infra" }
+dependencies = [
+    { name = "opentelemetry-api" },
+    { name = "typing-extensions" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiohttp", marker = "python_full_version >= '3.10' and extra == 'aiohttp'", specifier = ">=3.14.4" },
+    { name = "connectrpc", marker = "python_full_version >= '3.11' and extra == 'grpc'", specifier = ">=0.13.0,<0.14" },
+    { name = "httpx", marker = "extra == 'httpx'", specifier = ">=0.27" },
+    { name = "niquests", marker = "extra == 'niquests'", specifier = ">=3.19" },
+    { name = "opentelemetry-api", specifier = ">=1.27" },
+    { name = "protobuf-py", marker = "python_full_version >= '3.11' and extra == 'grpc'", specifier = "==0.7.0" },
+    { name = "pyqwest", marker = "python_full_version >= '3.11' and extra == 'grpc'", specifier = ">=0.14" },
+    { name = "requests", marker = "python_full_version >= '3.10' and extra == 'requests'", specifier = ">=2.34" },
+    { name = "typing-extensions", specifier = ">=4.13" },
+]
+provides-extras = ["httpx", "requests", "aiohttp", "niquests", "grpc"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "aiohttp", marker = "python_full_version >= '3.10'", specifier = ">=3.14.4" },
+    { name = "connectrpc", marker = "python_full_version >= '3.11'", specifier = ">=0.13.0,<0.14" },
+    { name = "django", marker = "python_full_version >= '3.10'", specifier = ">=5,<6" },
+    { name = "fastapi", marker = "python_full_version >= '3.10'", specifier = ">=0.156" },
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "hypercorn", marker = "python_full_version >= '3.11'", specifier = ">=0.17" },
+    { name = "hypothesis", specifier = ">=6" },
+    { name = "niquests", specifier = ">=3.19" },
+    { name = "opentelemetry-instrumentation-asgi", specifier = ">=0.48b0" },
+    { name = "opentelemetry-instrumentation-wsgi", specifier = ">=0.48b0" },
+    { name = "prek", specifier = ">=0.5.3" },
+    { name = "protobuf-py", marker = "python_full_version >= '3.11'", specifier = "==0.7.0" },
+    { name = "psycopg", marker = "python_full_version >= '3.10'", specifier = ">=3.1" },
+    { name = "pydantic", specifier = ">=2,<3" },
+    { name = "pyqwest", marker = "python_full_version >= '3.11'", specifier = ">=0.14" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "pytest-asyncio", specifier = ">=0.24" },
+    { name = "requests", marker = "python_full_version >= '3.10'", specifier = ">=2.34" },
+    { name = "ruff", specifier = ">=0.16.8" },
+    { name = "ty", specifier = ">=0.0.84" },
+]
+
+[[package]]
+name = "opentelemetry-api"
+version = "1.45.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/19/14/cf3a6b6448849656e1e5f4e2101f3988dc6789724050096aba1bc5ccf592/opentelemetry_api-1.45.2.tar.gz", hash = "sha256:d7b0008e21e5fd61cbe7a7f34ca3b6905a78ab677d9bc395e299359c75cda6b4", size = 73277, upload-time = "2026-10-29T17:29:37.888Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a9/2d/610db864d7513158cebb8f36cc88e67e73bd6c7aa1905ef18d89e1281c81/opentelemetry_api-1.45.2-py3-none-any.whl", hash = "sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34", size = 60335, upload-time = "2026-10-29T17:29:06.955Z" },
+]
+
+[[package]]
+name = "typing-extensions"
+version = "4.16.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f6/cc/6253133b5bb138fc3306cebfbda2c520f545d36b5be2c7255cc528bb45d6/typing_extensions-4.16.0.tar.gz", hash = "sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5", size = 113555, upload-time = "2026-07-02T08:40:05.92Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl", hash = "sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8", size = 45571, upload-time = "2026-07-02T08:40:04.659Z" },
+]
+
+[[package]]
+name = "users"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "encore-dev" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "encore-dev", editable = "../../../../../sdk/py/infra" }]

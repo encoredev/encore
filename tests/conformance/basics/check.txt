@@ -1,0 +1,26 @@
+# The basics every SDK provides, the same in every language: each of go/,
+# ts/, py/ and rs/ is one app, which answers this spec with check.expected
+# (see README.md for what the app holds).
+
+# A database, with its migration applied: a user added is read back, and one
+# never added is not found.
+curl /users/grace -f -s -X POST
+curl /users/grace -f -s
+curl /users/nobody -s -w "\n%{http_code}\n" --no-fail
+
+# Object storage: an object written is read back.
+curl /files/hello.txt -f -s -X PUT --data-binary hello
+curl /files/hello.txt -f -s
+
+# Pub/sub: a message published reaches the subscription, which records it in
+# the database. Delivery is asynchronous, so the read retries until it is
+# there.
+curl /events/e1 -f -s -X POST
+curl /events/e1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
+
+# A cache: a counter kept between requests.
+curl /counter -f -s -X POST
+curl /counter -f -s -X POST
+
+# A call to another service: greeter, which greets with its secret.
+curl /greetings/grace -f -s

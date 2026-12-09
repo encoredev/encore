@@ -1,0 +1,50 @@
+file_format: definition/2
+attributes:
+  - key: encore.middleware
+    type: string
+    stability: development
+    brief: Name of the middleware that ran the hook or answered the request.
+    examples: ["auth"]
+  - key: encore.middleware.hook
+    type:
+      members:
+        - {id: request, value: request, stability: development}
+        - {id: response, value: response, stability: development}
+    stability: development
+    brief: Hook the middleware ran.
+  - key: encore.middleware.failure
+    type:
+      members:
+        - {id: timeout, value: timeout, stability: development}
+        - {id: overloaded, value: overloaded, stability: development}
+        - {id: error, value: error, stability: development}
+        - {id: panic, value: panic, stability: development}
+        - {id: invalid, value: invalid, stability: development}
+    stability: development
+    brief: How the middleware hook failed.
+
+spans:
+  - type: encore.middleware.hook
+    kind: internal
+    requirement_level: recommended
+    stability: development
+    brief: A middleware hook invocation, recorded as a child of the gateway request span.
+    annotations:
+      encore.scope.name: encore.runtime
+    name:
+      note: "middleware {encore.middleware} {encore.middleware.hook}"
+    attributes:
+      - ref: encore.gateway.name
+      - ref: encore.middleware
+        requirement_level: required
+      - ref: encore.middleware.hook
+        requirement_level: required
+      - ref: encore.middleware.failure
+        requirement_level:
+          conditionally_required: If the hook failed.
+      - ref: error.type
+        requirement_level:
+          conditionally_required: If the hook failed.
+      - ref: http.response.status_code
+        requirement_level:
+          conditionally_required: If the hook answered the request.

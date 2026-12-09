@@ -1,0 +1,360 @@
+---
+title: "encore::testing"
+toc: true
+---
+
+Testing support.
+
+Under `encore test`, every test receives isolated infrastructure—its own
+databases, buckets, and topics—with no manual setup required:
+
+```rust
+#[tokio::test]
+async fn creates_a_user() -> Result<(), encore::Error> {
+    create_user("ada").await?; // uses the `static DB`, isolated to this test
+    let row = DB.query_one("SELECT count(*) FROM users", &[]).await?;
+    assert_eq!(row.get::<_, i64>(0), 1);
+    Ok(())
+}
+```
+
+Encore associates each call with the right test automatically, whether it
+runs on the test's own thread (named after the test by the test harness) or
+on a Tokio runtime thread created for the test (including spawned tasks and
+`spawn_blocking`). A test's infrastructure is released when the test ends.
+
+## Running without `encore test`
+
+`cargo test`, `cargo-nextest`, and IDE test runners also work. Encore
+locates the enclosing app and starts the local daemon via `encore` on `PATH`
+if it is not already running. Secrets and configs use their test values just
+as under `encore test`. The app's `.env` files are not loaded automatically;
+set any needed environment variables in your test. Set `ENCORE_TEST=0` to
+disable this behavior, or `ENCORE_TEST=1` to enable it for an unrecognized
+test runner.
+
+## `#[encore::test]`
+
+Standard `#[test]` and `#[tokio::test]` attributes work out of the box.
+[`#[encore::test]`](/rs/runtime/encore-dev#test) behaves like `#[tokio::test]` (with
+the same `flavor` and `worker_threads` options) while registering the test
+with Encore before it starts rather than on first resource use. Its runtime
+threads belong to the test from the start, and its infrastructure is
+released immediately when the test returns.
+
+```rust
+#[encore::test(flavor = "multi_thread")]
+async fn handles_concurrent_requests() -> Result<(), encore::Error> {
+    // …
+}
+```
+
+## Fixtures
+
+By default, each test starts with freshly provisioned resources (empty,
+migrated databases and empty buckets). A [`Fixture`](#fixture) saves a populated
+starting state built once by your setup function and copies it for each test
+that loads it. See [`Fixture`](#fixture) and [`fixture!`](/rs/runtime/encore-dev#fixture).
+
+## Other threads
+
+Threads spawned directly with `std::thread::spawn` are not automatically
+associated with a test, so using an Encore resource on them returns an
+error. (The exception is a multi-threaded Tokio runtime created on such a
+thread, which Encore treats as its own test with its own infrastructure.)
+Propagate the test context to manually spawned threads with [`TestScope`](#testscope):
+
+```rust
+let scope = encore::testing::current()?;
+std::thread::spawn(move || {
+    let _guard = scope.enter();
+    // … part of the test from here on
+});
+```
+
+## Modules
+
+- [`encore::testing::chromiumoxide`](/rs/runtime/testing-chromiumoxide): Driving a system test browser with [chromiumoxide](https://docs.rs/chromiumoxide).
+- [`encore::testing::system`](/rs/runtime/testing-system): End-to-end system tests that run against the full application.
+
+## Structs
+
+### Fixture
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/fixture.rs#L56" />
+
+```rust
+pub struct Fixture { /* private fields */ }
+```
+
+A reusable starting state for tests, replacing freshly provisioned empty
+resources (for example, pre-seeded database rows).
+
+```rust
+use encore::testing::Fixture;
+
+static SEEDED: Fixture = Fixture::new("seeded", || Box::pin(seed()));
+
+async fn seed() -> Result<(), encore::Error> {
+    // Ordinary app code: its resources are the fixture's while it is built.
+    DB.execute("INSERT INTO users (name) VALUES ('ada'), ('grace')", &[]).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn lists_users() -> Result<(), encore::Error> {
+    SEEDED.load().await?;
+    assert_eq!(list_users().await?.len(), 2);
+    Ok(())
+}
+```
+
+The setup function runs once per test run when a test first loads the
+fixture, regardless of how many tests, threads, or test binaries use it.
+Each resource modified during setup is snapshotted, and every test that
+loads the fixture receives its own isolated copy. Untouched resources start
+clean (or inherit from the parent fixture when extending another fixture).
+
+Postgres databases, ClickHouse databases, object buckets, and Redis
+databases are snapshotted. Other resource types always start from their
+initial state.
+
+Snapshots are cached across test runs as long as the app's source code has
+not changed, except for fixtures that modify Redis (which are rebuilt each
+run).
+
+For less boilerplate—and to automatically apply a fixture to every
+`#[encore::test]` in a module—use the [`fixture!`](/rs/runtime/encore-dev#fixture) macro.
+
+#### Fixture::new
+
+```rust
+pub const fn new(name: &'static str, setup: SetupFn) -> Self
+```
+
+Declares a new fixture. `const`, so it can initialize a `static`.
+
+`name` uniquely identifies the fixture across test binaries; two
+declarations with the same name share one snapshot built by whichever
+loads first.
+
+#### Fixture::extending
+
+```rust
+pub const fn extending(parent: &'static Fixture, name: &'static str, setup: SetupFn) -> Self
+```
+
+Declares a fixture extending `parent`. Its setup starts from the state
+saved by `parent`.
+
+#### Fixture::name
+
+```rust
+pub const fn name(&self) -> &'static str
+```
+
+The fixture's name.
+
+#### Fixture::load
+
+```rust
+pub async fn load(&'static self) -> Result<(), Error>
+```
+
+Loads this fixture for the current test, running its setup first if it
+has not been built yet.
+
+Must be called before the test accesses any resource; calling `load`
+after a resource has already been used returns an error.
+
+### TestScope
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L308" />
+
+```rust
+pub struct TestScope { /* private fields */ }
+```
+
+A handle to a running test, returned by [`current`](#current).
+
+Cheap to clone and `Send`, so it can be passed to spawned threads or tasks
+to associate their work with the test. The test's infrastructure stays alive
+until both the test and all handles to it are dropped.
+
+Implements `Clone`.
+
+#### TestScope::enter
+
+```rust
+pub fn enter(&self) -> ScopeGuard<'_>
+```
+
+Makes the calling thread part of the test, until the guard is dropped.
+
+#### TestScope::scope
+
+```rust
+pub async fn scope<F: Future>(&self, future: F) -> F::Output
+```
+
+Runs a future as part of the test, on whatever thread polls it.
+
+#### TestScope::name
+
+```rust
+pub fn name(&self) -> Option<&str>
+```
+
+Returns the test name as reported by the test harness (its path within
+the crate, such as `tests::creates_a_user`), or `None` if the test has
+only been observed on worker threads so far.
+
+### ScopeGuard
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L341" />
+
+```rust
+pub struct ScopeGuard<'a> { /* private fields */ }
+```
+
+Keeps the thread part of a test. Returned by [`TestScope::enter`](#testscopeenter).
+
+Implements `Drop`.
+
+## Functions
+
+### without_fixture
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/fixture.rs#L188" />
+
+```rust
+pub fn without_fixture() -> Result<(), crate::error::Error>
+```
+
+Opts the current test out of any module-level fixture (see
+[`fixture!`](/rs/runtime/encore-dev#fixture)).
+
+Like [`Fixture::load`](#fixtureload), this must be called before the test accesses any
+resource.
+
+### current
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L98" />
+
+```rust
+pub fn current() -> Result<TestScope, crate::error::Error>
+```
+
+Returns a [`TestScope`](#testscope) handle for the test running on the calling thread.
+
+Fails outside `encore test` or on a thread that Encore cannot associate with
+a test. See the [module documentation](/rs/runtime/testing).
+
+### published
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L121" />
+
+```rust
+pub fn published<T, E: crate::pubsub::Encoding<T>, O>(
+    topic: &crate::pubsub::Topic<T, E, O>,
+) -> Result<Vec<crate::pubsub::Message<T>>, crate::error::Error>
+```
+
+Returns all messages published to `topic` during the current test, in
+publish order (both directly by the test and by code it called).
+
+Under `encore test`, subscriptions do not run automatically. Use this
+function to inspect published messages or pass them to handlers directly.
+
+```rust
+signed_up("ada").await?;
+let published = encore::testing::published(&SIGNUPS)?;
+assert_eq!(published.len(), 1);
+assert_eq!(published[0].data.user_id, "ada");
+send_welcome(published[0].clone()).await?;
+```
+
+### deliver
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L160" />
+
+```rust
+pub async fn deliver<T: Send + 'static>(
+    subscription: &'static crate::pubsub::Subscription<T>,
+) -> Result<usize, crate::error::Error>
+```
+
+Delivers all unhandled messages published to `subscription`'s topic during
+the current test, invoking its handler one message at a time in publish
+order. Returns the number of messages handled.
+
+Because subscriptions do not run automatically in unit tests, call this to
+trigger a handler explicitly. Matching behaves like production delivery:
+subscription filters are evaluated, Request Context fields are preserved,
+and `delivery_attempt` starts at `1`. Any messages the handler publishes to
+the same topic are also delivered during the same call.
+
+Delivery stops on the first handler error and returns it. The failed message
+remains unhandled and will be redelivered on the next call with an
+incremented `delivery_attempt`. Retry policies, ack deadlines, and
+dead-letter topics are not applied.
+
+```rust
+signup("ada").await?; // publishes to SIGNUPS
+assert_eq!(encore::testing::deliver(&SEND_WELCOME).await?, 1);
+```
+
+### set_secret
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L189" />
+
+```rust
+pub fn set_secret<T: secrets::SecretValue>(
+    secret: &secrets::Secret<T>,
+    value: impl AsRef<[u8]>,
+) -> Result<(), crate::error::Error>
+```
+
+Overrides `secret` with `value` for the current test only.
+
+Other tests do not see the override, and it is discarded when the test ends.
+Not supported in system tests (where services read their own values); set
+test secret values in `secrets.test.toml` instead.
+
+```rust
+encore::testing::set_secret(&API_KEY, "test-key")?;
+assert_eq!(*API_KEY.value(), "test-key");
+```
+
+### set_config
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L230" />
+
+```rust
+pub fn set_config<T: config::ConfigType>(
+    config: &config::Config<T>,
+    value: impl serde::Serialize,
+) -> Result<(), crate::error::Error>
+```
+
+Overrides `config` with `value` for the current test only.
+
+Other tests do not see the override, and it is discarded when the test ends.
+`value` is validated against the config schema and decoded into `T`
+immediately.
+
+Pass either a value of type `T` (if it derives `Serialize`) or an equivalent
+JSON value. Secret fields and fields that serialize to `null` (such as
+`Option::None`) are omitted so secrets continue to resolve normally.
+
+Not supported in system tests (where services read their own values); set
+test config values in the service's `test` config file instead.
+
+```rust
+encore::testing::set_config(&CHECKOUT, &Checkout { max_items: 2, ..CHECKOUT.get().clone() })?;
+encore::testing::set_config(&CHECKOUT, serde_json::json!({"max_items": 2}))?;
+assert_eq!(CHECKOUT.get().max_items, 2);
+```
+
+## Type Aliases
+
+### SetupFn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/fixture.rs#L16" />
+
+```rust
+pub type SetupFn = fn() -> std::pin::Pin<Box<dyn Future<Output = Result<(), crate::error::Error>> + Send>>;
+```
+
+Setup function for a [`Fixture`](#fixture), returning a future that populates
+resources into the desired starting state.

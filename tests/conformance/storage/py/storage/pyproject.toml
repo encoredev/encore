@@ -1,0 +1,13 @@
+[project]
+name = "storage"
+version = "0.1.0"
+description = "The storage service of the conformance app: object storage, Postgres and Redis"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi",
+    "encore-dev[httpx]",
+]
+
+# Use the local pure Python SDK with the separately built native runtime.
+[tool.uv.sources]
+encore-dev = { path = "../../../../../sdk/py/infra", editable = true }

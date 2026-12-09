@@ -1,0 +1,486 @@
+---
+title: "sdk.encore.dev/v2/clients"
+toc: true
+---
+
+Package clients enables service-to-service calls within an Encore application, handling service discovery and propagating trace and Request Context headers automatically.
+
+Create a [ServiceClient](#serviceclient) to call a service directly:
+
+```go
+var billing = clients.NewServiceClient("billing")
+
+func invoices(ctx context.Context) (*http.Response, error) {
+	return billing.Get(ctx, "/invoices")
+}
+```
+
+Calling [NewServiceClient](#newserviceclient) (or [sdk.encore.dev/v2/env.Service](/go/runtime/env#service)) declares a dependency from the calling service to the target service. Because Encore reads these dependencies statically, pass a string literal service name and call [NewServiceClient](#newserviceclient) directly inside a service package.
+
+## Generated clients
+
+Listing another service in encore.service.json under "clients" generates a typed Go client package for each of that service's APIs under encore\_gen/clients/&lt;service>&lt;api> (using the API's "name", or defaulting to "openapi", "graphql", or "grpc", and "api" for the endpoints of Encore's API framework). Each operation is exposed as a package-level function taking ctx, input, and optional [CallOption](#calloption) values:
+
+```go
+import "example.com/orders/encore_gen/clients/catalogopenapi"
+
+product, err := catalogopenapi.GetProduct(ctx, &catalogopenapi.GetProductInput{ID: "xyz"})
+users, err := catalogopenapi.ListUsers(ctx, nil) // nil when no parameters are required
+```
+
+Failed calls return a [\*CallError](#callerror) across all API types; use [Code](#code) to inspect its error code. A [\*CallError](#callerror) represents the upstream service's error, not an error to forward blindly to external callers: if returned directly from an Encore API handler (framework.encore.dev/v2), it maps to Internal unless the request context was canceled or timed out. Translate upstream codes explicitly when appropriate:
+
+```go
+product, err := catalogopenapi.GetProduct(ctx, &catalogopenapi.GetProductInput{ID: "xyz"})
+switch {
+case clients.Code(err) == clients.NotFound:
+	return nil, &errs.Error{Code: errs.NotFound, Message: "no such product"}
+case err != nil:
+	return nil, err // internal
+}
+```
+
+Use [UnlessNotFound](#unlessnotfound) to treat a [NotFound](#errcode) response as a zero value and nil error when absence is expected:
+
+```go
+product, err := clients.UnlessNotFound(catalogopenapi.GetProduct(ctx, in)) // nil when not found
+```
+
+Calls honor ctx deadlines and accept per-call options ([WithHeader](#withheader), [WithTimeout](#withtimeout), [WithResponseInfo](#withresponseinfo)). For reusable settings across calls, construct the generated package's Client struct (which embeds [ClientSettings](#clientsettings)):
+
+```go
+product, err := catalogopenapi.GetProduct(ctx, in, clients.WithHeader("x-tenant", "a"))
+product, err = catalogopenapi.GetProduct(ctx, in, clients.WithTimeout(500*time.Millisecond))
+slow := &catalogopenapi.Client{Timeout: 2 * time.Second}
+product, err = slow.GetProduct(ctx, in)
+```
+
+Generated clients use [Transport](#transport) to propagate trace and Request Context and share connections across all [ServiceClient](#serviceclient) instances (gRPC clients share a dedicated HTTP/2 connection pool). Base URLs are resolved lazily on first call, so importing a generated client package does not require the Encore runtime; setting a custom BaseURL bypasses discovery completely (useful for mocks in plain `go test`). For gRPC APIs, generated clients use sdk.encore.dev/v2/clients/grpcclient and protobuf-go types generated under encore\_gen/protos (one package per proto package, e.g., encore\_gen/protos/shop/v1 imported as shopv1).
+
+A stream endpoint of Encore's API framework is a function that returns once connected, with a stream of package [sdk.encore.dev/v2/clients/streamclient](/go/runtime/clients-streamclient). ctx ends the stream, and [WithTimeout](#withtimeout) limits connecting alone:
+
+```go
+chat, err := roomsapi.Chat(ctx, &roomsapi.ChatInput{ID: "lobby"})
+if err != nil {
+	return err
+}
+defer chat.Close()
+```
+
+## Tests
+
+Under unit tests (`encore test` in a service package), other services do not run. Base URLs still resolve so clients can be constructed, but calls return 501 Not Implemented with the target service and path—mock calls instead.
+
+In system tests (see sdk.encore.dev/v2/encoretest), calls reach live services in the test session and automatically propagate the test's ID and trace context.
+
+## Custom HTTP clients
+
+Wrap any custom http.RoundTripper with [Transport](#transport) to propagate trace and Request Context headers to Encore services while stripping Request Context headers from requests to external hosts. Look up a service's base URL with [sdk.encore.dev/v2/env.Service](/go/runtime/env#service):
+
+```go
+var client = &http.Client{Transport: clients.Transport(nil)}
+
+func user(ctx context.Context, id string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", env.Service("users").URL.JoinPath("users", id).String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	return client.Do(req)
+}
+```
+
+## Functions
+
+### Transport
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L153" />
+
+```go
+func Transport(base http.RoundTripper) http.RoundTripper
+```
+
+Transport wraps base (defaulting to [http.DefaultTransport](https://pkg.go.dev/net/http#DefaultTransport) if nil) to propagate Encore Request Context (see sdk.encore.dev/v2/reqctx) and W3C trace context on requests to Encore services.
+
+For requests targeting an Encore service origin (any origin returned by [sdk.encore.dev/v2/env.Service](/go/runtime/env#service) or [NewServiceClient](#newserviceclient) in this process), Transport sets Request Context headers from the request's context and, if no nonempty traceparent header is set, injects trace context. With a sampled parent, it creates an Encore CLIENT span for an HTTP call, ending it at response headers or on transport failure. The span records HTTP attributes, not the destination service name. For requests to other hosts, Transport strips Request Context headers and does not inject trace context, including across redirects. Explicit trace headers are left alone by Transport.
+
+When base is directly an [\*otelhttp.Transport](https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp#Transport), it owns client tracing; Transport still handles Encore Request Context and trace propagation. Other custom transports should not add tracing if Encore owns the client span.
+
+### UnlessNotFound
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L147" />
+
+```go
+func UnlessNotFound[T any](v T, err error) (T, error)
+```
+
+UnlessNotFound converts a [NotFound](#errcode) [\*CallError](#callerror) into the zero value of T and a nil error, returning all other results and errors unchanged.
+
+```go
+product, err := clients.UnlessNotFound(catalogopenapi.GetProduct(ctx, in))
+if err != nil {
+	return nil, err
+}
+if product == nil {
+	// Product does not exist.
+}
+```
+
+## Types
+
+### CallError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L70" />
+
+```go
+type CallError struct {
+	// Code is the error code: from the service's Encore error body or gRPC
+	// status; Unavailable if no response was received; DeadlineExceeded if the
+	// context deadline or client timeout elapsed; InvalidArgument if a
+	// required input field was missing; otherwise derived from the HTTP status
+	// code (for example, NotFound for 404).
+	Code ErrCode
+	// Message describes what went wrong, as reported by the service or client.
+	Message string
+	// Status is the HTTP status code of the response, or the canonical status
+	// for Code on gRPC/GraphQL errors. Zero if no response was received or the
+	// call failed before being sent.
+	Status int
+	// GraphQLErrors holds the errors returned by a GraphQL response, or nil
+	// for non-GraphQL calls. Code is taken from the first error's
+	// extensions.code when valid, or Unknown otherwise.
+	GraphQLErrors []GraphQLError
+	// Details holds decoded gRPC error details (each a proto.Message resolved
+	// via protobuf-go's global registry, or an *anypb.Any for unknown types),
+	// or nil for non-gRPC calls.
+	Details []any
+	// Err holds the underlying client, transport, context, or decoding error,
+	// if any (or the connect-go error for gRPC responses).
+	Err error
+}
+```
+
+CallError represents a failed call to another service, whether due to an error response or a transport/client failure.
+
+#### NewCallError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L98" />
+
+```go
+func NewCallError(code ErrCode, message string) *CallError
+```
+
+NewCallError creates a [\*CallError](#callerror) with the given code, message, and the corresponding HTTP status—useful when mocking service calls in tests.
+
+#### CallError.Error
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L103" />
+
+```go
+func (e *CallError) Error() string
+```
+
+Error formats the error as "&lt;code>: &lt;message>" (for example, "not\_found: no such product").
+
+#### CallError.Unwrap
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L108" />
+
+```go
+func (e *CallError) Unwrap() error
+```
+
+Unwrap returns [CallError.Err](#callerror).
+
+### CallOption
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L157" />
+
+```go
+type CallOption func(*clientcall.Options)
+```
+
+CallOption configures a single call made through a generated service client (see [WithHeader](#withheader), [WithTimeout](#withtimeout), and [WithResponseInfo](#withresponseinfo)).
+
+#### WithHeader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L221" />
+
+```go
+func WithHeader(name, value string) CallOption
+```
+
+WithHeader sets an HTTP header for a single call, overriding any header of the same name configured on the client.
+
+#### WithResponseInfo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L193" />
+
+```go
+func WithResponseInfo(info *ResponseInfo) CallOption
+```
+
+WithResponseInfo populates info with the response's HTTP status code, headers, and trailers (for gRPC/HTTP trailers).
+
+If info is nil, this option has no effect. Reusing the same ResponseInfo across sequential calls resets its fields at the start of each call; do not share a single ResponseInfo across concurrent calls.
+
+#### WithTimeout
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L235" />
+
+```go
+func WithTimeout(d time.Duration) CallOption
+```
+
+WithTimeout sets a timeout for a single call, overriding the client's Timeout (while still respecting any earlier deadline on ctx). A duration of zero or less disables the client's Timeout so only ctx's deadline applies. For gRPC streaming calls, the timeout covers the entire stream lifetime; for the streams of Encore's API framework, it limits connecting alone.
+
+### ClientSettings
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L245" />
+
+```go
+type ClientSettings struct {
+	// BaseURL overrides the service URL resolved by Encore (for example, to
+	// point at a test server). Setting BaseURL skips service discovery;
+	// Request Context headers are still only sent to registered Encore service
+	// origins, not to external or mock servers.
+	BaseURL string
+	// Timeout limits the duration of each call, in addition to ctx's deadline.
+	Timeout time.Duration
+	// Header specifies default HTTP headers sent on every call (overridable
+	// per call with [WithHeader]).
+	Header http.Header
+	// Transport specifies the underlying RoundTripper, wrapped automatically
+	// with [Transport] for trace and Request Context propagation. If nil, uses
+	// the shared default transport (HTTP/2 for gRPC clients). Custom
+	// transports for gRPC clients must support HTTP/2; see
+	// sdk.encore.dev/v2/clients/grpcclient.
+	Transport http.RoundTripper
+}
+```
+
+ClientSettings holds configuration for a generated service client. Each generated client's Client type aliases or embeds ClientSettings, so the zero value uses sensible defaults and copying is cheap.
+
+### ErrCode
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L13" />
+
+```go
+type ErrCode string
+```
+
+ErrCode represents an Encore/gRPC error code returned by a failed service call (matching framework.encore.dev/v2/errs).
+
+```go
+const (
+	// OK indicates no error (returned by [Code] for a nil error).
+	OK                 ErrCode = "ok"                  // 200
+	Canceled           ErrCode = "canceled"            // 499
+	Unknown            ErrCode = "unknown"             // 500
+	InvalidArgument    ErrCode = "invalid_argument"    // 400
+	DeadlineExceeded   ErrCode = "deadline_exceeded"   // 504
+	NotFound           ErrCode = "not_found"           // 404
+	AlreadyExists      ErrCode = "already_exists"      // 409
+	PermissionDenied   ErrCode = "permission_denied"   // 403
+	ResourceExhausted  ErrCode = "resource_exhausted"  // 429
+	FailedPrecondition ErrCode = "failed_precondition" // 400
+	Aborted            ErrCode = "aborted"             // 409
+	OutOfRange         ErrCode = "out_of_range"        // 400
+	Unimplemented      ErrCode = "unimplemented"       // 501
+	Internal           ErrCode = "internal"            // 500
+	Unavailable        ErrCode = "unavailable"         // 503
+	DataLoss           ErrCode = "data_loss"           // 500
+	Unauthenticated    ErrCode = "unauthenticated"     // 401
+)
+```
+
+#### Code
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L126" />
+
+```go
+func Code(err error) ErrCode
+```
+
+Code extracts the [ErrCode](#errcode) from err: [OK](#errcode) for nil, the error's code if err unwraps to a [\*CallError](#callerror), and [Unknown](#errcode) for any other error.
+
+#### ErrCode.HTTPStatus
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L58" />
+
+```go
+func (c ErrCode) HTTPStatus() int
+```
+
+HTTPStatus returns the HTTP status code corresponding to c, or 500 for unrecognized codes.
+
+#### ErrCode.String
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L66" />
+
+```go
+func (c ErrCode) String() string
+```
+
+String returns the snake\_case code string (for example, "not\_found").
+
+### GraphQLError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L111" />
+
+```go
+type GraphQLError struct {
+	Message    string            `json:"message"`
+	Path       []any             `json:"path,omitempty"`
+	Locations  []GraphQLLocation `json:"locations,omitempty"`
+	Extensions map[string]any    `json:"extensions,omitempty"`
+}
+```
+
+GraphQLError represents a single error entry in a GraphQL response.
+
+### GraphQLLocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L119" />
+
+```go
+type GraphQLLocation struct {
+	Line   int `json:"line"`
+	Column int `json:"column"`
+}
+```
+
+GraphQLLocation identifies a line and column in a GraphQL document.
+
+### ResponseInfo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L167" />
+
+```go
+type ResponseInfo struct {
+	// Status is the HTTP status code of the response, or 0 if no response was
+	// received.
+	Status int
+	// Header holds the response headers (initial metadata for gRPC calls, or
+	// error metadata on a gRPC error response).
+	Header http.Header
+	// Trailer holds the response trailers (trailing metadata for gRPC calls).
+	Trailer http.Header
+}
+```
+
+ResponseInfo holds response metadata captured from a service call when passed to [WithResponseInfo](#withresponseinfo).
+
+For unary HTTP, GraphQL, and gRPC calls, Status, Header, and Trailer are populated before the call returns (including on error responses). For streaming calls, Status and Header are populated once the server sends response headers, and Trailer is populated once the stream ends. Status is 0 when no response was received.
+
+#### ResponseInfo.Cookies
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L180" />
+
+```go
+func (r *ResponseInfo) Cookies() []*http.Cookie
+```
+
+Cookies parses and returns the cookies set in the Set-Cookie headers of [ResponseInfo.Header](#responseinfo).
+
+### ServiceClient
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L288" />
+
+```go
+type ServiceClient struct {
+	// contains filtered or unexported fields
+}
+```
+
+ServiceClient is an HTTP client for calling a single Encore service. Requests are sent through [Transport](#transport) to propagate trace and Request Context headers. ServiceClient is safe for concurrent use, and all ServiceClients share a single connection pool.
+
+#### NewServiceClient
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L303" />
+
+```go
+func NewServiceClient(name string) *ServiceClient
+```
+
+NewServiceClient creates a [ServiceClient](#serviceclient) for calling the named service. Like [sdk.encore.dev/v2/env.Service](/go/runtime/env#service), calling NewServiceClient declares a static dependency on the target service, so name must be a string literal and NewServiceClient must be called directly inside a service package. It panics if no address is configured for the service.
+
+```go
+var billing = clients.NewServiceClient("billing")
+```
+
+#### ServiceClient.BaseURL
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L312" />
+
+```go
+func (c *ServiceClient) BaseURL() string
+```
+
+BaseURL returns the target service's base URL without a trailing slash.
+
+#### ServiceClient.Delete
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L352" />
+
+```go
+func (c *ServiceClient) Delete(ctx context.Context, path string) (*http.Response, error)
+```
+
+Delete sends a DELETE request to path on the target service.
+
+#### ServiceClient.Do
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L337" />
+
+```go
+func (c *ServiceClient) Do(req *http.Request) (*http.Response, error)
+```
+
+Do sends req using the client's underlying [http.Client](https://pkg.go.dev/net/http#Client).
+
+#### ServiceClient.Get
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L342" />
+
+```go
+func (c *ServiceClient) Get(ctx context.Context, path string) (*http.Response, error)
+```
+
+Get sends a GET request to path on the target service.
+
+#### ServiceClient.HTTPClient
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L321" />
+
+```go
+func (c *ServiceClient) HTTPClient() *http.Client
+```
+
+HTTPClient returns a new [\*http.Client](https://pkg.go.dev/net/http#Client) configured with the shared Encore [Transport](#transport) and no timeout, suitable for passing to third-party generated clients. (Encore's own generated clients already use this transport.)
+
+```go
+var typed = billingclient.New(billing.BaseURL(), billingclient.WithHTTPClient(billing.HTTPClient()))
+```
+
+#### ServiceClient.Head
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L347" />
+
+```go
+func (c *ServiceClient) Head(ctx context.Context, path string) (*http.Response, error)
+```
+
+Head sends a HEAD request to path on the target service.
+
+#### ServiceClient.NewRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L329" />
+
+```go
+func (c *ServiceClient) NewRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error)
+```
+
+NewRequest creates an [\*http.Request](https://pkg.go.dev/net/http#Request) for path relative to the service's base URL, ready to send with [ServiceClient.Do](#serviceclientdo). Leading slashes are normalized so "/invoices" and "invoices" produce the same URL; absolute URLs are used as given.
+
+#### ServiceClient.Patch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L372" />
+
+```go
+func (c *ServiceClient) Patch(ctx context.Context, path, contentType string, body io.Reader) (*http.Response, error)
+```
+
+Patch sends a PATCH request with the given contentType and body to path on the target service.
+
+#### ServiceClient.Post
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L360" />
+
+```go
+func (c *ServiceClient) Post(ctx context.Context, path, contentType string, body io.Reader) (*http.Response, error)
+```
+
+Post sends a POST request with the given contentType and body to path on the target service.
+
+```go
+resp, err := billing.Post(ctx, "/invoices", "application/json", bytes.NewReader(data))
+```
+
+#### ServiceClient.Put
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L366" />
+
+```go
+func (c *ServiceClient) Put(ctx context.Context, path, contentType string, body io.Reader) (*http.Response, error)
+```
+
+Put sends a PUT request with the given contentType and body to path on the target service.

@@ -1,0 +1,9 @@
+=== [1/3] curl / -f -s ===
+Hello from the TypeScript service!
+--- exit: 0 ---
+=== [2/3] curl /whoami -f -s ===
+service=typescript lang=typescript
+--- exit: 0 ---
+=== [3/3] curl /greetings -f -s ===
+{"go":{"greeting":"Hello from the Go service!","whoami":"service=go lang=go"},"python":{"greeting":"Hello from the Python service!","whoami":"service=python lang=python"},"rust":{"greeting":"Hello from the Rust service!","whoami":"service=rust lang=rust"},"typescript":{"greeting":"Hello from the TypeScript service!","whoami":"service=typescript lang=typescript"}}
+--- exit: 0 ---

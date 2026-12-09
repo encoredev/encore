@@ -1,0 +1,212 @@
+---
+title: "@encore.dev/sdk/testing/puppeteer"
+toc: true
+---
+
+Puppeteer adapter for driving Encore's managed system-test browser.
+
+[connect](#connect-2) attaches Puppeteer to the Chromium instance Encore starts
+for the current test (see `system.browser` in `@encore.dev/sdk/testing`).
+Requests from pages route to the test session under your test's isolated
+data, and page sessions are recorded.
+
+Every page call is automatically tracked with its call site so test
+telemetry and recordings link each test statement to the browser actions and
+backend requests it triggered:
+
+    page.locator("#pay").click()        checkout.test.ts:14
+      click button "Pay"
+        POST http://localhost:4000/orders 500
+          POST orders /orders 500
+
+Pass your own `puppeteer` or `puppeteer-core` module; no separate browser
+download is needed because Encore manages Chromium.
+
+## Example
+
+```ts
+import puppeteer from "puppeteer-core";
+import {system} from "@encore.dev/sdk/testing";
+import {connect, url} from "@encore.dev/sdk/testing/puppeteer";
+
+test("pays from the browser", async () => {
+  const browser = await connect(puppeteer);
+  const page = await browser.newPage();
+  await page.goto(await url("web"));
+  await page.locator("button#pay").click();
+  await page.waitForSelector("#thanks");
+  await system.settled();
+});
+```
+
+## Interfaces
+
+<!-- symbol-start: ConnectOptions -->
+### ConnectOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/puppeteer.ts#L50" />
+
+Options for [connect](#connect-2).
+
+#### Extends
+
+- [`BrowserOptions`](/ts/runtime/testing-system#browseroptions)
+
+#### Properties
+
+##### args?
+
+`optional args?: string[]`
+
+Additional command-line flags passed to Chromium.
+
+###### Inherited from
+
+[`BrowserOptions`](/ts/runtime/testing-system#browseroptions).[`args`](/ts/runtime/testing-system#args)
+
+##### connect?
+
+`optional connect?: Record<string, unknown>`
+
+Additional Puppeteer options passed to `puppeteer.connect` (such as
+`slowMo` or `protocolTimeout`).
+
+##### record?
+
+`optional record?: "failed" | "all" | "off"`
+
+Controls when browser recordings are saved: `'failed'` (failed tests or
+runners that do not report outcomes), `'all'`, or `'off'`. Defaults to
+`ENCORE_TEST_RECORD` if set, otherwise `'failed'`.
+
+###### Inherited from
+
+[`BrowserOptions`](/ts/runtime/testing-system#browseroptions).[`record`](/ts/runtime/testing-system#record)
+
+##### window?
+
+```ts
+optional window?: {
+  height: number;
+  width: number;
+};
+```
+
+Browser viewport/window size in CSS pixels. Defaults to 1280×800.
+
+###### height
+
+`height: number`
+
+###### width
+
+`width: number`
+
+###### Inherited from
+
+[`BrowserOptions`](/ts/runtime/testing-system#browseroptions).[`window`](/ts/runtime/testing-system#window)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Puppeteer -->
+### Puppeteer
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/puppeteer.ts#L41" />
+
+Minimal subset of Puppeteer required by [connect](#connect-2).
+
+#### Type Parameters
+
+##### B
+
+`B`
+
+#### Methods
+
+##### connect()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/puppeteer.ts#L42" />
+
+`connect(options): Promise<B>`
+
+###### Parameters
+
+###### options
+
+###### browserWSEndpoint
+
+`string`
+
+###### defaultViewport?
+
+  \| \{
+  `height`: `number`;
+  `width`: `number`;
+\}
+  \| `null`
+
+###### Returns
+
+`Promise`\<`B`\>
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: connect() -->
+### connect()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/puppeteer.ts#L75" />
+
+`function connect<B>(puppeteer, options?): Promise<B>`
+
+Connects `puppeteer` to the current test's Encore browser (starting it if
+needed) and returns the Puppeteer `Browser`. The browser is automatically
+closed when the test ends.
+
+Page viewports match `options.window` (defaulting to 1280×800) unless
+overridden via `options.connect.defaultViewport`.
+
+#### Type Parameters
+
+##### B
+
+`B`
+
+#### Parameters
+
+##### puppeteer
+
+[`Puppeteer`](#puppeteer)\<`B`\>
+
+##### options?
+
+[`ConnectOptions`](#connectoptions)
+
+#### Returns
+
+`Promise`\<`B`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: url() -->
+### url()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/puppeteer.ts#L98" />
+
+`function url(name): Promise<string>`
+
+Returns the URL a page in the current test's browser uses to reach gateway
+or frontend `name` (matching the local `encore run` origin).
+
+#### Parameters
+
+##### name
+
+`string`
+
+#### Returns
+
+`Promise`\<`string`\>
+
+
+<!-- symbol-end -->

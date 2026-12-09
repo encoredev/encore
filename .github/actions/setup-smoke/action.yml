@@ -1,0 +1,30 @@
+name: Set up the smoke tests
+description: >-
+  Install the toolchains the fixture apps build and run with, for the smoke
+  tests (tests/smoke), after installing Rust.
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v6
+      with:
+        go-version-file: go.mod
+    # The TypeScript gateway's services run their .ts files on Node.
+    - name: Set up Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: "24"
+    - name: Set up Bun
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      with:
+        bun-version: "1.4.4"
+    # The Python fixtures resolve their dependencies, and Python, with uv.
+    - name: Set up uv
+      uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+      with:
+        version: "0.12.10"
+    # The Django fixture pins the GIL build of Python 3.14 (`3.14+gil`),
+    # which uv finds when it is installed but never downloads: install it.
+    - name: Install Python 3.14
+      shell: bash
+      run: uv python install 3.14

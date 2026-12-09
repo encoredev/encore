@@ -1,0 +1,15 @@
+# Check text out with LF line ends on every OS, Windows included. The CLI
+# embeds files from the repository with include_str! and splits or compares
+# them as LF text, and tests compare output with fixtures byte for byte, so a
+# Windows checkout with core.autocrlf must hold the same bytes as a Linux or
+# macOS one. That includes the smoke tests, which compare what encore prints,
+# with LF line endings, against the fixtures' expected outputs, and copy the
+# fixtures as git has them.
+* text=auto eol=lf
+
+# Binary data that git could take for text, and so would convert.
+# command_resp.bin is a captured Redis reply: RESP, whose line ends are CRLF.
+*.bin binary
+*.pb binary
+*.der binary
+*.png binary

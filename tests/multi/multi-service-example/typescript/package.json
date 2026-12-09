@@ -1,0 +1,17 @@
+{
+  "name": "multi-service-typescript",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun run index.ts"
+  },
+  "dependencies": {
+    "@encore.dev/sdk": "file:../../../../sdk/ts/infra",
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.4",
+    "@types/express": "^5.0.0"
+  }
+}

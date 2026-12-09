@@ -2,7 +2,8 @@ package eerror
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"net"
 	"runtime"
@@ -84,8 +85,6 @@ func ZeroLogConsoleExtraFormatter(event map[string]any, buf *bytes.Buffer) error
 				} else {
 					buf.WriteString(fValue)
 				}
-			case json.Number:
-				buf.WriteString(fValue.String())
 			default:
 				b, err := zerolog.InterfaceMarshalFunc(fValue)
 				if err != nil {
@@ -199,7 +198,7 @@ func LogWithMeta(evt *zerolog.Event, err error) *zerolog.Event {
 	meta := MetaFrom(err)
 	for key, value := range meta {
 		switch value := value.(type) {
-		case json.RawMessage:
+		case jsontext.Value:
 			evt = evt.RawJSON(key, value)
 		case error:
 			evt = evt.AnErr(key, value)

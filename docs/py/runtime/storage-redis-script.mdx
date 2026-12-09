@@ -1,0 +1,126 @@
+---
+title: "encore.storage.redis.script"
+toc: true
+---
+
+Lua scripts executed on a Redis database.
+
+## Classes
+
+### Invocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/script.py#L64" />
+
+```python
+class Invocation:
+    def __init__(
+        self,
+        get_handle: Callable[[], Any],
+        script: Script,
+        *,
+        read_only_handle: bool = False,
+        queued: Callable[[Any], Any] | None = None,
+    ) -> None: ...
+```
+
+Builder for running a [`Script`](/py/runtime/storage-redis-script#script).
+
+Supply keys with `key` and arguments with `arg`, then execute
+with `invoke` or queue on a pipeline or transaction with `queue`.
+
+#### Invocation.__init__
+
+Initialize an invocation of `script`, optionally bound to a batch.
+
+#### Invocation.key
+
+```python
+def key(self, key: str, /) -> Invocation
+```
+
+Append the next key (exposed to Lua in `KEYS` with Encore's key prefix).
+
+#### Invocation.arg
+
+```python
+def arg(self, arg: Value, /) -> Invocation
+```
+
+Append the next argument (exposed to Lua in `ARGV` without prefixing).
+
+#### Invocation.invoke
+
+```python
+async def invoke(self) -> Any
+```
+
+Run the script and return its reply as Python values.
+
+Replies are decoded as `bytes`, `int`, `float`, `list`,
+`dict`, or `None`.
+
+**Raises**
+
+- `EncoreError`: If called on a read-only handle with a script not
+  declared with `read_only=True`.
+- `ServerError`: If the Redis server rejects or fails to run the script.
+
+#### Invocation.queue
+
+```python
+def queue(self) -> Any
+```
+
+Queue this script call on its pipeline or transaction and return a `Queued`.
+
+Queued scripts are sent by source (`EVAL`) rather than by digest so
+the batch cannot fail midway on `NOSCRIPT`.
+
+### Script
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/script.py#L14" />
+
+```python
+class Script:
+    def __init__(self, source: str, /, *, read_only: bool = False) -> None: ...
+```
+
+A Lua script declared at module scope for execution on Redis.
+
+Runs by SHA-1 digest (`EVALSHA`) once cached on the server, falling back
+to sending the source (`EVAL`) the first time a server sees it:
+
+```python
+RELEASE = redis.Script(
+    'if redis.call("get", KEYS[1]) == ARGV[1] then '
+    'return redis.call("del", KEYS[1]) end return 0'
+)
+released = await LOCKS.script(RELEASE).key(f"lock:{job}").arg(token).invoke()
+```
+
+Only keys passed via `key()` (exposed to Lua as `KEYS`) receive
+Encore's database key prefix. Script source and `ARGV` are sent verbatim,
+and Redis does not enforce that scripts only touch `KEYS`—any hardcoded
+key name bypasses database isolation. Always pass every key the script
+accesses through `key()`.
+
+#### Script.__init__
+
+Declare a Lua script.
+
+**Args**
+
+- `source` (`str`): The Lua script source code.
+- `read_only` (`bool`): Whether the script only reads data. When `True`,
+  Redis enforces read-only execution (`EVALSHA_RO`/`EVAL_RO`)
+  and the script can be run on read-only database handles.
+
+#### Script.source
+
+```python
+source = source
+```
+
+#### Script.read_only
+
+```python
+read_only = read_only
+```

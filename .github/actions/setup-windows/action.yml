@@ -1,0 +1,80 @@
+name: Set up Windows
+description: Configure Windows native build dependencies and gcloud Python after installing Rust.
+runs:
+  using: composite
+  steps:
+    - name: Install Rust targets
+      shell: pwsh
+      run: rustup target add x86_64-pc-windows-msvc x86_64-pc-windows-gnu
+    - name: Set up Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+    - name: Install GNU build tools
+      id: msys2
+      uses: msys2/setup-msys2@v2
+      with:
+        install: >-
+          mingw-w64-x86_64-gcc
+          make
+          perl
+    - name: Configure native dependencies
+      shell: pwsh
+      run: |
+        $clang = "$env:ProgramFiles\LLVM\bin"
+        if (!(Test-Path "$clang\libclang.dll")) {
+          choco install llvm --yes --no-progress
+          if ($LASTEXITCODE -notin @(0, 3010)) { throw 'LLVM installation failed' }
+          if (!(Test-Path "$clang\libclang.dll")) {
+            throw "LLVM was installed but $clang\libclang.dll is missing"
+          }
+        }
+        Write-Host "Using libclang from $clang"
+        "LIBCLANG_PATH=$clang" >> $env:GITHUB_ENV
+        # Use Windows Perl for vendored OpenSSL, not Git's MSYS Perl.
+        'C:\Strawberry\perl\bin' >> $env:GITHUB_PATH
+        if (!(Get-Command jq -ErrorAction SilentlyContinue)) {
+          choco install jq --yes --no-progress
+          if ($LASTEXITCODE -notin @(0, 3010)) { throw 'jq installation failed' }
+        }
+        "CARGO_PROFILE_RELEASE_DEBUG=0" >> $env:GITHUB_ENV
+        # Preserve OpenSSL's /Zi: its install_dev target copies ossl_static.pdb.
+        # Overriding it with /Z7 prevents that PDB from being generated.
+        Get-Command cmake, perl, gcc, node, npm.cmd, jq | Format-Table Name, Source
+    - name: Install Python for Google Cloud CLI
+      id: gcloud-python
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+    - name: Configure Google Cloud Python
+      shell: pwsh
+      env:
+        GCLOUD_PYTHON: ${{ steps.gcloud-python.outputs.python-path }}
+      run: '"CLOUDSDK_PYTHON=$env:GCLOUD_PYTHON" >> $env:GITHUB_ENV'
+    - name: Configure Windows GNU tools
+      shell: pwsh
+      env:
+        MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+      run: |
+        # OpenSSL embeds these paths in Make recipes; backslashes become shell escapes.
+        $mingw = (Join-Path $env:MSYS2_ROOT 'mingw64/bin').Replace('\', '/')
+        # Go's CC=gcc and Rust's GNU build must use the same compiler.
+        $mingw >> $env:GITHUB_PATH
+        "CC_x86_64_pc_windows_gnu=$mingw/gcc.exe" >> $env:GITHUB_ENV
+        "CXX_x86_64_pc_windows_gnu=$mingw/g++.exe" >> $env:GITHUB_ENV
+        "AR_x86_64_pc_windows_gnu=$mingw/ar.exe" >> $env:GITHUB_ENV
+        "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$mingw/gcc.exe" >> $env:GITHUB_ENV
+        # xtask adds MSYS Perl and Make only to the GNU Cargo subprocess.
+        "ENCORE_WINDOWS_GNU_TOOLS=$env:MSYS2_ROOT\usr\bin" >> $env:GITHUB_ENV
+        # Match xtask's GNU PATH order and verify the compiler can actually run.
+        # gcc --version alone does not exercise its cc1 subprocess or the linker.
+        $env:PATH = "$mingw;$env:MSYS2_ROOT\usr\bin;$env:PATH"
+        $source = Join-Path $env:RUNNER_TEMP 'gnu-toolchain-check.c'
+        $binary = Join-Path $env:RUNNER_TEMP 'gnu-toolchain-check.exe'
+        'int main(void) { return 0; }' | Set-Content -Encoding ascii $source
+        foreach ($compiler in @('gcc.exe', 'g++.exe')) {
+          & "$mingw/$compiler" -v $source -o $binary
+          if ($LASTEXITCODE -ne 0) { throw "$compiler failed to compile and link a trivial program" }
+          & $binary
+          if ($LASTEXITCODE -ne 0) { throw "$compiler produced an executable that failed to run" }
+        }

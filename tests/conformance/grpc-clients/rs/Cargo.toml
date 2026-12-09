@@ -1,0 +1,21 @@
+[package]
+name = "encore-grpc-conformance-driver"
+version = "0.0.0"
+description = "The Rust driver of the conformance suite for generated gRPC clients"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "encore-grpc-conformance-driver"
+path = "src/main.rs"
+
+[dependencies]
+# All the generated client needs.
+encore-dev = { path = "../../../../sdk/rs/encore" }
+# The answers, decoded again with the suite's descriptors for the
+# transcript's JSON: the client's own messages have no JSON of their own.
+base64 = "0.22"
+prost-reflect = "0.16"
+protox = "0.9"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }

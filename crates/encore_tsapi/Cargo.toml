@@ -1,0 +1,30 @@
+[package]
+name = "encore-tsapi"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_tsapi"
+path = "src/lib.rs"
+
+[dependencies]
+# The TypeScript semantic layer: modules, names and declared types, on salsa.
+# This crate adds the Encore meaning of the API Framework on top: `api()`
+# endpoints, their wire encodings and schemas (parser ADR 0010).
+encore-tstypes = { path = "../encore_tstypes" }
+# The API framework's model, shared with the Go analysis.
+encore-apimodel = { path = "../encore_apimodel" }
+# `api()` options objects, decoded from the syntax.
+encore-litparser = { path = "../encore_litparser" }
+encore-litparser-derive = { path = "../encore_litparser_derive" }
+# Endpoints live in initializer expressions, which the semantic layer's item
+# trees drop, so each module is walked with its own parse — the same pinned
+# oxc the rest of the workspace parses TypeScript with.
+oxc_allocator = "=0.138.0"
+oxc_ast = "=0.138.0"
+oxc_parser = "=0.138.0"
+oxc_span = "=0.138.0"
+salsa = "0.27.0"
+serde = { version = "1.0.188", features = ["derive"] }
+# The generated entry carries each endpoint's descriptor as JSON.
+serde_json = "1.0"

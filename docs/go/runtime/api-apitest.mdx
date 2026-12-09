@@ -1,0 +1,224 @@
+---
+title: "framework.encore.dev/v2/api/apitest"
+toc: true
+---
+
+Package apitest makes streams for testing stream endpoints by calling their methods, without a server or a connection.
+
+Each stream comes with its client: the other end, which the test sends and receives with.
+
+```go
+func TestChat(t *testing.T) {
+	stream, client := apitest.StreamInOut[Post, Message]()
+	done := make(chan error, 1)
+	go func() { done <- (&Service{}).Chat(t.Context(), &ChatParams{Room: "go"}, stream) }()
+
+	client.Send(Post{Text: "hi"})
+	msg, err := client.Recv()
+	// ...
+	client.Close()
+	err = <-done
+}
+```
+
+Messages are encoded and decoded as JSON, as they are over a connection, and kept until they are received, however many there are. So an endpoint that only receives can be called once its client has sent everything and closed, and one that only sends before its client receives anything:
+
+```go
+stream, client := apitest.StreamOut[LogLine]()
+err := (&Service{}).Logs(t.Context(), &LogsParams{Rows: 3}, stream)
+stream.Close()
+for line, err := range client.All() {
+	// ...
+}
+```
+
+Closing either end closes the stream, for which there is no half: the end that closed it receives nothing more, and neither can send. The other end still receives the messages sent before.
+
+What the server does around a method is the test's: closing the stream when the method returns, as above, and canceling its context when the client leaves.
+
+## Functions
+
+### StreamIn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/apitest/apitest.go#L50" />
+
+```go
+func StreamIn[In any]() (stream *api.StreamIn[In], client *api.StreamOut[In])
+```
+
+StreamIn returns a stream for an endpoint to receive from, and its client.
+
+### StreamInOut
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/apitest/apitest.go#L65" />
+
+```go
+func StreamInOut[In, Out any]() (stream *api.StreamInOut[In, Out], client *api.StreamInOut[Out, In])
+```
+
+StreamInOut returns a stream for an endpoint to receive from and send to, and its client.
+
+**Example**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+
+	"framework.encore.dev/v2/api"
+	"framework.encore.dev/v2/api/apitest"
+)
+
+type Service struct{}
+
+type Post struct {
+	Text string `json:"text"`
+	Kept string `json:"-"`
+}
+
+type Message struct {
+	From, Text string
+}
+
+func (*Service) Chat(ctx context.Context, from string, stream *api.StreamInOut[Post, Message]) error {
+	for post, err := range stream.All() {
+		if err != nil {
+			return err
+		}
+		if err := stream.Send(Message{from, post.Text + post.Kept}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (*Service) Sum(ctx context.Context, stream *api.StreamIn[int]) (int, error) {
+	sum := 0
+	for {
+		n, err := stream.Recv()
+		if err == io.EOF {
+			return sum, nil
+		} else if err != nil {
+			return 0, err
+		}
+		sum += n
+	}
+}
+
+func (*Service) Count(ctx context.Context, to int, stream *api.StreamOut[int]) error {
+	for i := range to {
+		if err := stream.Send(i + 1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func main() {
+	stream, client := apitest.StreamInOut[Post, Message]()
+	done := make(chan error, 1)
+	go func() { done <- (&Service{}).Chat(context.Background(), "ada", stream) }()
+
+	_ = client.Send(Post{Text: "hi"})
+	msg, err := client.Recv()
+	fmt.Println(msg.From, msg.Text, err)
+
+	_ = client.Close()
+	fmt.Println(<-done)
+}
+```
+
+Output:
+
+```text
+ada hi <nil>
+<nil>
+```
+
+### StreamOut
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/apitest/apitest.go#L57" />
+
+```go
+func StreamOut[Out any]() (stream *api.StreamOut[Out], client *api.StreamIn[Out])
+```
+
+StreamOut returns a stream for an endpoint to send to, and its client.
+
+**Example**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+
+	"framework.encore.dev/v2/api"
+	"framework.encore.dev/v2/api/apitest"
+)
+
+type Service struct{}
+
+type Post struct {
+	Text string `json:"text"`
+	Kept string `json:"-"`
+}
+
+type Message struct {
+	From, Text string
+}
+
+func (*Service) Chat(ctx context.Context, from string, stream *api.StreamInOut[Post, Message]) error {
+	for post, err := range stream.All() {
+		if err != nil {
+			return err
+		}
+		if err := stream.Send(Message{from, post.Text + post.Kept}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (*Service) Sum(ctx context.Context, stream *api.StreamIn[int]) (int, error) {
+	sum := 0
+	for {
+		n, err := stream.Recv()
+		if err == io.EOF {
+			return sum, nil
+		} else if err != nil {
+			return 0, err
+		}
+		sum += n
+	}
+}
+
+func (*Service) Count(ctx context.Context, to int, stream *api.StreamOut[int]) error {
+	for i := range to {
+		if err := stream.Send(i + 1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func main() {
+	stream, client := apitest.StreamOut[int]()
+	err := (&Service{}).Count(context.Background(), 2, stream)
+	_ = stream.Close()
+	fmt.Println(err)
+	for n, err := range client.All() {
+		fmt.Println(n, err)
+	}
+}
+```
+
+Output:
+
+```text
+<nil>
+1 <nil>
+2 <nil>
+```

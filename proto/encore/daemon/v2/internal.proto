@@ -1,0 +1,1206 @@
+syntax = "proto3";
+
+package encore.daemon.v2;
+
+option go_package = "encr.dev/proto/encore/daemon/v2";
+
+import "google/protobuf/timestamp.proto";
+
+// The daemon's own messages: what a run, a build and a check report, a
+// workspace's state, its stored history, and what the CLI asks of a run. No
+// RPC of this package carries them. The daemon keeps a run's messages in the
+// app's telemetry store, so a field's number and meaning outlive a release;
+// `encore.daemon.v3` carries the same messages, field for field, to clients,
+// and the CLI reads them back as these. The SDK core does not compile this
+// file: `daemon.proto` is what it speaks.
+
+// WorkspaceState is what an app is doing right now.
+message WorkspaceState {
+  string app_root = 1;
+  // The app id: the Encore Cloud id when linked, else the directory name.
+  string app_id = 2;
+  // The infra namespace the app's local infrastructure is isolated by.
+  string namespace = 3;
+  // Whether the daemon has the app open. When false only `cursor` and the
+  // identity above are set: the app has a history, and nothing running.
+  bool open = 4;
+  // The last record committed when this state was taken. Following from here
+  // misses nothing and repeats nothing.
+  uint64 cursor = 5;
+  RunStarted started = 6;
+  RunGateways gateways = 7;
+  repeated RunServiceState services = 8;
+  repeated RunInfraState infra = 9;
+  repeated RunDatabaseState databases = 10;
+  repeated RunProblem problems = 11;
+  RunStats stats = 12;
+  // The running services on a build older than the source.
+  repeated string stale = 13;
+  // The requests in flight.
+  repeated RunRequestStarted requests = 14;
+  repeated WorkspaceClient clients = 15;
+  repeated Job jobs = 17;
+  // Why each stale service is. Numbered as in the v3 API's State.
+  repeated RunStaleReasons stale_reasons = 22;
+  // The latest policy report, if the app has been parsed.
+  RunPolicyReport policy_report = 24;
+  repeated RunDatabaseState clickhouse_databases = 25;
+}
+
+// WorkspaceClient is a client attached to an app's run.
+message WorkspaceClient {
+  uint64 id = 1;
+  // Who it says it is ("encore run", "mcp").
+  string name = 2;
+  // The services it keeps up.
+  repeated string services = 3;
+  // Whether it keeps the frontends up.
+  bool frontends = 4;
+  // Whether what is running was started in this client's environment.
+  bool environment = 5;
+}
+
+// Job is a piece of work the daemon runs for a client: a test run.
+message Job {
+  string id = 1;
+  // "test".
+  string kind = 2;
+  // "running", "passed", "failed" or "cancelled".
+  string state = 3;
+  // The command line, for people.
+  string title = 4;
+  uint64 started_unix_ms = 5;
+  // Unset while it is running.
+  optional uint64 ended_unix_ms = 6;
+  optional int32 exit_code = 7;
+  // Where its output is: the entry to query logs by.
+  string entry = 8;
+}
+
+// LogFilter picks log records. Every field that is set must hold.
+message LogFilter {
+  // Only records of this entry ("req/4f2a91c0").
+  string entry = 1;
+  // Only records carrying this trace id (hex).
+  string trace_id = 2;
+  // Only records concerning this service.
+  string service = 3;
+  // Only records at least this severe.
+  RunLogLevel min_level = 4;
+  // Only records whose text contains this, whatever the case.
+  string text = 5;
+  // Only lines services wrote, structured or raw: no daemon events.
+  bool lines_only = 6;
+  // Only daemon events with one of these names ("encore.request.end").
+  repeated string events = 7;
+  // Only records with each of these attributes, valued so: their own, or
+  // their resource's. A record's resource names only its service, as
+  // service.name.
+  repeated Attribute attributes = 8;
+}
+
+// Attribute is an attribute's key and its value as text: a string as it is,
+// anything else as JSON.
+message Attribute {
+  string key = 1;
+  string value = 2;
+}
+
+message QueryLogsRequest {
+  string app_root = 1;
+  optional string namespace = 2;
+  LogFilter filter = 3;
+  // Only records after this cursor.
+  optional uint64 after = 4;
+  // Only records before this cursor: what paging back passes.
+  optional uint64 before = 5;
+  // Only records at or after this time.
+  optional uint64 since_unix_ms = 6;
+  // At most this many; 0 for the default (1000).
+  uint32 limit = 7;
+  // Read the newest first. Entries are returned oldest first either way.
+  bool newest = 8;
+  // Which run to read, when neither `after`, `before` nor `since_unix_ms`
+  // says: 0 is the latest, 1 the one before it. A run is the stretch between
+  // the app being opened and closed.
+  optional uint32 run = 9;
+}
+
+message QueryLogsResponse {
+  // Oldest first.
+  repeated LogEntry entries = 1;
+  // Where to go on from: the last record committed when this was read, or,
+  // when an oldest-first answer was cut short, the last one read.
+  uint64 cursor = 2;
+  // The oldest record still kept. A cursor before it has lost what came
+  // between.
+  uint64 first = 3;
+  // Whether the answer was cut short: by `limit`, or by how many records an
+  // attribute filter reads at most.
+  bool truncated = 4;
+  // When a newest-first answer was cut short, the oldest record read: the
+  // next page back's `before`. 0 otherwise.
+  uint64 older = 5;
+}
+
+// LogEntry is one stored log record: a line a service logged or an event the
+// daemon observed, as the RunMessage it was reported as.
+message LogEntry {
+  // Its place in everything the app has done: a cursor.
+  uint64 seq = 1;
+  RunMessage message = 2;
+  // The entry it belongs to ("req/4f2a91c0"), or empty.
+  string entry = 3;
+}
+
+message CallRequest {
+  string app_root = 1;
+  // The HTTP method. Defaults to GET.
+  string method = 2;
+  // The path, query included. Starts with '/'.
+  string path = 3;
+  // The service to call directly, through the service proxy. Empty goes
+  // through a gateway instead.
+  string service = 4;
+  // The gateway to call through when `service` is empty. Empty is the app's
+  // default gateway.
+  string gateway = 5;
+  map<string, string> headers = 6;
+  bytes body = 7;
+  // Rebuild the services that are stale before calling, and wait for the new
+  // builds. Without it the call is answered by whatever build is running.
+  bool rebuild = 8;
+  // The caller's environment, each entry "KEY=VALUE", used if the call is what
+  // starts the app's first service. See RunRequest.environ.
+  repeated string environ = 9;
+  // Give up after this long. 0 means the default (60 seconds).
+  uint32 timeout_seconds = 10;
+  // Who is calling, for the other clients of the app to see.
+  string client = 11;
+}
+
+message CallResponse {
+  uint32 status = 1;
+  map<string, string> headers = 2;
+  bytes body = 3;
+  // The request's trace id (hex), when the proxy gave it one.
+  string trace_id = 4;
+  // The request's entry in the feed ("req/4f2a91c0"), when it is known.
+  string entry = 5;
+  // What the request caused, oldest first: its log lines, the calls it made,
+  // the cold starts it waited for.
+  repeated LogEntry entries = 6;
+  // The cursor just before the request's first event, or before the request
+  // when it has none: what follows it is the call's events and what came
+  // after.
+  uint64 cursor = 7;
+  // The services that were stale when the call was made, so that the answer
+  // may not reflect the source. Empty after a successful rebuild.
+  repeated string stale = 8;
+  uint64 duration_ms = 9;
+  // The problems open when the call returned: source that does not parse, a
+  // build that fails, a service that crashed. With one open, the answer may
+  // have come from a build older than the source.
+  repeated RunProblem problems = 10;
+  // The response's headers in the order they came, a repeated one (such as
+  // Set-Cookie) once for each value. `headers` keeps one value of each.
+  repeated CallHeader header_list = 11;
+}
+
+message CallHeader {
+  string name = 1;
+  string value = 2;
+}
+
+message RunRequest {
+  // app_root is the absolute filesystem path to the Encore app root.
+  string app_root = 1;
+  // services is an optional svcset expression selecting which services to start
+  // eagerly once the run is up. Empty starts none up front.
+  string services = 2;
+  // color requests ANSI-colored diagnostic output. The CLI sets this based on
+  // whether its own terminal supports color, since the daemon (which renders
+  // the diagnostics) can't see the client's terminal.
+  bool color = 3;
+  // watch overrides whether the run watches the source tree and live-reloads on
+  // changes. Unset (the tri-state) means "use the app's `run.watch` config,
+  // which defaults to true"; the CLI sets it only when `--watch[=bool]` is
+  // passed explicitly.
+  optional bool watch = 4;
+  // listen overrides where gateways bind. Each entry is a host ("0.0.0.0") or
+  // a host:port pair ("0.0.0.0:4000"), optionally prefixed with a gateway name
+  // and "=" ("admin=0.0.0.0:4001"). An unprefixed entry targets the app's
+  // default gateway, and there may be at most one of those. A port given here
+  // wins over one in `port` for the same gateway. Empty means "use the app's
+  // `run.listen` config".
+  //
+  // Sent as raw strings rather than parsed: the daemon owns the resolution,
+  // since it is the side that knows the app's gateways and their stable ports.
+  repeated string listen = 5;
+  // port overrides just the port a gateway binds. Each entry is a port
+  // ("4000"), optionally prefixed with a gateway name ("admin=4001"). Same
+  // default-gateway rule as `listen`.
+  repeated string port = 6;
+  // environ is the CLI's own environment, each entry "KEY=VALUE" (the format of
+  // std::env::vars / os.Environ). Services, frontends and their lifecycle
+  // commands start from exactly this instead of the daemon's environment.
+  //
+  // The daemon outlives any one CLI invocation and holds whatever environment
+  // the shell that first started it had, so without this a run would see stale
+  // values for everything the user controls per-shell — PATH above all, but
+  // also NODE_ENV, proxy settings, tool version-manager shims, and so on. Empty
+  // means "not supplied": the run falls back to inheriting the daemon's, since
+  // handing processes a genuinely empty environment (no PATH) starts nothing.
+  repeated string environ = 7;
+  // command asks a run that is already going to do something. The first
+  // message on the stream starts the run and carries everything above; each
+  // later one carries only this.
+  RunCommand command = 8;
+  // reset restarts whatever is running before attaching, so that it runs in
+  // this client's environment. Without it, an app that already has services or
+  // frontends up keeps the environment they were started in.
+  bool reset = 9;
+  // client says who is attaching ("encore run"), for the other clients of the
+  // app to see.
+  string client = 10;
+}
+
+// RunCommand is something a client asks of the run it is attached to.
+message RunCommand {
+  oneof cmd {
+    RunRetry retry = 1;
+    RunWarm warm = 2;
+    RunFetchTrace fetch_trace = 3;
+    RunRebuild rebuild = 4;
+    RunReset reset = 5;
+    RunStop stop = 6;
+    RunRestart restart = 7;
+    RunMigrate migrate = 8;
+  }
+}
+
+// RunMigrate asks the run to apply the pending migrations of databases that
+// are up, by starting each again: a start applies them.
+message RunMigrate {
+  repeated string databases = 1;
+  // The ClickHouse databases whose pending migrations to apply.
+  repeated string clickhouse_databases = 2;
+}
+
+// RunStop asks the run to stop a service or frontend now. A service starts
+// again when something next needs it; a frontend when it is restarted.
+message RunStop {
+  // The service, or the frontend, to stop.
+  string unit = 1;
+}
+
+// RunRestart asks the run to start a service or frontend again: a running
+// service is replaced by a build of the source as it is now, coming up beside
+// it like a rebuild; one that is down is started.
+message RunRestart {
+  // The service, or the frontend, to restart.
+  string unit = 1;
+}
+
+// RunRebuild asks the run to replace stale services with a build of the source
+// as it is now. The daemon never does this on its own: a change to the source
+// only marks what it affects as stale (see RunStale), and each client decides
+// when the rebuild is worth it.
+//
+// The new build comes up beside the running one and takes over only once it is
+// ready; if it fails, the previous build keeps serving. Asking again while the
+// source has not changed since does nothing.
+message RunRebuild {
+  // The services to rebuild. Empty rebuilds everything that is stale.
+  repeated string services = 1;
+}
+
+// RunReset asks the run to stop every service and frontend and start what its
+// clients keep up again, in the environment of the client that asks.
+message RunReset {}
+
+// RunRetry asks the run to try again to start a unit that failed.
+message RunRetry {
+  // The service or frontend to retry. Empty retries everything that failed.
+  string unit = 1;
+}
+
+// RunWarm asks the run to start a cold service now, rather than on its first
+// request.
+message RunWarm {
+  // The service to start. Empty starts every cold service.
+  string service = 1;
+}
+
+// RunFetchTrace asks for a stored trace, answered with a RunTrace message.
+message RunFetchTrace {
+  string trace_id = 1;
+}
+
+// SpecCommand is one command in a check spec.
+message SpecCommand {
+  oneof cmd {
+    CurlCommand curl = 1;
+  }
+}
+
+// CurlCommand runs `curl -s [args...] <app-url><path>` against the running app.
+message CurlCommand {
+  // The request path, starting with '/'. The daemon builds the full URL and
+  // appends it after `args`, so the args cannot redirect the request via a
+  // positional URL of their own.
+  string path = 1;
+  // Extra arguments passed to curl verbatim, e.g. ["-i", "-X", "POST"]. An
+  // HTTP status of 400 or above fails the command (curl --fail-with-body)
+  // unless they pick how curl fails themselves: -f, --fail,
+  // --fail-with-body, or --no-fail to expect an error status.
+  repeated string args = 2;
+}
+
+// CheckMessage is a single message in a check's event stream (the `Check` RPC).
+message CheckMessage {
+  oneof msg {
+    // Diagnostic/log output from the daemon and the app, for the client's
+    // stderr. Command results arrive as `result`, never here.
+    CommandOutput output = 1;
+    // The outcome of one spec command.
+    SpecCommandResult result = 2;
+    // The final message: every command ran, or the check failed early.
+    SpecComplete complete = 3;
+  }
+}
+
+// SpecCommandResult is the outcome of a single spec command.
+message SpecCommandResult {
+  // index is the command's 1-based position; total is the command count.
+  int32 index = 1;
+  int32 total = 2;
+  // display is the command's human-readable rendering, for framing the result.
+  string display = 3;
+  // The command's captured output, and its exit code (-1 when it could not be
+  // run at all).
+  bytes stdout = 4;
+  bytes stderr = 5;
+  int32 exit_code = 6;
+}
+
+// SpecComplete ends a check.
+message SpecComplete {
+  // succeeded counts the commands that exited 0, out of total.
+  int32 succeeded = 1;
+  int32 total = 2;
+  // error is why the check failed to run (e.g. the app failed to start);
+  // empty when every command was executed.
+  string error = 3;
+  // services_ready counts the services of the app's service set that were
+  // up before the commands ran, out of services_total. The commands run
+  // only once every one is, and every database they use.
+  int32 services_ready = 4;
+  int32 services_total = 5;
+}
+
+// CommandMessage is a single message in the output stream of a command.
+message CommandMessage {
+  oneof msg {
+    CommandOutput output = 1;
+    CommandExit exit = 2;
+  }
+}
+
+// CommandOutput is a chunk of output from a running command.
+message CommandOutput {
+  bytes stdout = 1;
+  bytes stderr = 2;
+}
+
+// CommandExit reports that a command has exited.
+message CommandExit {
+  int32 code = 1; // exit code
+}
+
+// RunMessage is a single structured message in a run's event stream (what a
+// v3 Attach carries as events). Both the interactive TUI and the plain renderer
+// consume the same stream;
+// the plain renderer prints `output`/`log`/`diagnostic` and ignores the rest, so
+// there is no second daemon code path.
+message RunMessage {
+  reserved 6;
+  oneof msg {
+    RunStarted started = 1;
+    RunServiceState service_state = 2;
+    RunInfraState infra_state = 3;
+    RunRequestStarted request_started = 4;
+    RunRequestEnded request_ended = 5;
+    RunLog log = 7;
+    RunOutput output = 8;
+    RunDiagnostic diagnostic = 9;
+    RunExit exit = 10;
+    RunGateways gateways = 11;
+    RunDatabaseState database_state = 12;
+    RunStats stats = 13;
+    RunReload reload = 14;
+    RunProblem problem = 15;
+    RunProblemResolved problem_resolved = 16;
+    RunTrace trace = 17;
+    RunStale stale = 18;
+    RunMigrateFailed migrate_failed = 19;
+    RunPropagation propagation = 20;
+    RunPolicyReport policy_report = 21;
+    // A ClickHouse database's state: what database_state is of a Postgres
+    // one.
+    RunDatabaseState clickhouse_database_state = 22;
+  }
+  // When the daemon observed the event, in milliseconds since the Unix epoch.
+  // Every message carries it, so a consumer can order, date, and measure gaps
+  // between events without relying on when it happened to read them.
+  uint64 ts_unix_ms = 100;
+}
+
+// RunPropagation reports calls a service made that did not carry the context
+// of the request they were made for, as the run proxy's propagation check
+// judged them (encore_gateway ADR 0003): the first such call from a caller to
+// a service's path, then at most one report every ten minutes, counting the
+// calls since the last.
+message RunPropagation {
+  // `untraced`, `detached` or `context_dropped`, as `encore.propagation`.
+  string verdict = 1;
+  // The service called.
+  string callee = 2;
+  // The caller the call named in its metadata; empty when it named none.
+  string caller = 3;
+  string method = 4;
+  // The path within the called service.
+  string path = 5;
+  // The trace (hex) the call carried; empty when it carried none.
+  string trace_id = 6;
+  // How many such calls this report counts, this one included.
+  uint64 count = 7;
+}
+
+// RunOutput is a chunk of process/status output — bytes, as the old
+// CommandOutput — tagged with the emitting unit ("" for run-level status lines).
+message RunOutput {
+  bytes stdout = 1;
+  bytes stderr = 2;
+  string unit = 3;
+  // Whether the unit's build step wrote this, rather than its main process.
+  bool build = 4;
+  // For a run-level line: the developer should see it. Most of what the run
+  // says about itself repeats what the structured messages report and can be
+  // left out; this marks the lines that say something they don't.
+  bool notice = 5;
+}
+
+// RunExit reports that the run has torn down, with the process exit code.
+message RunExit {
+  int32 code = 1;
+}
+
+// RunUnitState mirrors the process manager's unit lifecycle. For a service,
+// ACTIVE means ready: it is accepting connections, not merely spawned.
+enum RunUnitState {
+  RUN_UNIT_STATE_UNSPECIFIED = 0;
+  RUN_UNIT_STATE_INACTIVE = 1;
+  RUN_UNIT_STATE_STARTING = 2;
+  RUN_UNIT_STATE_ACTIVE = 3;
+  RUN_UNIT_STATE_RELOADING = 4;
+  RUN_UNIT_STATE_STOPPING = 5;
+  RUN_UNIT_STATE_FAILED = 6;
+  // The unit's build step is running; nothing has been spawned yet. Only units
+  // with a build step pass through it.
+  RUN_UNIT_STATE_BUILDING = 7;
+}
+
+// RunStarted announces the run's identity and entry point.
+message RunStarted {
+  string app = 1;
+  string namespace = 2;
+  reserved 3; // was gateway_url; superseded by RunGateways, which arrives once
+              // the app is parsed and its gateways are known.
+  bool watch = 4;
+  // The base URL of the service proxy, where `/<service>/<path>` reaches
+  // `<path>` on that service. Empty if not known.
+  string proxy_url = 5;
+  // Where the dev dashboard shows this app. Empty when the run has none.
+  string dashboard_url = 6;
+  // How long a service nothing needs is left running before it is stopped,
+  // in milliseconds. 0 when services are never stopped for being idle.
+  uint64 service_idle_ms = 7;
+  // The app's databases that are on a server of their own, which the run
+  // reaches there and not on its cluster, by name.
+  repeated RunExternalDatabase external_databases = 8;
+  // The app's topics that are on an NSQ Encore doesn't run, which the run
+  // reaches there and not on its broker, by name.
+  repeated RunExternalTopic external_topics = 9;
+}
+
+// RunExternalDatabase is a database of the app that is on a server of its
+// own: as the app's [resources.postgres] settings remap it, or as its team
+// points it elsewhere for Local on Encore Cloud.
+message RunExternalDatabase {
+  string name = 1;
+  // The server's URI, without its password, as
+  // `postgres://app@db.example.com:5432/users`.
+  string server = 2;
+  // What points it there, as "[resources.postgres] in the app's settings".
+  string by = 3;
+}
+
+// RunExternalTopic is a topic of the app on an NSQ Encore doesn't run: as
+// the app's [resources.pubsub] or [pubsub] default-broker settings put it.
+message RunExternalTopic {
+  string name = 1;
+  // Where it is, as [resources.pubsub] takes it:
+  // "nsq://nsq-a:4150,nsq-b:4150?topic=payments_v2".
+  string broker = 2;
+  // What puts it there, as "[resources.pubsub]".
+  string by = 3;
+}
+
+// RunGateways reports the app's gateways and where each is reachable. Sent once
+// the gateways are up, which is after the first successful parse: a gateway's
+// CORS policy comes from its `encore.gateway.json`, so none can start before
+// the app has been read.
+message RunGateways {
+  // Gateway name -> base URL. Empty for an app that declares no gateway.
+  map<string, string> urls = 1;
+  // The app's only gateway, when it has exactly one: what a call naming no
+  // gateway goes to. Empty otherwise: an app has no default gateway (parser
+  // ADR 0020).
+  string default_gateway = 2;
+}
+
+// RunServiceState reports a service or frontend lifecycle change, plus metrics.
+message RunServiceState {
+  string name = 1;
+  bool frontend = 2; // false = backend service, true = frontend dev server
+  RunUnitState state = 3;
+  optional uint32 port = 4;
+  // A frontend's browser URL. Empty: it has none any more (a service that
+  // stopped hosting one); absent: no news.
+  optional string url = 5;
+  optional uint64 reqs = 6;
+  optional uint64 errs = 7;
+  optional uint64 p95_ms = 8;
+  // A short tag for what the unit is written in or run with ("ts", "go", "rs",
+  // "py"), when known.
+  string lang = 9;
+  // What made the unit start. Set on the transition that begins a start.
+  RunCause cause = 10;
+  // The unit is up, but on the build from before the last change: the new one
+  // failed to build or start.
+  bool previous_build = 11;
+  // When it entered its state, in milliseconds since the Unix epoch: since
+  // when it has been up, say. Set in a state; an event's own time says when.
+  uint64 since_unix_ms = 12;
+  // The command that runs it, as declared, with any `${port}` placeholder
+  // left in. Empty when not known.
+  string command = 13;
+  // What the daemon adds to its environment, besides what it starts with. For
+  // a frontend: its port and address, and the URL of each gateway it uses,
+  // under each name its bundler reads.
+  map<string, string> env = 14;
+  // How many times it has been started in this session: its first start, a
+  // retry, a restart and a rebuild coming up beside the running build each
+  // count one. Kept by whoever folds the updates; a run leaves it 0.
+  uint32 starts = 15;
+  // How its process last ended, once one has. Set on the update that reports
+  // the end; an update without one leaves what was known.
+  RunUnitExit last_exit = 16;
+  // The service or frontend is no longer in the app: a change removed or
+  // renamed it, and whatever ran of it has been stopped. A consumer forgets it.
+  bool removed = 17;
+  // Where a web surface is where `*.localhost` does not resolve: its own
+  // port, as `url` is its name on the app port. Empty and absent as `url`.
+  optional string fallback_url = 18;
+}
+
+// RunUnitExit is how a unit's process ended.
+message RunUnitExit {
+  // The exit code, when the process exited on its own.
+  optional int32 code = 1;
+  RunExitReason reason = 2;
+  // When, in milliseconds since the Unix epoch.
+  uint64 at_unix_ms = 3;
+}
+
+// RunExitReason says why a unit's process ended.
+enum RunExitReason {
+  RUN_EXIT_REASON_UNSPECIFIED = 0;
+  // It exited on its own, cleanly or with a non-zero code.
+  RUN_EXIT_REASON_EXITED = 1;
+  // A signal ended it, not the daemon's.
+  RUN_EXIT_REASON_SIGNALED = 2;
+  // It could not be spawned.
+  RUN_EXIT_REASON_START_FAILED = 3;
+  // Its build failed, so nothing was spawned.
+  RUN_EXIT_REASON_BUILD_FAILED = 4;
+  // The daemon stopped it: asked to, for being idle, or to replace it.
+  RUN_EXIT_REASON_STOPPED = 5;
+  // It did not come up in time, and the daemon stopped it.
+  RUN_EXIT_REASON_NOT_READY = 6;
+}
+
+// RunCause says why a unit started.
+message RunCause {
+  // The request held at the proxy for this start, if one was.
+  optional uint64 request_id = 1;
+  // The reason in words ("service set", "warm", "delivery on order-created").
+  string text = 2;
+}
+
+// RunDatabaseState reports one database of the SQL cluster changing state.
+// Databases start on first use, each on its own.
+message RunDatabaseState {
+  string name = 1;
+  RunUnitState state = 2;
+  // The services that declare this database. A database starts when one of
+  // them first connects, and the connection doesn't say for which request.
+  repeated string services = 3;
+  // What the start did, once it is up.
+  string detail = 4;
+  // How long the start took, once it is up or has failed.
+  uint64 duration_ms = 5;
+  // When it entered its state, in milliseconds since the Unix epoch: since
+  // when it has been up, say. Set in a state; an event's own time says when.
+  uint64 since_unix_ms = 6;
+  // The migrations on disk that the database, while up, has not applied:
+  // added since it started, or undone since. Oldest first. A database that is
+  // not up has none: starting it applies them.
+  repeated RunMigration pending_migrations = 7;
+  // The database is no longer in the app: a change removed or renamed it. Its
+  // data is kept. A consumer forgets it.
+  bool removed = 8;
+}
+
+// RunMigration is one of a database's migrations. Its fields are numbered as
+// PostgresMigration's in the newer API.
+message RunMigration {
+  uint64 number = 1;
+  // The up file's name.
+  string filename = 2;
+  string description = 3;
+}
+
+// RunStats is a sample of what each running unit is costing the machine.
+message RunStats {
+  repeated RunUnitStats units = 1;
+  // When the sample was taken, in milliseconds since the Unix epoch.
+  uint64 at_unix_ms = 2;
+}
+
+// RunUnitStats is one unit's usage, summed over its whole process tree.
+message RunUnitStats {
+  string name = 1;
+  // Percent of one core, so a busy multi-threaded build reads above 100.
+  float cpu_pct = 2;
+  uint64 mem_bytes = 3;
+  // The OS process id of its main process: the one the daemon started, whose
+  // tree the usage covers.
+  optional uint32 pid = 4;
+  // For a service: the requests in it now, and when one last came or went, in
+  // milliseconds since the Unix epoch. A service with none in flight is
+  // stopped once it has been idle for RunStarted.service_idle_ms, unless a
+  // client keeps it up.
+  uint32 in_flight = 5;
+  uint64 last_active_unix_ms = 6;
+  // Whether it is a frontend: a service may have a frontend's name.
+  bool frontend = 7;
+}
+
+// RunReload marks a batch of file changes starting or finishing being applied.
+// The two halves share an id.
+message RunReload {
+  uint64 id = 1;
+  // false = the reload began, true = it is over.
+  bool ended = 2;
+  // The files that changed, relative to the app root. Set when it begins.
+  repeated string paths = 3;
+  // The running services and frontends the change left stale (see
+  // RunStale), until a client asks for a rebuild (RunRebuild). Set when it
+  // ends.
+  repeated string affected = 4;
+  // How many services the app has. Set when it ends.
+  uint32 total = 5;
+  // How many errors the change has. Non-zero means it was not applied.
+  uint32 errors = 6;
+  // The change added or removed a frontend: like a stale service, a rebuild
+  // (RunRebuild) applies it. Set when it ends.
+  bool frontends_changed = 7;
+  // How many of `affected` are frontends; the rest are services. Set when it
+  // ends.
+  uint32 affected_frontends = 8;
+}
+
+// RunProblemKind is the kind of trouble a RunProblem reports.
+enum RunProblemKind {
+  RUN_PROBLEM_KIND_UNSPECIFIED = 0;
+  // The app doesn't parse.
+  RUN_PROBLEM_KIND_PARSE = 1;
+  // A unit's build step failed.
+  RUN_PROBLEM_KIND_BUILD = 2;
+  // A unit was spawned and exited, or never became ready.
+  RUN_PROBLEM_KIND_STARTUP = 3;
+  // A unit that was up went down on its own.
+  RUN_PROBLEM_KIND_CRASH = 4;
+  // A Postgres database's migrations failed to apply.
+  RUN_PROBLEM_KIND_POSTGRES_MIGRATION = 5;
+  // The app's config values don't satisfy their schemas. Running services
+  // keep the last valid values.
+  RUN_PROBLEM_KIND_CONFIG = 6;
+  // A ClickHouse database's migrations failed to apply.
+  RUN_PROBLEM_KIND_CLICKHOUSE_MIGRATION = 7;
+}
+
+// RunResourceKind is a kind of resource an app declares.
+enum RunResourceKind {
+  RUN_RESOURCE_KIND_UNSPECIFIED = 0;
+  RUN_RESOURCE_KIND_SERVICE = 1;
+  RUN_RESOURCE_KIND_FRONTEND = 2;
+  RUN_RESOURCE_KIND_POSTGRES_DATABASE = 3;
+  RUN_RESOURCE_KIND_TOPIC = 4;
+  RUN_RESOURCE_KIND_SUBSCRIPTION = 5;
+  RUN_RESOURCE_KIND_BUCKET = 6;
+  // A Redis database, which a cache cluster is too.
+  RUN_RESOURCE_KIND_REDIS_DATABASE = 7;
+  RUN_RESOURCE_KIND_CRON_JOB = 8;
+  RUN_RESOURCE_KIND_SECRET = 9;
+  RUN_RESOURCE_KIND_GATEWAY = 10;
+  RUN_RESOURCE_KIND_CLICKHOUSE_DATABASE = 11;
+}
+
+// RunResourceRef names one resource of the app, by its Encore name.
+message RunResourceRef {
+  RunResourceKind kind = 1;
+  string name = 2;
+  // The resource it is part of, for one that is part of another: a
+  // subscription's topic. Empty otherwise.
+  string parent = 3;
+}
+
+// RunProblem is something wrong with the run that stays wrong until it is
+// fixed. Reporting an id again updates that problem in place.
+message RunProblem {
+  string id = 1;
+  // The service or frontend it concerns; empty for the app as a whole, and
+  // for a problem with another kind of resource (see `resource`).
+  string unit = 2;
+  RunProblemKind kind = 3;
+  // One line.
+  string summary = 4;
+  // The evidence: a rendered diagnostic, or the tail of the unit's output.
+  string detail = 5;
+  // The command that failed, if one did.
+  string command = 6;
+  optional int32 exit_code = 7;
+  // How many times in a row this has now failed.
+  uint32 attempts = 8;
+  // The unit is still serving, on the build from before the change.
+  bool previous_build = 9;
+  // The resource the problem is with, when it is with one: the service or
+  // frontend `unit` names, or another resource, such as a Postgres database
+  // whose migrations failed. Unset for the app as a whole.
+  RunResourceRef resource = 11;
+}
+
+// RunStale reports which running services are behind the source: the
+// complete set, replacing whatever was reported before. A stale service keeps
+// answering from the build it has until a client asks for a rebuild
+// (RunRebuild) or it is stopped — a service always starts from the source as
+// it is. A frontend's dev server follows its own source, and is among them,
+// by its name, when how it is launched changed (RUN_STALE_KIND_CONFIG). A
+// gateway Encore serves is never stale: each change reconfigures it.
+message RunStale {
+  repeated string services = 1;
+  // Why each of them is stale.
+  repeated RunStaleReasons reasons = 2;
+}
+
+// RunStaleReasons is why one running service is stale: every way it is
+// behind. A frontend's dev server is among them, by its name, when what it is
+// run with changed (RUN_STALE_KIND_CONFIG, saying what in `changed`).
+message RunStaleReasons {
+  string service = 1;
+  repeated RunStaleReason reasons = 2;
+}
+
+// RunStaleReason is one way a running service is behind.
+message RunStaleReason {
+  RunStaleKind kind = 1;
+  // For RUN_STALE_KIND_SECRETS: the secrets whose values changed, by name.
+  // Never their values.
+  repeated string secrets = 2;
+  // For RUN_STALE_KIND_CONFIG of a frontend's dev server: what it would be
+  // launched with otherwise now, in this order — "dev" (its dev command or
+  // the hooks around it), "root_dir" (its root directory), "gateways" (the
+  // keys of its encore.frontend.json), "dotenv" (the variables the app's .env
+  // files set). Empty when not said, as for a service.
+  repeated string changed = 3;
+}
+
+// RunStaleKind is what a running service is behind on.
+enum RunStaleKind {
+  RUN_STALE_KIND_UNSPECIFIED = 0;
+  // It was built from older source than there is now.
+  RUN_STALE_KIND_SOURCE = 1;
+  // What the daemon runs it with — its runtime config, its command, the
+  // variables the app's .env files set; a frontend's gateways — has changed.
+  // For a frontend's dev server or a service that hosts a frontend, which
+  // follow their own source.
+  RUN_STALE_KIND_CONFIG = 2;
+  // A secret it uses has a different value now from the one it started with.
+  RUN_STALE_KIND_SECRETS = 3;
+}
+
+// RunProblemResolved reports that a problem went away.
+message RunProblemResolved {
+  string id = 1;
+}
+
+// RunTrace is a stored trace, flattened for display. It answers RunFetchTrace.
+message RunTrace {
+  string trace_id = 1;
+  // The spans, depth-first, parents before children.
+  repeated RunTraceSpan spans = 2;
+  // Why there is nothing to show, when there isn't.
+  optional string error = 3;
+  // Every parent span is in the trace. Spans arrive in batches, so a trace
+  // read moments after its request may be missing some.
+  bool complete = 4;
+}
+
+// RunMigrateFailed answers a RunMigrate for one of its databases that came
+// to nothing: the daemon refused it, say on a parse error, or the
+// migrations failed. Only the client that asked is told.
+message RunMigrateFailed {
+  string database = 1;
+  // Why, for the developer to read.
+  string error = 2;
+  // Whether it is a ClickHouse database.
+  bool clickhouse = 3;
+}
+
+// RunTraceSpan is one span of a RunTrace.
+message RunTraceSpan {
+  RunSpanKind kind = 1;
+  uint32 depth = 2;
+  string label = 3;
+  // Offset from the start of the trace.
+  double start_ms = 4;
+  // Zero for a point event such as a log line.
+  double dur_ms = 5;
+  bool error = 6;
+  // The span's details, in display order: its attributes sorted by key, then
+  // how it ended if not well.
+  repeated RunLogField attrs = 7;
+  // It names a parent span the trace does not have (yet). It is shown at the
+  // top level, in start order.
+  bool orphan = 8;
+  // The service that recorded it: its resource's service.name; empty for a
+  // point event.
+  string service = 9;
+  // The OTel span kind: server, client, internal, producer or consumer; empty
+  // when unspecified and for a point event.
+  string span_kind = 10;
+  // The attributes of the resource that recorded it, sorted by key; empty for
+  // a point event.
+  repeated RunLogField resource = 11;
+  // Its instrumentation scope, "name version"; empty for a point event.
+  string scope = 12;
+  // Its span id, in hex.
+  string span_id = 13;
+  // What it recorded happening while it ran, in time order.
+  repeated RunTraceEvent events = 14;
+  // The spans it is linked to.
+  repeated RunTraceLink links = 15;
+}
+
+// RunTraceEvent is an event a span recorded.
+message RunTraceEvent {
+  // Offset from the start of its span.
+  double offset_ms = 1;
+  string name = 2;
+  // Sorted by key.
+  repeated RunLogField attrs = 3;
+}
+
+// RunTraceLink is a span's link to another span.
+message RunTraceLink {
+  // In hex.
+  string trace_id = 1;
+  // In hex.
+  string span_id = 2;
+  // Sorted by key.
+  repeated RunLogField attrs = 3;
+}
+
+// RunInfraKind identifies a local infrastructure resource.
+enum RunInfraKind {
+  RUN_INFRA_KIND_UNSPECIFIED = 0;
+  RUN_INFRA_KIND_SQL = 1;
+  RUN_INFRA_KIND_OBJECTS = 2;
+  RUN_INFRA_KIND_PUBSUB = 3;
+  RUN_INFRA_KIND_TRACES = 4;
+  RUN_INFRA_KIND_CACHE = 5;
+  RUN_INFRA_KIND_CLICKHOUSE = 6;
+}
+
+// RunInfraState reports an infra resource's state, stats, and connection info.
+message RunInfraState {
+  RunInfraKind kind = 1;
+  RunUnitState state = 2;
+  optional string endpoint = 3;
+  string summary = 4;
+  optional string uri = 5;
+  repeated RunInfraChild children = 6;
+}
+
+// RunInfraChild is one database, bucket, or topic within an infra resource.
+message RunInfraChild {
+  string name = 1;
+  string status = 2;
+  optional string warn = 3;
+  bool active = 4;
+  optional string uri = 5;
+}
+
+// RunRequestSource is what triggered a request.
+enum RunRequestSource {
+  RUN_REQUEST_SOURCE_UNSPECIFIED = 0;
+  RUN_REQUEST_SOURCE_HTTP = 1;
+  RUN_REQUEST_SOURCE_PUBSUB = 2;
+  RUN_REQUEST_SOURCE_CRON = 3;
+}
+
+// RunRequestStarted marks a request entering a service (proxy/pubsub spine).
+message RunRequestStarted {
+  uint64 id = 1;
+  string trace_id = 2;
+  RunRequestSource source = 3;
+  string method = 4;
+  string path = 5;
+  string service = 6;
+  string ts = 7;
+  // This request's own span (hex): the one the proxy put in `traceparent`.
+  string span_id = 8;
+  // The span that made this request (hex), when the caller sent a
+  // `traceparent` — which a service of this run calling another does. Empty
+  // for a request from outside.
+  string parent_span_id = 9;
+  // The id of the system test the request is made for, in a test session:
+  // what its Request Context field `encore-test` holds. Empty for a request
+  // that carries none, and for a delivery, whose message says.
+  string test_id = 10;
+}
+
+// RunRequestEnded reports a request completing (proxy-observed).
+message RunRequestEnded {
+  uint64 id = 1;
+  uint32 status = 2;
+  uint64 duration_ms = 3;
+  bool error = 4;
+  // How much of the duration the request spent held at the proxy, waiting for
+  // its service to start.
+  uint64 held_ms = 5;
+}
+
+// RunSpanKind categorizes a span in the trace inspector.
+enum RunSpanKind {
+  RUN_SPAN_KIND_UNSPECIFIED = 0;
+  RUN_SPAN_KIND_REQUEST = 1;
+  RUN_SPAN_KIND_DB = 2;
+  RUN_SPAN_KIND_RPC = 3;
+  RUN_SPAN_KIND_HTTP = 4;
+  RUN_SPAN_KIND_LOG = 5;
+  RUN_SPAN_KIND_PUBSUB = 6;
+  RUN_SPAN_KIND_OTHER = 7;
+}
+
+// RunLogLevel is a structured log level.
+enum RunLogLevel {
+  RUN_LOG_LEVEL_UNSPECIFIED = 0;
+  RUN_LOG_LEVEL_TRACE = 1;
+  RUN_LOG_LEVEL_DEBUG = 2;
+  RUN_LOG_LEVEL_INFO = 3;
+  RUN_LOG_LEVEL_WARN = 4;
+  RUN_LOG_LEVEL_ERROR = 5;
+}
+
+// RunLogField is one structured field on a log line.
+message RunLogField {
+  string key = 1;
+  string value = 2;
+}
+
+// RunLog is an Encore log record, as the run's log collector read it.
+message RunLog {
+  string service = 1;
+  RunLogLevel level = 2;
+  string message = 3;
+  repeated RunLogField fields = 4;
+  string ts = 5;
+  // The trace and span the line was logged under (hex), when the SDK had a
+  // request in hand. Empty otherwise.
+  string trace_id = 6;
+  string span_id = 7;
+  // The logger that wrote it: the record's instrumentation scope name, or
+  // empty.
+  string logger = 8;
+}
+
+// The app's policies, as its latest parse judged it: each policy that can't
+// be read, and each one something in the app breaks. Policies never fail the
+// parse: what they find is reported beside it. Sent whole whenever it
+// changes, replacing the last; empty when every policy holds, or the app has
+// none.
+message RunPolicyReport {
+  repeated RunPolicyFinding findings = 1;
+  // How many policies the app declares that can be read.
+  uint32 policies = 2;
+}
+
+// One thing a policy found: a policy that can't be read, or a subject that
+// breaks one.
+message RunPolicyFinding {
+  Kind kind = 1;
+  // Whether it stops a deploy: a policy that can't be read, or a broken
+  // policy whose effect is "deny". False for a "warn" policy's.
+  bool blocking = 2;
+  // The policy's name. Empty for a problem that is no one policy's.
+  string policy = 3;
+  // The id of the domain the policy belongs to: "" for the app's own, in
+  // encore.app.json.
+  string domain = 4;
+  // What breaks it, as `encore policy eval --subject` takes it:
+  // "service:billing", "resource_link:reports->postgres_database:ledger".
+  // Empty for a policy that can't be read.
+  string subject = 5;
+  // One line, unstyled.
+  string message = 6;
+  // As the daemon renders it for a terminal: with the source, styled.
+  string rendered = 7;
+  // Where it is, relative to the app root: what breaks the policy (the
+  // subject's declaration, or a link's first use), or what is wrong with it.
+  string file = 8;
+  uint32 line = 9;
+  // 10 is the newer API's `plain`.
+  // Why a subject breaks the policy: each field that decided it, with its
+  // value, and where in the code that comes from. Empty for a policy that
+  // can't be read, or couldn't be decided.
+  repeated RunPolicyRelated related = 11;
+  // What `file`:`line` shows, in a few words: the use in code that decided
+  // it ("reports writes ledger here"), or where the deciding value is set.
+  // Empty when it is just the subject's declaration, or the policy that
+  // can't be read.
+  string label = 12;
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // The policy can't be read: a bad field, or an expression that can't
+    // work.
+    INVALID = 1;
+    // A subject breaks the policy.
+    VIOLATION = 2;
+  }
+}
+
+// One reason a subject breaks a policy: "`self.access` is WRITE: writes it
+// here", and where, relative to the app root (empty and 0 when it is
+// nowhere in particular).
+message RunPolicyRelated {
+  string message = 1;
+  string file = 2;
+  uint32 line = 3;
+}
+
+// RunDiagnostic is a compile/parse diagnostic, a crashed service, or an infra
+// failure — a Problem.
+message RunDiagnostic {
+  bool warning = 1; // false = error, true = warning
+  string summary = 2;
+  string rendered = 3;
+  bool fatal = 4; // fatal means nothing can run
+}
+
+// BuildMessage is a single structured message in a build's event stream (the
+// `Build` RPC), mirroring RunMessage. Both the interactive TUI and the plain
+// renderer consume the same stream; the plain renderer prints `output`/
+// `diagnostic` and ignores the rest, so there is no second daemon code path.
+message BuildMessage {
+  oneof msg {
+    BuildStarted started = 1;
+    BuildServiceState service_state = 2;
+    BuildOutput output = 3;
+    BuildDiagnostic diagnostic = 4;
+    BuildExit exit = 5;
+    BuildImage image = 7;
+  }
+  // ts is the daemon's wall-clock time the event was emitted. Every message
+  // carries it so either renderer (TUI or plain) can prefix its logs with a
+  // timestamp; the CLI stamps nothing itself, it only formats this for display.
+  google.protobuf.Timestamp ts = 6;
+}
+
+// BuildImage reports an image that was built.
+message BuildImage {
+  // name is the image name: its image group's, or its service's.
+  string name = 1;
+}
+
+// BuildTargetKind is the kind of artifact a build produces.
+enum BuildTargetKind {
+  BUILD_TARGET_KIND_UNSPECIFIED = 0;
+  BUILD_TARGET_KIND_DIST = 1;
+  BUILD_TARGET_KIND_OCI = 2;
+  BUILD_TARGET_KIND_DOCKER = 3;
+}
+
+// BuildStarted announces the build's identity and the number of services it
+// will build.
+message BuildStarted {
+  string app = 1;
+  BuildTargetKind target = 2;
+  uint32 service_count = 3;
+}
+
+// BuildStatus is a service's position in the build lifecycle.
+enum BuildStatus {
+  BUILD_STATUS_UNSPECIFIED = 0;
+  BUILD_STATUS_PENDING = 1;
+  BUILD_STATUS_BUILDING = 2;
+  BUILD_STATUS_PACKAGING = 3;
+  BUILD_STATUS_DONE = 4;
+  BUILD_STATUS_FAILED = 5;
+}
+
+// BuildServiceState reports a per-service build lifecycle change. `detail` is
+// terminal-only: a one-line reason on FAILED (or the packaging target on
+// PACKAGING). Streaming progress flows as BuildOutput, not detail.
+message BuildServiceState {
+  string service = 1;
+  BuildStatus status = 2;
+  optional string detail = 3;
+}
+
+// BuildOutput is a chunk of process/status output — bytes, as the old
+// CommandOutput — tagged with the emitting service ("" for build-level status
+// lines).
+message BuildOutput {
+  bytes stdout = 1;
+  bytes stderr = 2;
+  string service = 3;
+}
+
+// BuildDiagnostic is a compile/parse diagnostic — a Problem, mirroring
+// RunDiagnostic.
+message BuildDiagnostic {
+  bool warning = 1; // false = error, true = warning
+  string summary = 2;
+  string rendered = 3;
+  bool fatal = 4; // fatal means nothing can be built
+}
+
+// BuildExit reports that the build has finished, with the overall exit code.
+message BuildExit {
+  int32 code = 1;
+}

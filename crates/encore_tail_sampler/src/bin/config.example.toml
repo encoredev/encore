@@ -1,0 +1,28 @@
+listen = "127.0.0.1:4317"
+
+# Optional local Prometheus scrape endpoint.
+# [metrics]
+# listen = "127.0.0.1:9464"
+
+[sampling]
+source = "config"
+
+[[sampling.policy.rules]]
+rate = 1.0
+
+[sampling.policy.rules.filter]
+or = [
+    { comparison = { field = "trace.is_error", op = "eq", value = true } },
+    { comparison = { field = "trace.duration", op = "gte", value = 0.5 } },
+]
+
+[[sampling.policy.rules]]
+rate = 0.1
+
+[destinations]
+source = "config"
+
+[[destinations.targets]]
+id = "collector"
+protocol = "otlp_grpc"
+endpoint = "http://127.0.0.1:14327"

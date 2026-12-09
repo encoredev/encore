@@ -1,0 +1,329 @@
+---
+source: crates/encore_goparser/tests/golden.rs
+expression: rust_json
+---
+{
+  "tokens": [
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 0,
+        "line": 1,
+        "column": 1
+      },
+      "token": "package",
+      "literal": "package"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 8,
+        "line": 1,
+        "column": 9
+      },
+      "token": "IDENT",
+      "literal": "p"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 9,
+        "line": 1,
+        "column": 10
+      },
+      "token": ";",
+      "literal": "\n"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 10,
+        "line": 2,
+        "column": 1
+      },
+      "token": "func",
+      "literal": "func"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 15,
+        "line": 2,
+        "column": 6
+      },
+      "token": "IDENT",
+      "literal": "f"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 16,
+        "line": 2,
+        "column": 7
+      },
+      "token": "(",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 17,
+        "line": 2,
+        "column": 8
+      },
+      "token": ")",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 18,
+        "line": 2,
+        "column": 9
+      },
+      "token": "{",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 20,
+        "line": 2,
+        "column": 11
+      },
+      "token": "IDENT",
+      "literal": "a"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 22,
+        "line": 2,
+        "column": 13
+      },
+      "token": "+=",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 25,
+        "line": 2,
+        "column": 16
+      },
+      "token": "IDENT",
+      "literal": "b"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 26,
+        "line": 2,
+        "column": 17
+      },
+      "token": "<<",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 28,
+        "line": 2,
+        "column": 19
+      },
+      "token": "INT",
+      "literal": "2"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 29,
+        "line": 2,
+        "column": 20
+      },
+      "token": ";",
+      "literal": ";"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 31,
+        "line": 2,
+        "column": 22
+      },
+      "token": "IDENT",
+      "literal": "c"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 33,
+        "line": 2,
+        "column": 24
+      },
+      "token": ":=",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 36,
+        "line": 2,
+        "column": 27
+      },
+      "token": "<-",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 38,
+        "line": 2,
+        "column": 29
+      },
+      "token": "IDENT",
+      "literal": "ch"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 40,
+        "line": 2,
+        "column": 31
+      },
+      "token": ";",
+      "literal": ";"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 42,
+        "line": 2,
+        "column": 33
+      },
+      "token": "IDENT",
+      "literal": "_"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 44,
+        "line": 2,
+        "column": 35
+      },
+      "token": "=",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 46,
+        "line": 2,
+        "column": 37
+      },
+      "token": "IDENT",
+      "literal": "a"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 47,
+        "line": 2,
+        "column": 38
+      },
+      "token": "&^",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 49,
+        "line": 2,
+        "column": 40
+      },
+      "token": "IDENT",
+      "literal": "b"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 51,
+        "line": 2,
+        "column": 42
+      },
+      "token": "!=",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 54,
+        "line": 2,
+        "column": 45
+      },
+      "token": "IDENT",
+      "literal": "c"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 56,
+        "line": 2,
+        "column": 47
+      },
+      "token": "||",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 59,
+        "line": 2,
+        "column": 50
+      },
+      "token": "!",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 60,
+        "line": 2,
+        "column": 51
+      },
+      "token": "IDENT",
+      "literal": "ok"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 63,
+        "line": 2,
+        "column": 54
+      },
+      "token": "}",
+      "literal": ""
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 64,
+        "line": 2,
+        "column": 55
+      },
+      "token": ";",
+      "literal": "\n"
+    },
+    {
+      "position": {
+        "filename": "input.go",
+        "offset": 65,
+        "line": 2,
+        "column": 56
+      },
+      "token": "EOF",
+      "literal": ""
+    }
+  ],
+  "errors": []
+}

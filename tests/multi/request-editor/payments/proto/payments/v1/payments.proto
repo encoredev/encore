@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package payments.v1;
+
+// Payments, with one method of each gRPC kind.
+service PaymentService {
+  // Charges a card (unary).
+  rpc Charge(ChargeRequest) returns (Charge);
+  // Streams the events of a charge (server streaming).
+  rpc WatchCharges(WatchChargesRequest) returns (stream ChargeEvent);
+  // Uploads receipts and returns how many arrived (client streaming).
+  rpc UploadReceipts(stream Receipt) returns (UploadSummary);
+  // Replies to each message as it arrives (bidirectional streaming).
+  rpc ChargeChat(stream ChatMessage) returns (stream ChatMessage);
+}
+
+enum Currency {
+  CURRENCY_UNSPECIFIED = 0;
+  CURRENCY_EUR = 1;
+  CURRENCY_USD = 2;
+}
+
+message ChargeRequest {
+  int64 amount = 1;
+  Currency currency = 2;
+  string customer_id = 3;
+}
+
+message Charge {
+  string id = 1;
+  int64 amount = 2;
+  Currency currency = 3;
+  string status = 4;
+}
+
+message WatchChargesRequest {
+  string charge_id = 1;
+}
+
+message ChargeEvent {
+  string charge_id = 1;
+  int32 sequence = 2;
+  string status = 3;
+}
+
+message Receipt {
+  string charge_id = 1;
+  string url = 2;
+}
+
+message UploadSummary {
+  int32 count = 1;
+}
+
+message ChatMessage {
+  string text = 1;
+}

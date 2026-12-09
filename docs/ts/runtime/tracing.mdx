@@ -1,0 +1,149 @@
+---
+title: "@encore.dev/sdk/tracing"
+toc: true
+---
+
+## Interfaces
+
+<!-- symbol-start: SpanOptions -->
+### SpanOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/tracing/mod.ts#L9" />
+
+Attributes recorded on the span. Use bounded names; put IDs in attributes.
+
+#### Properties
+
+##### attributes?
+
+`optional attributes?: Attributes`
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: instrumentHTTP() -->
+### instrumentHTTP()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/tracing/http.ts#L23" />
+
+`function instrumentHTTP<This, Args>(handler): (this, request, ...args) => Promise<Response>`
+
+Wraps a Request handler with an active SERVER span and incoming trace and
+Request Context fields. Preserves the receiver, extra arguments and Response.
+No OpenTelemetry globals are registered.
+
+The span ends when the handler produces a Response, not when its streaming
+body completes. Uses the deployed route template when it resolves; does not
+infer routes from the Request.
+
+#### Type Parameters
+
+##### This
+
+`This`
+
+##### Args
+
+`Args` *extends* `unknown`[]
+
+#### Parameters
+
+##### handler
+
+(`this`, `request`, ...`args`) => `Response` \| `PromiseLike`\<`Response`\>
+
+#### Returns
+
+(`this`, `request`, ...`args`) => `Promise`\<`Response`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: span() -->
+### span()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/tracing/mod.ts#L22" />
+
+#### Call Signature
+
+`function span<T>(name, callback): T extends PromiseLike<unknown> ? Promise<Awaited<T>> : T`
+
+Runs a callback with an Encore-owned span active, ending it on return or
+promise settlement. Throws and rejections record an exception and ERROR
+status, unless the callback already set OTel's final OK status.
+
+The helper owns completion: do not call `end()` in the callback. Synchronous
+results and throws stay synchronous; PromiseLike results become Promises.
+No OpenTelemetry globals are registered.
+
+##### Type Parameters
+
+###### T
+
+`T`
+
+##### Parameters
+
+###### name
+
+`string`
+
+###### callback
+
+(`span`) => `T`
+
+##### Returns
+
+`T` *extends* `PromiseLike`\<`unknown`\> ? `Promise`\<`Awaited`\<`T`\>\> : `T`
+
+#### Call Signature
+
+```ts
+function span<T>(
+   name, 
+   options, 
+   callback): T extends PromiseLike<unknown> ? Promise<Awaited<T>> : T;
+```
+
+Runs a callback with an Encore-owned span active, ending it on return or
+promise settlement. Throws and rejections record an exception and ERROR
+status, unless the callback already set OTel's final OK status.
+
+The helper owns completion: do not call `end()` in the callback. Synchronous
+results and throws stay synchronous; PromiseLike results become Promises.
+No OpenTelemetry globals are registered.
+
+##### Type Parameters
+
+###### T
+
+`T`
+
+##### Parameters
+
+###### name
+
+`string`
+
+###### options
+
+[`SpanOptions`](#spanoptions)
+
+###### callback
+
+(`span`) => `T`
+
+##### Returns
+
+`T` *extends* `PromiseLike`\<`unknown`\> ? `Promise`\<`Awaited`\<`T`\>\> : `T`
+
+<!-- symbol-end -->
+
+## References
+
+<!-- symbol-start: tracerProvider -->
+### tracerProvider
+
+Re-exports [tracerProvider](/ts/runtime/encore-dev#tracerprovider-1)
+
+
+<!-- symbol-end -->

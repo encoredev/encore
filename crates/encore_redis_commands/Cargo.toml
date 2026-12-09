@@ -1,0 +1,9 @@
+[package]
+name = "encore-redis-commands"
+version = "0.1.0"
+description = "Redis's command table: flags, ACL categories and key positions, generated from Redis's command JSON"
+license = "MPL-2.0 AND BSD-3-Clause"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+[dependencies]

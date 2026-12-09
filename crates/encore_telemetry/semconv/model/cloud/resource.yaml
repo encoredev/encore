@@ -1,0 +1,48 @@
+file_format: definition/2
+attributes:
+  - key: encore.env.type
+    type:
+      members:
+        - id: development
+          value: development
+          stability: development
+        - id: production
+          value: production
+          stability: development
+        - id: ephemeral
+          value: ephemeral
+          stability: development
+        - id: test
+          value: test
+          stability: development
+    stability: development
+    brief: Type of the environment the process runs in.
+  - key: encore.deploy.id
+    type: string
+    stability: development
+    brief: ID of the deployment that started the process.
+  - key: encore.worker.name
+    type: string
+    stability: development
+    brief: The Worker of its service the process runs; absent for the service's main process.
+    examples: ["fulfillment"]
+
+entities:
+  - type: encore.process
+    stability: development
+    requirement_level: recommended
+    brief: An Encore platform or application process.
+    identity:
+      - ref: service.name
+      - ref: deployment.environment.name
+        brief: Slug of the Encore environment.
+      - ref: service.instance.id
+    description:
+      - ref: service.version
+      - ref: service.namespace
+        brief: Slug of the Encore application.
+      - ref: encore.env.type
+      - ref: encore.deploy.id
+      - ref: encore.worker.name
+      - ref: container.id
+        brief: Real container ID shared by colocated processes, if available.

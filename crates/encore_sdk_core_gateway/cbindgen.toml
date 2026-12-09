@@ -1,0 +1,37 @@
+# cbindgen configuration for the gateway variant's C ABI, the
+# `encore_gateway_*` functions in src/ffi.rs. Consumed by build.rs.
+#
+# The header declares only those: the rest of the library's surface, and the
+# types these functions take (`EncoreRuntime`, `EncoreBuf`), are the SDK
+# core's, in the header this one includes.
+
+language = "C"
+pragma_once = true
+include_guard = "ENCORE_SDK_CORE_GATEWAY_H"
+autogen_warning = """
+/*
+ * GENERATED FILE — DO NOT EDIT BY HAND.
+ *
+ * Regenerated from crates/encore_sdk_core_gateway/src/ffi.rs by:
+ *     cargo build -p encore-sdk-core-gateway
+ *
+ * See crates/encore_sdk_core/FFI.md for the integration guide.
+ */
+"""
+documentation = true
+documentation_style = "doxy"
+style = "both"
+cpp_compat = true
+no_includes = true
+sys_includes = ["stdint.h", "stdbool.h", "stddef.h"]
+includes = ["encore_sdk_core.h"]
+usize_is_size_t = true
+
+[parse]
+parse_deps = false
+
+[export]
+item_types = ["constants", "functions"]
+
+[fn]
+sort_by = "None"

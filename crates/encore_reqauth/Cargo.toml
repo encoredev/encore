@@ -1,0 +1,45 @@
+[package]
+name = "encore-reqauth"
+version = "0.1.0"
+description = "The wire protocol of Encore's service-to-service request auth"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+# The wire protocol of service-to-service request auth: the `x-encore-meta-*`
+# headers and the signature over them, and the MAC on the platform's requests.
+# The gateway, and the signing service for gateway programs, sign and verify
+# with it.
+
+[lib]
+name = "encore_reqauth"
+path = "src/lib.rs"
+
+[features]
+# `MetaMap`/`MetaMapMut` for pingora's request headers, for proxies built on it.
+pingora = ["dep:pingora-http"]
+
+[dependencies]
+anyhow = "1.0.76"
+# Request Context field values are base64url (`reqctx`), and the platform's
+# MAC is base64 (`platform`).
+base64 = "0.22"
+bytes = "1.5.0"
+chrono = "0.4.38"
+hex = "0.4"
+hmac = "0.12.1"
+http = "1.0.0"
+httpdate = "1.0.3"
+percent-encoding = "2.3.1"
+pingora-http = { version = "0.9", optional = true }
+sha2 = "0.10.8"
+sha3 = "0.10.8"
+subtle = "2.5.0"
+
+# The crate's own tests always build with `pingora`, so they cover its header
+# impls without extra flags.
+[dev-dependencies]
+encore-reqauth = { path = ".", features = ["pingora"] }
+# The propagation check's copy of the Request Context prefixes, which the
+# tests hold to `reqctx`'s.
+encore-telemetry = { path = "../encore_telemetry" }

@@ -1,0 +1,498 @@
+---
+title: "encore.storage.redis.generic"
+toc: true
+---
+
+Redis commands for keys, expiration, and database scans.
+
+Key arguments are strings without Encore prefixes. SCAN returns unprefixed key
+names as bytes. These commands do not decode stored values.
+
+## Classes
+
+### Interface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/generic.py#L197" />
+
+```python
+class Interface(ReadOnlyInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Read and write commands.
+
+#### Interface.copy
+
+```python
+async def copy(self, key: str, destination: str, *, replace: bool = False) -> bool
+```
+
+Copy a value to another key in the same database.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `destination` (`str`): The destination key, without an Encore key prefix.
+- `replace` (`bool`): Whether to overwrite an existing destination.
+
+**Returns**
+
+- `bool`: True if the value was copied; False if the source is missing or an
+  existing destination was not replaced.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.delete
+
+```python
+async def delete(self, key: str, *keys: str) -> int
+```
+
+Delete keys and free their values synchronously.
+
+**Args**
+
+- `key` (`str`): The first database key, without an Encore prefix.
+- `*keys` (`str`): Additional database keys, without Encore prefixes.
+
+**Returns**
+
+- `int`: The number of keys removed; missing keys are ignored.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.expire
+
+```python
+async def expire(self, key: str, seconds: int, *, condition: str | None = None) -> bool
+```
+
+Set a key's remaining lifetime in seconds.
+
+A nonpositive lifetime or expiration time in the past deletes the key
+when the condition permits the operation.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `seconds` (`int`): The lifetime in seconds.
+- `condition` (`str | None`): An optional case-insensitive condition: NX for no current
+  expiry, XX for an existing expiry, GT for a later expiry, or LT
+  for an earlier expiry.
+
+**Returns**
+
+- `bool`: True if the timeout was applied; False if the key is missing or the
+  condition failed.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.expireat
+
+```python
+async def expireat(
+    self,
+    key: str,
+    timestamp: int,
+    *,
+    condition: str | None = None,
+) -> bool
+```
+
+Set a key's expiration time using Unix seconds.
+
+A nonpositive lifetime or expiration time in the past deletes the key
+when the condition permits the operation.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `timestamp` (`int`): The expiration time in seconds since the Unix epoch.
+- `condition` (`str | None`): An optional case-insensitive condition: NX for no current
+  expiry, XX for an existing expiry, GT for a later expiry, or LT
+  for an earlier expiry.
+
+**Returns**
+
+- `bool`: True if the timeout was applied; False if the key is missing or the
+  condition failed.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.persist
+
+```python
+async def persist(self, key: str) -> bool
+```
+
+Remove a key's expiration time.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `bool`: True if an expiry was removed; False if the key is missing or has no
+  expiry.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.pexpire
+
+```python
+async def pexpire(
+    self,
+    key: str,
+    milliseconds: int,
+    *,
+    condition: str | None = None,
+) -> bool
+```
+
+Set a key's remaining lifetime in milliseconds.
+
+A nonpositive lifetime or expiration time in the past deletes the key
+when the condition permits the operation.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `milliseconds` (`int`): The lifetime in milliseconds.
+- `condition` (`str | None`): An optional case-insensitive condition: NX for no current
+  expiry, XX for an existing expiry, GT for a later expiry, or LT
+  for an earlier expiry.
+
+**Returns**
+
+- `bool`: True if the timeout was applied; False if the key is missing or the
+  condition failed.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.pexpireat
+
+```python
+async def pexpireat(
+    self,
+    key: str,
+    timestamp: int,
+    *,
+    condition: str | None = None,
+) -> bool
+```
+
+Set a key's expiration time using Unix milliseconds.
+
+A nonpositive lifetime or expiration time in the past deletes the key
+when the condition permits the operation.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `timestamp` (`int`): The expiration time in milliseconds since the Unix epoch.
+- `condition` (`str | None`): An optional case-insensitive condition: NX for no current
+  expiry, XX for an existing expiry, GT for a later expiry, or LT
+  for an earlier expiry.
+
+**Returns**
+
+- `bool`: True if the timeout was applied; False if the key is missing or the
+  condition failed.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.rename
+
+```python
+async def rename(self, key: str, destination: str) -> None
+```
+
+Rename a key, replacing any existing destination.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `destination` (`str`): The destination key, without an Encore key prefix.
+
+**Raises**
+
+- `EncoreError`: The source key does not exist, or Redis rejects the
+  command or the request fails.
+
+#### Interface.renamenx
+
+```python
+async def renamenx(self, key: str, destination: str) -> bool
+```
+
+Rename a key only if the destination does not exist.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `destination` (`str`): The destination key, without an Encore key prefix.
+
+**Returns**
+
+- `bool`: True if renamed; False if the destination already exists.
+
+**Raises**
+
+- `EncoreError`: The source key does not exist, or Redis rejects the
+  command or the request fails.
+
+#### Interface.unlink
+
+```python
+async def unlink(self, key: str, *keys: str) -> int
+```
+
+Remove keys and reclaim their memory asynchronously.
+
+**Args**
+
+- `key` (`str`): The first database key, without an Encore prefix.
+- `*keys` (`str`): Additional database keys, without Encore prefixes.
+
+**Returns**
+
+- `int`: The number of keys removed; missing keys are ignored.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+### ReadOnlyInterface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/generic.py#L15" />
+
+```python
+class ReadOnlyInterface(CommandInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Commands available through a read-only database handle.
+
+#### ReadOnlyInterface.exists
+
+```python
+async def exists(self, key: str, *keys: str) -> int
+```
+
+Count the supplied keys that exist.
+
+**Args**
+
+- `key` (`str`): The first database key, without an Encore prefix.
+- `*keys` (`str`): Additional database keys, without Encore prefixes.
+
+**Returns**
+
+- `int`: The number of existing keys, counting repeated keys separately.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.expiretime
+
+```python
+async def expiretime(self, key: str) -> int
+```
+
+Return a key's expiration time in Unix seconds.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `int`: The timestamp, -1 if the key has no expiry, or -2 if it is missing.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.pexpiretime
+
+```python
+async def pexpiretime(self, key: str) -> int
+```
+
+Return a key's expiration time in Unix milliseconds.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `int`: The timestamp, -1 if the key has no expiry, or -2 if it is missing.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.pttl
+
+```python
+async def pttl(self, key: str) -> int
+```
+
+Return the remaining lifetime of a key in milliseconds.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `int`: The remaining milliseconds, -1 for no expiry, or -2 for a missing
+  key.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.scan
+
+```python
+async def scan(
+    self,
+    cursor: int,
+    *,
+    pattern: str | None = None,
+    count: int | None = None,
+    key_type: str | None = None,
+) -> tuple[int, list[bytes]]
+```
+
+Read a batch of keys using a scan cursor.
+
+Continue with the returned cursor until it is zero. Scans may return
+duplicates and do not provide a snapshot while data changes.
+
+**Args**
+
+- `cursor` (`int`): Zero to start an iteration, or the cursor from the previous
+  call.
+- `pattern` (`str | None`): A Redis glob pattern to filter results, or None for no
+  filter.
+- `count` (`int | None`): A hint for work per call, not a result limit; None uses the
+  server default.
+- `key_type` (`str | None`): An optional Redis type name, such as "string" or "hash".
+
+**Returns**
+
+- `tuple[int, list[bytes]]`: A tuple (cursor, keys), where cursor is the next scan cursor and
+  keys is a list of unprefixed byte key names. A zero cursor ends the
+  iteration; an empty batch does not.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.scan_iter
+
+```python
+async def scan_iter(
+    self,
+    *,
+    pattern: str | None = None,
+    count: int | None = None,
+    key_type: str | None = None,
+) -> AsyncIterator[str]
+```
+
+Iterate over matching keys in the database using `SCAN`.
+
+As with Redis `SCAN`, keys present for the entire iteration are
+yielded at least once (possibly more than once), while keys added or
+removed during iteration may or may not be yielded.
+
+**Args**
+
+- `pattern` (`str | None`): Optional Redis glob pattern to filter keys.
+- `count` (`int | None`): Hint for work per round trip, not a result limit.
+- `key_type` (`str | None`): Optional Redis type name, such as `"string"` or
+  `"hash"`.
+
+**Yields**
+
+- `AsyncIterator[str]`: Each matching key name without the Encore key prefix.
+
+#### ReadOnlyInterface.touch
+
+```python
+async def touch(self, key: str, *keys: str) -> int
+```
+
+Update the last-access time of existing keys.
+
+**Args**
+
+- `key` (`str`): The first database key, without an Encore prefix.
+- `*keys` (`str`): Additional database keys, without Encore prefixes.
+
+**Returns**
+
+- `int`: The number of existing keys that were touched.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.ttl
+
+```python
+async def ttl(self, key: str) -> int
+```
+
+Return the remaining lifetime of a key in seconds.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `int`: The remaining seconds, -1 for no expiry, or -2 for a missing key.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.type
+
+```python
+async def type(self, key: str) -> str
+```
+
+Return the Redis data type stored at a key.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `str`: The type name, such as "string" or "hash", or "none" for a missing
+  key.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.

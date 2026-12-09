@@ -1,0 +1,1736 @@
+---
+title: "@encore.dev/sdk/storage/clickhouse"
+toc: true
+---
+
+ClickHouse databases. Declare a database at module scope with its migrations
+directory; Encore provisions it, runs migrations, and grants each service
+the access level its code uses.
+
+```ts
+import { Database } from "@encore.dev/sdk/storage/clickhouse";
+
+const EVENTS = new Database("events", { migrations: "./migrations" });
+
+await EVENTS.insert("events", [{ id: 1, name: "signup", at: new Date() }]);
+const counts = await EVENTS.read().queryAll<{ name: string; n: number }>`
+  SELECT name, count() AS n FROM events WHERE at > ${since} GROUP BY name`;
+```
+
+Parameters are always bound on the server rather than interpolated into SQL:
+tagged-template `${value}` placeholders become `{p0:Type}` using the inferred
+ClickHouse type (override with [typed](#typed-1)), while the `raw*` methods take
+SQL with named typed placeholders (e.g. `{id:UInt64}`) and a params object.
+
+ClickHouse calls are stateless — there are no transactions or sessions, so
+temporary tables and `SET` do not persist across calls. Pass per-query
+settings via [QueryOptions.settings](#settings) instead.
+
+## Classes
+
+<!-- symbol-start: Database -->
+### Database
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L454" />
+
+Declares a ClickHouse database. Encore provisions the database, runs its
+migrations, and returns this handle. Methods called directly on `Database`
+run with write access; call `read()`, `write()`, or `admin()` to obtain a
+handle with a specific access level.
+
+To reference an existing database without declaring a duplicate, use
+[Database.named](#named).
+
+#### Example
+
+```ts
+import { Database } from "@encore.dev/sdk/storage/clickhouse";
+
+const events = new Database("events", { migrations: "./migrations" });
+
+const rows = await events.queryAll`
+  SELECT name, count() AS n FROM events WHERE at > ${since} GROUP BY name`;
+```
+
+#### Extends
+
+- `BaseQueryExecutor`
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L458" />
+
+`new Database(name, _cfg?): Database`
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### \_cfg?
+
+[`DatabaseConfig`](#databaseconfig)
+
+###### Returns
+
+[`Database`](#database)
+
+###### Overrides
+
+`BaseQueryExecutor.constructor`
+
+#### Accessors
+
+##### connectionString
+
+###### Get Signature
+
+`get connectionString(): string`
+
+HTTP connection string (`http://user:password@host:port/database`) scoped
+to this handle's access level, compatible with `@clickhouse/client`'s `url`
+option.
+
+###### Returns
+
+`string`
+
+###### Inherited from
+
+`BaseQueryExecutor.connectionString`
+
+#### Methods
+
+##### admin()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L485" />
+
+`admin(): DatabaseRef`
+
+Returns an admin handle with full access (including DDL).
+
+###### Returns
+
+[`DatabaseRef`](#databaseref)
+
+##### exec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L249" />
+
+`exec(strings, ...params): Promise<ExecResult>`
+
+Executes a tagged-template statement (binding `${value}` placeholders like
+[query](#query)) and discards any returned rows.
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Param`](#param)[]
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Example
+
+`await db.exec`ALTER TABLE events DELETE WHERE user_id = ${id}``
+
+###### Inherited from
+
+`BaseQueryExecutor.exec`
+
+##### insert()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L284" />
+
+```ts
+insert<T>(
+   table, 
+   rows, 
+options?): Promise<ExecResult>;
+```
+
+Bulk-inserts `rows` into `table` (`table` or `database.table`). Each row
+is an object or `Map` keyed by column name. Omitted or `undefined` fields
+use the column's default; `null` inserts `NULL` (or the column default for
+non-`Nullable` columns).
+
+Rows are serialized as JSON, so non-UTF-8 binary strings are not preserved
+— use a parameterized `INSERT ... VALUES` statement for binary data.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* `object` = [`Row`](#row)
+
+###### Parameters
+
+###### table
+
+`string`
+
+###### rows
+
+readonly `T`[]
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Example
+
+```ts
+await db.insert('events', [
+  {id: 1, name: 'signup', at: new Date()},
+  {id: 2, name: 'login', at: new Date()},
+]);
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.insert`
+
+##### query()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L173" />
+
+`query<T>(strings, ...params): AsyncGenerator<T>`
+
+Streams rows from a tagged-template query, binding each `${value}` as a
+typed server parameter (see [Param](#param)). For example,
+`` query`SELECT * FROM events WHERE id = ${id}` `` sends
+`SELECT * FROM events WHERE id = {p0:Int64}`. Use [typed](#typed-1) to
+override the inferred type. Iterate results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Param`](#param)[]
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+###### Inherited from
+
+`BaseQueryExecutor.query`
+
+##### queryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L199" />
+
+`queryAll<T>(strings, ...params): Promise<T[]>`
+
+Runs a tagged-template query (like [query](#query)) and collects all rows into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Param`](#param)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Inherited from
+
+`BaseQueryExecutor.queryAll`
+
+##### queryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L221" />
+
+`queryRow<T>(strings, ...params): Promise<T | null>`
+
+Runs a tagged-template query (like [query](#query)) expecting at most one
+row. Returns `null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror)
+if more than one row is returned.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Param`](#param)[]
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+###### Inherited from
+
+`BaseQueryExecutor.queryRow`
+
+##### rawExec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L261" />
+
+```ts
+rawExec(
+   sql, 
+   params?, 
+options?): Promise<ExecResult>;
+```
+
+Executes a raw statement with named typed parameters (like
+[rawQuery](#rawquery)) and discards any returned rows.
+
+###### Parameters
+
+###### sql
+
+`string`
+
+###### params?
+
+`Record`\<`string`, [`Param`](#param)\>
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Inherited from
+
+`BaseQueryExecutor.rawExec`
+
+##### rawQuery()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L190" />
+
+```ts
+rawQuery<T>(
+   sql, 
+   params?, 
+options?): AsyncGenerator<T>;
+```
+
+Streams rows from a raw SQL query with named typed placeholders (such as
+`{id:UInt64}`) and matching entries in `params`. Iterate results with
+`for await`.
+
+`db.rawQuery('SELECT * FROM events WHERE id = {id:UInt64}', {id: 5})`
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### sql
+
+`string`
+
+###### params?
+
+`Record`\<`string`, [`Param`](#param)\>
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+###### Inherited from
+
+`BaseQueryExecutor.rawQuery`
+
+##### rawQueryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L208" />
+
+```ts
+rawQueryAll<T>(
+   sql, 
+   params?, 
+options?): Promise<T[]>;
+```
+
+Runs a raw query (like [rawQuery](#rawquery)) and collects all rows into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### sql
+
+`string`
+
+###### params?
+
+`Record`\<`string`, [`Param`](#param)\>
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Inherited from
+
+`BaseQueryExecutor.rawQueryAll`
+
+##### rawQueryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L234" />
+
+```ts
+rawQueryRow<T>(
+   sql, 
+   params?, 
+options?): Promise<T | null>;
+```
+
+Runs a raw query (like [rawQuery](#rawquery)) expecting at most one row.
+Returns `null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror) if
+more than one row is returned.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### sql
+
+`string`
+
+###### params?
+
+`Record`\<`string`, [`Param`](#param)\>
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+###### Inherited from
+
+`BaseQueryExecutor.rawQueryRow`
+
+##### read()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L475" />
+
+`read(): DatabaseRef`
+
+Returns a read-only handle (`SELECT` and `SHOW`).
+
+###### Returns
+
+[`DatabaseRef`](#databaseref)
+
+##### write()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L480" />
+
+`write(): DatabaseRef`
+
+Returns a read-write handle (`SELECT`, `INSERT`, and mutations).
+
+###### Returns
+
+[`DatabaseRef`](#databaseref)
+
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L470" />
+
+`static named<name>(name): Database`
+
+References an existing ClickHouse database by name. Use
+`new Database(name)` to declare a new database.
+
+###### Type Parameters
+
+###### name
+
+`name` *extends* `string`
+
+###### Parameters
+
+###### name
+
+`StringLiteral`\<`name`\>
+
+###### Returns
+
+[`Database`](#database)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: DatabaseError -->
+### DatabaseError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/errors.ts#L45" />
+
+Error returned when a ClickHouse operation fails (either on the server or in
+the SDK).
+
+For `kind === 'server'`, `code` (e.g. `60`) and `codeName` (e.g.
+`'UNKNOWN_TABLE'`) hold the ClickHouse exception code and name; for all other
+kinds, `code` is `0` and `codeName` is `''`.
+
+#### Example
+
+```ts
+try {
+  await db.exec`INSERT INTO events (id) VALUES (${id})`;
+} catch (err) {
+  if (err instanceof DatabaseError && err.codeName === 'UNKNOWN_TABLE') {
+    // ...
+  }
+  throw err;
+}
+```
+
+#### Extends
+
+- `Error`
+
+#### Extended by
+
+- [`TooManyRowsError`](#toomanyrowserror)
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/errors.ts#L54" />
+
+`new DatabaseError(fields): DatabaseError`
+
+###### Parameters
+
+###### fields
+
+###### code?
+
+`number`
+
+###### codeName?
+
+`string`
+
+###### kind
+
+[`ErrorKind`](#errorkind)
+
+###### message
+
+`string`
+
+###### Returns
+
+[`DatabaseError`](#databaseerror)
+
+###### Overrides
+
+`Error.constructor`
+
+#### Properties
+
+##### code
+
+`readonly code: number`
+
+ClickHouse exception code (e.g. `60`), or `0` for non-server errors.
+
+##### codeName
+
+`readonly codeName: string`
+
+ClickHouse exception name (e.g. `'UNKNOWN_TABLE'`), or `''` for non-server errors.
+
+##### kind
+
+`readonly kind: ErrorKind`
+
+Category of error.
+
+##### name
+
+`readonly name: "DatabaseError" | "TooManyRowsError"`
+
+###### Overrides
+
+`Error.name`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: DatabaseRef -->
+### DatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L430" />
+
+A ClickHouse database handle scoped to a specific access level recorded by
+Encore's parser where it is created:
+
+- `read()`: `SELECT` and `SHOW` only (writes are rejected by the user's
+  grants or the `readonly` setting).
+- `write()`: reads plus `INSERT`, `ALTER ... UPDATE/DELETE`, and lightweight
+  `DELETE`.
+- `admin()`: full access including DDL, `TRUNCATE`, and `OPTIMIZE`.
+
+Each access level uses its own ClickHouse user, so `connectionString`
+connects with matching grants.
+
+#### Extends
+
+- [`Queryable`](#abstract-queryable)
+
+#### Accessors
+
+##### connectionString
+
+###### Get Signature
+
+`get connectionString(): string`
+
+HTTP connection string (`http://user:password@host:port/database`) scoped
+to this handle's access level, compatible with `@clickhouse/client`'s `url`
+option.
+
+###### Returns
+
+`string`
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`connectionString`](#connectionstring-2)
+
+#### Methods
+
+##### exec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L249" />
+
+`exec(strings, ...params): Promise<ExecResult>`
+
+Executes a tagged-template statement (binding `${value}` placeholders like
+[query](#query)) and discards any returned rows.
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Param`](#param)[]
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Example
+
+`await db.exec`ALTER TABLE events DELETE WHERE user_id = ${id}``
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`exec`](#exec-2)
+
+##### insert()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L284" />
+
+```ts
+insert<T>(
+   table, 
+   rows, 
+options?): Promise<ExecResult>;
+```
+
+Bulk-inserts `rows` into `table` (`table` or `database.table`). Each row
+is an object or `Map` keyed by column name. Omitted or `undefined` fields
+use the column's default; `null` inserts `NULL` (or the column default for
+non-`Nullable` columns).
+
+Rows are serialized as JSON, so non-UTF-8 binary strings are not preserved
+— use a parameterized `INSERT ... VALUES` statement for binary data.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* `object` = [`Row`](#row)
+
+###### Parameters
+
+###### table
+
+`string`
+
+###### rows
+
+readonly `T`[]
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Example
+
+```ts
+await db.insert('events', [
+  {id: 1, name: 'signup', at: new Date()},
+  {id: 2, name: 'login', at: new Date()},
+]);
+```
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`insert`](#insert-2)
+
+##### query()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L173" />
+
+`query<T>(strings, ...params): AsyncGenerator<T>`
+
+Streams rows from a tagged-template query, binding each `${value}` as a
+typed server parameter (see [Param](#param)). For example,
+`` query`SELECT * FROM events WHERE id = ${id}` `` sends
+`SELECT * FROM events WHERE id = {p0:Int64}`. Use [typed](#typed-1) to
+override the inferred type. Iterate results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Param`](#param)[]
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`query`](#query-2)
+
+##### queryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L199" />
+
+`queryAll<T>(strings, ...params): Promise<T[]>`
+
+Runs a tagged-template query (like [query](#query)) and collects all rows into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Param`](#param)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`queryAll`](#queryall-2)
+
+##### queryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L221" />
+
+`queryRow<T>(strings, ...params): Promise<T | null>`
+
+Runs a tagged-template query (like [query](#query)) expecting at most one
+row. Returns `null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror)
+if more than one row is returned.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Param`](#param)[]
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`queryRow`](#queryrow-2)
+
+##### rawExec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L261" />
+
+```ts
+rawExec(
+   sql, 
+   params?, 
+options?): Promise<ExecResult>;
+```
+
+Executes a raw statement with named typed parameters (like
+[rawQuery](#rawquery)) and discards any returned rows.
+
+###### Parameters
+
+###### sql
+
+`string`
+
+###### params?
+
+`Record`\<`string`, [`Param`](#param)\>
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawExec`](#rawexec-2)
+
+##### rawQuery()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L190" />
+
+```ts
+rawQuery<T>(
+   sql, 
+   params?, 
+options?): AsyncGenerator<T>;
+```
+
+Streams rows from a raw SQL query with named typed placeholders (such as
+`{id:UInt64}`) and matching entries in `params`. Iterate results with
+`for await`.
+
+`db.rawQuery('SELECT * FROM events WHERE id = {id:UInt64}', {id: 5})`
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### sql
+
+`string`
+
+###### params?
+
+`Record`\<`string`, [`Param`](#param)\>
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawQuery`](#rawquery-2)
+
+##### rawQueryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L208" />
+
+```ts
+rawQueryAll<T>(
+   sql, 
+   params?, 
+options?): Promise<T[]>;
+```
+
+Runs a raw query (like [rawQuery](#rawquery)) and collects all rows into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### sql
+
+`string`
+
+###### params?
+
+`Record`\<`string`, [`Param`](#param)\>
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawQueryAll`](#rawqueryall-2)
+
+##### rawQueryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L234" />
+
+```ts
+rawQueryRow<T>(
+   sql, 
+   params?, 
+options?): Promise<T | null>;
+```
+
+Runs a raw query (like [rawQuery](#rawquery)) expecting at most one row.
+Returns `null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror) if
+more than one row is returned.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### sql
+
+`string`
+
+###### params?
+
+`Record`\<`string`, [`Param`](#param)\>
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+###### Inherited from
+
+[`Queryable`](#abstract-queryable).[`rawQueryRow`](#rawqueryrow-2)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: `abstract` Queryable -->
+### `abstract` Queryable
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L413" />
+
+A scoped query handle safe to pass into application or library code. Obtain
+one with `read()`, `write()`, or `admin()`. [Database](#database) deliberately
+does not extend `Queryable`.
+
+#### Extends
+
+- `BaseQueryExecutor`
+
+#### Extended by
+
+- [`DatabaseRef`](#databaseref)
+
+#### Accessors
+
+##### connectionString
+
+###### Get Signature
+
+`get connectionString(): string`
+
+HTTP connection string (`http://user:password@host:port/database`) scoped
+to this handle's access level, compatible with `@clickhouse/client`'s `url`
+option.
+
+###### Returns
+
+`string`
+
+###### Inherited from
+
+`BaseQueryExecutor.connectionString`
+
+#### Methods
+
+##### exec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L249" />
+
+`exec(strings, ...params): Promise<ExecResult>`
+
+Executes a tagged-template statement (binding `${value}` placeholders like
+[query](#query)) and discards any returned rows.
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Param`](#param)[]
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Example
+
+`await db.exec`ALTER TABLE events DELETE WHERE user_id = ${id}``
+
+###### Inherited from
+
+`BaseQueryExecutor.exec`
+
+##### insert()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L284" />
+
+```ts
+insert<T>(
+   table, 
+   rows, 
+options?): Promise<ExecResult>;
+```
+
+Bulk-inserts `rows` into `table` (`table` or `database.table`). Each row
+is an object or `Map` keyed by column name. Omitted or `undefined` fields
+use the column's default; `null` inserts `NULL` (or the column default for
+non-`Nullable` columns).
+
+Rows are serialized as JSON, so non-UTF-8 binary strings are not preserved
+— use a parameterized `INSERT ... VALUES` statement for binary data.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* `object` = [`Row`](#row)
+
+###### Parameters
+
+###### table
+
+`string`
+
+###### rows
+
+readonly `T`[]
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Example
+
+```ts
+await db.insert('events', [
+  {id: 1, name: 'signup', at: new Date()},
+  {id: 2, name: 'login', at: new Date()},
+]);
+```
+
+###### Inherited from
+
+`BaseQueryExecutor.insert`
+
+##### query()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L173" />
+
+`query<T>(strings, ...params): AsyncGenerator<T>`
+
+Streams rows from a tagged-template query, binding each `${value}` as a
+typed server parameter (see [Param](#param)). For example,
+`` query`SELECT * FROM events WHERE id = ${id}` `` sends
+`SELECT * FROM events WHERE id = {p0:Int64}`. Use [typed](#typed-1) to
+override the inferred type. Iterate results with `for await`.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Param`](#param)[]
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+###### Inherited from
+
+`BaseQueryExecutor.query`
+
+##### queryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L199" />
+
+`queryAll<T>(strings, ...params): Promise<T[]>`
+
+Runs a tagged-template query (like [query](#query)) and collects all rows into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Param`](#param)[]
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Inherited from
+
+`BaseQueryExecutor.queryAll`
+
+##### queryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L221" />
+
+`queryRow<T>(strings, ...params): Promise<T | null>`
+
+Runs a tagged-template query (like [query](#query)) expecting at most one
+row. Returns `null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror)
+if more than one row is returned.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### strings
+
+`TemplateStringsArray`
+
+###### params
+
+...[`Param`](#param)[]
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+###### Inherited from
+
+`BaseQueryExecutor.queryRow`
+
+##### rawExec()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L261" />
+
+```ts
+rawExec(
+   sql, 
+   params?, 
+options?): Promise<ExecResult>;
+```
+
+Executes a raw statement with named typed parameters (like
+[rawQuery](#rawquery)) and discards any returned rows.
+
+###### Parameters
+
+###### sql
+
+`string`
+
+###### params?
+
+`Record`\<`string`, [`Param`](#param)\>
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`Promise`\<[`ExecResult`](#execresult)\>
+
+###### Inherited from
+
+`BaseQueryExecutor.rawExec`
+
+##### rawQuery()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L190" />
+
+```ts
+rawQuery<T>(
+   sql, 
+   params?, 
+options?): AsyncGenerator<T>;
+```
+
+Streams rows from a raw SQL query with named typed placeholders (such as
+`{id:UInt64}`) and matching entries in `params`. Iterate results with
+`for await`.
+
+`db.rawQuery('SELECT * FROM events WHERE id = {id:UInt64}', {id: 5})`
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### sql
+
+`string`
+
+###### params?
+
+`Record`\<`string`, [`Param`](#param)\>
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`AsyncGenerator`\<`T`\>
+
+###### Inherited from
+
+`BaseQueryExecutor.rawQuery`
+
+##### rawQueryAll()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L208" />
+
+```ts
+rawQueryAll<T>(
+   sql, 
+   params?, 
+options?): Promise<T[]>;
+```
+
+Runs a raw query (like [rawQuery](#rawquery)) and collects all rows into an array.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### sql
+
+`string`
+
+###### params?
+
+`Record`\<`string`, [`Param`](#param)\>
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`Promise`\<`T`[]\>
+
+###### Inherited from
+
+`BaseQueryExecutor.rawQueryAll`
+
+##### rawQueryRow()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L234" />
+
+```ts
+rawQueryRow<T>(
+   sql, 
+   params?, 
+options?): Promise<T | null>;
+```
+
+Runs a raw query (like [rawQuery](#rawquery)) expecting at most one row.
+Returns `null` if no rows match, or throws [TooManyRowsError](#toomanyrowserror) if
+more than one row is returned.
+
+###### Type Parameters
+
+###### T
+
+`T` *extends* [`Row`](#row) = `Record`\<`string`, `any`\>
+
+###### Parameters
+
+###### sql
+
+`string`
+
+###### params?
+
+`Record`\<`string`, [`Param`](#param)\>
+
+###### options?
+
+[`QueryOptions`](#queryoptions)
+
+###### Returns
+
+`Promise`\<`T` \| `null`\>
+
+###### Inherited from
+
+`BaseQueryExecutor.rawQueryRow`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: TooManyRowsError -->
+### TooManyRowsError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/errors.ts#L76" />
+
+Thrown by `queryRow` and `rawQueryRow` when a query returns more than one
+row. Subclass of [DatabaseError](#databaseerror) with `kind === 'too_many_rows'`.
+
+#### Extends
+
+- [`DatabaseError`](#databaseerror)
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/errors.ts#L79" />
+
+`new TooManyRowsError(): TooManyRowsError`
+
+###### Returns
+
+[`TooManyRowsError`](#toomanyrowserror)
+
+###### Overrides
+
+[`DatabaseError`](#databaseerror).[`constructor`](#constructor-1)
+
+#### Properties
+
+##### code
+
+`readonly code: number`
+
+ClickHouse exception code (e.g. `60`), or `0` for non-server errors.
+
+###### Inherited from
+
+[`DatabaseError`](#databaseerror).[`code`](#code)
+
+##### codeName
+
+`readonly codeName: string`
+
+ClickHouse exception name (e.g. `'UNKNOWN_TABLE'`), or `''` for non-server errors.
+
+###### Inherited from
+
+[`DatabaseError`](#databaseerror).[`codeName`](#codename)
+
+##### kind
+
+`readonly kind: ErrorKind`
+
+Category of error.
+
+###### Inherited from
+
+[`DatabaseError`](#databaseerror).[`kind`](#kind)
+
+##### name
+
+`readonly name: "TooManyRowsError"`
+
+###### Overrides
+
+[`DatabaseError`](#databaseerror).[`name`](#name)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Typed -->
+### Typed
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L117" />
+
+Wraps a query parameter value with an explicit ClickHouse type (see
+[typed](#typed-1)).
+
+#### Type Parameters
+
+##### T
+
+`T` = `unknown`
+
+#### Properties
+
+##### type
+
+`readonly type: string`
+
+Explicit ClickHouse type name (e.g. `'UUID'` or `'Array(UInt32)'`).
+
+##### value
+
+`readonly value: T`
+
+The parameter value.
+
+<!-- symbol-end -->
+
+## Interfaces
+
+<!-- symbol-start: DatabaseConfig -->
+### DatabaseConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L11" />
+
+Configuration for a ClickHouse [Database](#database).
+
+#### Properties
+
+##### migrations?
+
+`optional migrations?: string`
+
+Path to the migrations directory relative to the declaring file (containing
+files such as `1_create_events.up.sql` and optional `.down.sql` files).
+Statements in each file run sequentially; because ClickHouse cannot roll
+back DDL, a failed migration leaves the schema version dirty.
+
+##### tags?
+
+`optional tags?: Record<string, string>`
+
+Static string-literal tags that classify the database for policy checks
+(e.g. `{data: "pci"}`). Keys and values may contain lowercase letters,
+digits, `_`, and `-`, up to 63 characters. Keys must start with a letter
+and cannot start with the reserved prefix `encore`. At most 32 tags.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ExecResult -->
+### ExecResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L99" />
+
+Execution statistics returned by ClickHouse for a statement or insert.
+
+#### Properties
+
+##### bytesWritten
+
+`bytesWritten: number`
+
+Number of uncompressed bytes written.
+
+##### queryId
+
+`queryId: string`
+
+Server-assigned or caller-provided query ID.
+
+##### rowsRead
+
+`rowsRead: number`
+
+Number of rows read.
+
+##### rowsWritten
+
+`rowsWritten: number`
+
+Number of rows written.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: QueryOptions -->
+### QueryOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L86" />
+
+Per-call options for ClickHouse queries and statements.
+
+#### Properties
+
+##### queryId?
+
+`optional queryId?: string`
+
+Custom server query ID for `system.query_log` (auto-generated if omitted).
+
+##### settings?
+
+`optional settings?: Record<string, SettingValue>`
+
+ClickHouse settings applied only to this call (e.g.
+`{max_execution_time: 5}` or `{async_insert: true}`). Because calls are
+stateless, `SET` does not carry over between calls. Unknown settings cause
+a server error.
+
+<!-- symbol-end -->
+
+## Type Aliases
+
+<!-- symbol-start: ErrorKind -->
+### ErrorKind
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/errors.ts#L18" />
+
+```ts
+type ErrorKind = 
+  | "server"
+  | "unavailable"
+  | "canceled"
+  | "decode"
+  | "invalid_argument"
+  | "no_rows"
+  | "too_many_rows";
+```
+
+Category of failure for a [DatabaseError](#databaseerror).
+
+- `server`: ClickHouse rejected or failed the query (`code` and `codeName`
+  contain the ClickHouse exception details).
+- `unavailable`: the server could not be reached, or the database is not
+  configured for this process.
+- `canceled`: the call was canceled.
+- `decode`: the SDK could not decode a response column (for example,
+  unsupported types like `Dynamic` or `AggregateFunction` — cast them in SQL).
+- `invalid_argument`: invalid call argument, such as an unsupported parameter
+  type or invalid table name.
+- `too_many_rows`: `queryRow` or `rawQueryRow` returned more than one row
+  ([TooManyRowsError](#toomanyrowserror)).
+- `no_rows`: reserved for parity with other Encore SDKs (`queryRow` returns
+  `null` when no rows match).
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Param -->
+### Param
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L66" />
+
+```ts
+type Param = 
+  | string
+  | number
+  | bigint
+  | boolean
+  | Date
+  | Buffer
+  | Uint8Array
+  | Decimal
+  | Typed
+  | null
+  | undefined
+  | readonly Param[]
+  | Map<Param, Param>
+  | {
+[key: string]: Param;
+};
+```
+
+A value accepted as a query parameter or inserted column. In tagged-template
+queries, the ClickHouse parameter type is inferred automatically:
+
+- `boolean` → `Bool`
+- safe integer `number` → `Int64`; other `number` → `Float64`
+- `bigint` → `Int64`, or `UInt64` (and wider types up to 256 bits) as needed
+- `string`, `Buffer`, `Uint8Array` → `String`
+- `Date` → `DateTime64(6, 'UTC')`
+- `Decimal` → `Decimal(76, s)` where `s` is the decimal scale
+- array → `Array(T)` inferred from the first non-null element (`Nullable(T)`
+  if the array contains `null`)
+- plain object or `Map` → `Map(K, V)`
+- `null`/`undefined` → `Nullable(String)` (`NULL`)
+
+Wrap a value with [typed](#typed-1) to specify an explicit ClickHouse type.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Row -->
+### Row
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L47" />
+
+`type Row = Record<string, any>`
+
+A single query result row, keyed by column name.
+
+Column types map to JavaScript values as follows:
+- Integers and floats decode to `number`, except 64-bit integers outside the
+  safe integer range (±(2^53−1)) and `Int128`/`UInt128`/`Int256`/`UInt256`,
+  which decode to `bigint` to avoid precision loss.
+- `Decimal` decodes to its exact string representation (e.g. `'12.30'`).
+- `String` decodes to `string` (invalid UTF-8 replaced); non-UTF-8
+  `FixedString` decodes to `Buffer`.
+- `UUID`, `Enum`, `IPv4`, and `IPv6` decode to `string`.
+- `Date`/`Date32` decode to `'YYYY-MM-DD'`, `DateTime`/`DateTime64` to
+  `Date` (millisecond precision), and `Time`/`Time64` to seconds (`number`).
+- `Array` and `Tuple` decode to arrays; `Map` with string keys decodes to a
+  plain object (other key types decode to `Map`); `JSON` decodes to its
+  parsed value.
+- `NULL` decodes to `null`.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: SettingValue -->
+### SettingValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L83" />
+
+`type SettingValue = string | number | boolean`
+
+ClickHouse query setting value (booleans are sent as `1` or `0`).
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: typed() -->
+### typed()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L137" />
+
+`function typed<T>(value, type): Typed<T>`
+
+Binds `value` as the explicit ClickHouse type `type` instead of inferring
+one in tagged-template queries (e.g. `` ${typed(id, 'UUID')} `` emits
+`{p0:UUID}`). A `Date` bound as `DateTime` truncates to whole seconds; bound
+as `Date` or `Date32`, it uses the UTC calendar date.
+
+#### Type Parameters
+
+##### T
+
+`T`
+
+#### Parameters
+
+##### value
+
+`T`
+
+##### type
+
+`string`
+
+#### Returns
+
+[`Typed`](#typed)\<`T`\>
+
+#### Example
+
+`await db.queryAll`SELECT * FROM events WHERE user_id = ${typed(userId, 'UUID')}``
+
+
+<!-- symbol-end -->

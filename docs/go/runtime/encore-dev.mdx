@@ -1,0 +1,144 @@
+---
+title: "sdk.encore.dev/v2"
+toc: true
+---
+
+Package encore is the root of Encore's Go Infra SDK (`sdk.encore.dev/v2`). It provides [Run](#run) to run a service's net/http handler from main until graceful shutdown, and [Start](#start) to initialize the runtime, logging, and Pub/Sub subscriptions when serving another way. The rest of the SDK is organized into subpackages:
+
+  - [sdk.encore.dev/v2/env](/go/runtime/env): application, environment, and deployment metadata.
+  - [sdk.encore.dev/v2/storage/postgres](/go/runtime/storage-postgres), [sdk.encore.dev/v2/storage/redis](/go/runtime/storage-redis), [sdk.encore.dev/v2/storage/clickhouse](/go/runtime/storage-clickhouse), and [sdk.encore.dev/v2/storage/objects](/go/runtime/storage-objects): SQL databases, Redis, ClickHouse, and object storage buckets.
+  - [sdk.encore.dev/v2/pubsub](/go/runtime/pubsub): Pub/Sub topics and subscriptions.
+  - [sdk.encore.dev/v2/cron](/go/runtime/cron): cron jobs.
+  - [sdk.encore.dev/v2/config](/go/runtime/config): runtime configuration values.
+  - [sdk.encore.dev/v2/secrets](/go/runtime/secrets): application secrets.
+  - [sdk.encore.dev/v2/metrics](/go/runtime/metrics): counters, gauges, and histograms.
+  - [sdk.encore.dev/v2/tracing](/go/runtime/tracing) and [sdk.encore.dev/v2/redaction](/go/runtime/redaction): distributed tracing and telemetry redaction.
+  - [sdk.encore.dev/v2/clients](/go/runtime/clients): calling other services in the application.
+  - [sdk.encore.dev/v2/env](/go/runtime/env): application metadata and the URLs of services, gateways, and frontends.
+  - [sdk.encore.dev/v2/reqctx](/go/runtime/reqctx): Request Context values propagated across service calls (such as authenticated user data).
+  - [sdk.encore.dev/v2/shutdown](/go/runtime/shutdown): graceful shutdown hooks.
+  - [sdk.encore.dev/v2/gateway](/go/runtime/gateway): middleware for service-hosted gateways (authentication, rate limiting, and metering for public requests).
+
+Encore's API framework for typed //encore:api endpoints lives in a separate module built on this SDK: framework.encore.dev/v2.
+
+For more information, visit [https://encore.dev/docs](https://encore.dev/docs).
+
+## Functions
+
+### ListenAddr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/serve.go#L159" />
+
+```go
+func ListenAddr() string
+```
+
+ListenAddr returns the TCP address the service should listen on: ENCORE\_LISTEN\_ADDR when set by Encore, otherwise ":" + PORT, or ":8080".
+
+### Run
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/serve.go#L54" />
+
+```go
+func Run(h http.Handler, opts ...Option) error
+```
+
+Run runs the service until Encore shuts it down, and returns once the shutdown is complete: nil if it completed in time, else why not.
+
+```go
+func main() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /orders/{id}", getOrder)
+	if err := encore.Run(mux); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+With a handler, it serves h where Encore assigns the service, ENCORE\_LISTEN\_ADDR (outside Encore on the port PORT names, or 8080), over HTTP/1.1 and unencrypted HTTP/2 (h2c). Each request has its trace and Request Context in its context, and a server span named after the route it matched, as [tracing.Middleware](/go/runtime/tracing#middleware) records it. With nil, as for a service that only handles Pub/Sub messages, it runs the rest.
+
+It listens, starts the runtime and the service's subscriptions as [Start](#start) does, and serves. On SIGTERM or SIGINT, or [shutdown.Begin](/go/runtime/shutdown#begin), the server takes no new requests, and Encore closes the infrastructure only once the requests in flight are answered and the app's other drains have returned (see [sdk.encore.dev/v2/shutdown](/go/runtime/shutdown)), or the time to drain is over. A second signal stops waiting for them. Run then returns [shutdown.ErrTimeout](/go/runtime/shutdown#errtimeout-errfailed) or [shutdown.ErrFailed](/go/runtime/shutdown#errtimeout-errfailed) if the shutdown did not complete in time or its cleanup failed.
+
+It returns at once if it cannot listen, as when the address is taken. If serving fails later, it shuts down as on a signal and returns the failure.
+
+Outside Encore, as under a plain go run, it records no spans, and handles SIGTERM and SIGINT itself: the server answers the requests in flight, and the drains registered with [shutdown.OnShutdown](/go/runtime/shutdown#onshutdown) run.
+
+### Start
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/start.go#L45" />
+
+```go
+func Start(opts ...Option)
+```
+
+Start initializes the Encore runtime, installs structured logging, registers Encore's OpenTelemetry tracer provider and propagator, and starts the service's Pub/Sub subscriptions without owning the HTTP server or OS signal handlers. Call it in main once the service is ready to handle messages:
+
+```go
+func main() {
+	encore.Start()
+	// ...serve the application's API...
+}
+```
+
+Options may opt out of individual subsystems (for example, [WithoutLogging](#withoutlogging), [WithoutTracing](#withouttracing) or [WithoutSubscriptions](#withoutsubscriptions)). Start never installs OS signal handlers; wire graceful shutdown through [sdk.encore.dev/v2/shutdown](/go/runtime/shutdown) when bringing your own server.
+
+Start makes [tracing.TracerProvider](/go/runtime/tracing#tracerprovider) and [tracing.Propagator](/go/runtime/tracing#propagator) OpenTelemetry's global tracer provider and propagator, so instrumentation that reads the globals, as otelhttp does, records through Encore. It replaces neither where the app has registered its own before the call, and [WithoutTracing](#withouttracing) leaves both alone.
+
+Other infrastructure resources (such as databases and buckets) initialize lazily on first use, so they do not require Start. Pub/Sub subscriptions, however, do not receive messages until Start is called, and Encore logs a warning if an application with subscriptions never calls it. Shortly after Start starts subscriptions, the runtime also warns about any declared subscription in this service that has no registered handler (for example, one defined in an unimported package).
+
+[Run](#run) calls Start automatically.
+
+Start is idempotent per subsystem: calling Start with [WithoutSubscriptions](#withoutsubscriptions) early and calling Start again later initializes logging/runtime first and starts subscriptions on the second call. Outside Encore (such as under plain "go run"), runtime and subscription startup do nothing and no OpenTelemetry global is registered, while logging setup still applies unless [WithoutLogging](#withoutlogging) is passed.
+
+## Types
+
+### Option
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/serve.go#L170" />
+
+```go
+type Option func(*runConfig)
+```
+
+Option configures [Run](#run) and [Start](#start).
+
+#### WithServer
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/serve.go#L228" />
+
+```go
+func WithServer(fn func(*http.Server)) Option
+```
+
+WithServer has fn configure the http.Server Run serves, before it serves: its timeouts, ErrorLog or ConnContext, say. Its Addr and Handler are Run's, and are set after fn.
+
+#### WithoutLogging
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/serve.go#L197" />
+
+```go
+func WithoutLogging() Option
+```
+
+WithoutLogging leaves slog's default logger unchanged instead of installing Encore's structured log handler.
+
+#### WithoutSignals
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/serve.go#L214" />
+
+```go
+func WithoutSignals() Option
+```
+
+WithoutSignals stops [Run](#run) from installing SIGTERM and SIGINT handlers, leaving signal handling to the application. Trigger graceful shutdown manually with [shutdown.Begin](/go/runtime/shutdown#begin).
+
+#### WithoutSubscriptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/serve.go#L221" />
+
+```go
+func WithoutSubscriptions() Option
+```
+
+WithoutSubscriptions initializes the runtime without starting Pub/Sub subscriptions. Call [Start](#start) again later once the service is ready to consume messages.
+
+#### WithoutTracing
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/serve.go#L207" />
+
+```go
+func WithoutTracing() Option
+```
+
+WithoutTracing leaves OpenTelemetry's global tracer provider and propagator as they are, where [Run](#run) and [Start](#start) otherwise register Encore's, and has [Run](#run) serve the handler without a server span for its requests: for an app that traces them itself, as with otelhttp. Requests then have no trace or Request Context in their context unless the handler extracts them, as otelhttp does with [tracing.Propagator](/go/runtime/tracing#propagator).

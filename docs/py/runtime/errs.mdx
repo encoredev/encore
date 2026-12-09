@@ -1,0 +1,88 @@
+---
+title: "encore.errs"
+toc: true
+---
+
+Encore error codes and structured API errors.
+
+An [`APIError`](/py/runtime/errs#apierror) produces a standard Encore error response with the HTTP
+status code for its [`ErrCode`](/py/runtime/errs#errcode) and a JSON body that Encore clients decode
+automatically:
+
+```json
+{"code": "unauthenticated", "message": "missing token", "details": null}
+```
+
+Typical usage in gateway middleware:
+
+```python
+from encore.errs import APIError, ErrCode
+
+async def on_request(self, req):
+    if req.header("authorization") is None:
+        raise APIError(ErrCode.UNAUTHENTICATED, "missing token")
+```
+
+## Classes
+
+### ErrCode
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/errs/__init__.py#L25" />
+
+```python
+class ErrCode(Enum)
+```
+
+Standard Encore error codes and their HTTP status mappings.
+
+Enum values match the wire representation used in Encore JSON error bodies.
+
+**Members**
+
+- `CANCELED` = `'canceled'`
+- `UNKNOWN` = `'unknown'`
+- `INVALID_ARGUMENT` = `'invalid_argument'`
+- `DEADLINE_EXCEEDED` = `'deadline_exceeded'`
+- `NOT_FOUND` = `'not_found'`
+- `ALREADY_EXISTS` = `'already_exists'`
+- `PERMISSION_DENIED` = `'permission_denied'`
+- `RESOURCE_EXHAUSTED` = `'resource_exhausted'`
+- `FAILED_PRECONDITION` = `'failed_precondition'`
+- `ABORTED` = `'aborted'`
+- `OUT_OF_RANGE` = `'out_of_range'`
+- `UNIMPLEMENTED` = `'unimplemented'`
+- `INTERNAL` = `'internal'`
+- `UNAVAILABLE` = `'unavailable'`
+- `DATA_LOSS` = `'data_loss'`
+- `UNAUTHENTICATED` = `'unauthenticated'`
+
+#### ErrCode.http_status
+
+```python
+@property
+def http_status(self) -> int
+```
+
+The HTTP status code corresponding to this error code.
+
+For example, 401 for `UNAUTHENTICATED` and 404 for `NOT_FOUND`.
+
+## Exceptions
+
+### APIError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/errs/__init__.py#L77" />
+
+```python
+class APIError(Exception):
+    def __init__(self, code: ErrCode, message: str) -> None: ...
+```
+
+An error with an Encore error code and client-facing message.
+
+**Attributes**
+
+- `code`: The Encore error code.
+- `message`: A human-readable message returned to the client.
+
+#### APIError.__init__
+
+Create an API error with the given `code` and `message`.

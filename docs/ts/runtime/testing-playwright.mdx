@@ -1,0 +1,270 @@
+---
+title: "@encore.dev/sdk/testing/playwright"
+toc: true
+---
+
+Playwright adapter for driving Encore's managed system-test browser.
+
+[connect](#connect-1) attaches Playwright to the Chromium instance Encore starts
+for the current test (see `system.browser` in `@encore.dev/sdk/testing`).
+Requests from pages route to the test session under your test's isolated
+data, pages are recorded, and every page or locator call is automatically
+tracked with its call site in test telemetry and recordings.
+
+Pass your own `playwright` or `playwright-core` `chromium` module; because
+Playwright connects over CDP (`connectOverCDP`), no separate Playwright
+browser download is required.
+
+## Examples
+
+```ts
+// With any test runner:
+import {chromium} from "playwright-core";
+import {connect, url} from "@encore.dev/sdk/testing/playwright";
+
+test("pays from the browser", async () => {
+  const browser = await connect(chromium);
+  const page = await browser.newPage();
+  await page.goto(await url("web"));
+  await page.getByRole("button", {name: "Pay"}).click();
+  await page.getByText("Thanks!").waitFor();
+});
+```
+
+```ts
+// With Playwright Test:
+import {test as base, expect} from "@playwright/test";
+import {extend} from "@encore.dev/sdk/testing/playwright";
+
+const test = extend(base);
+test.use({frontend: "web"}); // page.goto("/") opens it
+
+test("pays from the browser", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("button", {name: "Pay"}).click();
+  await expect(page.getByText("Thanks!")).toBeVisible();
+});
+```
+
+## Interfaces
+
+<!-- symbol-start: Chromium -->
+### Chromium
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/playwright.ts#L49" />
+
+Minimal subset of Playwright's `chromium` required by [connect](#connect-1).
+
+#### Type Parameters
+
+##### B
+
+`B`
+
+#### Methods
+
+##### connectOverCDP()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/playwright.ts#L50" />
+
+`connectOverCDP(endpointURL, options?): Promise<B>`
+
+###### Parameters
+
+###### endpointURL
+
+`string`
+
+###### options?
+
+`Record`\<`string`, `unknown`\>
+
+###### Returns
+
+`Promise`\<`B`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ConnectOptions -->
+### ConnectOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/playwright.ts#L57" />
+
+Options for [connect](#connect-1).
+
+#### Extends
+
+- [`BrowserOptions`](/ts/runtime/testing-system#browseroptions)
+
+#### Properties
+
+##### args?
+
+`optional args?: string[]`
+
+Additional command-line flags passed to Chromium.
+
+###### Inherited from
+
+[`BrowserOptions`](/ts/runtime/testing-system#browseroptions).[`args`](/ts/runtime/testing-system#args)
+
+##### connect?
+
+`optional connect?: Record<string, unknown>`
+
+Additional Playwright options passed to `connectOverCDP` (e.g. `slowMo`).
+
+##### record?
+
+`optional record?: "failed" | "all" | "off"`
+
+Controls when browser recordings are saved: `'failed'` (failed tests or
+runners that do not report outcomes), `'all'`, or `'off'`. Defaults to
+`ENCORE_TEST_RECORD` if set, otherwise `'failed'`.
+
+###### Inherited from
+
+[`BrowserOptions`](/ts/runtime/testing-system#browseroptions).[`record`](/ts/runtime/testing-system#record)
+
+##### window?
+
+```ts
+optional window?: {
+  height: number;
+  width: number;
+};
+```
+
+Browser viewport/window size in CSS pixels. Defaults to 1280×800.
+
+###### height
+
+`height: number`
+
+###### width
+
+`width: number`
+
+###### Inherited from
+
+[`BrowserOptions`](/ts/runtime/testing-system#browseroptions).[`window`](/ts/runtime/testing-system#window)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Options -->
+### Options
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/playwright.ts#L99" />
+
+Extra Playwright Test options added by [extend](#extend).
+
+#### Properties
+
+##### encoreBrowser
+
+`encoreBrowser: BrowserOptions`
+
+Encore browser options for each test (see `system.browser`).
+
+##### frontend
+
+`frontend: string | undefined`
+
+Name of the frontend to use as `baseURL` so `page.goto("/")` opens it.
+Falls back to Playwright's configured `baseURL` when unset.
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: connect() -->
+### connect()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/playwright.ts#L74" />
+
+`function connect<B>(chromium, options?): Promise<B>`
+
+Connects Playwright's `chromium` to the current test's Encore browser
+(starting it if needed) and returns the Playwright `Browser`. The browser is
+automatically closed when the test ends.
+
+#### Type Parameters
+
+##### B
+
+`B`
+
+#### Parameters
+
+##### chromium
+
+[`Chromium`](#chromium)\<`B`\>
+
+##### options?
+
+[`ConnectOptions`](#connectoptions)
+
+#### Returns
+
+`Promise`\<`B`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: extend() -->
+### extend()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/playwright.ts#L160" />
+
+`function extend<T>(base): T`
+
+Extends Playwright Test's `test` so each test runs in an Encore system test
+scope with `context` and `page` connected to Encore's managed browser
+(Playwright does not launch its own browser).
+
+Adds [Options.frontend](#frontend) and [Options.encoreBrowser](#encorebrowser) for use with
+`test.use(...)`, and attaches the HTML recording to Playwright's report when
+a test fails.
+
+`const test = extend(base)`
+
+#### Type Parameters
+
+##### T
+
+`T`
+
+#### Parameters
+
+##### base
+
+`T`
+
+#### Returns
+
+`T`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: url() -->
+### url()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/playwright.ts#L94" />
+
+`function url(name): Promise<string>`
+
+Returns the URL a page in the current test's browser uses to reach gateway
+or frontend `name` (matching the local `encore run` origin).
+
+#### Parameters
+
+##### name
+
+`string`
+
+#### Returns
+
+`Promise`\<`string`\>
+
+
+<!-- symbol-end -->

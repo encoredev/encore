@@ -1,0 +1,500 @@
+---
+title: "encore::storage::redis::bitmap"
+toc: true
+---
+
+Commands on the bits of a string.
+
+## Structs
+
+### Bitfield
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1307" />
+
+```rust
+pub struct Bitfield<'a> { /* private fields */ }
+```
+
+The operations on a string's bitfield integers, made by
+[`bitmap::Commands::bitfield`](#commandsbitfield):
+sent in order, as one command, by [`Bitfield::invoke`](#bitfieldinvoke).
+
+#### Bitfield::get
+
+```rust
+pub fn get(self, ty: &str, offset: impl Into<BitOffset>) -> Self
+```
+
+Reads the integer of type `ty` (`"u8"`, `"i5"`; up to `"i64"` and
+`"u63"`) at `offset`.
+
+#### Bitfield::set
+
+```rust
+pub fn set(self, ty: &str, offset: impl Into<BitOffset>, value: i64) -> Self
+```
+
+Sets the integer of type `ty` at `offset` to `value`, replying
+what it was.
+
+#### Bitfield::incr_by
+
+```rust
+pub fn incr_by(self, ty: &str, offset: impl Into<BitOffset>, increment: i64) -> Self
+```
+
+Adds `increment` to the integer of type `ty` at `offset`, replying
+what it is then.
+
+#### Bitfield::overflow
+
+```rust
+pub fn overflow(self, mode: Overflow) -> Self
+```
+
+What the `set`s and `incr_by`s after this do when they leave
+their type's range.
+
+#### Bitfield::invoke
+
+```rust
+pub async fn invoke(self) -> Result<Vec<Option<i64>>, Error>
+```
+
+Runs the operations, replying one value per `get`, `set` and
+`incr_by`, in order: `None` for one an [`Overflow::Fail`](#overflowfail) stopped.
+
+### BitfieldRo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1323" />
+
+```rust
+pub struct BitfieldRo<'a> { /* private fields */ }
+```
+
+[`Bitfield`](#bitfield) that only reads (`BITFIELD_RO`), made by `bitfield_ro`.
+
+#### BitfieldRo::get
+
+```rust
+pub fn get(self, ty: &str, offset: impl Into<BitOffset>) -> Self
+```
+
+Reads the integer of type `ty` (`"u8"`, `"i5"`; up to `"i64"` and
+`"u63"`) at `offset`.
+
+#### BitfieldRo::invoke
+
+```rust
+pub async fn invoke(self) -> Result<Vec<Option<i64>>, Error>
+```
+
+Runs the reads, replying one value per `get`, in order.
+
+### QueuedBitfield
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1338" />
+
+```rust
+pub struct QueuedBitfield<'a> { /* private fields */ }
+```
+
+A [`Bitfield`](#bitfield) being queued on a pipeline or a transaction.
+
+#### QueuedBitfield::get
+
+```rust
+pub fn get(self, ty: &str, offset: impl Into<BitOffset>) -> Self
+```
+
+Reads the integer of type `ty` (`"u8"`, `"i5"`; up to `"i64"` and
+`"u63"`) at `offset`.
+
+#### QueuedBitfield::set
+
+```rust
+pub fn set(self, ty: &str, offset: impl Into<BitOffset>, value: i64) -> Self
+```
+
+Sets the integer of type `ty` at `offset` to `value`, replying
+what it was.
+
+#### QueuedBitfield::incr_by
+
+```rust
+pub fn incr_by(self, ty: &str, offset: impl Into<BitOffset>, increment: i64) -> Self
+```
+
+Adds `increment` to the integer of type `ty` at `offset`, replying
+what it is then.
+
+#### QueuedBitfield::overflow
+
+```rust
+pub fn overflow(self, mode: Overflow) -> Self
+```
+
+What the `set`s and `incr_by`s after this do when they leave
+their type's range.
+
+#### QueuedBitfield::queue
+
+```rust
+pub fn queue(self)
+```
+
+Queues the operations, as one command.
+
+### QueuedBitfieldRo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1353" />
+
+```rust
+pub struct QueuedBitfieldRo<'a> { /* private fields */ }
+```
+
+A [`BitfieldRo`](#bitfieldro) being queued on a pipeline or a transaction.
+
+#### QueuedBitfieldRo::get
+
+```rust
+pub fn get(self, ty: &str, offset: impl Into<BitOffset>) -> Self
+```
+
+Reads the integer of type `ty` (`"u8"`, `"i5"`; up to `"i64"` and
+`"u63"`) at `offset`.
+
+#### QueuedBitfieldRo::queue
+
+```rust
+pub fn queue(self)
+```
+
+Queues the reads, as one command.
+
+### Commands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L380" />
+
+```rust
+pub struct Commands<'a> { /* private fields */ }
+```
+
+The group's commands, run as they are called.
+
+Implements `Clone`, `Copy`.
+
+#### Commands::getbit
+
+```rust
+pub async fn getbit(&self, key: impl ToRedisArgs, offset: u64) -> Result<bool, Error>
+```
+
+The bit at `offset`.
+
+#### Commands::bitcount
+
+```rust
+pub async fn bitcount(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+How many bits are set.
+
+#### Commands::bitcount_range
+
+```rust
+pub async fn bitcount_range(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    end: isize,
+) -> Result<u64, Error>
+```
+
+How many bits are set from byte `start` to byte `end`, inclusive.
+
+#### Commands::bitpos
+
+```rust
+pub async fn bitpos(&self, key: impl ToRedisArgs, bit: bool) -> Result<i64, Error>
+```
+
+The position of the first bit that is `bit`, or -1 if there is none.
+
+#### Commands::setbit
+
+```rust
+pub async fn setbit(&self, key: impl ToRedisArgs, offset: u64, value: bool) -> Result<bool, Error>
+```
+
+Sets the bit at `offset`, returning what it was.
+
+#### Commands::bit_and
+
+```rust
+pub async fn bit_and(
+    &self,
+    destination: impl ToRedisArgs,
+    sources: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Stores the AND of the sources at `destination`, returning its length in
+bytes.
+
+#### Commands::bit_or
+
+```rust
+pub async fn bit_or(
+    &self,
+    destination: impl ToRedisArgs,
+    sources: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Stores the OR of the sources at `destination`, returning its length in
+bytes.
+
+#### Commands::bit_xor
+
+```rust
+pub async fn bit_xor(
+    &self,
+    destination: impl ToRedisArgs,
+    sources: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Stores the XOR of the sources at `destination`, returning its length in
+bytes.
+
+#### Commands::bit_not
+
+```rust
+pub async fn bit_not(
+    &self,
+    destination: impl ToRedisArgs,
+    source: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Stores the inverse of the source at `destination`, returning its length
+in bytes.
+
+#### Commands::bitfield
+
+```rust
+pub fn bitfield(&self, key: impl ToRedisArgs) -> Bitfield<'a>
+```
+
+Integers of any width up to 64 bits, read and written at any bit
+offset of the string: add the operations, then
+[`Bitfield::invoke`](#bitfieldinvoke).
+
+#### Commands::bitfield_ro
+
+```rust
+pub fn bitfield_ro(&self, key: impl ToRedisArgs) -> BitfieldRo<'a>
+```
+
+[`Commands::bitfield`](#commandsbitfield) that only reads.
+
+### ReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L380" />
+
+```rust
+pub struct ReadCommands<'a> { /* private fields */ }
+```
+
+The group's commands that only read.
+
+Implements `Clone`, `Copy`.
+
+#### ReadCommands::getbit
+
+```rust
+pub async fn getbit(&self, key: impl ToRedisArgs, offset: u64) -> Result<bool, Error>
+```
+
+The bit at `offset`.
+
+#### ReadCommands::bitcount
+
+```rust
+pub async fn bitcount(&self, key: impl ToRedisArgs) -> Result<u64, Error>
+```
+
+How many bits are set.
+
+#### ReadCommands::bitcount_range
+
+```rust
+pub async fn bitcount_range(
+    &self,
+    key: impl ToRedisArgs,
+    start: isize,
+    end: isize,
+) -> Result<u64, Error>
+```
+
+How many bits are set from byte `start` to byte `end`, inclusive.
+
+#### ReadCommands::bitpos
+
+```rust
+pub async fn bitpos(&self, key: impl ToRedisArgs, bit: bool) -> Result<i64, Error>
+```
+
+The position of the first bit that is `bit`, or -1 if there is none.
+
+#### ReadCommands::bitfield_ro
+
+```rust
+pub fn bitfield_ro(&self, key: impl ToRedisArgs) -> BitfieldRo<'a>
+```
+
+Integers of any width up to 64 bits, read at any bit offset of the
+string: add the reads, then [`BitfieldRo::invoke`](#bitfieldroinvoke).
+
+### Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L380" />
+
+```rust
+pub struct Queue<'a> { /* private fields */ }
+```
+
+The group's commands, queued on a pipeline or a transaction.
+What each replies is read from `exec`, in the order queued.
+
+#### Queue::getbit
+
+```rust
+pub fn getbit(&mut self, key: impl ToRedisArgs, offset: u64) -> &mut Self
+```
+
+The bit at `offset`.
+
+#### Queue::bitcount
+
+```rust
+pub fn bitcount(&mut self, key: impl ToRedisArgs) -> &mut Self
+```
+
+How many bits are set.
+
+#### Queue::bitcount_range
+
+```rust
+pub fn bitcount_range(&mut self, key: impl ToRedisArgs, start: isize, end: isize) -> &mut Self
+```
+
+How many bits are set from byte `start` to byte `end`, inclusive.
+
+#### Queue::bitpos
+
+```rust
+pub fn bitpos(&mut self, key: impl ToRedisArgs, bit: bool) -> &mut Self
+```
+
+The position of the first bit that is `bit`, or -1 if there is none.
+
+#### Queue::setbit
+
+```rust
+pub fn setbit(&mut self, key: impl ToRedisArgs, offset: u64, value: bool) -> &mut Self
+```
+
+Sets the bit at `offset`, returning what it was.
+
+#### Queue::bit_and
+
+```rust
+pub fn bit_and(&mut self, destination: impl ToRedisArgs, sources: impl ToRedisArgs) -> &mut Self
+```
+
+Stores the AND of the sources at `destination`, returning its length in
+bytes.
+
+#### Queue::bit_or
+
+```rust
+pub fn bit_or(&mut self, destination: impl ToRedisArgs, sources: impl ToRedisArgs) -> &mut Self
+```
+
+Stores the OR of the sources at `destination`, returning its length in
+bytes.
+
+#### Queue::bit_xor
+
+```rust
+pub fn bit_xor(&mut self, destination: impl ToRedisArgs, sources: impl ToRedisArgs) -> &mut Self
+```
+
+Stores the XOR of the sources at `destination`, returning its length in
+bytes.
+
+#### Queue::bit_not
+
+```rust
+pub fn bit_not(&mut self, destination: impl ToRedisArgs, source: impl ToRedisArgs) -> &mut Self
+```
+
+Stores the inverse of the source at `destination`, returning its length
+in bytes.
+
+#### Queue::bitfield
+
+```rust
+pub fn bitfield(&mut self, key: impl ToRedisArgs) -> QueuedBitfield<'_>
+```
+
+Queues a [`Bitfield`](#bitfield): add the operations, then
+[`QueuedBitfield::queue`](#queuedbitfieldqueue).
+
+#### Queue::bitfield_ro
+
+```rust
+pub fn bitfield_ro(&mut self, key: impl ToRedisArgs) -> QueuedBitfieldRo<'_>
+```
+
+Queues a [`BitfieldRo`](#bitfieldro).
+
+## Enums
+
+### BitOffset
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1212" />
+
+```rust
+pub enum BitOffset {
+    Bit(u64),
+    Multiple(u64),
+}
+```
+
+Where a bitfield integer starts: at a bit, or at a multiple of its
+type's width (`#2` of a `u8` is bit 16).
+
+Implements `Clone`, `Copy`, `Debug`, `Display`, `Eq`, `From<u64>`, `PartialEq`.
+
+### Overflow
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1235" />
+
+```rust
+pub enum Overflow {
+    Wrap,
+    Sat,
+    Fail,
+}
+```
+
+What a `set` or `incr_by` that leaves its type's range does, from the
+[`Bitfield::overflow`](#bitfieldoverflow) that says so on.
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`.
+
+#### Overflow::Wrap
+
+Wraps around, as integer arithmetic does: the default.
+
+#### Overflow::Sat
+
+Stops at the type's smallest or largest value.
+
+#### Overflow::Fail
+
+Leaves the value as it was, and replies `None` for the operation.

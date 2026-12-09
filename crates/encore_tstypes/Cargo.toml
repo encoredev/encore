@@ -1,0 +1,36 @@
+[package]
+name = "encore-tstypes"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_tstypes"
+path = "src/lib.rs"
+
+[dependencies]
+# The incremental layer. This crate owns its own salsa inputs and queries;
+# consumers reach them through `&dyn salsa::Database` (there is no Db trait
+# here — see the crate docs), mirroring `encore_gotypes`.
+salsa = "0.27.0"
+
+# Generic TypeScript syntax parser (layer 1) — oxc, pinned exactly to the
+# version the `rolldown` bundler in `encore-ts-build` resolves to, so the
+# workspace carries a single copy. Same pins as `encore_parser`'s ts frontend.
+oxc_allocator = "=0.138.0"
+oxc_ast = "=0.138.0"
+# Walks whole programs for the module specifiers of dynamic `import()` and
+# `require()` calls, which can sit anywhere, not just at the top level.
+oxc_ast_visit = "=0.138.0"
+oxc_parser = "=0.138.0"
+oxc_span = "=0.138.0"
+
+# Lowered items and types are plain, comparable data; consumers serialize them
+# into their own salsa graphs.
+serde = { version = "1.0.188", features = ["derive"] }
+
+# Internal failures are typed errors; user-facing problems are diagnostics on
+# the consumer's side, never errors here.
+thiserror = "1.0.64"
+
+[dev-dependencies]
+insta = { version = "1.38.0", features = ["yaml"] }

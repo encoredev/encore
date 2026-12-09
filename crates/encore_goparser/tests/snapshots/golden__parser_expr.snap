@@ -1,0 +1,514 @@
+---
+source: crates/encore_goparser/tests/golden.rs
+expression: rust_json
+---
+{
+  "ast": {
+    "Elts": [
+      {
+        "Colon": {
+          "filename": "expr.go",
+          "offset": 20,
+          "line": 1,
+          "column": 21
+        },
+        "End": {
+          "filename": "expr.go",
+          "offset": 35,
+          "line": 1,
+          "column": 36
+        },
+        "Key": {
+          "End": {
+            "filename": "expr.go",
+            "offset": 20,
+            "line": 1,
+            "column": 21
+          },
+          "Kind": "STRING",
+          "Pos": {
+            "filename": "expr.go",
+            "offset": 17,
+            "line": 1,
+            "column": 18
+          },
+          "Value": "\"a\"",
+          "ValueEnd": {
+            "filename": "expr.go",
+            "offset": 20,
+            "line": 1,
+            "column": 21
+          },
+          "ValuePos": {
+            "filename": "expr.go",
+            "offset": 17,
+            "line": 1,
+            "column": 18
+          },
+          "node": "*go/ast.BasicLit"
+        },
+        "Pos": {
+          "filename": "expr.go",
+          "offset": 17,
+          "line": 1,
+          "column": 18
+        },
+        "Value": {
+          "End": {
+            "filename": "expr.go",
+            "offset": 35,
+            "line": 1,
+            "column": 36
+          },
+          "High": {
+            "End": {
+              "filename": "expr.go",
+              "offset": 30,
+              "line": 1,
+              "column": 31
+            },
+            "Name": "hi",
+            "NamePos": {
+              "filename": "expr.go",
+              "offset": 28,
+              "line": 1,
+              "column": 29
+            },
+            "Pos": {
+              "filename": "expr.go",
+              "offset": 28,
+              "line": 1,
+              "column": 29
+            },
+            "node": "*go/ast.Ident"
+          },
+          "Lbrack": {
+            "filename": "expr.go",
+            "offset": 24,
+            "line": 1,
+            "column": 25
+          },
+          "Low": {
+            "End": {
+              "filename": "expr.go",
+              "offset": 27,
+              "line": 1,
+              "column": 28
+            },
+            "Name": "lo",
+            "NamePos": {
+              "filename": "expr.go",
+              "offset": 25,
+              "line": 1,
+              "column": 26
+            },
+            "Pos": {
+              "filename": "expr.go",
+              "offset": 25,
+              "line": 1,
+              "column": 26
+            },
+            "node": "*go/ast.Ident"
+          },
+          "Max": {
+            "End": {
+              "filename": "expr.go",
+              "offset": 34,
+              "line": 1,
+              "column": 35
+            },
+            "Name": "max",
+            "NamePos": {
+              "filename": "expr.go",
+              "offset": 31,
+              "line": 1,
+              "column": 32
+            },
+            "Pos": {
+              "filename": "expr.go",
+              "offset": 31,
+              "line": 1,
+              "column": 32
+            },
+            "node": "*go/ast.Ident"
+          },
+          "Pos": {
+            "filename": "expr.go",
+            "offset": 22,
+            "line": 1,
+            "column": 23
+          },
+          "Rbrack": {
+            "filename": "expr.go",
+            "offset": 34,
+            "line": 1,
+            "column": 35
+          },
+          "Slice3": true,
+          "X": {
+            "End": {
+              "filename": "expr.go",
+              "offset": 24,
+              "line": 1,
+              "column": 25
+            },
+            "Name": "xs",
+            "NamePos": {
+              "filename": "expr.go",
+              "offset": 22,
+              "line": 1,
+              "column": 23
+            },
+            "Pos": {
+              "filename": "expr.go",
+              "offset": 22,
+              "line": 1,
+              "column": 23
+            },
+            "node": "*go/ast.Ident"
+          },
+          "node": "*go/ast.SliceExpr"
+        },
+        "node": "*go/ast.KeyValueExpr"
+      },
+      {
+        "Colon": {
+          "filename": "expr.go",
+          "offset": 40,
+          "line": 1,
+          "column": 41
+        },
+        "End": {
+          "filename": "expr.go",
+          "offset": 53,
+          "line": 1,
+          "column": 54
+        },
+        "Key": {
+          "End": {
+            "filename": "expr.go",
+            "offset": 40,
+            "line": 1,
+            "column": 41
+          },
+          "Kind": "STRING",
+          "Pos": {
+            "filename": "expr.go",
+            "offset": 37,
+            "line": 1,
+            "column": 38
+          },
+          "Value": "\"b\"",
+          "ValueEnd": {
+            "filename": "expr.go",
+            "offset": 40,
+            "line": 1,
+            "column": 41
+          },
+          "ValuePos": {
+            "filename": "expr.go",
+            "offset": 37,
+            "line": 1,
+            "column": 38
+          },
+          "node": "*go/ast.BasicLit"
+        },
+        "Pos": {
+          "filename": "expr.go",
+          "offset": 37,
+          "line": 1,
+          "column": 38
+        },
+        "Value": {
+          "Args": [
+            {
+              "End": {
+                "filename": "expr.go",
+                "offset": 49,
+                "line": 1,
+                "column": 50
+              },
+              "Kind": "INT",
+              "Pos": {
+                "filename": "expr.go",
+                "offset": 48,
+                "line": 1,
+                "column": 49
+              },
+              "Value": "1",
+              "ValueEnd": {
+                "filename": "expr.go",
+                "offset": 49,
+                "line": 1,
+                "column": 50
+              },
+              "ValuePos": {
+                "filename": "expr.go",
+                "offset": 48,
+                "line": 1,
+                "column": 49
+              },
+              "node": "*go/ast.BasicLit"
+            },
+            {
+              "End": {
+                "filename": "expr.go",
+                "offset": 52,
+                "line": 1,
+                "column": 53
+              },
+              "Kind": "INT",
+              "Pos": {
+                "filename": "expr.go",
+                "offset": 51,
+                "line": 1,
+                "column": 52
+              },
+              "Value": "2",
+              "ValueEnd": {
+                "filename": "expr.go",
+                "offset": 52,
+                "line": 1,
+                "column": 53
+              },
+              "ValuePos": {
+                "filename": "expr.go",
+                "offset": 51,
+                "line": 1,
+                "column": 52
+              },
+              "node": "*go/ast.BasicLit"
+            }
+          ],
+          "Ellipsis": {
+            "filename": "",
+            "offset": 0,
+            "line": 0,
+            "column": 0
+          },
+          "End": {
+            "filename": "expr.go",
+            "offset": 53,
+            "line": 1,
+            "column": 54
+          },
+          "Fun": {
+            "End": {
+              "filename": "expr.go",
+              "offset": 47,
+              "line": 1,
+              "column": 48
+            },
+            "Index": {
+              "End": {
+                "filename": "expr.go",
+                "offset": 46,
+                "line": 1,
+                "column": 47
+              },
+              "Name": "T",
+              "NamePos": {
+                "filename": "expr.go",
+                "offset": 45,
+                "line": 1,
+                "column": 46
+              },
+              "Pos": {
+                "filename": "expr.go",
+                "offset": 45,
+                "line": 1,
+                "column": 46
+              },
+              "node": "*go/ast.Ident"
+            },
+            "Lbrack": {
+              "filename": "expr.go",
+              "offset": 44,
+              "line": 1,
+              "column": 45
+            },
+            "Pos": {
+              "filename": "expr.go",
+              "offset": 42,
+              "line": 1,
+              "column": 43
+            },
+            "Rbrack": {
+              "filename": "expr.go",
+              "offset": 46,
+              "line": 1,
+              "column": 47
+            },
+            "X": {
+              "End": {
+                "filename": "expr.go",
+                "offset": 44,
+                "line": 1,
+                "column": 45
+              },
+              "Name": "fn",
+              "NamePos": {
+                "filename": "expr.go",
+                "offset": 42,
+                "line": 1,
+                "column": 43
+              },
+              "Pos": {
+                "filename": "expr.go",
+                "offset": 42,
+                "line": 1,
+                "column": 43
+              },
+              "node": "*go/ast.Ident"
+            },
+            "node": "*go/ast.IndexExpr"
+          },
+          "Lparen": {
+            "filename": "expr.go",
+            "offset": 47,
+            "line": 1,
+            "column": 48
+          },
+          "Pos": {
+            "filename": "expr.go",
+            "offset": 42,
+            "line": 1,
+            "column": 43
+          },
+          "Rparen": {
+            "filename": "expr.go",
+            "offset": 52,
+            "line": 1,
+            "column": 53
+          },
+          "node": "*go/ast.CallExpr"
+        },
+        "node": "*go/ast.KeyValueExpr"
+      }
+    ],
+    "End": {
+      "filename": "expr.go",
+      "offset": 57,
+      "line": 1,
+      "column": 58
+    },
+    "Incomplete": false,
+    "Lbrace": {
+      "filename": "expr.go",
+      "offset": 16,
+      "line": 1,
+      "column": 17
+    },
+    "Pos": {
+      "filename": "expr.go",
+      "offset": 0,
+      "line": 1,
+      "column": 1
+    },
+    "Rbrace": {
+      "filename": "expr.go",
+      "offset": 56,
+      "line": 1,
+      "column": 57
+    },
+    "Type": {
+      "End": {
+        "filename": "expr.go",
+        "offset": 16,
+        "line": 1,
+        "column": 17
+      },
+      "Key": {
+        "End": {
+          "filename": "expr.go",
+          "offset": 10,
+          "line": 1,
+          "column": 11
+        },
+        "Name": "string",
+        "NamePos": {
+          "filename": "expr.go",
+          "offset": 4,
+          "line": 1,
+          "column": 5
+        },
+        "Pos": {
+          "filename": "expr.go",
+          "offset": 4,
+          "line": 1,
+          "column": 5
+        },
+        "node": "*go/ast.Ident"
+      },
+      "Map": {
+        "filename": "expr.go",
+        "offset": 0,
+        "line": 1,
+        "column": 1
+      },
+      "Pos": {
+        "filename": "expr.go",
+        "offset": 0,
+        "line": 1,
+        "column": 1
+      },
+      "Value": {
+        "Elt": {
+          "End": {
+            "filename": "expr.go",
+            "offset": 16,
+            "line": 1,
+            "column": 17
+          },
+          "Name": "int",
+          "NamePos": {
+            "filename": "expr.go",
+            "offset": 13,
+            "line": 1,
+            "column": 14
+          },
+          "Pos": {
+            "filename": "expr.go",
+            "offset": 13,
+            "line": 1,
+            "column": 14
+          },
+          "node": "*go/ast.Ident"
+        },
+        "End": {
+          "filename": "expr.go",
+          "offset": 16,
+          "line": 1,
+          "column": 17
+        },
+        "Lbrack": {
+          "filename": "expr.go",
+          "offset": 11,
+          "line": 1,
+          "column": 12
+        },
+        "Len": null,
+        "Pos": {
+          "filename": "expr.go",
+          "offset": 11,
+          "line": 1,
+          "column": 12
+        },
+        "node": "*go/ast.ArrayType"
+      },
+      "node": "*go/ast.MapType"
+    },
+    "node": "*go/ast.CompositeLit"
+  },
+  "errors": [
+    {
+      "position": {
+        "filename": "expr.go",
+        "offset": 53,
+        "line": 1,
+        "column": 54
+      },
+      "message": "missing ',' in composite literal"
+    }
+  ]
+}

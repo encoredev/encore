@@ -1,0 +1,265 @@
+{
+  "resources": {
+    "buckets": {
+      "files": {
+        "def": {},
+        "name": "files",
+        "versioned": true
+      },
+      "public-files": {
+        "def": {},
+        "name": "public-files",
+        "public": true
+      }
+    },
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "storage"
+          }
+        ]
+      }
+    },
+    "redisDatabases": {
+      "cache": {
+        "def": {},
+        "name": "cache"
+      }
+    },
+    "services": {
+      "storage": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "storage",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "GO",
+          "resourceUsage": {
+            "buckets": [
+              {
+                "bucket": "files",
+                "records": [
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["LIST_OBJECTS"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT_IF_MATCH"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT_IF_MATCH"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["GET_OBJECT_METADATA"]
+                  },
+                  {
+                    "operations": ["DELETE_OBJECT_IF_MATCH"]
+                  },
+                  {
+                    "operations": ["SIGNED_DOWNLOAD_URL"]
+                  },
+                  {
+                    "operations": ["SIGNED_UPLOAD_URL"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  },
+                  {
+                    "operations": ["READ_OBJECT_CONTENTS"]
+                  }
+                ]
+              },
+              {
+                "bucket": "public-files",
+                "records": [
+                  {
+                    "operations": ["WRITE_OBJECT"]
+                  },
+                  {
+                    "operations": ["GET_PUBLIC_URL"]
+                  }
+                ]
+              }
+            ],
+            "envVars": [
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "redisDatabases": [
+              {
+                "database": "cache",
+                "records": [
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_READ"]
+                  },
+                  {
+                    "operations": ["STRING_READ"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["STRING_WRITE"]
+                  },
+                  {
+                    "operations": ["GENERIC_READ"]
+                  },
+                  {
+                    "operations": ["GENERIC_READ"]
+                  },
+                  {
+                    "operations": ["GENERIC_READ"]
+                  },
+                  {
+                    "operations": ["LIST_WRITE"]
+                  },
+                  {
+                    "operations": ["LIST_READ"]
+                  },
+                  {
+                    "operations": ["HASH_WRITE"]
+                  },
+                  {
+                    "operations": ["HASH_WRITE"]
+                  },
+                  {
+                    "operations": ["HASH_READ"]
+                  },
+                  {
+                    "operations": ["SET_WRITE"]
+                  },
+                  {
+                    "operations": ["SET_READ"]
+                  },
+                  {
+                    "operations": ["SET_READ"]
+                  },
+                  {
+                    "operations": ["SET_READ"]
+                  },
+                  {
+                    "operations": ["SORTED_SET_WRITE"]
+                  },
+                  {
+                    "operations": ["SORTED_SET_WRITE"]
+                  },
+                  {
+                    "operations": ["SORTED_SET_WRITE"]
+                  },
+                  {
+                    "operations": ["SORTED_SET_READ"]
+                  },
+                  {
+                    "operations": ["SORTED_SET_READ"]
+                  },
+                  {
+                    "operations": ["READ", "WRITE"]
+                  }
+                ]
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "storage",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "storage"
+      }
+    },
+    "sqlDatabases": {
+      "storage": {
+        "def": {
+          "migrations": [
+            {
+              "description": "create_items",
+              "file": {},
+              "isUp": true,
+              "number": "1"
+            }
+          ],
+          "migrationsDir": {}
+        },
+        "name": "storage"
+      }
+    }
+  }
+}

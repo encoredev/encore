@@ -1,0 +1,4 @@
+# Its own workspace, as the app is copied out of the repository to be run.
+[workspace]
+members = ["jobs"]
+resolver = "3"

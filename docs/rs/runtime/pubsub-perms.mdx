@@ -1,0 +1,21 @@
+---
+title: "encore::pubsub::perms"
+toc: true
+---
+
+Permission marker types for [`TopicRef`](/rs/runtime/pubsub#topicref). Each permission corresponds to a
+trait in [`pubsub`](/rs/runtime/encore-dev).
+
+## Enums
+
+### Publisher
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L879" />
+
+```rust
+pub enum Publisher {}
+```
+
+Permission to publish messages ([`Publisher`](/rs/runtime/pubsub#publisher) or
+[`OrderedPublisher`](/rs/runtime/pubsub#orderedpublisher)).
+
+Implements `TopicPerms`.

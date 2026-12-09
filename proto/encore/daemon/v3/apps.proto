@@ -1,0 +1,213 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+
+// Apps is the apps on this machine and the checkouts of each: what a
+// dashboard lists before anything is opened, and what turns its URL into a
+// workspace.
+service Apps {
+  // List lists every app with a checkout that is still there, the most
+  // recently used first. A checkout whose directory is gone is dropped from
+  // the daemon's record as it is found; the app's local data is kept.
+  rpc List(ListAppsRequest) returns (ListAppsResponse);
+
+  // Watch sends every app List would list, then each app again whenever
+  // something about it or one of its workspaces changes.
+  rpc Watch(WatchAppsRequest) returns (stream App);
+
+  // Track notes a checkout as in use, so that the dashboard lists it, and
+  // says where the dashboard shows its app. Nothing is opened or started.
+  rpc Track(TrackAppRequest) returns (TrackAppResponse);
+
+  // Forget drops a checkout from the daemon's record. Its app keeps its local
+  // data, and the checkout is recorded again — as the same app — the next time
+  // it is used.
+  rpc Forget(ForgetWorkspaceRequest) returns (ForgetWorkspaceResponse);
+
+  // CreateWorkspace makes a new checkout of an app, from the repository the
+  // workspace named is in: a jj workspace when that is a jj repository, else
+  // a git worktree. It is recorded, so it is listed, and nothing is opened or
+  // started. Its local data is a fork of the `default` namespace's the first
+  // time it is used, as any new namespace's is, unless the request says
+  // otherwise. FAILED_PRECONDITION when the app is not in version control;
+  // ALREADY_EXISTS when the app has a workspace of that name, or something is
+  // where the checkout would go. A checkout made when its data could not be
+  // set up as asked is removed again.
+  rpc CreateWorkspace(CreateWorkspaceRequest) returns (CreateWorkspaceResponse);
+
+  // ListRevisions lists what a new workspace can start from, for picking
+  // CreateWorkspaceRequest.revision: the branches of the git repository the
+  // workspace is in, local and remote, or the bookmarks of its jj repository,
+  // the most recently committed to first. Any other revision a request gives
+  // is taken as well. FAILED_PRECONDITION when the app is not in version
+  // control.
+  rpc ListRevisions(ListRevisionsRequest) returns (ListRevisionsResponse);
+
+  // RemoveWorkspace removes a checkout of an app from version control and
+  // from the disk, and forgets it: `git worktree remove`, or `jj workspace
+  // forget` and its directory. A git worktree with changes that are not
+  // committed is kept unless `force` is set; a jj workspace's changes are in
+  // its working-copy commit, which stays in the repository. The app's main
+  // checkout is never removed. FAILED_PRECONDITION while the workspace is open.
+  rpc RemoveWorkspace(RemoveWorkspaceRequest) returns (RemoveWorkspaceResponse);
+
+  // Deployed is whether a linked app has ever been deployed to Encore Cloud,
+  // as the logged-in account sees it: any rollout to an environment other
+  // than a preview one, whether or not it succeeded. Asks Encore Cloud on
+  // every call, so a caller polls it sparingly.
+  rpc Deployed(AppDeployedRequest) returns (AppDeployedResponse);
+}
+
+message ListAppsRequest {}
+
+message ListAppsResponse {
+  repeated App apps = 1;
+}
+
+message WatchAppsRequest {}
+
+// App is an app as this machine knows it.
+message App {
+  // The app's Encore Cloud id when it is linked, else the key this machine
+  // knows it by. Stable for as long as the app is not linked or unlinked.
+  string id = 1;
+  // The name to show: the name of the directory of the app's main checkout.
+  string name = 2;
+  // Whether the app is linked to Encore Cloud.
+  bool linked = 3;
+  // The checkouts of the app, by name. Empty only from Watch, where it says
+  // the app has no checkout left and is gone from the list.
+  repeated Workspace workspaces = 4;
+}
+
+// Workspace is one checkout of an app.
+message Workspace {
+  // "<app-id>#<name>", or "<app-id>" alone when the name is `default`. What
+  // every other request can name the workspace by.
+  string ref = 1;
+  // Unique within the app: what version control calls the checkout
+  // (`default` for the main one), or its directory's name when another
+  // checkout of the app already has that.
+  string name = 2;
+  string app_root = 3;
+  // "git", "jj" or "none".
+  string vcs = 4;
+  // The infra namespace the checkout's local infrastructure is isolated by.
+  string namespace = 5;
+  uint64 last_seen_unix_ms = 6;
+  // Whether the daemon has it open. The rest is zero when it does not.
+  bool open = 7;
+  // Enough for a row in a list, without a request per workspace: how many
+  // services and frontends are running, how many problems are open, and how
+  // many clients are attached.
+  uint32 running = 8;
+  uint32 problems = 9;
+  uint32 clients = 10;
+  // Where an agent reaches the daemon's MCP server. See State.mcp_url.
+  string mcp_url = 11;
+  // The id of the workspace's session, while it is open. See Session.
+  string session = 12;
+}
+
+message TrackAppRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message TrackAppResponse {
+  // The app's id: what the dashboard's URLs name it by.
+  string app_id = 1;
+  // Where the dev dashboard shows the app; empty when the daemon serves no
+  // HTTP.
+  string dashboard_url = 2;
+}
+
+message ForgetWorkspaceRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ForgetWorkspaceResponse {
+  // Whether there was a record of it to drop.
+  bool forgotten = 1;
+}
+
+message CreateWorkspaceRequest {
+  // A workspace of the app: the new checkout is of the repository it is in,
+  // and the app is where it is in this one.
+  WorkspaceRef workspace = 1;
+  // The new workspace's name: a single name without "/", "." or "..", not
+  // starting with "-", and not `default`. A git worktree is named for its directory, so with `path`
+  // given its last part is this.
+  string name = 2;
+  // What to check out: a revision (a branch, a commit, a jj revset). For git,
+  // a branch called `name` is made from it, or checked out when it exists
+  // already and this is empty or `name`; empty is HEAD. For jj, the new
+  // working-copy commit's parent; empty is the parent of the workspace's.
+  // Never starting with "-".
+  string revision = 3;
+  // Where the checkout goes, an absolute path to a directory that is not
+  // there yet. Empty is `workspaces/<app>/<name>` in Encore's home directory
+  // (`~/.encore`).
+  string path = 4;
+  // The namespace whose data the new workspace's starts as a copy of, as it
+  // is now. Empty for the `default` namespace's, on first use.
+  string copy_from = 5;
+  // Start with no data instead: databases with nothing in them.
+  bool empty = 6;
+}
+
+message CreateWorkspaceResponse {
+  Workspace workspace = 1;
+}
+
+message ListRevisionsRequest {
+  WorkspaceRef workspace = 1;
+  // At most this many, the most recent; 0 for all of them.
+  uint32 limit = 2;
+}
+
+message ListRevisionsResponse {
+  // "git" or "jj": what the names are names in.
+  string vcs = 1;
+  repeated Revision revisions = 2;
+}
+
+// Revision is a branch or a bookmark a workspace can start from.
+message Revision {
+  // What CreateWorkspaceRequest.revision takes: `main` or `origin/main` for
+  // git, `main` or `main@origin` for jj.
+  string name = 1;
+  // The remote it is of; empty for a local one.
+  string remote = 2;
+  // The commit it is at, abbreviated, and the first line of its message.
+  string commit = 3;
+  string summary = 4;
+  uint64 committed_unix_ms = 5;
+  // Whether an empty revision starts from it: git's current branch in the
+  // workspace, or a bookmark at the parent of its jj working-copy commit.
+  bool current = 6;
+}
+
+message RemoveWorkspaceRequest {
+  WorkspaceRef workspace = 1;
+  // Remove a git worktree with changes that are not committed, and lose them.
+  bool force = 2;
+  // Delete the workspace's infra namespace too, and its data, unless another
+  // of the app's workspaces uses it.
+  bool delete_data = 3;
+}
+
+message RemoveWorkspaceResponse {
+  // Whether its namespace was deleted.
+  bool data_deleted = 1;
+}
+
+message AppDeployedRequest {
+  // The app's Encore Cloud id, as App.id gives it for a linked app.
+  string app_id = 1;
+}
+
+message AppDeployedResponse {
+  bool deployed = 1;
+}

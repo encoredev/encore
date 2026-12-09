@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "google/protobuf/struct.proto";
+
+// ProductTelemetry is how a client reports how Encore is used. It is not
+// `Telemetry`, which is what an app has done. The daemon reports each event
+// under the install's anonymous id, as the CLI reports its own, and drops it
+// when telemetry is disabled. A client need not know which.
+service ProductTelemetry {
+  // Report reports one event, in the background. It is accepted whether or
+  // not the event is sent.
+  rpc Report(ReportEventRequest) returns (ReportEventResponse);
+}
+
+message ReportEventRequest {
+  // The event's name ("page.view.flow").
+  string event = 1;
+  // Free-form properties sent with the event.
+  google.protobuf.Struct properties = 2;
+  // Report the event only the first time this install sees it.
+  bool once = 3;
+}
+
+message ReportEventResponse {}

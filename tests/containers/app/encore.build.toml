@@ -1,0 +1,5 @@
+# users and accounts share an image, and billing has its own. Every image runs
+# the infra proxy: the app declares a database (fixture/db.go), though no
+# service is found using it.
+[image.core]
+services = ["users", "accounts"]

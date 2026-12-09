@@ -1,0 +1,192 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+import "encore/daemon/v3/workspaces.proto";
+
+// Cors is what an app's gateways do with the requests a browser sends
+// them: the CORS policy and CSRF check each is served with by `encore run`,
+// and how a request a page would send fares against them.
+//
+// The policies are those of the checkout's session as it serves the app,
+// its app port's origins included; a checkout no session serves has them
+// as one opened now would, on the app port its settings give. Every RPC
+// parses the app if its workspace is not open, and none serves it.
+service Cors {
+  // List gives every gateway's CORS policy, each origin and header
+  // with where it comes from.
+  rpc List(ListCorsRequest) returns (ListCorsResponse);
+
+  // Simulate runs a request a page would send through a gateway's
+  // policy, as a browser does: its preflight, if it needs one, then the
+  // request, each with the headers the gateway answers with, and why the
+  // browser refuses the answer, if it does; and what the gateway's CSRF
+  // check makes of the request (gateway ADR 0010).
+  rpc Simulate(SimulateCorsRequest) returns (SimulateCorsResponse);
+}
+
+message ListCorsRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ListCorsResponse {
+  // By gateway name.
+  repeated CorsPolicy gateways = 1;
+  // The app port the origins of the app's web surfaces are on, as
+  // "http://127.0.0.1:4000".
+  string app_url = 2;
+  // Whether a session serves the app: the policies are its. Otherwise they
+  // are as `encore run` would serve them on `app_url`.
+  bool serving = 3;
+}
+
+// A gateway's CORS policy, as `encore run` serves it.
+message CorsPolicy {
+  string gateway = 1;
+  // The app turns the gateway's CORS off: it answers no preflight and adds
+  // no CORS header, and its services answer for CORS.
+  bool off = 2;
+  // The origins a request with credentials (cookies, an Authorization
+  // header) may come from. Entries may be patterns with one `*`.
+  repeated CorsEntry origins_with_credentials = 3;
+  // The origins a request without credentials may come from; "*" for any.
+  repeated CorsEntry origins_without_credentials = 4;
+  // The request headers allowed, those every policy allows among them; "*"
+  // for any.
+  repeated CorsEntry allowed_headers = 5;
+  // The response headers exposed to the page, those every policy exposes
+  // among them; "*" for any.
+  repeated CorsEntry exposed_headers = 6;
+  // Whether a public page may reach the gateway on this machine (Private
+  // Network Access).
+  bool private_network_access = 7;
+  // The file declaring the gateway, relative to the app root: its
+  // encore.gateway.json, or the encore.service.json of the service hosting
+  // it.
+  string file = 8;
+  // Whether the gateway declares a policy, rather than having the default.
+  bool declared = 9;
+  // Its CSRF check (gateway ADR 0010).
+  CsrfCheck csrf = 10;
+}
+
+// A gateway's check of where a browser's unsafe request comes from: a page
+// of another origin is refused unless the gateway's CORS policy allows its
+// origin, the check trusts it, or the path is exempt (gateway ADR 0010).
+message CsrfCheck {
+  // The app turns the check off.
+  bool off = 1;
+  // The origins it trusts besides those the CORS policy allows.
+  repeated string trusted_origins = 2;
+  // The paths it exempts: an exact path, or every path under one ending in
+  // "/".
+  repeated string insecure_bypass_patterns = 3;
+}
+
+// An origin or header of a policy, with where it comes from.
+message CorsEntry {
+  string value = 1;
+  CorsSource source = 2;
+  // The frontend, for CORS_SOURCE_FRONTEND.
+  string frontend = 3;
+}
+
+enum CorsSource {
+  CORS_SOURCE_UNSPECIFIED = 0;
+  // The policy the gateway declares.
+  CORS_SOURCE_DECLARED = 1;
+  // Its `local` settings, which replace what they name in a local run.
+  CORS_SOURCE_LOCAL = 2;
+  // A frontend listing the gateway in its `gateways`, at its origin here.
+  CORS_SOURCE_FRONTEND = 3;
+  // The run's own origins: loopback, and the interface it listens on.
+  CORS_SOURCE_RUN = 4;
+  // What a gateway that declares no policy has.
+  CORS_SOURCE_DEFAULT = 5;
+  // The endpoints exposed on the gateway, whose headers it allows and
+  // exposes.
+  CORS_SOURCE_ENDPOINTS = 6;
+  // What every policy allows or exposes.
+  CORS_SOURCE_ALWAYS = 7;
+}
+
+message SimulateCorsRequest {
+  WorkspaceRef workspace = 1;
+  // The gateway; may be left out when the app has only one.
+  string gateway = 2;
+  // The page's origin, as "https://app.example.com".
+  string origin = 3;
+  // The request's method; GET when empty.
+  string method = 4;
+  // The headers the page sets on it.
+  repeated HttpHeader headers = 5;
+  // Sent with credentials (`credentials: "include"`): with the page's
+  // cookies, its answers allowing them.
+  bool credentials = 6;
+  // From a public page to a gateway on a private network: its preflight
+  // asks for Private Network Access.
+  bool private_network = 7;
+  // The request's path, which the CSRF check's exempt paths are matched
+  // against, written decoded; "/" when empty.
+  string path = 8;
+}
+
+message SimulateCorsResponse {
+  // The gateway's CORS is off: its services answer for CORS, so the gateway
+  // decides nothing.
+  bool off = 1;
+  // Whether the page is given the response.
+  bool allowed = 2;
+  // Why the browser refuses the request, when it does.
+  string refusal = 3;
+  // The preflight the browser sends first, when the request needs one.
+  CorsExchange preflight = 4;
+  // The request itself; unset when its preflight was refused, as it is
+  // then never sent.
+  CorsExchange request = 5;
+  // The policy it was run through.
+  CorsPolicy policy = 6;
+  // As in ListCorsResponse.
+  string app_url = 7;
+  bool serving = 8;
+  // What the gateway's CSRF check makes of the request, which concerns
+  // whether its service sees it at all rather than whether the page reads
+  // the answer (gateway ADR 0010).
+  CsrfVerdict csrf = 9;
+}
+
+// What a gateway's CSRF check makes of a request.
+message CsrfVerdict {
+  CsrfOutcome outcome = 1;
+  // Why it is not checked or refused; for CSRF_OUTCOME_EXEMPT, the pattern
+  // exempting it.
+  string detail = 2;
+}
+
+enum CsrfOutcome {
+  CSRF_OUTCOME_UNSPECIFIED = 0;
+  // Not judged: the check is off, the method is safe, the page is the
+  // gateway's own, or the browser never sends the request, its preflight
+  // being refused.
+  CSRF_OUTCOME_NOT_CHECKED = 1;
+  // From an origin the check trusts.
+  CSRF_OUTCOME_TRUSTED_ORIGIN = 2;
+  // From an origin the gateway's CORS policy allows for what it carries.
+  CSRF_OUTCOME_ALLOWED_BY_CORS = 3;
+  // From an origin not trusted, to a path the check exempts.
+  CSRF_OUTCOME_EXEMPT = 4;
+  // Refused with 403 before the service sees it.
+  CSRF_OUTCOME_REFUSED = 5;
+}
+
+// One request the browser sends and the gateway's answer.
+message CorsExchange {
+  string method = 1;
+  // The request's headers as the browser sends them.
+  repeated HttpHeader request_headers = 2;
+  // The CORS headers of the gateway's answer, Vary among them.
+  repeated HttpHeader response_headers = 3;
+  // Why the browser refuses the answer, when it does.
+  string refusal = 4;
+}

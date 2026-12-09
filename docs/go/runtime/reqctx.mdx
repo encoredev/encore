@@ -1,0 +1,324 @@
+---
+title: "sdk.encore.dev/v2/reqctx"
+toc: true
+---
+
+Package reqctx provides Request Context: typed fields that propagate with a request across every service it calls, such as the authenticated user.
+
+Declare each field once in the app as a package-level variable with a string literal name so Encore's static analyzer can recognize it:
+
+```go
+package auth
+
+// User identifies the authenticated user for a request.
+type User struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+}
+
+// CurrentUser holds the authenticated user, set by gateway middleware.
+var CurrentUser = reqctx.NewField[User]("user", reqctx.FieldConfig{})
+```
+
+Gateway middleware sets fields on incoming requests with gateway.Set, and services read them from the request context:
+
+```go
+func handleOrders(w http.ResponseWriter, r *http.Request) {
+	user, ok := auth.CurrentUser.Get(r.Context())
+	if !ok {
+		http.Error(w, "not signed in", http.StatusUnauthorized)
+		return
+	}
+	// ... fetch orders for user.ID ...
+}
+```
+
+Services can also set or clear fields for downstream calls using [Field.With](#fieldwith) and [Field.Without](#fieldwithout).
+
+## Trust
+
+External clients cannot forge Request Context fields: Encore strips incoming Request Context headers at application entry points and cryptographically signs them between containers. Services can therefore trust field values as much as they trust other services in the app.
+
+## Receiving fields
+
+Fields travel alongside trace context. Encore's OpenTelemetry propagator ([sdk.encore.dev/v2/tracing.Propagator](/go/runtime/tracing#propagator)) extracts them on an instrumented server (for example, with otelhttp). [sdk.encore.dev/v2.Run](/go/runtime/encore-dev#run) and [sdk.encore.dev/v2.Start](/go/runtime/encore-dev#start) register it as the global propagator when the app has registered none; an app with its own propagator adds Encore's to it:
+
+```go
+otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+	mine, tracing.Propagator()))
+```
+
+Uninstrumented HTTP servers can wrap their handler with [Handler](#handler) or call [Extract](#extract) directly.
+
+## Sending fields
+
+Fields are sent only to services within the same application—never to third-party endpoints—so the OpenTelemetry propagator does not inject them. Instead, wrap your HTTP transport with [sdk.encore.dev/v2/clients.Transport](/go/runtime/clients#transport), which injects fields exclusively on internal service calls:
+
+```go
+var client = &http.Client{
+	Transport: clients.Transport(http.DefaultTransport),
+}
+
+func invoices(ctx context.Context) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", env.Service("billing").URL.JoinPath("invoices").String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	return client.Do(req)
+}
+```
+
+Always build outgoing requests with the incoming request's context so both Request Context fields and trace context are preserved. Use [Inject](#inject) to attach headers manually.
+
+## Size limits
+
+Each field is serialized as unpadded base64url-encoded JSON in its own header and must remain small: at most 4 KiB per field (1 KiB for fields propagated over Pub/Sub) and 8 KiB across all fields on a request. [Field.With](#fieldwith) panics immediately if a limit is exceeded rather than letting a downstream call fail later.
+
+**Example (callAService)**
+
+Call another service with the Request Context of the request the call is made for.
+
+This example has no "Output" comment on purpose, so `go test` compiles it but does not run it: services are only reachable inside a running Encore application.
+
+```go
+package main
+
+import (
+	"context"
+	"net/http"
+
+	"sdk.encore.dev/v2/clients"
+	"sdk.encore.dev/v2/env"
+	"sdk.encore.dev/v2/reqctx"
+)
+
+// User is the user a request is made for.
+type User struct {
+	ID string `json:"id"`
+}
+
+// CurrentUser is the user a request is made for, set by the gateway.
+var CurrentUser = reqctx.NewField[User]("current-user", reqctx.FieldConfig{})
+
+func main() {
+	client := &http.Client{Transport: clients.Transport(http.DefaultTransport)}
+
+	invoices := func(ctx context.Context) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, "GET", env.Service("billing").URL.JoinPath("invoices").String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		// The transport adds the fields of ctx; by hand, it would be
+		// reqctx.Inject(ctx, req.Header).
+		return client.Do(req)
+	}
+	_, _ = invoices(CurrentUser.With(context.Background(), User{ID: "u1"}))
+}
+```
+
+## Functions
+
+### Extract
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/reqctx/reqctx.go#L227" />
+
+```go
+func Extract(ctx context.Context, header http.Header) context.Context
+```
+
+Extract returns a copy of ctx with each Request Context field header carries set, replacing the value ctx had for that field. Fields ctx has and header does not carry are kept, so if header contains no Request Context headers, ctx is returned unchanged.
+
+### Handler
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/reqctx/reqctx.go#L214" />
+
+```go
+func Handler(h http.Handler) http.Handler
+```
+
+Handler wraps h to extract incoming Request Context headers into each request's context. Use this for HTTP servers not instrumented with [sdk.encore.dev/v2/tracing.Propagator](/go/runtime/tracing#propagator), which extracts Request Context automatically.
+
+### Inject
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/reqctx/reqctx.go#L238" />
+
+```go
+func Inject(ctx context.Context, header http.Header)
+```
+
+Inject writes the Request Context fields from ctx onto header, replacing any existing Request Context headers.
+
+Only call Inject for requests sent to services within your own application so user context is not leaked to third parties. Prefer [sdk.encore.dev/v2/clients.Transport](/go/runtime/clients#transport), which injects fields automatically only for internal service calls.
+
+## Types
+
+### Field
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/reqctx/reqctx.go#L128" />
+
+```go
+type Field[T any] struct {
+	// contains filtered or unexported fields
+}
+```
+
+Field is a typed Request Context field carrying values of type T.
+
+#### Named
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/reqctx/reqctx.go#L155" />
+
+```go
+func Named[T any](name string) *Field[T]
+```
+
+Named references an existing Request Context field declared elsewhere (including in another service or language). To declare a new field, use [NewField](#newfield).
+
+The name must be a string literal so Encore can resolve it statically, and the type T is checked against the original declaration's schema. The field inherits its declaration's PubSub and Trace propagation settings.
+
+```go
+var currentUser = reqctx.Named[User]("user")
+```
+
+#### NewField
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/reqctx/reqctx.go#L140" />
+
+```go
+func NewField[T any](name string, cfg FieldConfig) *Field[T]
+```
+
+NewField declares a new Request Context field. Because Encore reads declarations statically, NewField must be called in a package-level variable declaration with a string literal name.
+
+Field names must be unique across the app and kebab-case (lowercase letters, digits, and hyphens, starting with a letter and ending with a letter or digit). The type T defines the schema that [Named](#named) references are checked against.
+
+#### Field.Get
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/reqctx/reqctx.go#L172" />
+
+```go
+func (f *Field[T]) Get(ctx context.Context) (T, bool)
+```
+
+Get returns the field's value from ctx and reports whether it was present.
+
+Each call decodes a fresh copy of the value, so callers may mutate it safely. If a value cannot be decoded as T (for example, due to a type mismatch across services), Get logs a warning once and returns the zero value and false.
+
+**Example**
+
+Read a field in a handler.
+
+```go
+package main
+
+import (
+	"fmt"
+	"net/http"
+
+	"sdk.encore.dev/v2/reqctx"
+)
+
+// User is the user a request is made for.
+type User struct {
+	ID string `json:"id"`
+}
+
+// CurrentUser is the user a request is made for, set by the gateway.
+var CurrentUser = reqctx.NewField[User]("current-user", reqctx.FieldConfig{})
+
+func main() {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		user, ok := CurrentUser.Get(r.Context())
+		if !ok {
+			http.Error(w, "not signed in", http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprintf(w, "hello, %s", user.ID)
+	}
+	http.HandleFunc("GET /hello", handler)
+}
+```
+
+#### Field.Name
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/reqctx/reqctx.go#L164" />
+
+```go
+func (f *Field[T]) Name() string
+```
+
+Name returns the field's name.
+
+#### Field.With
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/reqctx/reqctx.go#L192" />
+
+```go
+func (f *Field[T]) With(ctx context.Context, v T) context.Context
+```
+
+With returns a derived context with the field set to v for downstream calls.
+
+With panics if v cannot be marshaled to JSON, if its encoded size exceeds the per-field limit (4 KiB, or 1 KiB when PubSub is enabled), or if total Request Context size exceeds 8 KiB. For [Named](#named) fields, the limit from the declaration applies when declared in the same binary.
+
+**Example**
+
+Set a field for the calls made with a context.
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"sdk.encore.dev/v2/reqctx"
+)
+
+// Tenant is the tenant a request is made for, recorded on its spans to find
+// its traces by.
+var Tenant = reqctx.NewField[string]("current-tenant", reqctx.FieldConfig{Trace: true})
+
+func main() {
+	ctx := Tenant.With(context.Background(), "acme")
+	tenant, _ := Tenant.Get(ctx)
+	fmt.Println(tenant)
+}
+```
+
+Output:
+
+```text
+acme
+```
+
+#### Field.Without
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/reqctx/reqctx.go#L206" />
+
+```go
+func (f *Field[T]) Without(ctx context.Context) context.Context
+```
+
+Without returns a derived context with this field removed for downstream calls.
+
+### FieldConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/reqctx/reqctx.go#L103" />
+
+```go
+type FieldConfig struct {
+	// PubSub propagates this field on Pub/Sub messages published with it set,
+	// making it available in subscription handlers' contexts. Disabled by
+	// default.
+	//
+	// Because Pub/Sub attributes have tighter size limits (1 KiB on GCP
+	// Pub/Sub), fields with PubSub enabled are limited to 1 KiB encoded
+	// instead of 4 KiB.
+	PubSub bool
+
+	// Trace attaches the field's JSON value to request spans as the attribute
+	// "encore.ctx.<name>". Use for searchable identifiers such as tenant IDs;
+	// never enable on sensitive values or secrets.
+	Trace bool
+
+	// Tags attaches key/value metadata for policy evaluation (for example,
+	// {"data": "pci"}). Up to 32 tags may be specified. Keys and values may
+	// contain lowercase letters, digits, "_", and "-" (up to 63 characters),
+	// and keys must start with a letter; keys starting with "encore" are
+	// reserved. Must be a map literal of string literals; tags are not visible
+	// at runtime.
+	Tags map[string]string
+}
+```
+
+FieldConfig configures how a Request Context field propagates. Encore reads it statically from the declaration, so all fields must be constants.

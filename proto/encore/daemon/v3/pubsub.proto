@@ -1,0 +1,350 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+
+// PubSub is the app's local Pub/Sub broker: the messages queued on each of
+// the app's subscriptions, and the history of what was published. The broker
+// belongs to the workspace's infra namespace and keeps its messages on disk,
+// so none of this needs the workspace to be open: a subscription can be
+// paused, or a message discarded, before the app starts again.
+//
+// Topics and subscriptions are named as the app declares them. A message is
+// named by its id: the one its publisher was given (what `publish()`
+// returned), or the broker's own (16 hex digits).
+//
+// A message is at most 10 MiB, and a larger one is refused, never
+// truncated.
+service PubSub {
+  // ListTopics lists the topics the app declares, each with its
+  // subscriptions and what waits on each.
+  rpc ListTopics(ListPubSubTopicsRequest) returns (ListPubSubTopicsResponse);
+
+  // ListQueued lists a page of the messages a subscription is not done
+  // with: in flight first, then waiting in delivery order, retrying by when
+  // each is due, and dead.
+  rpc ListQueued(ListQueuedPubSubMessagesRequest) returns (ListQueuedPubSubMessagesResponse);
+
+  // History lists the messages published, newest first, with where each
+  // stands on each subscription. Messages are kept for at most 7 days after
+  // every subscription is done with them: the oldest go sooner once a
+  // namespace's history passes 1 GiB.
+  rpc History(PubSubHistoryRequest) returns (PubSubHistoryResponse);
+
+  // GetMessage returns one message: its body and attributes, and every
+  // delivery attempt on every subscription.
+  rpc GetMessage(GetPubSubMessageRequest) returns (PubSubMessage);
+
+  // Publish publishes a message to a topic, as the app's own code would.
+  // With the workspace open, a subscriber that is not running is started.
+  rpc Publish(PublishPubSubMessageRequest) returns (PublishPubSubMessageResponse);
+
+  // Pause stops delivery to a subscription, or to every subscription of a
+  // topic. Messages published meanwhile still queue, and deliveries in
+  // flight finish. A pause is kept until resumed, the app restarting or
+  // not.
+  rpc Pause(PausePubSubRequest) returns (PausePubSubResponse);
+
+  // Resume undoes Pause. A subscription whose topic is paused stays paused
+  // until the topic is resumed.
+  rpc Resume(ResumePubSubRequest) returns (ResumePubSubResponse);
+
+  // Discard deletes queued messages. One in flight is discarded once its
+  // attempt ends, however it ends.
+  rpc Discard(DiscardPubSubMessagesRequest) returns (DiscardPubSubMessagesResponse);
+
+  // Release makes dead messages (and retrying ones) wait again, their
+  // attempts counted from zero: what to do once the bug that killed them is
+  // fixed.
+  rpc Release(ReleasePubSubMessagesRequest) returns (ReleasePubSubMessagesResponse);
+
+  // Purge drops history: the messages every subscription is done with.
+  // Clearing telemetry leaves them alone.
+  rpc Purge(PurgePubSubHistoryRequest) returns (PurgePubSubHistoryResponse);
+}
+
+// PubSubMessageState is where a message stands on one subscription.
+enum PubSubMessageState {
+  PUB_SUB_MESSAGE_STATE_UNSPECIFIED = 0;
+  // Queued, to be delivered as soon as the subscriber is ready.
+  PUB_SUB_MESSAGE_STATE_WAITING = 1;
+  // Queued, held until a time: a failed attempt's backoff.
+  PUB_SUB_MESSAGE_STATE_RETRYING = 2;
+  // With the subscriber, which has not yet acked or failed it.
+  PUB_SUB_MESSAGE_STATE_IN_FLIGHT = 3;
+  // Failed as many times as the subscription's retry policy allows: a dead
+  // letter, kept until released or discarded.
+  PUB_SUB_MESSAGE_STATE_DEAD = 4;
+  // Processed.
+  PUB_SUB_MESSAGE_STATE_ACKED = 5;
+  // Deleted from the queue by request.
+  PUB_SUB_MESSAGE_STATE_DISCARDED = 6;
+  // Queued for longer than the subscription's message retention.
+  PUB_SUB_MESSAGE_STATE_EXPIRED = 7;
+}
+
+// PubSubAttemptOutcome is how a delivery attempt ended.
+enum PubSubAttemptOutcome {
+  // Not yet: the attempt is in flight.
+  PUB_SUB_ATTEMPT_OUTCOME_UNSPECIFIED = 0;
+  // The handler succeeded.
+  PUB_SUB_ATTEMPT_OUTCOME_ACKED = 1;
+  // The handler failed.
+  PUB_SUB_ATTEMPT_OUTCOME_FAILED = 2;
+  // The handler did not finish in time.
+  PUB_SUB_ATTEMPT_OUTCOME_TIMED_OUT = 3;
+  // The subscriber's service went away first. Not counted against the
+  // retry policy.
+  PUB_SUB_ATTEMPT_OUTCOME_INTERRUPTED = 4;
+}
+
+message ListPubSubTopicsRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ListPubSubTopicsResponse {
+  // Sorted by name.
+  repeated PubSubTopicInfo topics = 1;
+}
+
+message PubSubTopicInfo {
+  string name = 1;
+  // Every subscription of the topic is paused.
+  bool paused = 2;
+  // Sorted by name.
+  repeated PubSubSubscriptionInfo subscriptions = 3;
+  string doc = 4;
+  // Whether the topic is ordered: each message is published with an ordering
+  // key, and the messages sharing a key are delivered in order, one at a
+  // time.
+  bool ordered = 5;
+  // Set when the topic is on an NSQ Encore doesn't run, as the app's
+  // [resources.pubsub] or [pubsub] default-broker settings put it: the
+  // broker knows nothing of it, so its subscriptions have no counts, and
+  // the actions on it are refused.
+  PubSubTopicRemap remapped = 6;
+}
+
+// PubSubTopicRemap says where a topic on an NSQ Encore doesn't run is.
+message PubSubTopicRemap {
+  // Its name on the NSQ.
+  string topic = 1;
+  // The nsqds ("host:port") or nsqlookupds ("http://host:port").
+  repeated string hosts = 2;
+  // What puts it there, as "[resources.pubsub]".
+  string by = 3;
+}
+
+message PubSubSubscriptionInfo {
+  string name = 1;
+  // The service whose handler processes its messages.
+  string service = 2;
+  // Paused itself. Its topic being paused pauses it too: see
+  // PubSubTopicInfo.paused.
+  bool paused = 3;
+  // How many connections of the subscriber consume it now.
+  uint32 consumers = 4;
+  uint64 waiting = 5;
+  uint64 retrying = 6;
+  uint64 in_flight = 7;
+  uint64 dead = 8;
+  // When the oldest message it is not done with was published.
+  optional uint64 oldest_unix_ms = 9;
+  // Was max_retries.
+  reserved 10;
+  // How many times a message is delivered, the first time included, before
+  // it is a dead letter.
+  uint32 max_attempts = 12;
+  // How long a queued message is kept before it expires.
+  uint64 retention_seconds = 11;
+}
+
+message ListQueuedPubSubMessagesRequest {
+  WorkspaceRef workspace = 1;
+  string topic = 2;
+  string subscription = 3;
+  // Only messages in these states; any state a queued message can be in
+  // when empty.
+  repeated PubSubMessageState states = 4;
+  uint32 offset = 5;
+  // At most this many; 0 for the default (100). At most 1000.
+  uint32 limit = 6;
+}
+
+message ListQueuedPubSubMessagesResponse {
+  repeated QueuedPubSubMessage messages = 1;
+  // How many messages match, on every page.
+  uint64 total = 2;
+}
+
+message QueuedPubSubMessage {
+  // Its publisher's id, or the broker's when it has none.
+  string id = 1;
+  // The broker's id (16 hex digits).
+  string broker_id = 2;
+  PubSubMessageState state = 3;
+  // The attempts its subscriber has been told of.
+  uint32 attempts = 4;
+  uint64 published_unix_ms = 5;
+  uint64 size = 6;
+  // When a retrying message is due, or by when one in flight must be
+  // finished.
+  optional uint64 due_unix_ms = 7;
+  // In flight, and to be discarded when its attempt ends.
+  bool discarding = 8;
+  // The start of its payload, as text.
+  string preview = 9;
+  // The ordering key it was published with, on an ordered topic.
+  optional string ordering_key = 10;
+}
+
+message PubSubHistoryRequest {
+  WorkspaceRef workspace = 1;
+  // Only messages published to this topic.
+  string topic = 2;
+  // Only messages published to this subscription of `topic`.
+  string subscription = 3;
+  // Only messages older than this one: what paging back passes.
+  string before = 4;
+  // At most this many; 0 for the default (100). At most 1000.
+  uint32 limit = 5;
+}
+
+message PubSubHistoryResponse {
+  // Newest first.
+  repeated PubSubMessageSummary messages = 1;
+}
+
+message PubSubMessageSummary {
+  // Its publisher's id, or the broker's when it has none.
+  string id = 1;
+  // The broker's id (16 hex digits).
+  string broker_id = 2;
+  string topic = 3;
+  uint64 published_unix_ms = 4;
+  // The message's size as the broker stores it.
+  uint64 size = 5;
+  // One for each subscription it was published to, by name.
+  repeated PubSubDelivery deliveries = 6;
+  // The start of its payload, as text.
+  string preview = 7;
+  // The ordering key it was published with, on an ordered topic.
+  optional string ordering_key = 8;
+}
+
+// PubSubDelivery is a message on one subscription.
+message PubSubDelivery {
+  string subscription = 1;
+  PubSubMessageState state = 2;
+  // The attempts its subscriber has been told of.
+  uint32 attempts = 3;
+  // When a retrying message is due.
+  optional uint64 due_unix_ms = 4;
+  uint64 updated_unix_ms = 5;
+  // Every attempt, oldest first. Only GetMessage fills this in.
+  repeated PubSubAttempt attempt_log = 6;
+}
+
+message PubSubAttempt {
+  // Counts the subscription's attempts from 1, across releases.
+  uint32 n = 1;
+  // The attempt number the handler was told: a release starts it over.
+  uint32 attempt = 2;
+  uint64 started_unix_ms = 3;
+  optional uint64 ended_unix_ms = 4;
+  PubSubAttemptOutcome outcome = 5;
+}
+
+message GetPubSubMessageRequest {
+  WorkspaceRef workspace = 1;
+  // Its publisher's id or the broker's.
+  string id = 2;
+}
+
+message PubSubMessage {
+  PubSubMessageSummary summary = 1;
+  // The attributes it was published with.
+  map<string, string> attrs = 2;
+  // The payload as published: JSON.
+  bytes body = 3;
+}
+
+message PublishPubSubMessageRequest {
+  WorkspaceRef workspace = 1;
+  string topic = 2;
+  // The payload: JSON, as the topic's message type.
+  bytes body = 3;
+  map<string, string> attrs = 4;
+  // Its ordering key: one for an ordered topic, none for any other.
+  optional string ordering_key = 5;
+}
+
+message PublishPubSubMessageResponse {
+  // The message's id.
+  string id = 1;
+  // The subscriptions it was delivered to, sorted: those whose filter it
+  // matches.
+  repeated string subscriptions = 2;
+}
+
+message PausePubSubRequest {
+  WorkspaceRef workspace = 1;
+  string topic = 2;
+  // The subscription to pause; empty pauses the whole topic.
+  string subscription = 3;
+}
+
+message PausePubSubResponse {}
+
+message ResumePubSubRequest {
+  WorkspaceRef workspace = 1;
+  string topic = 2;
+  // The subscription to resume; empty resumes the whole topic.
+  string subscription = 3;
+}
+
+message ResumePubSubResponse {}
+
+message DiscardPubSubMessagesRequest {
+  WorkspaceRef workspace = 1;
+  string topic = 2;
+  // The subscription to discard from; empty discards from each of the
+  // topic's.
+  string subscription = 3;
+  // These messages; every message when empty.
+  repeated string ids = 4;
+  // Messages in these states; any queued state when empty.
+  repeated PubSubMessageState states = 5;
+}
+
+message DiscardPubSubMessagesResponse {
+  // How many were discarded, or will be once in flight no more.
+  uint64 count = 1;
+}
+
+message ReleasePubSubMessagesRequest {
+  WorkspaceRef workspace = 1;
+  string topic = 2;
+  // The subscription to release from; empty releases from each of the
+  // topic's.
+  string subscription = 3;
+  // These messages; every message when empty.
+  repeated string ids = 4;
+  // Messages in these states (dead, retrying); both when empty.
+  repeated PubSubMessageState states = 5;
+}
+
+message ReleasePubSubMessagesResponse {
+  uint64 count = 1;
+}
+
+message PurgePubSubHistoryRequest {
+  WorkspaceRef workspace = 1;
+  // Only this topic's history; every topic's when empty.
+  string topic = 2;
+}
+
+message PurgePubSubHistoryResponse {
+  uint64 count = 1;
+}

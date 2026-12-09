@@ -1,0 +1,30 @@
+# The fixture's check spec: `encore check < check.txt` from this directory.
+
+curl /users -f -s -i -X POST -H 'Content-Type: application/json' -d '{"name":"grace","email":"grace@example.com"}'
+curl /login -f -s -i -X POST
+curl /files/docs/a/b.txt -f -s
+curl /users/1 -f -s -i -H 'Accept-Language: sv'
+curl /users?q=grace -f -s
+curl /hook -f -s -X POST
+curl /orders -f -s -X POST -H 'Content-Type: application/json' -d '{"item":"tea"}'
+curl /orders -f -s
+
+curl /orders/customers -f -s
+
+# A body's member named __proto__ is a member, not the object's prototype.
+curl /tags -f -s -X POST -H 'Content-Type: application/json' -d '{"meta":{"__proto__":{"admin":true},"constructor":1}}'
+# Cookies read back as they were set: /recall is sent what /remember set.
+curl /remember -f -s -i -X POST
+curl /recall -f -s -b 'token=abc+/==; seen=2026-01-02T15:04:05.000Z; note=a%20b%3Bc%25'
+
+# What the framework answers a request it refuses: each error's status and
+# body, so --no-fail.
+curl /users -s -i -X POST -H 'Content-Type: application/json' -d '{"name":"","email":"ada@example.com"}' --no-fail
+curl /users -s -i -X POST -H 'Content-Type: application/json' -d '{"name":' --no-fail
+curl /users -s -i -X POST -H 'Content-Type: application/json' -d '{"name":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","email":"ada@example.com"}' --no-fail
+curl /users/99 -s -i --no-fail
+# A stream is connected to with a WebSocket, which curl is none.
+curl /sum -s -i --no-fail
+
+# The users service's streams, called with the client Encore generates of it.
+curl /orders/streams -f -s

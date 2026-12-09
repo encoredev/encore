@@ -1,0 +1,12 @@
+=== [1/4] curl / -f -s ===
+Hello, Encore!
+--- exit: 0 ---
+=== [2/4] curl /users/grace -f -s -X POST ===
+added grace
+--- exit: 0 ---
+=== [3/4] curl /files/x.txt -f -s -X PUT -d hello ===
+stored x.txt
+--- exit: 0 ---
+=== [4/4] curl /files/x.txt -f -s ===
+hello
+--- exit: 0 ---

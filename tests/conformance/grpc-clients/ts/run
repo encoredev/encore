@@ -1,0 +1,37 @@
+#!/bin/sh
+# Runs the TypeScript driver against $CONFORMANCE_TARGET under the runtime
+# named by the argument, `bun` or `node`: the transcript on stdout, all else
+# on stderr. It needs the SDK's runtime and dist built
+# (`cargo xtask build-ts-runtime`).
+set -e
+cd "$(dirname "$0")"
+runtime="${1:?usage: run bun|node}"
+
+# Service discovery gives the service `conformance` $CONFORMANCE_URL, so the
+# driver's calls are calls to one of the app's services.
+ENCORE_RUNTIME_CONFIG=$(cat <<JSON
+{
+  "environment": {"app_id": "conformance", "app_slug": "conformance", "env_id": "test", "env_name": "test", "env_type": "development", "cloud": "local"},
+  "deployment": {
+    "deploy_id": "conformance",
+    "hosted_services": [{"name": "driver"}],
+    "service_discovery": {"services": {"conformance": {"base_url": "$CONFORMANCE_URL"}}}
+  }
+}
+JSON
+)
+export ENCORE_RUNTIME_CONFIG
+export ENCORE_TEST=0
+if [ -z "$NODE_EXTRA_CA_CERTS" ] && [ -n "$CONFORMANCE_CA" ]; then
+  export NODE_EXTRA_CA_CERTS="$CONFORMANCE_CA"
+fi
+
+bun install --silent >&2
+case "$runtime" in
+  bun) exec bun run driver.ts ;;
+  node)
+    node_modules/.bin/tsc -p tsconfig.json >&2
+    exec node dist/driver.js
+    ;;
+  *) echo "run: the runtime is bun or node, not $runtime" >&2; exit 2 ;;
+esac

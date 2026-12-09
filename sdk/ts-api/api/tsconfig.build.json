@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "exclude": ["dist/**", "node_modules/**", "**/*.test.ts", "testdata/**"],
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": false,
+    "types": ["node"]
+  }
+}

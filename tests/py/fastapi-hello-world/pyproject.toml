@@ -1,0 +1,20 @@
+[project]
+name = "fastapi-hello-world"
+version = "0.1.0"
+description = "Encore Python (FastAPI) example with a SQL database and an object-storage bucket"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi",
+    "encore-dev",
+]
+
+[dependency-groups]
+dev = ["hypothesis>=6.141.1", "pytest>=8", "pytest-asyncio>=0.24"]
+
+# Use the local pure Python SDK with the separately built native runtime.
+[tool.uv.sources]
+encore-dev = { path = "../../../sdk/py/infra", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

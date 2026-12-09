@@ -1,0 +1,776 @@
+---
+title: "encore.gateway"
+toc: true
+---
+
+Gateway middleware for public requests served by an Encore application.
+
+Middleware authenticates, authorizes, rate-limits, logs, or meters requests
+before they reach a service and after they return.
+
+A gateway with middleware is hosted by a service that declares a `gateway`
+section in its `encore.service.json`. That section accepts the same options
+as `encore.gateway.json` except `name` (the gateway takes the service's
+name):
+
+```json
+{
+    "name": "edge",
+    "lang": "python",
+    "gateway": {}
+}
+```
+
+The service's program serves the gateway with its middleware and nothing else.
+Like any service, it can declare its own secrets, caches, databases, topics,
+and configs, and call other services.
+
+Example:
+
+```python
+import asyncio
+from dataclasses import dataclass
+
+import encore
+from encore import gateway, reqctx
+from encore.errs import ErrCode
+from encore.gateway import match
+
+@dataclass
+class User:
+    id: str
+
+current_user = reqctx.Field[User]("user")
+
+class Auth(gateway.Middleware):
+    match = match.path_prefix("/api")
+
+    async def on_request(self, req: gateway.Request) -> None:
+        user = await verify(req.header("authorization"))
+        if user is None:
+            raise gateway.reject(ErrCode.UNAUTHENTICATED, "invalid token")
+        req.set(current_user, user)
+
+async def main() -> None:
+    await encore.start()
+    await gateway.serve(Auth())
+
+asyncio.run(main())
+```
+
+**Hooks**
+
+Subclass [`Middleware`](/py/runtime/gateway#middleware) and implement only the hooks you need:
+
+- `on_request`: Runs before the request is forwarded. Can modify headers,
+  set Request Context fields, or respond immediately to short-circuit
+  forwarding.
+- `on_request_body` and `on_response_body`: Observe each body chunk as
+  it streams through.
+- `on_response`: Runs before response headers are written to the client,
+  allowing header edits.
+- `on_complete`: Runs out-of-band after the request finishes; ideal for
+  logging, metrics, or billing.
+
+All hooks are `async` methods. A middleware is invoked only for requests
+that satisfy its [`match`](/py/runtime/gateway-match) condition. Encore evaluates [`match`](/py/runtime/gateway-match) before a
+request reaches Python, so unmatched requests incur no Python overhead,
+and middleware that only implements `on_complete` adds no latency to the
+request path. Headers, query parameters, and cookies are passed into Python
+lazily as a hook reads them.
+
+Middleware only sees public requests routed by the gateway. Service-to-service
+calls, Pub/Sub pushes, and unexposed paths bypass middleware. CORS preflight
+requests are also handled by the gateway unless CORS is disabled
+(`"cors": false`), in which case they are routed like normal requests.
+
+**Answering a request**
+
+Returning from `on_request` forwards the request. Raising a [`Rejection`](/py/runtime/gateway#rejection)
+answers it immediately: [`reject`](/py/runtime/gateway#reject) returns an Encore API error, and [`respond`](/py/runtime/gateway#respond)
+returns a custom HTTP response. Raising an [`encore.errs.APIError`](/py/runtime/errs#apierror) behaves
+like [`reject`](/py/runtime/gateway#reject). Any other exception, or a hook timeout, fails the hook and
+is handled according to `on_error`: [`ErrorPolicy.FAIL_CLOSED`](/py/runtime/gateway#errorpolicy) rejects the
+request, while [`ErrorPolicy.FAIL_OPEN`](/py/runtime/gateway#errorpolicy) lets it proceed.
+
+**Request Context**
+
+`on_request` can set [`encore.reqctx`](/py/runtime/reqctx) fields with [`Request.set`](/py/runtime/gateway#requestset). Downstream
+middleware, the target service, and any services it calls with the request's
+context can read them via `field.get()` (clients cannot set these fields).
+Every hook runs in the request's context and can read fields with
+`field.get()` or [`Request.get`](/py/runtime/gateway#requestget); `on_complete` sees the fields as they
+were forwarded.
+
+**Concurrency**
+
+Hooks run on the event loop where [`serve`](/py/runtime/gateway#serve) is awaited. For a given request,
+a middleware's hooks run sequentially in lifecycle order; hooks for
+different requests run concurrently. Avoid blocking the event loop—run
+blocking work in a thread with `asyncio.to_thread`. To cap concurrency
+for downstream calls, use an `asyncio.Semaphore` inside the hook.
+
+If Python falls far behind incoming traffic, the gateway rejects hooks it
+cannot queue rather than buffering unboundedly, handling them according to
+`on_error`.
+
+While a hook runs, the request's trace and Request Context are active:
+spans started inside the hook attach to the request trace, `field.get()`
+reads the request's fields, and outgoing service calls propagate both
+(including fields set so far in `on_request`).
+
+## Classes
+
+### Completed
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L824" />
+
+```python
+class Completed:
+    def __init__(
+        self,
+        request: Request,
+        status: Optional[int],
+        rejected_by: Optional[str],
+        error: Optional[str],
+        received: datetime,
+        duration: timedelta,
+        upstream_duration: Optional[timedelta],
+        request_body_size: int,
+        response_body_size: int,
+    ) -> None: ...
+```
+
+Summary of a completed request passed to `on_complete`.
+
+**Attributes**
+
+- `request` ([`Request`](/py/runtime/gateway#request)): The request with the headers and Request Context fields as
+  forwarded, along with any `state` set by earlier hooks.
+- `status` (`Optional[int]`): The HTTP status code sent to the client, or `None` if no
+  response was sent (for example, if the client disconnected early).
+- `rejected_by` (`Optional[str]`): The name of the middleware that answered the request,
+  `"gateway"` if the gateway answered it directly (such as for an
+  unmatched route), or `None` if the upstream service answered.
+- `error` (`Optional[str]`): Description of why the request failed (such as a failed hook or
+  unreachable upstream), or `None` if no error occurred.
+- `received` (`datetime`): Timestamp when the gateway received the request.
+- `duration` (`timedelta`): Total time taken by the gateway to handle the request.
+- `upstream_duration` (`Optional[timedelta]`): Time taken by the upstream service, or `None` if
+  the request was not forwarded.
+- `request_body_size` (`int`): Size of the request body in bytes.
+- `response_body_size` (`int`): Size of the response body in bytes.
+
+### ErrorPolicy
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L172" />
+
+```python
+class ErrorPolicy(Enum)
+```
+
+How the gateway handles an `on_request` hook failure or timeout.
+
+A hook fails if it times out or raises an exception other than [`Rejection`](/py/runtime/gateway#rejection)
+or [`encore.errs.APIError`](/py/runtime/errs#apierror).
+
+**Attributes**
+
+- `FAIL_CLOSED`: Reject the request (the default). Returns 503 Service
+  Unavailable if the hook timed out or could not be dispatched to
+  Python (allowing clients to retry), and 500 Internal Server Error
+  otherwise. Use for security-critical middleware such as
+  authentication.
+- `FAIL_OPEN`: Forward the request unchanged as if the hook had succeeded.
+  Use for non-critical middleware such as a best-effort rate limiter.
+
+### Hook
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L192" />
+
+```python
+class Hook(Flag)
+```
+
+Later middleware hooks that can be skipped with [`Request.skip`](/py/runtime/gateway#requestskip).
+
+`on_request` is not included because it is the hook that calls
+[`Request.skip`](/py/runtime/gateway#requestskip).
+
+**Attributes**
+
+- `REQUEST_BODY`: `on_request_body`.
+- `RESPONSE`: `on_response`.
+- `RESPONSE_BODY`: `on_response_body`.
+- `COMPLETE`: `on_complete`.
+
+### Middleware
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L262" />
+
+```python
+class Middleware
+```
+
+Base class for gateway middleware that runs on public requests.
+
+Subclasses override only the hooks they need; unimplemented hooks incur no
+overhead. Each middleware runs only for requests matching [`match`](/py/runtime/gateway-match).
+Middleware runs in the order passed to [`serve`](/py/runtime/gateway#serve): each `on_request` sees
+header edits from earlier middleware, and `on_response` hooks run in
+reverse order for middleware that allowed the request through.
+
+Settings can be defined as class attributes (with the defaults below) or
+overridden per instance in `__init__`:
+
+```python
+class RateLimit(gateway.Middleware):
+    def __init__(self, name: str, prefix: str) -> None:
+        self.name = name
+        self.match = match.path_prefix(prefix)
+
+    async def on_request(self, req: gateway.Request) -> None: ...
+```
+
+Subclasses are validated at class definition time and instance settings are
+validated when assigned: methods starting with `on_` must be valid
+`async` hooks, and `name` must be kebab-case. [`serve`](/py/runtime/gateway#serve) performs
+whole-gateway validation, checking that every middleware defines at least
+one hook and has a unique name.
+
+**Attributes**
+
+- `name` (`Optional[str]`): Kebab-case identifier for this middleware in logs, traces, and
+  [`Completed.rejected_by`](/py/runtime/gateway#completed). Must be unique within the gateway.
+  Defaults to the class name in kebab-case (for example,
+  `RateLimit` becomes `rate-limit`).
+- `match` (`Optional[Matcher]`): Optional matcher selecting which requests invoke this
+  middleware. Matches all requests when `None`.
+- `timeout` (`timedelta`): Maximum duration for `on_request` and `on_response`,
+  measured from when the gateway dispatches the hook to Python.
+  Hooks that exceed the timeout are cancelled and handled by
+  `on_error` (failing closed returns 503). Queued hooks that expire
+  before running are skipped. When a hook fails or times out, its
+  header edits and Request Context changes are discarded, and
+  `state` reverts to the object reference it held before the hook
+  (see [`Request.state`](/py/runtime/gateway#requeststate)).
+- `on_error` ([`ErrorPolicy`](/py/runtime/gateway#errorpolicy)): Policy for handling `on_request` failures and timeouts.
+
+#### Middleware.on_request
+
+```python
+async def on_request(self, req: Request) -> None
+```
+
+Run before the request is forwarded to the upstream service.
+
+May edit request headers ([`Request.set_header`](/py/runtime/gateway#requestset_header)), set Request Context
+fields ([`Request.set`](/py/runtime/gateway#requestset)), add span attributes ([`Request.set_attributes`](/py/runtime/gateway#requestset_attributes)),
+and skip later hooks ([`Request.skip`](/py/runtime/gateway#requestskip)). Returning lets the request
+proceed. Raising a [`Rejection`](/py/runtime/gateway#rejection) or [`encore.errs.APIError`](/py/runtime/errs#apierror) answers the
+request immediately without calling later middleware or forwarding it.
+Any other exception fails the hook and is handled according to
+`on_error`.
+
+#### Middleware.on_request_body
+
+```python
+async def on_request_body(self, req: Request, chunk: bytes, end: bool) -> None
+```
+
+Observe each chunk of the request body as it is forwarded.
+
+`end` is `True` on the final chunk. This hook is read-only and does
+not block or alter forwarding. Under heavy load, chunks that cannot be
+processed in time are dropped and logged.
+
+#### Middleware.on_response
+
+```python
+async def on_response(self, req: Request, resp: Response) -> None
+```
+
+Run with the response status and headers before they are sent.
+
+May edit response headers ([`Response.set_header`](/py/runtime/gateway#responseset_header)) before they are
+written to the client.
+
+#### Middleware.on_response_body
+
+```python
+async def on_response_body(self, req: Request, chunk: bytes, end: bool) -> None
+```
+
+Observe each chunk of the response body as it is sent.
+
+Behaves like `on_request_body` for the response stream.
+
+#### Middleware.on_complete
+
+```python
+async def on_complete(self, done: Completed) -> None
+```
+
+Run out-of-band after the request completes.
+
+Called for every matched request (including requests rejected by
+another middleware), making it suitable for logging, metrics, and
+billing. Under heavy load, completions that cannot be processed in time
+are dropped and logged.
+
+### Request
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L449" />
+
+```python
+class Request:
+    def __init__(self) -> None: ...
+```
+
+A public HTTP request passed to a middleware's hooks.
+
+Created by Encore; the same instance is passed to all of a middleware's
+hooks for a given request. Headers, query parameters, and cookies are read
+lazily and reflect edits made by earlier middleware as well as this
+middleware. Encore's internal `x-encore-*` headers are never exposed.
+Mutations are only permitted during `on_request` and raise
+`RuntimeError` in other hooks.
+
+**Attributes**
+
+- `id`: Identifier unique among requests currently in flight.
+
+#### Request.__init__
+
+Disallow direct instantiation; Encore creates Request objects.
+
+#### Request.method
+
+```python
+@property
+def method(self) -> str
+```
+
+The HTTP method in uppercase.
+
+#### Request.host
+
+```python
+@property
+def host(self) -> Optional[str]
+```
+
+The target host from the request, or `None`.
+
+#### Request.path
+
+```python
+@property
+def path(self) -> str
+```
+
+The raw request path as sent by the client (not percent-decoded, without query string).
+
+#### Request.service
+
+```python
+@property
+def service(self) -> str
+```
+
+The target service the gateway routes this request to.
+
+#### Request.route
+
+```python
+@property
+def route(self) -> str
+```
+
+The matched route template, such as `/users/{id}`.
+
+#### Request.path_param
+
+```python
+def path_param(self, name: str) -> str
+```
+
+Return the raw (not percent-decoded) value of path parameter `name`.
+
+**Raises**
+
+- `KeyError`: If the matched route has no parameter named `name`.
+
+#### Request.client_ip
+
+```python
+@property
+def client_ip(self) -> Optional[IPAddress]
+```
+
+The client's IP address as seen by the gateway, or `None` if unknown.
+
+#### Request.header
+
+```python
+def header(self, name: str) -> Optional[str]
+```
+
+Return the first value of request header `name` (case-insensitive), or `None`.
+
+#### Request.header_values
+
+```python
+def header_values(self, name: str) -> list[str]
+```
+
+Return all values of request header `name` (case-insensitive), in order.
+
+#### Request.query
+
+```python
+def query(self, name: str) -> Optional[str]
+```
+
+Return the first percent-decoded value of query parameter `name`, or `None`.
+
+#### Request.query_values
+
+```python
+def query_values(self, name: str) -> list[str]
+```
+
+Return all percent-decoded values of query parameter `name`, in order.
+
+#### Request.cookie
+
+```python
+def cookie(self, name: str) -> Optional[str]
+```
+
+Return the value of cookie `name` from the request's `Cookie` headers, or `None`.
+
+#### Request.span_context
+
+```python
+@property
+def span_context(self) -> SpanContext
+```
+
+The gateway's span context for this request.
+
+Spans started by hooks are children of this context. Returns an invalid
+`SpanContext` when the request is not traced.
+
+#### Request.set_header
+
+```python
+def set_header(self, name: str, value: str) -> None
+```
+
+Set request header `name` to `value`, replacing any existing values.
+
+Visible to subsequent middleware and the target service. Raises
+`ValueError` for protected headers (`x-encore-*`, trace context,
+HTTP framing headers such as `content-length`, and CORS headers).
+
+#### Request.add_header
+
+```python
+def add_header(self, name: str, value: str) -> None
+```
+
+Append `value` to request header `name` without removing existing values.
+
+Subject to the same protected-header restrictions as [`Request.set_header`](/py/runtime/gateway#requestset_header).
+
+#### Request.del_header
+
+```python
+def del_header(self, name: str) -> None
+```
+
+Remove all values of request header `name`.
+
+Subject to the same protected-header restrictions as [`Request.set_header`](/py/runtime/gateway#requestset_header).
+
+#### Request.set_attributes
+
+```python
+def set_attributes(self, attributes: Mapping[str, AttributeValue]) -> None
+```
+
+Attach attributes to the request's gateway span (e.g., user or tenant ID).
+
+Never attach secrets or other sensitive values.
+
+**Raises**
+
+- `TypeError`: If any key is not a `str` or any value is not a
+  `str`, `bool`, `int`, or `float`.
+
+#### Request.skip
+
+```python
+def skip(self, hooks: Hook) -> None
+```
+
+Skip the specified later `hooks` of this middleware for the current request.
+
+For example, skip `Hook.RESPONSE` when a request has no session.
+
+#### Request.get
+
+```python
+def get(self, field: Field[_T]) -> Optional[_T]
+```
+
+Return the value of Request Context `field` for this request, or `None` if unset.
+
+Reflects values set by earlier middleware or this middleware. Inside a
+hook, `field.get()` returns the same value. Values that fail to
+decode as the field's type are treated as unset.
+
+#### Request.set
+
+```python
+def set(self, field: Field[_T], value: _T) -> None
+```
+
+Set Request Context `field` to `value` for this request.
+
+Visible via `field.get()` to subsequent middleware, the target
+service, any downstream services it calls with the request context, and
+calls made from this hook afterward:
+
+```python
+current_user = reqctx.Field[User]("user")
+
+class Auth(gateway.Middleware):
+    async def on_request(self, req: gateway.Request) -> None:
+        ...
+        req.set(current_user, User(id=claims["sub"]))
+```
+
+Only allowed in `on_request`. Changes take effect on the forwarded
+request only if the hook returns normally (they are discarded if the
+hook fails or answers the request).
+
+**Raises**
+
+- `TypeError`: If `value` cannot be encoded for the field's type.
+- `ValueError`: If the encoded value exceeds the per-field limit
+  (4 KiB, or 1 KiB for fields declared with `pubsub`), or if
+  total Request Context size exceeds 8 KiB.
+
+#### Request.unset
+
+```python
+def unset(self, field: Field[Any]) -> None
+```
+
+Clear Request Context `field` for this request.
+
+Only allowed in `on_request`; follows the same commit rules as
+[`Request.set`](/py/runtime/gateway#requestset).
+
+#### Request.state
+
+```python
+@property
+def state(self) -> Any
+```
+
+Per-request state shared across this middleware's hooks.
+
+Assign `req.state = ...` in an earlier hook (for example, storing
+the authenticated user in `on_request` for `on_complete`). Defaults
+to `None` and is discarded when the request finishes.
+
+If `on_request` or `on_response` fails or times out, `state`
+reverts to the object reference it held before the hook. Because Encore
+does not deep-copy `state`, in-place mutations to that object remain;
+prefer replacing it with a new object (for example,
+`req.state = replace(req.state, billed=True)`) if the hook may fail
+after updating it.
+
+### Response
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L744" />
+
+```python
+class Response:
+    def __init__(self) -> None: ...
+```
+
+An HTTP response passed to a middleware's `on_response` hook.
+
+Created by Encore. Headers are read lazily and reflect edits made by
+downstream middleware as well as this middleware.
+
+**Attributes**
+
+- `status`: The HTTP status code.
+
+#### Response.__init__
+
+Disallow direct instantiation; Encore creates Response objects.
+
+#### Response.header
+
+```python
+def header(self, name: str) -> Optional[str]
+```
+
+Return the first value of response header `name` (case-insensitive), or `None`.
+
+#### Response.header_values
+
+```python
+def header_values(self, name: str) -> list[str]
+```
+
+Return all values of response header `name` (case-insensitive), in order.
+
+#### Response.set_header
+
+```python
+def set_header(self, name: str, value: str) -> None
+```
+
+Set response header `name` to `value`, replacing any existing values.
+
+Subject to the same protected-header restrictions as [`Request.set_header`](/py/runtime/gateway#requestset_header).
+
+#### Response.add_header
+
+```python
+def add_header(self, name: str, value: str) -> None
+```
+
+Append `value` to response header `name` without removing existing values.
+
+#### Response.del_header
+
+```python
+def del_header(self, name: str) -> None
+```
+
+Remove all values of response header `name`.
+
+## Exceptions
+
+### GatewayError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L164" />
+
+```python
+class GatewayError(RuntimeError)
+```
+
+Raised when the gateway cannot be served.
+
+Raised by [`serve`](/py/runtime/gateway#serve) when a middleware definition is invalid, the process is
+not running as an Encore gateway, or the gateway is already being served.
+
+### Rejection
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L857" />
+
+```python
+class Rejection(Exception):
+    def __init__(
+        self,
+        status: int,
+        code: Optional[ErrCode],
+        message: str,
+        headers: Sequence[tuple[str, str]],
+        body: Optional[bytes],
+    ) -> None: ...
+```
+
+Exception raised from `on_request` to answer a request directly.
+
+Construct via [`reject`](/py/runtime/gateway#reject) (to return an Encore API error) or [`respond`](/py/runtime/gateway#respond) (to
+return a custom HTTP response such as a redirect).
+
+**Attributes**
+
+- `status`: The HTTP status code to send.
+- `code`: The Encore error code for [`reject`](/py/runtime/gateway#reject), or `None` for [`respond`](/py/runtime/gateway#respond).
+- `message`: The error message for [`reject`](/py/runtime/gateway#reject), or empty for [`respond`](/py/runtime/gateway#respond).
+- `headers`: Response headers as `(name, value)` pairs.
+- `body`: Response body bytes for [`respond`](/py/runtime/gateway#respond), or `None` for [`reject`](/py/runtime/gateway#reject).
+
+#### Rejection.__init__
+
+Initialize a rejection; prefer using [`reject`](/py/runtime/gateway#reject) or [`respond`](/py/runtime/gateway#respond).
+
+#### Rejection.with_header
+
+```python
+def with_header(self, name: str, value: str) -> Rejection
+```
+
+Append a response header (for example, `Retry-After` on a 429) and return `self`.
+
+## Functions
+
+### reject
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L895" />
+
+```python
+def reject(code: ErrCode, message: str) -> Rejection
+```
+
+Create a [`Rejection`](/py/runtime/gateway#rejection) that answers a request with an Encore API error.
+
+The HTTP status is derived from `code` (for example, 401 for
+`UNAUTHENTICATED`, 403 for `PERMISSION_DENIED`, 429 for
+`RESOURCE_EXHAUSTED`):
+
+```python
+raise gateway.reject(ErrCode.UNAUTHENTICATED, "missing token")
+```
+
+**Returns**
+
+- [`Rejection`](/py/runtime/gateway#rejection): A [`Rejection`](/py/runtime/gateway#rejection) to raise from `on_request`.
+
+### respond
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L912" />
+
+```python
+def respond(status: int, headers: Headers = (), body: bytes = b"") -> Rejection
+```
+
+Create a [`Rejection`](/py/runtime/gateway#rejection) that answers a request with a custom HTTP response.
+
+For example, to redirect unauthenticated users:
+
+```python
+raise gateway.respond(302, {"location": "/login"})
+```
+
+**Returns**
+
+- [`Rejection`](/py/runtime/gateway#rejection): A [`Rejection`](/py/runtime/gateway#rejection) to raise from `on_request`.
+
+### serve
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L930" />
+
+```python
+async def serve(*middleware: Middleware) -> None
+```
+
+Serve the gateway hosted by this service with `middleware` in order.
+
+Await [`encore.start()`](/py/runtime/encore-dev#start) before calling [`serve()`](/py/runtime/gateway#serve). While running,
+[`serve()`](/py/runtime/gateway#serve) handles `SIGTERM` on the event loop so hooks keep executing
+while the gateway drains: the first `SIGTERM` starts Encore's graceful
+shutdown and a second forces immediate cleanup. Returns once the gateway
+has stopped, all queued hooks have finished, and shutdown has completed;
+raises `SystemExit(1)` if shutdown does not finish in time. Can only be
+called once per process.
+
+**Raises**
+
+- [`GatewayError`](/py/runtime/gateway#gatewayerror): If the process is not running as an Encore gateway, if
+  any middleware is invalid (for example, duplicate names or an
+  invalid regex matcher), or if the gateway is already being served.
+
+## Modules
+
+- [`encore.gateway.match`](/py/runtime/gateway-match): Request matchers for selecting which requests invoke a gateway middleware.

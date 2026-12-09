@@ -1,0 +1,149 @@
+// The service the generated gRPC clients are tested against: every language's
+// client, against every reference server (../../../README.md).
+syntax = "proto3";
+
+package conformance.v1;
+
+import "conformance/v1/presence.proto";
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
+
+service Conformance {
+  // Answers the request's bytes as they arrived, undecoded: what a client
+  // sends is what it reads back, if it encodes and decodes faithfully.
+  rpc Echo(Values) returns (Values);
+  // Answers a message from a newer schema than this one: an enum value and
+  // a field this file does not have, and an Any of a type it does not know.
+  rpc Newer(google.protobuf.Empty) returns (Values);
+  // Answers what the call's metadata carried.
+  rpc Inspect(google.protobuf.Empty) returns (Seen);
+  // Fails with the status asked for.
+  rpc Fail(FailRequest) returns (google.protobuf.Empty);
+  // Answers after stall_ms, before sending anything.
+  rpc Stall(StallRequest) returns (google.protobuf.Empty);
+  // Streams items 1..n, waiting stall_ms before each item after the first,
+  // then fails with fail_code if it is set.
+  rpc Count(CountRequest) returns (stream Item);
+  // Answers the sum of the items' n.
+  rpc Sum(stream Item) returns (Item);
+  // Answers each item as it arrives, with n doubled.
+  rpc Chat(stream Item) returns (stream Item);
+}
+
+enum Color {
+  COLOR_UNSPECIFIED = 0;
+  COLOR_RED = 1;
+  COLOR_GREEN = 2;
+}
+
+message Values {
+  double d = 1;
+  float f = 2;
+  int64 i64 = 3;
+  uint64 u64 = 4;
+  sint64 s64 = 5;
+  fixed64 x64 = 6;
+  int32 i32 = 7;
+  bool b = 8;
+  string s = 9;
+  bytes raw = 10;
+  Color color = 11;
+  optional int32 opt = 12;
+
+  repeated int64 i64s = 20;
+  repeated double ds = 21;
+  repeated Color colors = 22;
+  repeated Item items = 23;
+
+  map<string, int64> by_name = 30;
+  map<bool, string> by_flag = 31;
+  map<int64, string> by_id = 32;
+  map<string, Item> item_by_name = 33;
+
+  oneof choice {
+    bytes choice_raw = 40;
+    string choice_text = 41;
+    Item choice_item = 42;
+  }
+
+  google.protobuf.Timestamp at = 50;
+  google.protobuf.Duration took = 51;
+  google.protobuf.Struct doc = 52;
+  google.protobuf.Value any_value = 53;
+  google.protobuf.ListValue list = 54;
+  google.protobuf.Any packed = 55;
+  google.protobuf.FieldMask mask = 56;
+  google.protobuf.StringValue maybe_text = 57;
+  google.protobuf.Int64Value maybe_i64 = 58;
+  google.protobuf.BoolValue maybe_flag = 59;
+  google.protobuf.BytesValue maybe_raw = 60;
+  google.protobuf.DoubleValue maybe_d = 61;
+
+  Names names = 70;
+  Defaults defaults = 71;
+}
+
+message Item {
+  int64 n = 1;
+}
+
+// Packed only ever travels in an Any: no RPC names it, so only the
+// descriptors a client embeds know it.
+message Packed {
+  string note = 1;
+}
+
+// Names are field names that are a keyword, a builtin or a member every
+// object has in one of the client languages.
+message Names {
+  string field = 1;
+  string classmethod = 2;
+  string to_string = 3;
+  string constructor = 4;
+  string value_of = 5;
+  string type = 6;
+  string self = 7;
+  string from = 8;
+  string async = 9;
+  string func = 10;
+  string default = 11;
+  string none = 12;
+  string string = 13;
+  string reset = 14;
+}
+
+message Seen {
+  // Whether the call carried a traceparent.
+  bool traceparent = 1;
+  // The Request Context field "plan", decoded; empty if it was not sent.
+  string plan = 2;
+  // The x-conformance header's value.
+  string header = 3;
+}
+
+message FailRequest {
+  // A gRPC status code.
+  int32 code = 1;
+  string message = 2;
+  // Sent as one conformance.v1.Detail in the status's details, if set.
+  string reason = 3;
+}
+
+message Detail {
+  string reason = 1;
+}
+
+message StallRequest {
+  int64 stall_ms = 1;
+}
+
+message CountRequest {
+  int64 n = 1;
+  int32 fail_code = 2;
+  int64 stall_ms = 3;
+}

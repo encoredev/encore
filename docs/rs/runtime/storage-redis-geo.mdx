@@ -1,0 +1,275 @@
+---
+title: "encore::storage::redis::geo"
+toc: true
+---
+
+Commands on geospatial indexes.
+
+## Re-exports
+
+- [`Coord`](https://docs.rs/redis/1.3.0/redis/commands/geo/struct.Coord.html), from `redis`
+- [`RadiusOptions`](https://docs.rs/redis/1.3.0/redis/commands/geo/struct.RadiusOptions.html), from `redis`
+- [`RadiusOrder`](https://docs.rs/redis/1.3.0/redis/commands/geo/enum.RadiusOrder.html), from `redis`
+- [`RadiusSearchResult`](https://docs.rs/redis/1.3.0/redis/commands/geo/struct.RadiusSearchResult.html), from `redis`
+- [`Unit`](https://docs.rs/redis/1.3.0/redis/commands/geo/enum.Unit.html), from `redis`
+
+## Structs
+
+### Commands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L733" />
+
+```rust
+pub struct Commands<'a> { /* private fields */ }
+```
+
+The group's commands, run as they are called.
+
+Implements `Clone`, `Copy`.
+
+#### Commands::geo_pos
+
+```rust
+pub async fn geo_pos<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    members: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The positions of the members, each missing one as `None`.
+
+#### Commands::geo_dist
+
+```rust
+pub async fn geo_dist(
+    &self,
+    key: impl ToRedisArgs,
+    from: impl ToRedisArgs,
+    to: impl ToRedisArgs,
+    unit: Unit,
+) -> Result<Option<f64>, Error>
+```
+
+The distance between two members.
+
+#### Commands::geo_hash
+
+```rust
+pub async fn geo_hash<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    members: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The geohash of each member.
+
+#### Commands::geo_radius
+
+```rust
+pub async fn geo_radius<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    longitude: f64,
+    latitude: f64,
+    radius: f64,
+    unit: Unit,
+    options: RadiusOptions,
+) -> Result<RV, Error>
+```
+
+The members within `radius` of a position.
+
+#### Commands::geo_radius_by_member
+
+```rust
+pub async fn geo_radius_by_member<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+    radius: f64,
+    unit: Unit,
+    options: RadiusOptions,
+) -> Result<RV, Error>
+```
+
+The members within `radius` of another member.
+
+#### Commands::geo_add
+
+```rust
+pub async fn geo_add(
+    &self,
+    key: impl ToRedisArgs,
+    longitude: f64,
+    latitude: f64,
+    member: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Adds a member at a position, or moves it there. Returns 1 if it is new.
+
+### ReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L733" />
+
+```rust
+pub struct ReadCommands<'a> { /* private fields */ }
+```
+
+The group's commands that only read.
+
+Implements `Clone`, `Copy`.
+
+#### ReadCommands::geo_pos
+
+```rust
+pub async fn geo_pos<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    members: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The positions of the members, each missing one as `None`.
+
+#### ReadCommands::geo_dist
+
+```rust
+pub async fn geo_dist(
+    &self,
+    key: impl ToRedisArgs,
+    from: impl ToRedisArgs,
+    to: impl ToRedisArgs,
+    unit: Unit,
+) -> Result<Option<f64>, Error>
+```
+
+The distance between two members.
+
+#### ReadCommands::geo_hash
+
+```rust
+pub async fn geo_hash<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    members: impl ToRedisArgs,
+) -> Result<RV, Error>
+```
+
+The geohash of each member.
+
+#### ReadCommands::geo_radius
+
+```rust
+pub async fn geo_radius<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    longitude: f64,
+    latitude: f64,
+    radius: f64,
+    unit: Unit,
+    options: RadiusOptions,
+) -> Result<RV, Error>
+```
+
+The members within `radius` of a position.
+
+#### ReadCommands::geo_radius_by_member
+
+```rust
+pub async fn geo_radius_by_member<RV: FromRedisValue>(
+    &self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+    radius: f64,
+    unit: Unit,
+    options: RadiusOptions,
+) -> Result<RV, Error>
+```
+
+The members within `radius` of another member.
+
+### Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L733" />
+
+```rust
+pub struct Queue<'a> { /* private fields */ }
+```
+
+The group's commands, queued on a pipeline or a transaction.
+What each replies is read from `exec`, in the order queued.
+
+#### Queue::geo_pos
+
+```rust
+pub fn geo_pos(&mut self, key: impl ToRedisArgs, members: impl ToRedisArgs) -> &mut Self
+```
+
+The positions of the members, each missing one as `None`.
+
+#### Queue::geo_dist
+
+```rust
+pub fn geo_dist(
+    &mut self,
+    key: impl ToRedisArgs,
+    from: impl ToRedisArgs,
+    to: impl ToRedisArgs,
+    unit: Unit,
+) -> &mut Self
+```
+
+The distance between two members.
+
+#### Queue::geo_hash
+
+```rust
+pub fn geo_hash(&mut self, key: impl ToRedisArgs, members: impl ToRedisArgs) -> &mut Self
+```
+
+The geohash of each member.
+
+#### Queue::geo_radius
+
+```rust
+pub fn geo_radius(
+    &mut self,
+    key: impl ToRedisArgs,
+    longitude: f64,
+    latitude: f64,
+    radius: f64,
+    unit: Unit,
+    options: RadiusOptions,
+) -> &mut Self
+```
+
+The members within `radius` of a position.
+
+#### Queue::geo_radius_by_member
+
+```rust
+pub fn geo_radius_by_member(
+    &mut self,
+    key: impl ToRedisArgs,
+    member: impl ToRedisArgs,
+    radius: f64,
+    unit: Unit,
+    options: RadiusOptions,
+) -> &mut Self
+```
+
+The members within `radius` of another member.
+
+#### Queue::geo_add
+
+```rust
+pub fn geo_add(
+    &mut self,
+    key: impl ToRedisArgs,
+    longitude: f64,
+    latitude: f64,
+    member: impl ToRedisArgs,
+) -> &mut Self
+```
+
+Adds a member at a position, or moves it there. Returns 1 if it is new.

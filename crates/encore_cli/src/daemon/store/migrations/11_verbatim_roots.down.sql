@@ -1,0 +1,2 @@
+-- Nothing to undo: a row whose repository has not been looked at is looked at
+-- again when next seen.

@@ -1,0 +1,415 @@
+{
+  "resources": {
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "pubsub"
+          }
+        ]
+      }
+    },
+    "pubsubSubscriptions": {
+      "chain.forward": {
+        "ackDeadline": "30000000000",
+        "def": {
+          "doc": "Forwards each message to `events`, with the attribute `kind`.",
+          "serviceName": "pubsub"
+        },
+        "messageRetention": "604800000000000",
+        "name": "forward",
+        "retryPolicy": {
+          "maxAttempts": "100",
+          "maxBackoff": "600000000000",
+          "minBackoff": "10000000000"
+        },
+        "topic": "chain"
+      },
+      "events.record-events": {
+        "ackDeadline": "30000000000",
+        "def": {
+          "doc": "Records each event with its attribute `kind`, null when it has none.",
+          "serviceName": "pubsub"
+        },
+        "messageRetention": "604800000000000",
+        "name": "record-events",
+        "retryPolicy": {
+          "maxAttempts": "100",
+          "maxBackoff": "600000000000",
+          "minBackoff": "10000000000"
+        },
+        "topic": "events"
+      },
+      "flaky.flaky-handler": {
+        "ackDeadline": "30000000000",
+        "def": {
+          "doc": "Fails the first two deliveries, and records the attempt of the third.",
+          "serviceName": "pubsub"
+        },
+        "messageRetention": "604800000000000",
+        "name": "flaky-handler",
+        "retryPolicy": {
+          "maxAttempts": "5",
+          "maxBackoff": "1000000000",
+          "minBackoff": "1000000000"
+        },
+        "topic": "flaky"
+      },
+      "notes.record-notes": {
+        "ackDeadline": "30000000000",
+        "def": {
+          "doc": "Records each note as it was delivered.",
+          "serviceName": "pubsub"
+        },
+        "messageRetention": "604800000000000",
+        "name": "record-notes",
+        "retryPolicy": {
+          "maxAttempts": "100",
+          "maxBackoff": "600000000000",
+          "minBackoff": "10000000000"
+        },
+        "topic": "notes"
+      },
+      "ordered.record-ordered": {
+        "ackDeadline": "30000000000",
+        "def": {
+          "doc": "Fails the first delivery of 2, which holds back 3 to 5 until it is retried.",
+          "serviceName": "pubsub"
+        },
+        "messageRetention": "604800000000000",
+        "name": "record-ordered",
+        "retryPolicy": {
+          "maxAttempts": "5",
+          "maxBackoff": "1000000000",
+          "minBackoff": "1000000000"
+        },
+        "topic": "ordered"
+      },
+      "orders.record-orders": {
+        "ackDeadline": "30000000000",
+        "def": {
+          "doc": "Records each order by its ID.",
+          "serviceName": "pubsub"
+        },
+        "messageRetention": "604800000000000",
+        "name": "record-orders",
+        "retryPolicy": {
+          "maxAttempts": "100",
+          "maxBackoff": "600000000000",
+          "minBackoff": "10000000000"
+        },
+        "topic": "orders"
+      }
+    },
+    "pubsubTopics": {
+      "chain": {
+        "def": {},
+        "json": {
+          "struct": {
+            "fields": [
+              {
+                "name": "id",
+                "schema": {
+                  "string": {}
+                }
+              }
+            ]
+          }
+        },
+        "name": "chain"
+      },
+      "events": {
+        "def": {},
+        "json": {
+          "struct": {
+            "fields": [
+              {
+                "name": "id",
+                "schema": {
+                  "string": {}
+                }
+              }
+            ]
+          }
+        },
+        "name": "events"
+      },
+      "flaky": {
+        "def": {},
+        "json": {
+          "struct": {
+            "fields": [
+              {
+                "name": "id",
+                "schema": {
+                  "string": {}
+                }
+              }
+            ]
+          }
+        },
+        "name": "flaky"
+      },
+      "notes": {
+        "def": {},
+        "json": {
+          "struct": {
+            "fields": [
+              {
+                "name": "id",
+                "schema": {
+                  "string": {}
+                }
+              },
+              {
+                "name": "text",
+                "schema": {
+                  "string": {}
+                }
+              },
+              {
+                "name": "tags",
+                "schema": {
+                  "map": {
+                    "key": {
+                      "string": {}
+                    },
+                    "value": {
+                      "string": {}
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "name": "notes"
+      },
+      "ordered": {
+        "def": {},
+        "json": {
+          "struct": {
+            "fields": [
+              {
+                "name": "n",
+                "schema": {
+                  "float": {}
+                }
+              }
+            ]
+          }
+        },
+        "name": "ordered",
+        "ordered": true
+      },
+      "orders": {
+        "def": {},
+        "json": {
+          "struct": {
+            "fields": [
+              {
+                "name": "order_id",
+                "schema": {
+                  "string": {}
+                }
+              }
+            ]
+          }
+        },
+        "name": "orders"
+      }
+    },
+    "services": {
+      "pubsub": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "pubsub",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {
+            "envVars": [
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "pubsubSubscriptions": [
+              {
+                "records": [
+                  {
+                    "operations": ["RECEIVE"]
+                  }
+                ],
+                "subscription": "record-events",
+                "topic": "events"
+              },
+              {
+                "records": [
+                  {
+                    "operations": ["RECEIVE"]
+                  }
+                ],
+                "subscription": "flaky-handler",
+                "topic": "flaky"
+              },
+              {
+                "records": [
+                  {
+                    "operations": ["RECEIVE"]
+                  }
+                ],
+                "subscription": "record-ordered",
+                "topic": "ordered"
+              },
+              {
+                "records": [
+                  {
+                    "operations": ["RECEIVE"]
+                  }
+                ],
+                "subscription": "forward",
+                "topic": "chain"
+              },
+              {
+                "records": [
+                  {
+                    "operations": ["RECEIVE"]
+                  }
+                ],
+                "subscription": "record-orders",
+                "topic": "orders"
+              },
+              {
+                "records": [
+                  {
+                    "operations": ["RECEIVE"]
+                  }
+                ],
+                "subscription": "record-notes",
+                "topic": "notes"
+              }
+            ],
+            "pubsubTopics": [
+              {
+                "records": [
+                  {
+                    "operations": ["PUBLISH"]
+                  },
+                  {
+                    "operations": ["PUBLISH"]
+                  }
+                ],
+                "topic": "events"
+              },
+              {
+                "records": [
+                  {
+                    "operations": ["PUBLISH"]
+                  }
+                ],
+                "topic": "flaky"
+              },
+              {
+                "records": [
+                  {
+                    "operations": ["PUBLISH"]
+                  }
+                ],
+                "topic": "ordered"
+              },
+              {
+                "records": [
+                  {
+                    "operations": ["PUBLISH"]
+                  }
+                ],
+                "topic": "chain"
+              },
+              {
+                "records": [
+                  {
+                    "operations": ["PUBLISH"]
+                  }
+                ],
+                "topic": "orders"
+              },
+              {
+                "records": [
+                  {
+                    "operations": ["PUBLISH"]
+                  }
+                ],
+                "topic": "notes"
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "pubsub",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "pubsub"
+      }
+    },
+    "sqlDatabases": {
+      "pubsub": {
+        "def": {
+          "migrations": [
+            {
+              "description": "create_tables",
+              "file": {},
+              "isUp": true,
+              "number": "1"
+            }
+          ],
+          "migrationsDir": {}
+        },
+        "name": "pubsub"
+      }
+    }
+  }
+}

@@ -1,0 +1,110 @@
+---
+source: crates/encore_parser/tests/py_resources.rs
+expression: metadata
+---
+services:
+  - name: orders
+    lang: python
+    doc: ~
+    build:
+      type: python
+    run:
+      type: python
+    test:
+      type: python
+    api: []
+    frontend: ~
+    gateway: ~
+    workers: []
+    docker: ~
+    root_dir: "[app-root]"
+resources:
+  - bind_name: ORDERS
+    kind: pub_sub_topic
+    name: orders
+    delivery_guarantee: exactly-once
+    ordered: false
+  - bind_name: ORDERED_ORDERS
+    kind: pub_sub_topic
+    name: ordered-orders
+    delivery_guarantee: exactly-once
+    ordered: true
+  - bind_name: ORDERS_SUB
+    kind: pub_sub_subscription
+    name: process-orders
+    topic: orders
+    topic_target: ~
+    ack_deadline_ms: 30000
+    message_retention_ms: 604800000
+    min_retry_backoff_ms: 10000
+    max_retry_backoff_ms: 600000
+    max_attempts: 10
+    max_concurrency: 5
+    filter: ~
+    worker: ~
+  - bind_name: DB
+    kind: sql_database
+    name: orders_db
+    migrations_path: "./migrations"
+    migrations_source: ~
+    migrations_dir: "[app-root]/migrations"
+  - bind_name: UPLOADS
+    kind: bucket
+    name: uploads
+    versioned: true
+    public: false
+    storage_class: standard
+    lifecycle: []
+    retention_days: ~
+    object_retention: false
+  - bind_name: CLEANUP
+    kind: cron_job
+    name: cleanup
+    title: Nightly cleanup
+    path: /internal/cleanup
+    service_name: orders
+    schedule:
+      type: every
+      minutes: 1440
+  - bind_name: REQUESTS
+    kind: metric
+    name: requests_total
+    metric_kind: counter
+    scope: service
+    service_name: orders
+  - bind_name: LATENCY
+    kind: metric
+    name: request_latency
+    metric_kind:
+      histogram:
+        buckets:
+          - 0.1
+          - 1
+    labels:
+      - key: route
+        description: "The route's path."
+        value: string
+    scope: service
+    service_name: orders
+    unit: s
+    description: Request latency.
+  - bind_name: REDIS
+    kind: redis_database
+    name: primary
+    persistent: false
+  - bind_name: API_KEY
+    kind: secret
+    name: ApiKey
+    scope: shared
+    service_name: ~
+service_apis: []
+frontends: []
+gateways: []
+usage:
+  - service: orders
+    resources:
+      - resource:
+          kind: pub_sub_subscription
+          name: orders.process-orders
+        operations:
+          - receive

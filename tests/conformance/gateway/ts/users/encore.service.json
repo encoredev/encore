@@ -1,0 +1,12 @@
+{
+  "name": "users",
+  "lang": "typescript",
+  "dev": { "cmd": ["node", "main.ts"] },
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/users", "name": "users" }],
+    "expose": [
+      { "gateway": "edge", "path": "/users" },
+      { "gateway": "edge", "path": "/users/{*rest}" }
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+// Encore's protobuf annotations: custom options for declaring Encore
+// metadata inside .proto files.
+//
+// Import as "encore/annotations.proto". The Encore parser provides this file
+// automatically — no vendoring is needed to compile — though an app-level
+// proto root may shadow it with a copy (e.g. for IDE tooling), matching the
+// well-known-types convention.
+//
+// A Sensitive Endpoint is a method marked with `sensitive`. Telemetry
+// records none of its bodies, headers, or metadata values. A field holding a
+// Sensitive Value takes protobuf's own `debug_redact` option instead, and is
+// recorded as `[REDACTED]`:
+//
+//   service AuthService {
+//     rpc Login(LoginRequest) returns (Resp) {
+//       option (encore.sensitive) = true;
+//     }
+//   }
+//
+//   message LoginRequest {
+//     string email = 1;
+//     string password = 2 [debug_redact = true];
+//   }
+//
+// TODO(release): the extension field numbers below are in protobuf's
+// internal-use range (50000-99999); register a proper range with the
+// protobuf global extension registry before this format is published.
+
+syntax = "proto3";
+
+package encore;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.MethodOptions {
+  // 50000 and 50001 were gateway exposure (`expose`, `expose_on`), and are
+  // never to be reused: exposure is a service's `api.expose` rules now.
+  // Mark this method a Sensitive Endpoint.
+  optional bool sensitive = 50002;
+}

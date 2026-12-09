@@ -1,0 +1,5631 @@
+---
+title: "sdk.encore.dev/v2/storage/redis"
+toc: true
+---
+
+Package redis provides access to Redis databases in Encore applications. Declare a database as a package-level variable; its connection pool is created on first use and reused for subsequent calls.
+
+```go
+var Sessions = redis.NewDatabase("sessions", redis.DatabaseConfig{})
+
+func touch(ctx context.Context, user string) (string, error) {
+	if _, err := Sessions.String.Incr(ctx, "visits:"+user, 1); err != nil {
+		return "", err
+	}
+	return Sessions.String.Get(ctx, "name:"+user).Text()
+}
+```
+
+Each database is a standalone resource with no cluster or keyspace declarations required; pass keys directly to commands.
+
+## Commands
+
+Commands are grouped by data type on fields of [Database](#database): String, Hash, List, Set, SortedSet, Stream, Geo, Bitmap, HyperLogLog, Pubsub, and Generic for commands that operate on any key (see [Commands](#commands-1)). Within each group, methods are named after the Redis command they run (Get, Hset, Zadd, Xadd), with distinct names for variants (SetEx, ZrangeWithscores).
+
+Commands with a single fixed reply type return it directly (for example, Strlen returns int64 and Sismember returns bool). Commands whose reply can be interpreted in multiple ways return a [Reply](#reply) with typed accessors:
+
+```go
+name, err := Sessions.String.Get(ctx, "name:1").Text()
+visits, err := Sessions.String.Get(ctx, "visits:1").Int64()
+fields, err := Sessions.Hash.Hgetall(ctx, "user:1").TextMap()
+```
+
+Reading a missing key returns [ErrNil](#errnil).
+
+Call each command directly on its database group field (for example, Sessions.String.Get) so Encore's static analysis can determine which permissions the service needs. Storing or passing a command group field by itself is a compile error; pass a handle from [Database.Write](#databasewrite), [Database.Read](#databaseread), or [Database.ReadPrimary](#databasereadprimary) instead.
+
+Blocking commands (such as List.Blpop, SortedSet.Bzpopmin, and Stream.XreadBlock) run on dedicated connections so they do not block other calls. A timeout returns a nil reply; if ctx is canceled first, the call returns ctx.Err(). Blocking commands cannot be queued or run on a [Conn](#conn).
+
+## Arbitrary Commands
+
+[Database.Command](#databasecommand) invokes Redis commands not covered by the typed command groups, marking key arguments with Key:
+
+```go
+freq, err := Sessions.Command("OBJECT").Arg("FREQ").Key("hot").Invoke(ctx).Int64()
+```
+
+The command name must be a string literal so Encore can grant the required access. Before sending the command, the runtime validates it against Redis's command table: key arguments must be passed via Key, and commands that affect other databases, alter shared connection state, or have dedicated APIs (MULTI, SUBSCRIBE, EVAL, SCAN, FLUSHALL, etc.) fail with an error wrapping [ErrRefused](#errrefused). Read-only handles only allow commands that Redis classifies as read-only.
+
+## Handles
+
+A \*Database cannot be passed around as a value. To pass a database to helper or library code, create a scoped handle with [Database.Write](#databasewrite), [Database.Read](#databaseread), or [Database.ReadPrimary](#databasereadprimary):
+
+```go
+// Library code accepts a handle and is restricted to its permissions.
+func nameOf(ctx context.Context, db redis.ReadOnlyDatabaseRef, user string) (string, error) {
+	return db.String.Get(ctx, "name:"+user).Text()
+}
+
+func greet(ctx context.Context, user string) (string, error) {
+	return nameOf(ctx, Sessions.Read(), user)
+}
+```
+
+## Keys
+
+Every key is transparently stored under a database-specific prefix so databases sharing a Redis server remain isolated. The prefix is added to outgoing key arguments and stripped from returned keys automatically. Keep two caveats in mind:
+
+  - A [Script](#script) must receive every key it accesses through KEYS (not ARGV or hardcoded names), because only KEYS receive the database prefix.
+  - [Database.ConnectionString](#databaseconnectionstring) connects directly without the prefix, so an external client will not see keys written through this package under the same names.
+
+## Variables
+
+### ErrAborted
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L355" />
+
+```go
+var ErrAborted = sdkcore.ErrRedisAborted
+```
+
+ErrAborted is returned when a [WatchedTransaction](#watchedtransaction) is aborted because a watched key changed before execution.
+
+### ErrClosed
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/pubsub.go#L55" />
+
+```go
+var ErrClosed = errors.New("redis: subscription closed")
+```
+
+ErrClosed is returned by [Subscription.Next](#subscriptionnext) after the subscription has been closed.
+
+### ErrNil
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L351" />
+
+```go
+var ErrNil = errors.New("redis: nil")
+```
+
+ErrNil is returned when reading a nil reply, such as for a missing key, field, or member.
+
+### ErrRefused
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L361" />
+
+```go
+var ErrRefused = errors.New("redis: command refused")
+```
+
+ErrRefused is wrapped by errors when the runtime refuses to send a command, such as a disallowed command passed to [Database.Command](#databasecommand) or a blocking command used inside a pipeline, transaction, or [Conn](#conn). The error message explains why the command was refused.
+
+## Types
+
+### Bitfield
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L96" />
+
+```go
+type Bitfield struct {
+	// contains filtered or unexported fields
+}
+```
+
+Bitfield builds a BITFIELD command that reads and modifies arbitrary-width integers (up to 64 bits) at any bit offset in a string key. Created by [BitmapCommands.Bitfield](#bitmapcommandsbitfield). Chain operations, then run them together with [Bitfield.Invoke](#bitfieldinvoke).
+
+#### Bitfield.Get
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L102" />
+
+```go
+func (b *Bitfield) Get(typ string, offset any) *Bitfield
+```
+
+Get reads the integer of type typ at offset. See [BitfieldRo.Get](#bitfieldroget).
+
+#### Bitfield.IncrBy
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L114" />
+
+```go
+func (b *Bitfield) IncrBy(typ string, offset any, increment int64) *Bitfield
+```
+
+IncrBy adds increment to the integer of type typ at offset and returns the new value.
+
+#### Bitfield.Invoke
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L127" />
+
+```go
+func (b *Bitfield) Invoke(ctx context.Context) ([]*int64, error)
+```
+
+Invoke executes the bitfield operations in order and returns one value per Get, Set, and IncrBy (nil for any operation aborted by [OverflowFail](#overflow)).
+
+#### Bitfield.Overflow
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L120" />
+
+```go
+func (b *Bitfield) Overflow(mode Overflow) *Bitfield
+```
+
+Overflow sets the overflow behavior for subsequent Set and IncrBy operations.
+
+#### Bitfield.Set
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L108" />
+
+```go
+func (b *Bitfield) Set(typ string, offset any, value int64) *Bitfield
+```
+
+Set sets the integer of type typ at offset to value and returns its previous value.
+
+### BitfieldRo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L74" />
+
+```go
+type BitfieldRo struct {
+	// contains filtered or unexported fields
+}
+```
+
+BitfieldRo builds a read-only BITFIELD\_RO command on a string key. Chain one or more [BitfieldRo.Get](#bitfieldroget) calls, then execute with [BitfieldRo.Invoke](#bitfieldroinvoke).
+
+#### BitfieldRo.Get
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L82" />
+
+```go
+func (b *BitfieldRo) Get(typ string, offset any) *BitfieldRo
+```
+
+Get reads the integer of type typ (such as "u8" or "i5", up to "i64" and "u63") at offset, specified as a bit offset or "#n" (the nth integer of the type's width).
+
+#### BitfieldRo.Invoke
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L88" />
+
+```go
+func (b *BitfieldRo) Invoke(ctx context.Context) ([]*int64, error)
+```
+
+Invoke executes the queued reads and returns one value per Get, in order.
+
+### BitmapCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L629" />
+
+```go
+type BitmapCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+BitmapCommands are the commands of [Commands.Bitmap](#commands-1), run as they are called.
+
+#### BitmapCommands.BitAnd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L719" />
+
+```go
+func (c BitmapCommands) BitAnd(ctx context.Context, destination string, sources ...string) (int64, error)
+```
+
+BitAnd stores the AND of the sources at destination, returning its length in bytes.
+
+#### BitmapCommands.BitNot
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L758" />
+
+```go
+func (c BitmapCommands) BitNot(ctx context.Context, destination, source string) (int64, error)
+```
+
+BitNot stores the inverse of the source at destination, returning its length in bytes.
+
+#### BitmapCommands.BitOr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L732" />
+
+```go
+func (c BitmapCommands) BitOr(ctx context.Context, destination string, sources ...string) (int64, error)
+```
+
+BitOr stores the OR of the sources at destination, returning its length in bytes.
+
+#### BitmapCommands.BitXor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L745" />
+
+```go
+func (c BitmapCommands) BitXor(ctx context.Context, destination string, sources ...string) (int64, error)
+```
+
+BitXor stores the XOR of the sources at destination, returning its length in bytes.
+
+#### BitmapCommands.Bitcount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L656" />
+
+```go
+func (c BitmapCommands) Bitcount(ctx context.Context, key string) (int64, error)
+```
+
+Bitcount is how many bits are set.
+
+#### BitmapCommands.BitcountRange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L673" />
+
+```go
+func (c BitmapCommands) BitcountRange(ctx context.Context, key string, start, end int64) (int64, error)
+```
+
+BitcountRange is how many bits are set from byte start to byte end, inclusive.
+
+#### BitmapCommands.Bitfield
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L182" />
+
+```go
+func (c BitmapCommands) Bitfield(key string) *Bitfield
+```
+
+Bitfield starts a BITFIELD command on key. Chain operations, then call [Bitfield.Invoke](#bitfieldinvoke).
+
+#### BitmapCommands.BitfieldRo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L188" />
+
+```go
+func (c BitmapCommands) BitfieldRo(key string) *BitfieldRo
+```
+
+BitfieldRo starts a read-only BITFIELD\_RO command on key. Chain reads, then call [BitfieldRo.Invoke](#bitfieldroinvoke).
+
+#### BitmapCommands.Bitpos
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L691" />
+
+```go
+func (c BitmapCommands) Bitpos(ctx context.Context, key string, bit bool) (int64, error)
+```
+
+Bitpos is the position of the first bit that is bit, or -1 if there is none.
+
+#### BitmapCommands.Getbit
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L640" />
+
+```go
+func (c BitmapCommands) Getbit(ctx context.Context, key string, offset int64) (bool, error)
+```
+
+Getbit is the bit at offset.
+
+#### BitmapCommands.Setbit
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L707" />
+
+```go
+func (c BitmapCommands) Setbit(ctx context.Context, key string, offset int64, value bool) (bool, error)
+```
+
+Setbit sets the bit at offset, returning what it was.
+
+### BitmapQueue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L637" />
+
+```go
+type BitmapQueue struct {
+	// contains filtered or unexported fields
+}
+```
+
+BitmapQueue queues the commands of [Commands.Bitmap](#commands-1) on a pipeline or a transaction. What each replies is read from Exec, in the order queued.
+
+#### BitmapQueue.BitAnd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L725" />
+
+```go
+func (q BitmapQueue) BitAnd(destination string, sources ...string) BitmapQueue
+```
+
+BitAnd stores the AND of the sources at destination, returning its length in bytes.
+
+#### BitmapQueue.BitNot
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L764" />
+
+```go
+func (q BitmapQueue) BitNot(destination, source string) BitmapQueue
+```
+
+BitNot stores the inverse of the source at destination, returning its length in bytes.
+
+#### BitmapQueue.BitOr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L738" />
+
+```go
+func (q BitmapQueue) BitOr(destination string, sources ...string) BitmapQueue
+```
+
+BitOr stores the OR of the sources at destination, returning its length in bytes.
+
+#### BitmapQueue.BitXor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L751" />
+
+```go
+func (q BitmapQueue) BitXor(destination string, sources ...string) BitmapQueue
+```
+
+BitXor stores the XOR of the sources at destination, returning its length in bytes.
+
+#### BitmapQueue.Bitcount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L666" />
+
+```go
+func (q BitmapQueue) Bitcount(key string) BitmapQueue
+```
+
+Bitcount is how many bits are set.
+
+#### BitmapQueue.BitcountRange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L685" />
+
+```go
+func (q BitmapQueue) BitcountRange(key string, start, end int64) BitmapQueue
+```
+
+BitcountRange is how many bits are set from byte start to byte end, inclusive.
+
+#### BitmapQueue.Bitfield
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L200" />
+
+```go
+func (q BitmapQueue) Bitfield(key string) *QueuedBitfield
+```
+
+Bitfield starts a queued BITFIELD command on key. Chain operations, then call [QueuedBitfield.Queue](#queuedbitfieldqueue).
+
+#### BitmapQueue.BitfieldRo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L206" />
+
+```go
+func (q BitmapQueue) BitfieldRo(key string) *QueuedBitfieldRo
+```
+
+BitfieldRo starts a queued BITFIELD\_RO command on key. Chain reads, then call [QueuedBitfieldRo.Queue](#queuedbitfieldroqueue).
+
+#### BitmapQueue.Bitpos
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L701" />
+
+```go
+func (q BitmapQueue) Bitpos(key string, bit bool) BitmapQueue
+```
+
+Bitpos is the position of the first bit that is bit, or -1 if there is none.
+
+#### BitmapQueue.Getbit
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L650" />
+
+```go
+func (q BitmapQueue) Getbit(key string, offset int64) BitmapQueue
+```
+
+Getbit is the bit at offset.
+
+#### BitmapQueue.Setbit
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L712" />
+
+```go
+func (q BitmapQueue) Setbit(key string, offset int64, value bool) BitmapQueue
+```
+
+Setbit sets the bit at offset, returning what it was.
+
+### BitmapReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L633" />
+
+```go
+type BitmapReadCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+BitmapReadCommands are the commands of [Commands.Bitmap](#commands-1) that only read, as [ReadCommands.Bitmap](#readcommands) holds them.
+
+#### BitmapReadCommands.Bitcount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L661" />
+
+```go
+func (c BitmapReadCommands) Bitcount(ctx context.Context, key string) (int64, error)
+```
+
+Bitcount is how many bits are set.
+
+#### BitmapReadCommands.BitcountRange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L679" />
+
+```go
+func (c BitmapReadCommands) BitcountRange(ctx context.Context, key string, start, end int64) (int64, error)
+```
+
+BitcountRange is how many bits are set from byte start to byte end, inclusive.
+
+#### BitmapReadCommands.BitfieldRo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L194" />
+
+```go
+func (c BitmapReadCommands) BitfieldRo(key string) *BitfieldRo
+```
+
+BitfieldRo starts a read-only BITFIELD\_RO command on key. Chain reads, then call [BitfieldRo.Invoke](#bitfieldroinvoke).
+
+#### BitmapReadCommands.Bitpos
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L696" />
+
+```go
+func (c BitmapReadCommands) Bitpos(ctx context.Context, key string, bit bool) (int64, error)
+```
+
+Bitpos is the position of the first bit that is bit, or -1 if there is none.
+
+#### BitmapReadCommands.Getbit
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L645" />
+
+```go
+func (c BitmapReadCommands) Getbit(ctx context.Context, key string, offset int64) (bool, error)
+```
+
+Getbit is the bit at offset.
+
+### CommandInvocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L17" />
+
+```go
+type CommandInvocation struct {
+	// contains filtered or unexported fields
+}
+```
+
+CommandInvocation builds an arbitrary Redis command created by [Database.Command](#databasecommand). Add arguments in order using [CommandInvocation.Key](#commandinvocationkey) and [CommandInvocation.Arg](#commandinvocationarg), then execute it with [CommandInvocation.Invoke](#commandinvocationinvoke).
+
+#### CommandInvocation.Arg
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L29" />
+
+```go
+func (i *CommandInvocation) Arg(arg any) *CommandInvocation
+```
+
+Arg appends a non-key argument, sent without modification.
+
+#### CommandInvocation.Invoke
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L37" />
+
+```go
+func (i *CommandInvocation) Invoke(ctx context.Context) Reply
+```
+
+Invoke executes the command and returns Redis's reply (with the database key prefix stripped from keys returned by pop and stream commands). If the runtime refuses the command, the reply contains an error wrapping [ErrRefused](#errrefused).
+
+#### CommandInvocation.Key
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L23" />
+
+```go
+func (i *CommandInvocation) Key(key string) *CommandInvocation
+```
+
+Key appends a key argument, which receives the database's key prefix.
+
+### Commands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L12" />
+
+```go
+type Commands struct {
+	// Generic is the commands that work on a key of any type: expiry, deletion,
+	// renaming.
+	Generic GenericCommands
+
+	// String is the commands on strings, which is what a plain value is.
+	String StringCommands
+
+	// Bitmap is the commands on the bits of a string.
+	Bitmap BitmapCommands
+
+	// Hash is the commands on hashes: a key holding fields, each with a value.
+	Hash HashCommands
+
+	// List is the commands on lists.
+	List ListCommands
+
+	// Set is the commands on sets.
+	Set SetCommands
+
+	// SortedSet is the commands on sorted sets: members ordered by a score.
+	SortedSet SortedSetCommands
+
+	// Geo is the commands on geospatial indexes.
+	Geo GeoCommands
+
+	// Stream is the commands on streams.
+	Stream StreamCommands
+
+	// HyperLogLog is the commands on HyperLogLogs: estimates of how many distinct
+	// elements were added, in a fixed amount of memory.
+	HyperLogLog HyperLogLogCommands
+
+	// Pubsub is the commands that publish to channels, and subscribe to them.
+	Pubsub PubsubCommands
+}
+```
+
+Commands are the command groups of a [Database](#database), a [DatabaseRef](#databaseref) and a [Conn](#conn), each running its commands as they are called.
+
+### Conn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L245" />
+
+```go
+type Conn struct {
+	Commands
+
+	// client and prefix are the database's as the context that acquired the
+	// connection had it: its test's, under test.
+
+}
+```
+
+Conn is a dedicated connection checked out from a database's connection pool via [Database.Acquire](#databaseacquire). Commands executed through its command groups run sequentially on this connection. Call [Conn.Close](#connclose) to return it to the pool.
+
+#### Conn.Close
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L271" />
+
+```go
+func (c *Conn) Close() error
+```
+
+Close returns the connection to its pool, unwatching any watched keys first.
+
+#### Conn.Command
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L92" />
+
+```go
+func (c *Conn) Command(name string) *CommandInvocation
+```
+
+Command prepares an arbitrary Redis command on this connection. See [Database.Command](#databasecommand). Blocking commands are refused on a [Conn](#conn).
+
+#### Conn.Pipeline
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L299" />
+
+```go
+func (c *Conn) Pipeline() *Pipeline
+```
+
+Pipeline creates a command pipeline on this connection.
+
+#### Conn.Script
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L304" />
+
+```go
+func (c *Conn) Script(s *Script) *Invocation
+```
+
+Script prepares a script invocation on this connection.
+
+#### Conn.Transaction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L292" />
+
+```go
+func (c *Conn) Transaction() *WatchedTransaction
+```
+
+Transaction creates a watched transaction on this connection.
+
+#### Conn.Unwatch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L287" />
+
+```go
+func (c *Conn) Unwatch(ctx context.Context) error
+```
+
+Unwatch clears all watched keys on this connection.
+
+#### Conn.Watch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L282" />
+
+```go
+func (c *Conn) Watch(ctx context.Context, keys ...string) error
+```
+
+Watch marks keys to be watched for modifications before the next [Conn.Transaction](#conntransaction). If any watched key changes, the transaction aborts with [ErrAborted](#erraborted).
+
+### Database
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L149" />
+
+```go
+type Database struct {
+	Commands
+
+	// prefix is the key prefix of the client's database, set with it.
+
+}
+```
+
+Database represents a Redis database backed by a lazily initialized connection pool. Invoke commands through its command group fields (for example, DB.String.Get or DB.Hash.Hset).
+
+#### Named
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L136" />
+
+```go
+func Named(name string) *Database
+```
+
+Named returns a handle to an existing Redis database by name. To declare a new database, use [NewDatabase](#newdatabase) instead.
+
+The name must be a string literal for static analysis. Configuration is defined at the [NewDatabase](#newdatabase) declaration.
+
+#### NewDatabase
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L127" />
+
+```go
+func NewDatabase(name string, cfg DatabaseConfig) *Database
+```
+
+NewDatabase declares a new Redis database.
+
+Encore uses static analysis to identify databases and their configuration, so the name and configuration must be constants and NewDatabase must be called in a package-level variable declaration.
+
+The database name must be unique within the Encore application and use kebab-case (lowercase alphanumeric characters separated by hyphens). Do not rename a database after deployment, as doing so creates a new database.
+
+#### Database.Acquire
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L214" />
+
+```go
+func (db *Database) Acquire(ctx context.Context) (*Conn, error)
+```
+
+Acquire checks out a dedicated connection from the pool for operations that must share a single connection, such as watching keys before a transaction. Call [Conn.Close](#connclose) to return the connection to the pool.
+
+#### Database.Command
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L77" />
+
+```go
+func (db *Database) Command(name string) *CommandInvocation
+```
+
+Command prepares an arbitrary Redis command by name (such as "OBJECT") when it is not covered by the typed command groups. The name must be a string literal. Add arguments in order, marking keys with Key, then call Invoke:
+
+```go
+freq, err := DB.Command("OBJECT").Arg("FREQ").Key("hot").Invoke(ctx).Int64()
+```
+
+Encore inspects the command name to grant the required access. Before sending the command, the runtime validates it against Redis's command table and returns an error wrapping [ErrRefused](#errrefused) if a key argument was not passed with Key, or if the command affects other databases, modifies shared connection state, or has a dedicated API (MULTI, SUBSCRIBE, EVAL, SCAN, FLUSHALL, etc.). Unknown commands (such as Redis module commands) are sent with the keys as marked.
+
+#### Database.ConnectionString
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L251" />
+
+```go
+func (db *Database) ConnectionString() (string, error)
+```
+
+ConnectionString returns a connection string for connecting to this database with an external Redis client.
+
+The connection bypasses Encore's key prefix (see the package documentation), so keys written by an external client will not match keys written through this package.
+
+Because ConnectionString takes no context, in tests it resolves to the active test's database instance when called from the test goroutine or a goroutine started by the test (see encoretest).
+
+#### Database.Pipeline
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L193" />
+
+```go
+func (db *Database) Pipeline() *Pipeline
+```
+
+Pipeline creates a batch of commands to send in a single round trip. A pipeline is not atomic: commands from other clients may interleave, and a failed command does not stop the remaining commands.
+
+```go
+pipe := Sessions.Pipeline()
+pipe.String.Get("name:1")
+pipe.String.Get("name:2")
+replies, err := pipe.Exec(ctx)
+```
+
+#### Database.Read
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L169" />
+
+```go
+func (db *Database) Read() ReadOnlyDatabaseRef
+```
+
+Read returns a read-only handle to the database. It reads from a read replica when one is configured, and otherwise from the primary server. Write commands are refused before being sent. To always read from the primary server, use [Database.ReadPrimary](#databasereadprimary).
+
+#### Database.ReadPrimary
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L176" />
+
+```go
+func (db *Database) ReadPrimary() ReadOnlyDatabaseRef
+```
+
+ReadPrimary returns a read-only handle to the database that always reads from the primary server, even when read replicas are available. Write commands are refused before being sent.
+
+#### Database.Script
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L237" />
+
+```go
+func (db *Database) Script(s *Script) *Invocation
+```
+
+Script prepares an invocation of Lua script s. Add keys and arguments, then call [Invocation.Invoke](#invocationinvoke).
+
+#### Database.Transaction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L207" />
+
+```go
+func (db *Database) Transaction() *Transaction
+```
+
+Transaction creates a Redis transaction (MULTI/EXEC) whose queued commands execute atomically without interleaving commands from other clients.
+
+Nothing is sent until [Transaction.Exec](#transactionexec) is called, so a transaction is never held open while application code waits.
+
+```go
+tx := Ledger.Transaction()
+tx.String.Incr("hits", 1)
+tx.Hash.Hset("user:1", "seen", now)
+replies, err := tx.Exec(ctx)
+```
+
+#### Database.Watch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L231" />
+
+```go
+func (db *Database) Watch(ctx context.Context, keys []string, body func(ctx context.Context, conn *Conn, tx *WatchedTransaction) error) error
+```
+
+Watch runs body as an optimistic transaction on keys. Within body, read current values through conn and queue mutations on tx. The transaction runs only if none of keys changed in the meantime; if any key changed, body is retried automatically.
+
+```go
+err := Ledger.Watch(ctx, []string{"balance"}, func(ctx context.Context, conn *redis.Conn, tx *redis.WatchedTransaction) error {
+	balance, err := conn.String.Get(ctx, "balance").Int64()
+	if err != nil {
+		return err
+	}
+	tx.String.Set("balance", balance-10)
+	return nil
+})
+```
+
+#### Database.Write
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L161" />
+
+```go
+func (db *Database) Write() DatabaseRef
+```
+
+Write returns a read-write handle to the database.
+
+### DatabaseConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L104" />
+
+```go
+type DatabaseConfig struct {
+	// Persistent retains data across restarts and disables eviction.
+	// When false, the database behaves as a cache whose entries may be lost or evicted.
+	Persistent bool
+
+	// Tags classify the database for policies using key-value pairs such as
+	// {"data": "pci"}. Keys and values may contain lowercase letters, digits, "_",
+	// and "-", up to 63 characters, and keys must start with a letter. Keys
+	// starting with "encore" are reserved for Encore. A database may have at most
+	// 32 tags. Encore reads tags from source code, so the map must be a literal of
+	// string literals; tags are not visible to the running application.
+	Tags map[string]string
+}
+```
+
+DatabaseConfig configures a Redis database. Encore reads it from the declaration at build time, so all fields must be constants.
+
+### DatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L304" />
+
+```go
+type DatabaseRef struct {
+	Commands
+	// contains filtered or unexported fields
+}
+```
+
+DatabaseRef is a read-write handle to a [Database](#database) created by [Database.Write](#databasewrite). Unlike \*Database, a DatabaseRef can be passed freely to other code.
+
+#### DatabaseRef.Acquire
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L317" />
+
+```go
+func (r DatabaseRef) Acquire(ctx context.Context) (*Conn, error)
+```
+
+Acquire checks out a dedicated connection. See [Database.Acquire](#databaseacquire).
+
+#### DatabaseRef.Command
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L82" />
+
+```go
+func (r DatabaseRef) Command(name string) *CommandInvocation
+```
+
+Command prepares an arbitrary Redis command. See [Database.Command](#databasecommand).
+
+#### DatabaseRef.ConnectionString
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L328" />
+
+```go
+func (r DatabaseRef) ConnectionString() (string, error)
+```
+
+ConnectionString returns a connection string for this database. See [Database.ConnectionString](#databaseconnectionstring).
+
+#### DatabaseRef.Pipeline
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L311" />
+
+```go
+func (r DatabaseRef) Pipeline() *Pipeline
+```
+
+Pipeline creates a command pipeline. See [Database.Pipeline](#databasepipeline).
+
+#### DatabaseRef.Script
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L325" />
+
+```go
+func (r DatabaseRef) Script(s *Script) *Invocation
+```
+
+Script prepares a script invocation. See [Database.Script](#databasescript).
+
+#### DatabaseRef.Transaction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L314" />
+
+```go
+func (r DatabaseRef) Transaction() *Transaction
+```
+
+Transaction creates a transaction. See [Database.Transaction](#databasetransaction).
+
+#### DatabaseRef.Watch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L320" />
+
+```go
+func (r DatabaseRef) Watch(ctx context.Context, keys []string, body func(ctx context.Context, conn *Conn, tx *WatchedTransaction) error) error
+```
+
+Watch runs an optimistic transaction on keys. See [Database.Watch](#databasewatch).
+
+### Direction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L79" />
+
+```go
+type Direction int
+```
+
+Direction specifies which end of a list to operate on.
+
+```go
+const (
+	// Left selects the head of the list.
+	Left Direction = iota + 1
+	// Right selects the tail of the list.
+	Right
+)
+```
+
+### ExistenceCheck
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L9" />
+
+```go
+type ExistenceCheck int
+```
+
+ExistenceCheck specifies whether a key must exist or not exist for an operation to run.
+
+```go
+const (
+	// NX applies the operation only if the key does not already exist.
+	NX ExistenceCheck = iota + 1
+	// XX applies the operation only if the key already exists.
+	XX
+)
+```
+
+### Expiry
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L61" />
+
+```go
+type Expiry struct {
+	// contains filtered or unexported fields
+}
+```
+
+Expiry specifies how [StringCommands.GetEx](#stringcommandsgetex) updates a key's expiration.
+
+#### ExpiryEx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L64" />
+
+```go
+func ExpiryEx(seconds int64) Expiry
+```
+
+ExpiryEx sets the key to expire after the given number of seconds.
+
+#### ExpiryExAt
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L70" />
+
+```go
+func ExpiryExAt(timestamp int64) Expiry
+```
+
+ExpiryExAt sets the key to expire at the given Unix timestamp in seconds.
+
+#### ExpiryPersist
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L76" />
+
+```go
+func ExpiryPersist() Expiry
+```
+
+ExpiryPersist removes the key's expiration.
+
+#### ExpiryPx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L67" />
+
+```go
+func ExpiryPx(milliseconds int64) Expiry
+```
+
+ExpiryPx sets the key to expire after the given number of milliseconds.
+
+#### ExpiryPxAt
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L73" />
+
+```go
+func ExpiryPxAt(timestamp int64) Expiry
+```
+
+ExpiryPxAt sets the key to expire at the given Unix timestamp in milliseconds.
+
+### Field
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L189" />
+
+```go
+type Field struct {
+	Name  string
+	Value any
+}
+```
+
+Field represents a name-value field pair in a stream entry.
+
+### FieldValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L416" />
+
+```go
+type FieldValue struct {
+	Field string
+	Value string
+}
+```
+
+FieldValue represents a hash field and its value.
+
+### GenericCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L178" />
+
+```go
+type GenericCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+GenericCommands are the commands of [Commands.Generic](#commands-1), run as they are called.
+
+#### GenericCommands.Copy
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L373" />
+
+```go
+func (c GenericCommands) Copy(ctx context.Context, source, destination string) (bool, error)
+```
+
+Copy copies the value at source to destination. False if destination exists.
+
+#### GenericCommands.Del
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L281" />
+
+```go
+func (c GenericCommands) Del(ctx context.Context, keys ...string) (int64, error)
+```
+
+Del deletes the keys, returning how many existed.
+
+#### GenericCommands.Exists
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L189" />
+
+```go
+func (c GenericCommands) Exists(ctx context.Context, key string) (bool, error)
+```
+
+Exists is whether the key exists.
+
+#### GenericCommands.Expire
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L305" />
+
+```go
+func (c GenericCommands) Expire(ctx context.Context, key string, seconds int64) (bool, error)
+```
+
+Expire has the key expire in seconds. False if it does not exist.
+
+#### GenericCommands.ExpireAt
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L328" />
+
+```go
+func (c GenericCommands) ExpireAt(ctx context.Context, key string, timestamp int64) (bool, error)
+```
+
+ExpireAt has the key expire at a Unix time, in seconds. False if it does not exist.
+
+#### GenericCommands.ExpireTime
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L263" />
+
+```go
+func (c GenericCommands) ExpireTime(ctx context.Context, key string) (int64, error)
+```
+
+ExpireTime is the Unix time, in seconds, the key expires at: -1 if it never does, -2 if it does not exist.
+
+#### GenericCommands.KeyType
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L244" />
+
+```go
+func (c GenericCommands) KeyType(ctx context.Context, key string) (string, error)
+```
+
+KeyType is the type of the value at the key: string, list, set, zset, hash, stream, or none if it does not exist.
+
+#### GenericCommands.Persist
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L340" />
+
+```go
+func (c GenericCommands) Persist(ctx context.Context, key string) (bool, error)
+```
+
+Persist removes the key's expiry. False if it had none, or does not exist.
+
+#### GenericCommands.Pexpire
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L316" />
+
+```go
+func (c GenericCommands) Pexpire(ctx context.Context, key string, milliseconds int64) (bool, error)
+```
+
+Pexpire has the key expire in milliseconds. False if it does not exist.
+
+#### GenericCommands.Pttl
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L225" />
+
+```go
+func (c GenericCommands) Pttl(ctx context.Context, key string) (int64, error)
+```
+
+Pttl is the milliseconds until the key expires: -1 if it never does, -2 if it does not exist.
+
+#### GenericCommands.Rename
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L351" />
+
+```go
+func (c GenericCommands) Rename(ctx context.Context, key, newKey string) error
+```
+
+Rename renames the key, replacing newKey if it exists.
+
+#### GenericCommands.RenameNx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L362" />
+
+```go
+func (c GenericCommands) RenameNx(ctx context.Context, key, newKey string) (bool, error)
+```
+
+RenameNx renames the key unless newKey exists. False if it does.
+
+#### GenericCommands.Scan
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/scan.go#L25" />
+
+```go
+func (c GenericCommands) Scan(ctx context.Context, options ScanOptions) iter.Seq2[string, error]
+```
+
+Scan iterates over keys in the database.
+
+```go
+for key, err := range Sessions.Generic.Scan(ctx, redis.ScanOptions{Pattern: "user:*"}) {
+	if err != nil {
+		return err
+	}
+	...
+}
+```
+
+#### GenericCommands.Touch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L384" />
+
+```go
+func (c GenericCommands) Touch(ctx context.Context, keys ...string) (int64, error)
+```
+
+Touch marks the keys as used just now, returning how many exist.
+
+#### GenericCommands.Ttl
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L206" />
+
+```go
+func (c GenericCommands) Ttl(ctx context.Context, key string) (int64, error)
+```
+
+Ttl is the seconds until the key expires: -1 if it never does, -2 if it does not exist.
+
+#### GenericCommands.Unlink
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L293" />
+
+```go
+func (c GenericCommands) Unlink(ctx context.Context, keys ...string) (int64, error)
+```
+
+Unlink deletes the keys, reclaiming their memory in the background. Returns how many existed.
+
+### GenericQueue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L186" />
+
+```go
+type GenericQueue struct {
+	// contains filtered or unexported fields
+}
+```
+
+GenericQueue queues the commands of [Commands.Generic](#commands-1) on a pipeline or a transaction. What each replies is read from Exec, in the order queued.
+
+#### GenericQueue.Copy
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L378" />
+
+```go
+func (q GenericQueue) Copy(source, destination string) GenericQueue
+```
+
+Copy copies the value at source to destination. False if destination exists.
+
+#### GenericQueue.Del
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L286" />
+
+```go
+func (q GenericQueue) Del(keys ...string) GenericQueue
+```
+
+Del deletes the keys, returning how many existed.
+
+#### GenericQueue.Exists
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L199" />
+
+```go
+func (q GenericQueue) Exists(key string) GenericQueue
+```
+
+Exists is whether the key exists.
+
+#### GenericQueue.Expire
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L310" />
+
+```go
+func (q GenericQueue) Expire(key string, seconds int64) GenericQueue
+```
+
+Expire has the key expire in seconds. False if it does not exist.
+
+#### GenericQueue.ExpireAt
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L334" />
+
+```go
+func (q GenericQueue) ExpireAt(key string, timestamp int64) GenericQueue
+```
+
+ExpireAt has the key expire at a Unix time, in seconds. False if it does not exist.
+
+#### GenericQueue.ExpireTime
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L275" />
+
+```go
+func (q GenericQueue) ExpireTime(key string) GenericQueue
+```
+
+ExpireTime is the Unix time, in seconds, the key expires at: -1 if it never does, -2 if it does not exist.
+
+#### GenericQueue.KeyType
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L256" />
+
+```go
+func (q GenericQueue) KeyType(key string) GenericQueue
+```
+
+KeyType is the type of the value at the key: string, list, set, zset, hash, stream, or none if it does not exist.
+
+#### GenericQueue.Persist
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L345" />
+
+```go
+func (q GenericQueue) Persist(key string) GenericQueue
+```
+
+Persist removes the key's expiry. False if it had none, or does not exist.
+
+#### GenericQueue.Pexpire
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L321" />
+
+```go
+func (q GenericQueue) Pexpire(key string, milliseconds int64) GenericQueue
+```
+
+Pexpire has the key expire in milliseconds. False if it does not exist.
+
+#### GenericQueue.Pttl
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L237" />
+
+```go
+func (q GenericQueue) Pttl(key string) GenericQueue
+```
+
+Pttl is the milliseconds until the key expires: -1 if it never does, -2 if it does not exist.
+
+#### GenericQueue.Rename
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L356" />
+
+```go
+func (q GenericQueue) Rename(key, newKey string) GenericQueue
+```
+
+Rename renames the key, replacing newKey if it exists.
+
+#### GenericQueue.RenameNx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L367" />
+
+```go
+func (q GenericQueue) RenameNx(key, newKey string) GenericQueue
+```
+
+RenameNx renames the key unless newKey exists. False if it does.
+
+#### GenericQueue.Touch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L389" />
+
+```go
+func (q GenericQueue) Touch(keys ...string) GenericQueue
+```
+
+Touch marks the keys as used just now, returning how many exist.
+
+#### GenericQueue.Ttl
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L218" />
+
+```go
+func (q GenericQueue) Ttl(key string) GenericQueue
+```
+
+Ttl is the seconds until the key expires: -1 if it never does, -2 if it does not exist.
+
+#### GenericQueue.Unlink
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L299" />
+
+```go
+func (q GenericQueue) Unlink(keys ...string) GenericQueue
+```
+
+Unlink deletes the keys, reclaiming their memory in the background. Returns how many existed.
+
+### GenericReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L182" />
+
+```go
+type GenericReadCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+GenericReadCommands are the commands of [Commands.Generic](#commands-1) that only read, as [ReadCommands.Generic](#readcommands) holds them.
+
+#### GenericReadCommands.Exists
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L194" />
+
+```go
+func (c GenericReadCommands) Exists(ctx context.Context, key string) (bool, error)
+```
+
+Exists is whether the key exists.
+
+#### GenericReadCommands.ExpireTime
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L269" />
+
+```go
+func (c GenericReadCommands) ExpireTime(ctx context.Context, key string) (int64, error)
+```
+
+ExpireTime is the Unix time, in seconds, the key expires at: -1 if it never does, -2 if it does not exist.
+
+#### GenericReadCommands.KeyType
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L250" />
+
+```go
+func (c GenericReadCommands) KeyType(ctx context.Context, key string) (string, error)
+```
+
+KeyType is the type of the value at the key: string, list, set, zset, hash, stream, or none if it does not exist.
+
+#### GenericReadCommands.Pttl
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L231" />
+
+```go
+func (c GenericReadCommands) Pttl(ctx context.Context, key string) (int64, error)
+```
+
+Pttl is the milliseconds until the key expires: -1 if it never does, -2 if it does not exist.
+
+#### GenericReadCommands.Scan
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/scan.go#L30" />
+
+```go
+func (c GenericReadCommands) Scan(ctx context.Context, options ScanOptions) iter.Seq2[string, error]
+```
+
+Scan iterates over keys in the database. See [GenericCommands.Scan](#genericcommandsscan).
+
+#### GenericReadCommands.Ttl
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L212" />
+
+```go
+func (c GenericReadCommands) Ttl(ctx context.Context, key string) (int64, error)
+```
+
+Ttl is the seconds until the key expires: -1 if it never does, -2 if it does not exist.
+
+### GeoCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1837" />
+
+```go
+type GeoCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+GeoCommands are the commands of [Commands.Geo](#commands-1), run as they are called.
+
+#### GeoCommands.GeoAdd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1941" />
+
+```go
+func (c GeoCommands) GeoAdd(ctx context.Context, key string, longitude, latitude float64, member any) (int64, error)
+```
+
+GeoAdd adds a member at a position, or moves it there. Returns 1 if it is new.
+
+#### GeoCommands.GeoDist
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1868" />
+
+```go
+func (c GeoCommands) GeoDist(ctx context.Context, key string, from, to any, unit Unit) (float64, error)
+```
+
+GeoDist is the distance between two members. ErrNil if either is not a member.
+
+#### GeoCommands.GeoHash
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1886" />
+
+```go
+func (c GeoCommands) GeoHash(ctx context.Context, key string, members ...any) Reply
+```
+
+GeoHash is the geohash of each member.
+
+#### GeoCommands.GeoPos
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1849" />
+
+```go
+func (c GeoCommands) GeoPos(ctx context.Context, key string, members ...any) Reply
+```
+
+GeoPos is the positions of the members, each missing one as nil: read it with Reply.GeoPositions.
+
+#### GeoCommands.GeoRadius
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1903" />
+
+```go
+func (c GeoCommands) GeoRadius(ctx context.Context, key string, longitude, latitude, radius float64, unit Unit, options RadiusOptions) Reply
+```
+
+GeoRadius is the members within radius of a position: read it with Reply.GeoRadius.
+
+#### GeoCommands.GeoRadiusByMember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1922" />
+
+```go
+func (c GeoCommands) GeoRadiusByMember(ctx context.Context, key string, member any, radius float64, unit Unit, options RadiusOptions) Reply
+```
+
+GeoRadiusByMember is the members within radius of another member: read it with Reply.GeoRadius.
+
+### GeoPosition
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L657" />
+
+```go
+type GeoPosition struct {
+	Longitude float64
+	Latitude  float64
+}
+```
+
+GeoPosition represents a geographic coordinate.
+
+### GeoQueue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1845" />
+
+```go
+type GeoQueue struct {
+	// contains filtered or unexported fields
+}
+```
+
+GeoQueue queues the commands of [Commands.Geo](#commands-1) on a pipeline or a transaction. What each replies is read from Exec, in the order queued.
+
+#### GeoQueue.GeoAdd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1947" />
+
+```go
+func (q GeoQueue) GeoAdd(key string, longitude, latitude float64, member any) GeoQueue
+```
+
+GeoAdd adds a member at a position, or moves it there. Returns 1 if it is new.
+
+#### GeoQueue.GeoDist
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1880" />
+
+```go
+func (q GeoQueue) GeoDist(key string, from, to any, unit Unit) GeoQueue
+```
+
+GeoDist is the distance between two members. ErrNil if either is not a member.
+
+#### GeoQueue.GeoHash
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1896" />
+
+```go
+func (q GeoQueue) GeoHash(key string, members ...any) GeoQueue
+```
+
+GeoHash is the geohash of each member.
+
+#### GeoQueue.GeoPos
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1861" />
+
+```go
+func (q GeoQueue) GeoPos(key string, members ...any) GeoQueue
+```
+
+GeoPos is the positions of the members, each missing one as nil: read it with Reply.GeoPositions.
+
+#### GeoQueue.GeoRadius
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1915" />
+
+```go
+func (q GeoQueue) GeoRadius(key string, longitude, latitude, radius float64, unit Unit, options RadiusOptions) GeoQueue
+```
+
+GeoRadius is the members within radius of a position: read it with Reply.GeoRadius.
+
+#### GeoQueue.GeoRadiusByMember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1934" />
+
+```go
+func (q GeoQueue) GeoRadiusByMember(key string, member any, radius float64, unit Unit, options RadiusOptions) GeoQueue
+```
+
+GeoRadiusByMember is the members within radius of another member: read it with Reply.GeoRadius.
+
+### GeoRadiusResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L694" />
+
+```go
+type GeoRadiusResult struct {
+	Name string
+	// Dist is the distance from the search center when [RadiusOptions.WithDist]
+	// is set, or nil otherwise.
+	Dist *float64
+	// Hash is the member's geohash integer when [RadiusOptions.WithHash] is set,
+	// or nil otherwise.
+	Hash *int64
+	// Coord is the member's coordinates when [RadiusOptions.WithCoord] is set,
+	// or nil otherwise.
+	Coord *GeoPosition
+}
+```
+
+GeoRadiusResult represents a member matched by a geospatial radius search.
+
+### GeoReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1841" />
+
+```go
+type GeoReadCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+GeoReadCommands are the commands of [Commands.Geo](#commands-1) that only read, as [ReadCommands.Geo](#readcommands) holds them.
+
+#### GeoReadCommands.GeoDist
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1874" />
+
+```go
+func (c GeoReadCommands) GeoDist(ctx context.Context, key string, from, to any, unit Unit) (float64, error)
+```
+
+GeoDist is the distance between two members. ErrNil if either is not a member.
+
+#### GeoReadCommands.GeoHash
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1891" />
+
+```go
+func (c GeoReadCommands) GeoHash(ctx context.Context, key string, members ...any) Reply
+```
+
+GeoHash is the geohash of each member.
+
+#### GeoReadCommands.GeoPos
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1855" />
+
+```go
+func (c GeoReadCommands) GeoPos(ctx context.Context, key string, members ...any) Reply
+```
+
+GeoPos is the positions of the members, each missing one as nil: read it with Reply.GeoPositions.
+
+#### GeoReadCommands.GeoRadius
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1909" />
+
+```go
+func (c GeoReadCommands) GeoRadius(ctx context.Context, key string, longitude, latitude, radius float64, unit Unit, options RadiusOptions) Reply
+```
+
+GeoRadius is the members within radius of a position: read it with Reply.GeoRadius.
+
+#### GeoReadCommands.GeoRadiusByMember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1928" />
+
+```go
+func (c GeoReadCommands) GeoRadiusByMember(ctx context.Context, key string, member any, radius float64, unit Unit, options RadiusOptions) Reply
+```
+
+GeoRadiusByMember is the members within radius of another member: read it with Reply.GeoRadius.
+
+### HashCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L770" />
+
+```go
+type HashCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+HashCommands are the commands of [Commands.Hash](#commands-1), run as they are called.
+
+#### HashCommands.Hdel
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L945" />
+
+```go
+func (c HashCommands) Hdel(ctx context.Context, key string, fields ...any) (int64, error)
+```
+
+Hdel deletes the fields, returning how many existed.
+
+#### HashCommands.Hexists
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L832" />
+
+```go
+func (c HashCommands) Hexists(ctx context.Context, key string, field any) (bool, error)
+```
+
+Hexists is whether the field exists.
+
+#### HashCommands.Hget
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L781" />
+
+```go
+func (c HashCommands) Hget(ctx context.Context, key string, field any) Reply
+```
+
+Hget is the value of a field: nil if it does not exist.
+
+#### HashCommands.Hgetall
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L816" />
+
+```go
+func (c HashCommands) Hgetall(ctx context.Context, key string) Reply
+```
+
+Hgetall is every field and its value: read it with Reply.TextMap.
+
+#### HashCommands.Hincr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L956" />
+
+```go
+func (c HashCommands) Hincr(ctx context.Context, key string, field any, delta int64) (int64, error)
+```
+
+Hincr adds delta to the integer in a field, returning the result.
+
+#### HashCommands.HincrFloat
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L967" />
+
+```go
+func (c HashCommands) HincrFloat(ctx context.Context, key string, field any, delta float64) (float64, error)
+```
+
+HincrFloat adds delta to the number in a field, returning the result.
+
+#### HashCommands.Hkeys
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L864" />
+
+```go
+func (c HashCommands) Hkeys(ctx context.Context, key string) Reply
+```
+
+Hkeys is the names of the fields.
+
+#### HashCommands.Hlen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L848" />
+
+```go
+func (c HashCommands) Hlen(ctx context.Context, key string) (int64, error)
+```
+
+Hlen is how many fields the hash has.
+
+#### HashCommands.Hmget
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L798" />
+
+```go
+func (c HashCommands) Hmget(ctx context.Context, key string, fields ...any) Reply
+```
+
+Hmget is the values of the fields, in order, each missing one as nil: read it with Reply.OptionalTexts.
+
+#### HashCommands.Hrandfield
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L896" />
+
+```go
+func (c HashCommands) Hrandfield(ctx context.Context, key string) Reply
+```
+
+Hrandfield is the name of a field chosen at random.
+
+#### HashCommands.Hscan
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/scan.go#L35" />
+
+```go
+func (c HashCommands) Hscan(ctx context.Context, key string, options ScanOptions) iter.Seq2[FieldValue, error]
+```
+
+Hscan iterates over field-value pairs in the hash stored at key.
+
+#### HashCommands.Hset
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L912" />
+
+```go
+func (c HashCommands) Hset(ctx context.Context, key string, field, value any) (int64, error)
+```
+
+Hset sets a field, returning 1 if it is new and 0 if it was replaced.
+
+#### HashCommands.HsetMultiple
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L923" />
+
+```go
+func (c HashCommands) HsetMultiple(ctx context.Context, key string, items map[string]any) (int64, error)
+```
+
+HsetMultiple sets several fields, returning how many are new.
+
+#### HashCommands.HsetNx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L934" />
+
+```go
+func (c HashCommands) HsetNx(ctx context.Context, key string, field, value any) (bool, error)
+```
+
+HsetNx sets a field unless it exists. False if it does.
+
+#### HashCommands.Hvals
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L880" />
+
+```go
+func (c HashCommands) Hvals(ctx context.Context, key string) Reply
+```
+
+Hvals is the values of the fields.
+
+### HashQueue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L778" />
+
+```go
+type HashQueue struct {
+	// contains filtered or unexported fields
+}
+```
+
+HashQueue queues the commands of [Commands.Hash](#commands-1) on a pipeline or a transaction. What each replies is read from Exec, in the order queued.
+
+#### HashQueue.Hdel
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L950" />
+
+```go
+func (q HashQueue) Hdel(key string, fields ...any) HashQueue
+```
+
+Hdel deletes the fields, returning how many existed.
+
+#### HashQueue.Hexists
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L842" />
+
+```go
+func (q HashQueue) Hexists(key string, field any) HashQueue
+```
+
+Hexists is whether the field exists.
+
+#### HashQueue.Hget
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L791" />
+
+```go
+func (q HashQueue) Hget(key string, field any) HashQueue
+```
+
+Hget is the value of a field: nil if it does not exist.
+
+#### HashQueue.Hgetall
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L826" />
+
+```go
+func (q HashQueue) Hgetall(key string) HashQueue
+```
+
+Hgetall is every field and its value: read it with Reply.TextMap.
+
+#### HashQueue.Hincr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L961" />
+
+```go
+func (q HashQueue) Hincr(key string, field any, delta int64) HashQueue
+```
+
+Hincr adds delta to the integer in a field, returning the result.
+
+#### HashQueue.HincrFloat
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L972" />
+
+```go
+func (q HashQueue) HincrFloat(key string, field any, delta float64) HashQueue
+```
+
+HincrFloat adds delta to the number in a field, returning the result.
+
+#### HashQueue.Hkeys
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L874" />
+
+```go
+func (q HashQueue) Hkeys(key string) HashQueue
+```
+
+Hkeys is the names of the fields.
+
+#### HashQueue.Hlen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L858" />
+
+```go
+func (q HashQueue) Hlen(key string) HashQueue
+```
+
+Hlen is how many fields the hash has.
+
+#### HashQueue.Hmget
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L810" />
+
+```go
+func (q HashQueue) Hmget(key string, fields ...any) HashQueue
+```
+
+Hmget is the values of the fields, in order, each missing one as nil: read it with Reply.OptionalTexts.
+
+#### HashQueue.Hrandfield
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L906" />
+
+```go
+func (q HashQueue) Hrandfield(key string) HashQueue
+```
+
+Hrandfield is the name of a field chosen at random.
+
+#### HashQueue.Hset
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L917" />
+
+```go
+func (q HashQueue) Hset(key string, field, value any) HashQueue
+```
+
+Hset sets a field, returning 1 if it is new and 0 if it was replaced.
+
+#### HashQueue.HsetMultiple
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L928" />
+
+```go
+func (q HashQueue) HsetMultiple(key string, items map[string]any) HashQueue
+```
+
+HsetMultiple sets several fields, returning how many are new.
+
+#### HashQueue.HsetNx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L939" />
+
+```go
+func (q HashQueue) HsetNx(key string, field, value any) HashQueue
+```
+
+HsetNx sets a field unless it exists. False if it does.
+
+#### HashQueue.Hvals
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L890" />
+
+```go
+func (q HashQueue) Hvals(key string) HashQueue
+```
+
+Hvals is the values of the fields.
+
+### HashReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L774" />
+
+```go
+type HashReadCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+HashReadCommands are the commands of [Commands.Hash](#commands-1) that only read, as [ReadCommands.Hash](#readcommands) holds them.
+
+#### HashReadCommands.Hexists
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L837" />
+
+```go
+func (c HashReadCommands) Hexists(ctx context.Context, key string, field any) (bool, error)
+```
+
+Hexists is whether the field exists.
+
+#### HashReadCommands.Hget
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L786" />
+
+```go
+func (c HashReadCommands) Hget(ctx context.Context, key string, field any) Reply
+```
+
+Hget is the value of a field: nil if it does not exist.
+
+#### HashReadCommands.Hgetall
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L821" />
+
+```go
+func (c HashReadCommands) Hgetall(ctx context.Context, key string) Reply
+```
+
+Hgetall is every field and its value: read it with Reply.TextMap.
+
+#### HashReadCommands.Hkeys
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L869" />
+
+```go
+func (c HashReadCommands) Hkeys(ctx context.Context, key string) Reply
+```
+
+Hkeys is the names of the fields.
+
+#### HashReadCommands.Hlen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L853" />
+
+```go
+func (c HashReadCommands) Hlen(ctx context.Context, key string) (int64, error)
+```
+
+Hlen is how many fields the hash has.
+
+#### HashReadCommands.Hmget
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L804" />
+
+```go
+func (c HashReadCommands) Hmget(ctx context.Context, key string, fields ...any) Reply
+```
+
+Hmget is the values of the fields, in order, each missing one as nil: read it with Reply.OptionalTexts.
+
+#### HashReadCommands.Hrandfield
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L901" />
+
+```go
+func (c HashReadCommands) Hrandfield(ctx context.Context, key string) Reply
+```
+
+Hrandfield is the name of a field chosen at random.
+
+#### HashReadCommands.Hscan
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/scan.go#L40" />
+
+```go
+func (c HashReadCommands) Hscan(ctx context.Context, key string, options ScanOptions) iter.Seq2[FieldValue, error]
+```
+
+Hscan iterates over field-value pairs in the hash stored at key.
+
+#### HashReadCommands.Hvals
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L885" />
+
+```go
+func (c HashReadCommands) Hvals(ctx context.Context, key string) Reply
+```
+
+Hvals is the values of the fields.
+
+### HyperLogLogCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2270" />
+
+```go
+type HyperLogLogCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+HyperLogLogCommands are the commands of [Commands.HyperLogLog](#commands-1), run as they are called.
+
+#### HyperLogLogCommands.Pfadd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2300" />
+
+```go
+func (c HyperLogLogCommands) Pfadd(ctx context.Context, key string, elements ...any) (bool, error)
+```
+
+Pfadd adds the elements, returning whether the estimate changed.
+
+#### HyperLogLogCommands.Pfcount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2282" />
+
+```go
+func (c HyperLogLogCommands) Pfcount(ctx context.Context, keys ...string) (int64, error)
+```
+
+Pfcount is the estimated number of distinct elements added to the keys, counted as their union.
+
+#### HyperLogLogCommands.Pfmerge
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2311" />
+
+```go
+func (c HyperLogLogCommands) Pfmerge(ctx context.Context, destination string, sources ...string) error
+```
+
+Pfmerge stores at destination the union of itself and the sources.
+
+### HyperLogLogQueue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2278" />
+
+```go
+type HyperLogLogQueue struct {
+	// contains filtered or unexported fields
+}
+```
+
+HyperLogLogQueue queues the commands of [Commands.HyperLogLog](#commands-1) on a pipeline or a transaction. What each replies is read from Exec, in the order queued.
+
+#### HyperLogLogQueue.Pfadd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2305" />
+
+```go
+func (q HyperLogLogQueue) Pfadd(key string, elements ...any) HyperLogLogQueue
+```
+
+Pfadd adds the elements, returning whether the estimate changed.
+
+#### HyperLogLogQueue.Pfcount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2294" />
+
+```go
+func (q HyperLogLogQueue) Pfcount(keys ...string) HyperLogLogQueue
+```
+
+Pfcount is the estimated number of distinct elements added to the keys, counted as their union.
+
+#### HyperLogLogQueue.Pfmerge
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2316" />
+
+```go
+func (q HyperLogLogQueue) Pfmerge(destination string, sources ...string) HyperLogLogQueue
+```
+
+Pfmerge stores at destination the union of itself and the sources.
+
+### HyperLogLogReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2274" />
+
+```go
+type HyperLogLogReadCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+HyperLogLogReadCommands are the commands of [Commands.HyperLogLog](#commands-1) that only read, as [ReadCommands.HyperLogLog](#readcommands) holds them.
+
+#### HyperLogLogReadCommands.Pfcount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2288" />
+
+```go
+func (c HyperLogLogReadCommands) Pfcount(ctx context.Context, keys ...string) (int64, error)
+```
+
+Pfcount is the estimated number of distinct elements added to the keys, counted as their union.
+
+### Invocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/script.go#L71" />
+
+```go
+type Invocation struct {
+
+	// readOnly is whether the handle it was made from can only read.
+
+}
+```
+
+Invocation builds a call to a [Script](#script), created by [Database.Script](#databasescript).
+
+#### Invocation.Arg
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/script.go#L87" />
+
+```go
+func (i *Invocation) Arg(arg any) *Invocation
+```
+
+Arg appends an argument to the script's ARGV array without applying a key prefix.
+
+#### Invocation.Invoke
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/script.go#L93" />
+
+```go
+func (i *Invocation) Invoke(ctx context.Context) Reply
+```
+
+Invoke runs the script and returns Redis's reply.
+
+#### Invocation.Key
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/script.go#L81" />
+
+```go
+func (i *Invocation) Key(key string) *Invocation
+```
+
+Key appends a key to the script's KEYS array (with the database's key prefix).
+
+### ListCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L978" />
+
+```go
+type ListCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+ListCommands are the commands of [Commands.List](#commands-1), run as they are called.
+
+#### ListCommands.Blmove
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1216" />
+
+```go
+func (c ListCommands) Blmove(ctx context.Context, source, destination string, from, to Direction, timeout time.Duration) Reply
+```
+
+Blmove is Lmove, waiting up to timeout for source to have an element: 0 waits for ever. A nil reply once the timeout passes.
+
+#### ListCommands.Blmpop
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1223" />
+
+```go
+func (c ListCommands) Blmpop(ctx context.Context, timeout time.Duration, from Direction, count int64, keys ...string) (*PoppedMany, error)
+```
+
+Blmpop removes and returns up to count elements from one end of the first of keys that has any, with its key, waiting up to timeout for one: 0 waits for ever. Nil once the timeout passes.
+
+#### ListCommands.Blpop
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1205" />
+
+```go
+func (c ListCommands) Blpop(ctx context.Context, timeout time.Duration, keys ...string) (*Popped, error)
+```
+
+Blpop removes and returns the first element of the first of keys that has one, with its key, waiting up to timeout for one to be pushed: 0 waits for ever. Nil once the timeout passes.
+
+#### ListCommands.Brpop
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1210" />
+
+```go
+func (c ListCommands) Brpop(ctx context.Context, timeout time.Duration, keys ...string) (*Popped, error)
+```
+
+Brpop is Blpop, from the end of the list.
+
+#### ListCommands.Lindex
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1008" />
+
+```go
+func (c ListCommands) Lindex(ctx context.Context, key string, index int64) Reply
+```
+
+Lindex is the element at an index.
+
+#### ListCommands.LinsertAfter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1165" />
+
+```go
+func (c ListCommands) LinsertAfter(ctx context.Context, key string, pivot, value any) (int64, error)
+```
+
+LinsertAfter inserts the value after the first element equal to pivot, returning the list's new length, or -1 if there is no such element.
+
+#### ListCommands.LinsertBefore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1152" />
+
+```go
+func (c ListCommands) LinsertBefore(ctx context.Context, key string, pivot, value any) (int64, error)
+```
+
+LinsertBefore inserts the value before the first element equal to pivot, returning the list's new length, or -1 if there is no such element.
+
+#### ListCommands.Llen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1024" />
+
+```go
+func (c ListCommands) Llen(ctx context.Context, key string) (int64, error)
+```
+
+Llen is how many elements the list has.
+
+#### ListCommands.Lmove
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1191" />
+
+```go
+func (c ListCommands) Lmove(ctx context.Context, source, destination string, from, to Direction) Reply
+```
+
+Lmove moves an element from one end of source to one end of destination, returning it.
+
+#### ListCommands.Lpop
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1104" />
+
+```go
+func (c ListCommands) Lpop(ctx context.Context, key string, count int64) Reply
+```
+
+Lpop removes and returns the first element, or with a count other than 0, that many, as a list.
+
+#### ListCommands.Lpos
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1041" />
+
+```go
+func (c ListCommands) Lpos(ctx context.Context, key string, value any) (int64, error)
+```
+
+Lpos is the index of the first element equal to value. ErrNil if there is none.
+
+#### ListCommands.Lpush
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1059" />
+
+```go
+func (c ListCommands) Lpush(ctx context.Context, key string, values ...any) (int64, error)
+```
+
+Lpush prepends the values, returning the list's new length.
+
+#### ListCommands.LpushExists
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1081" />
+
+```go
+func (c ListCommands) LpushExists(ctx context.Context, key string, values ...any) (int64, error)
+```
+
+LpushExists prepends the values if the list exists, returning its length.
+
+#### ListCommands.Lrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L990" />
+
+```go
+func (c ListCommands) Lrange(ctx context.Context, key string, start, stop int64) Reply
+```
+
+Lrange is the elements from index start to index stop, inclusive. Negative indexes count from the end: 0, -1 is the whole list.
+
+#### ListCommands.Lrem
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1178" />
+
+```go
+func (c ListCommands) Lrem(ctx context.Context, key string, count int64, value any) (int64, error)
+```
+
+Lrem removes elements equal to value: the first count of them, the last -count if it is negative, or all if it is 0. Returns how many.
+
+#### ListCommands.Lset
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1129" />
+
+```go
+func (c ListCommands) Lset(ctx context.Context, key string, index int64, value any) error
+```
+
+Lset replaces the element at an index.
+
+#### ListCommands.Ltrim
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1140" />
+
+```go
+func (c ListCommands) Ltrim(ctx context.Context, key string, start, stop int64) error
+```
+
+Ltrim keeps only the elements from index start to index stop, inclusive.
+
+#### ListCommands.Rpop
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1117" />
+
+```go
+func (c ListCommands) Rpop(ctx context.Context, key string, count int64) Reply
+```
+
+Rpop removes and returns the last element, or with a count other than 0, that many, as a list.
+
+#### ListCommands.Rpush
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1070" />
+
+```go
+func (c ListCommands) Rpush(ctx context.Context, key string, values ...any) (int64, error)
+```
+
+Rpush appends the values, returning the list's new length.
+
+#### ListCommands.RpushExists
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1092" />
+
+```go
+func (c ListCommands) RpushExists(ctx context.Context, key string, values ...any) (int64, error)
+```
+
+RpushExists appends the values if the list exists, returning its length.
+
+### ListQueue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L986" />
+
+```go
+type ListQueue struct {
+	// contains filtered or unexported fields
+}
+```
+
+ListQueue queues the commands of [Commands.List](#commands-1) on a pipeline or a transaction. What each replies is read from Exec, in the order queued.
+
+#### ListQueue.Lindex
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1018" />
+
+```go
+func (q ListQueue) Lindex(key string, index int64) ListQueue
+```
+
+Lindex is the element at an index.
+
+#### ListQueue.LinsertAfter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1171" />
+
+```go
+func (q ListQueue) LinsertAfter(key string, pivot, value any) ListQueue
+```
+
+LinsertAfter inserts the value after the first element equal to pivot, returning the list's new length, or -1 if there is no such element.
+
+#### ListQueue.LinsertBefore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1158" />
+
+```go
+func (q ListQueue) LinsertBefore(key string, pivot, value any) ListQueue
+```
+
+LinsertBefore inserts the value before the first element equal to pivot, returning the list's new length, or -1 if there is no such element.
+
+#### ListQueue.Llen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1034" />
+
+```go
+func (q ListQueue) Llen(key string) ListQueue
+```
+
+Llen is how many elements the list has.
+
+#### ListQueue.Lmove
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1197" />
+
+```go
+func (q ListQueue) Lmove(source, destination string, from, to Direction) ListQueue
+```
+
+Lmove moves an element from one end of source to one end of destination, returning it.
+
+#### ListQueue.Lpop
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1110" />
+
+```go
+func (q ListQueue) Lpop(key string, count int64) ListQueue
+```
+
+Lpop removes and returns the first element, or with a count other than 0, that many, as a list.
+
+#### ListQueue.Lpos
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1053" />
+
+```go
+func (q ListQueue) Lpos(key string, value any) ListQueue
+```
+
+Lpos is the index of the first element equal to value. ErrNil if there is none.
+
+#### ListQueue.Lpush
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1064" />
+
+```go
+func (q ListQueue) Lpush(key string, values ...any) ListQueue
+```
+
+Lpush prepends the values, returning the list's new length.
+
+#### ListQueue.LpushExists
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1086" />
+
+```go
+func (q ListQueue) LpushExists(key string, values ...any) ListQueue
+```
+
+LpushExists prepends the values if the list exists, returning its length.
+
+#### ListQueue.Lrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1002" />
+
+```go
+func (q ListQueue) Lrange(key string, start, stop int64) ListQueue
+```
+
+Lrange is the elements from index start to index stop, inclusive. Negative indexes count from the end: 0, -1 is the whole list.
+
+#### ListQueue.Lrem
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1184" />
+
+```go
+func (q ListQueue) Lrem(key string, count int64, value any) ListQueue
+```
+
+Lrem removes elements equal to value: the first count of them, the last -count if it is negative, or all if it is 0. Returns how many.
+
+#### ListQueue.Lset
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1134" />
+
+```go
+func (q ListQueue) Lset(key string, index int64, value any) ListQueue
+```
+
+Lset replaces the element at an index.
+
+#### ListQueue.Ltrim
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1145" />
+
+```go
+func (q ListQueue) Ltrim(key string, start, stop int64) ListQueue
+```
+
+Ltrim keeps only the elements from index start to index stop, inclusive.
+
+#### ListQueue.Rpop
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1123" />
+
+```go
+func (q ListQueue) Rpop(key string, count int64) ListQueue
+```
+
+Rpop removes and returns the last element, or with a count other than 0, that many, as a list.
+
+#### ListQueue.Rpush
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1075" />
+
+```go
+func (q ListQueue) Rpush(key string, values ...any) ListQueue
+```
+
+Rpush appends the values, returning the list's new length.
+
+#### ListQueue.RpushExists
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1097" />
+
+```go
+func (q ListQueue) RpushExists(key string, values ...any) ListQueue
+```
+
+RpushExists appends the values if the list exists, returning its length.
+
+### ListReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L982" />
+
+```go
+type ListReadCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+ListReadCommands are the commands of [Commands.List](#commands-1) that only read, as [ReadCommands.List](#readcommands) holds them.
+
+#### ListReadCommands.Lindex
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1013" />
+
+```go
+func (c ListReadCommands) Lindex(ctx context.Context, key string, index int64) Reply
+```
+
+Lindex is the element at an index.
+
+#### ListReadCommands.Llen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1029" />
+
+```go
+func (c ListReadCommands) Llen(ctx context.Context, key string) (int64, error)
+```
+
+Llen is how many elements the list has.
+
+#### ListReadCommands.Lpos
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1047" />
+
+```go
+func (c ListReadCommands) Lpos(ctx context.Context, key string, value any) (int64, error)
+```
+
+Lpos is the index of the first element equal to value. ErrNil if there is none.
+
+#### ListReadCommands.Lrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L996" />
+
+```go
+func (c ListReadCommands) Lrange(ctx context.Context, key string, start, stop int64) Reply
+```
+
+Lrange is the elements from index start to index stop, inclusive. Negative indexes count from the end: 0, -1 is the whole list.
+
+### Message
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/pubsub.go#L47" />
+
+```go
+type Message struct {
+	// Channel is the name of the channel the message was published to.
+	Channel string
+	// Payload is the raw message payload as published.
+	Payload []byte
+}
+```
+
+Message is a message received on a [Subscription](#subscription).
+
+### MinMax
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L233" />
+
+```go
+type MinMax string
+```
+
+MinMax selects which end of a sorted set Bzmpop pops from.
+
+```go
+const (
+	// Min pops the lowest-scored members.
+	Min MinMax = "MIN"
+	// Max pops the highest-scored members.
+	Max MinMax = "MAX"
+)
+```
+
+### Overflow
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L10" />
+
+```go
+type Overflow string
+```
+
+Overflow specifies how subsequent Set and IncrBy operations in a bitfield handle integer overflow or underflow.
+
+```go
+const (
+	// OverflowWrap wraps around using modular arithmetic (the default).
+	OverflowWrap Overflow = "WRAP"
+	// OverflowSat clamps the result to the type's minimum or maximum value.
+	OverflowSat Overflow = "SAT"
+	// OverflowFail leaves the value unchanged and returns nil for the operation.
+	OverflowFail Overflow = "FAIL"
+)
+```
+
+### Pipeline
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L139" />
+
+```go
+type Pipeline struct {
+	Queues
+	// contains filtered or unexported fields
+}
+```
+
+Pipeline batches commands to send in a single round trip, created by [Database.Pipeline](#databasepipeline). Pipelines are not atomic. Queue commands through its command groups (for example, pipe.String.Get).
+
+#### Pipeline.Command
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L98" />
+
+```go
+func (p *Pipeline) Command(name string) *QueuedCommandInvocation
+```
+
+Command prepares an arbitrary Redis command to queue on this pipeline. See [Database.Command](#databasecommand). Finish by calling [QueuedCommandInvocation.Queue](#queuedcommandinvocationqueue).
+
+#### Pipeline.Exec
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L165" />
+
+```go
+func (p *Pipeline) Exec(ctx context.Context) ([]Reply, error)
+```
+
+Exec sends all queued commands and returns their replies in order. Each reply carries its own error if that command failed; Exec returns the first command error or any error that prevented sending the batch. The pipeline is cleared after Exec returns.
+
+#### Pipeline.Len
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L153" />
+
+```go
+func (p *Pipeline) Len() int
+```
+
+Len returns the number of queued commands.
+
+#### Pipeline.Script
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L157" />
+
+```go
+func (p *Pipeline) Script(s *Script) *QueuedInvocation
+```
+
+Script prepares a call to script s to queue on this pipeline. Finish by calling [QueuedInvocation.Queue](#queuedinvocationqueue).
+
+### Popped
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L751" />
+
+```go
+type Popped struct {
+	Key   string
+	Value Reply
+}
+```
+
+Popped holds the result of a blocking single-element list pop, with the database prefix stripped from Key.
+
+### PoppedMany
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L757" />
+
+```go
+type PoppedMany struct {
+	Key    string
+	Values []Reply
+}
+```
+
+PoppedMany holds the result of a blocking multi-element list pop, in popped order.
+
+### PoppedScored
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L763" />
+
+```go
+type PoppedScored struct {
+	Key    string
+	Member Reply
+	Score  float64
+}
+```
+
+PoppedScored holds the result of a blocking single-member sorted set pop.
+
+### PoppedScoredMany
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L770" />
+
+```go
+type PoppedScoredMany struct {
+	Key     string
+	Members []ScoredMember
+}
+```
+
+PoppedScoredMany holds the result of a blocking multi-member sorted set pop.
+
+### PubsubCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2323" />
+
+```go
+type PubsubCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+PubsubCommands are the commands of [Commands.Pubsub](#commands-1), run as they are called.
+
+#### PubsubCommands.Psubscribe
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/pubsub.go#L30" />
+
+```go
+func (c PubsubCommands) Psubscribe(ctx context.Context, patterns ...string) (*Subscription, error)
+```
+
+Psubscribe subscribes to Redis pub/sub channels matching one or more glob-style patterns on a dedicated connection.
+
+#### PubsubCommands.Publish
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2335" />
+
+```go
+func (c PubsubCommands) Publish(ctx context.Context, channel string, message any) (int64, error)
+```
+
+Publish publishes a message to a channel, returning how many subscribers received it.
+
+#### PubsubCommands.Subscribe
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/pubsub.go#L24" />
+
+```go
+func (c PubsubCommands) Subscribe(ctx context.Context, channels ...string) (*Subscription, error)
+```
+
+Subscribe subscribes to one or more Redis pub/sub channels on a dedicated connection. Unlike package pubsub, Redis pub/sub is ephemeral and delivers messages only to active subscribers.
+
+### PubsubQueue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2331" />
+
+```go
+type PubsubQueue struct {
+	// contains filtered or unexported fields
+}
+```
+
+PubsubQueue queues the commands of [Commands.Pubsub](#commands-1) on a pipeline or a transaction. What each replies is read from Exec, in the order queued.
+
+#### PubsubQueue.Publish
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2341" />
+
+```go
+func (q PubsubQueue) Publish(channel string, message any) PubsubQueue
+```
+
+Publish publishes a message to a channel, returning how many subscribers received it.
+
+### PubsubReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2327" />
+
+```go
+type PubsubReadCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+PubsubReadCommands are the commands of [Commands.Pubsub](#commands-1) that only read, as [ReadCommands.Pubsub](#readcommands) holds them.
+
+#### PubsubReadCommands.Psubscribe
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/pubsub.go#L42" />
+
+```go
+func (c PubsubReadCommands) Psubscribe(ctx context.Context, patterns ...string) (*Subscription, error)
+```
+
+Psubscribe subscribes to Redis pub/sub channels matching one or more glob-style patterns. See [PubsubCommands.Psubscribe](#pubsubcommandspsubscribe).
+
+#### PubsubReadCommands.Subscribe
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/pubsub.go#L36" />
+
+```go
+func (c PubsubReadCommands) Subscribe(ctx context.Context, channels ...string) (*Subscription, error)
+```
+
+Subscribe subscribes to one or more Redis pub/sub channels. See [PubsubCommands.Subscribe](#pubsubcommandssubscribe).
+
+### QueuedBitfield
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L147" />
+
+```go
+type QueuedBitfield struct {
+	// contains filtered or unexported fields
+}
+```
+
+QueuedBitfield builds a [Bitfield](#bitfield) command to queue on a pipeline or transaction.
+
+#### QueuedBitfield.Get
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L153" />
+
+```go
+func (b *QueuedBitfield) Get(typ string, offset any) *QueuedBitfield
+```
+
+Get reads the integer of type typ at offset. See [BitfieldRo.Get](#bitfieldroget).
+
+#### QueuedBitfield.IncrBy
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L165" />
+
+```go
+func (b *QueuedBitfield) IncrBy(typ string, offset any, increment int64) *QueuedBitfield
+```
+
+IncrBy adds increment to the integer of type typ at offset. See [Bitfield.IncrBy](#bitfieldincrby).
+
+#### QueuedBitfield.Overflow
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L172" />
+
+```go
+func (b *QueuedBitfield) Overflow(mode Overflow) *QueuedBitfield
+```
+
+Overflow sets the overflow behavior for subsequent Set and IncrBy operations. See [Bitfield.Overflow](#bitfieldoverflow).
+
+#### QueuedBitfield.Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L178" />
+
+```go
+func (b *QueuedBitfield) Queue()
+```
+
+Queue appends the BITFIELD command to the pipeline or transaction.
+
+#### QueuedBitfield.Set
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L159" />
+
+```go
+func (b *QueuedBitfield) Set(typ string, offset any, value int64) *QueuedBitfield
+```
+
+Set sets the integer of type typ at offset to value. See [Bitfield.Set](#bitfieldset).
+
+### QueuedBitfieldRo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L132" />
+
+```go
+type QueuedBitfieldRo struct {
+	// contains filtered or unexported fields
+}
+```
+
+QueuedBitfieldRo builds a [BitfieldRo](#bitfieldro) command to queue on a pipeline or transaction.
+
+#### QueuedBitfieldRo.Get
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L138" />
+
+```go
+func (b *QueuedBitfieldRo) Get(typ string, offset any) *QueuedBitfieldRo
+```
+
+Get reads the integer of type typ at offset. See [BitfieldRo.Get](#bitfieldroget).
+
+#### QueuedBitfieldRo.Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/bitfield.go#L144" />
+
+```go
+func (b *QueuedBitfieldRo) Queue()
+```
+
+Queue appends the BITFIELD\_RO command to the pipeline or transaction.
+
+### QueuedCommandInvocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L43" />
+
+```go
+type QueuedCommandInvocation struct {
+	// contains filtered or unexported fields
+}
+```
+
+QueuedCommandInvocation builds an arbitrary Redis command to queue on a pipeline or transaction.
+
+#### QueuedCommandInvocation.Arg
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L55" />
+
+```go
+func (i *QueuedCommandInvocation) Arg(arg any) *QueuedCommandInvocation
+```
+
+Arg appends a non-key argument, sent without modification.
+
+#### QueuedCommandInvocation.Key
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L49" />
+
+```go
+func (i *QueuedCommandInvocation) Key(key string) *QueuedCommandInvocation
+```
+
+Key appends a key argument, which receives the database's key prefix.
+
+#### QueuedCommandInvocation.Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L62" />
+
+```go
+func (i *QueuedCommandInvocation) Queue()
+```
+
+Queue appends the command to the pipeline or transaction. Blocking commands cannot be queued and cause Exec to fail with an error wrapping [ErrRefused](#errrefused).
+
+### QueuedInvocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/script.go#L107" />
+
+```go
+type QueuedInvocation struct {
+	// contains filtered or unexported fields
+}
+```
+
+QueuedInvocation builds a [Script](#script) call to queue on a pipeline or transaction.
+
+#### QueuedInvocation.Arg
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/script.go#L121" />
+
+```go
+func (i *QueuedInvocation) Arg(arg any) *QueuedInvocation
+```
+
+Arg appends an argument to the script's ARGV array without applying a key prefix.
+
+#### QueuedInvocation.Key
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/script.go#L115" />
+
+```go
+func (i *QueuedInvocation) Key(key string) *QueuedInvocation
+```
+
+Key appends a key to the script's KEYS array (with the database's key prefix).
+
+#### QueuedInvocation.Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/script.go#L129" />
+
+```go
+func (i *QueuedInvocation) Queue()
+```
+
+Queue appends the script call to the pipeline or transaction. Queued scripts are sent by source rather than hash so a batch cannot fail mid-execution with NOSCRIPT.
+
+### Queues
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L123" />
+
+```go
+type Queues struct {
+	// Generic is the commands that work on a key of any type: expiry, deletion,
+	// renaming.
+	Generic GenericQueue
+
+	// String is the commands on strings, which is what a plain value is.
+	String StringQueue
+
+	// Bitmap is the commands on the bits of a string.
+	Bitmap BitmapQueue
+
+	// Hash is the commands on hashes: a key holding fields, each with a value.
+	Hash HashQueue
+
+	// List is the commands on lists.
+	List ListQueue
+
+	// Set is the commands on sets.
+	Set SetQueue
+
+	// SortedSet is the commands on sorted sets: members ordered by a score.
+	SortedSet SortedSetQueue
+
+	// Geo is the commands on geospatial indexes.
+	Geo GeoQueue
+
+	// Stream is the commands on streams.
+	Stream StreamQueue
+
+	// HyperLogLog is the commands on HyperLogLogs: estimates of how many distinct
+	// elements were added, in a fixed amount of memory.
+	HyperLogLog HyperLogLogQueue
+
+	// Pubsub is the commands that publish to channels, and subscribe to them.
+	Pubsub PubsubQueue
+}
+```
+
+Queues are the command groups of a [Pipeline](#pipeline) or a transaction, each queueing its commands. What each replies is read from Exec, in the order queued.
+
+### RadiusOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L131" />
+
+```go
+type RadiusOptions struct {
+	// WithCoord includes each member's coordinates in the result.
+	WithCoord bool
+	// WithDist includes each member's distance from the center.
+	WithDist bool
+	// WithHash includes each member's geohash integer.
+	WithHash bool
+	// Limit caps the number of returned members when greater than 0.
+	Limit int64
+	// Order sets the sort order of returned members.
+	Order RadiusOrder
+}
+```
+
+RadiusOptions configures geospatial radius searches.
+
+### RadiusOrder
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L119" />
+
+```go
+type RadiusOrder int
+```
+
+RadiusOrder specifies the sort order for geospatial radius search results.
+
+```go
+const (
+	// Unsorted returns matches in no particular order.
+	Unsorted RadiusOrder = iota
+	// Asc sorts matches from nearest to farthest.
+	Asc
+	// Desc sorts matches from farthest to nearest.
+	Desc
+)
+```
+
+### ReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L67" />
+
+```go
+type ReadCommands struct {
+	// Generic is the commands that work on a key of any type: expiry, deletion,
+	// renaming.
+	Generic GenericReadCommands
+
+	// String is the commands on strings, which is what a plain value is.
+	String StringReadCommands
+
+	// Bitmap is the commands on the bits of a string.
+	Bitmap BitmapReadCommands
+
+	// Hash is the commands on hashes: a key holding fields, each with a value.
+	Hash HashReadCommands
+
+	// List is the commands on lists.
+	List ListReadCommands
+
+	// Set is the commands on sets.
+	Set SetReadCommands
+
+	// SortedSet is the commands on sorted sets: members ordered by a score.
+	SortedSet SortedSetReadCommands
+
+	// Geo is the commands on geospatial indexes.
+	Geo GeoReadCommands
+
+	// Stream is the commands on streams.
+	Stream StreamReadCommands
+
+	// HyperLogLog is the commands on HyperLogLogs: estimates of how many distinct
+	// elements were added, in a fixed amount of memory.
+	HyperLogLog HyperLogLogReadCommands
+
+	// Pubsub is the commands that publish to channels, and subscribe to them.
+	Pubsub PubsubReadCommands
+}
+```
+
+ReadCommands are the command groups of a [ReadOnlyDatabaseRef](#readonlydatabaseref): each holds the commands of its group that only read.
+
+### ReadOnlyDatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L335" />
+
+```go
+type ReadOnlyDatabaseRef struct {
+	ReadCommands
+
+	// t is where its commands run: the database, through the client for its
+	// access.
+
+}
+```
+
+ReadOnlyDatabaseRef is a read-only handle to a [Database](#database) created by [Database.Read](#databaseread) or [Database.ReadPrimary](#databasereadprimary). Unlike \*Database, a ReadOnlyDatabaseRef can be passed freely to other code.
+
+Its command groups expose only read commands.
+
+#### ReadOnlyDatabaseRef.Command
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L86" />
+
+```go
+func (r ReadOnlyDatabaseRef) Command(name string) *CommandInvocation
+```
+
+Command prepares an arbitrary read-only Redis command. See [Database.Command](#databasecommand). Commands that Redis does not classify as read-only are refused with [ErrRefused](#errrefused).
+
+#### ReadOnlyDatabaseRef.Script
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L345" />
+
+```go
+func (r ReadOnlyDatabaseRef) Script(s *Script) *Invocation
+```
+
+Script prepares an invocation of a read-only script created with [NewReadOnlyScript](#newreadonlyscript).
+
+### Reply
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L12" />
+
+```go
+type Reply struct {
+	// contains filtered or unexported fields
+}
+```
+
+Reply holds the response from a Redis command or any error that occurred. Use typed accessors such as [Reply.Text](#replytext), [Reply.Int64](#replyint64), or [Reply.TextMap](#replytextmap) to decode the value; each accessor returns the command's error on failure, or [ErrNil](#errnil) if Redis replied nil.
+
+#### Reply.Bool
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L216" />
+
+```go
+func (r Reply) Bool() (bool, error)
+```
+
+Bool returns the reply as a boolean. Non-zero integers and the status "OK" evaluate to true.
+
+#### Reply.Bools
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L327" />
+
+```go
+func (r Reply) Bools() ([]bool, error)
+```
+
+Bools returns an array reply as a slice of booleans.
+
+#### Reply.Bytes
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L142" />
+
+```go
+func (r Reply) Bytes() ([]byte, error)
+```
+
+Bytes returns the reply as a byte slice.
+
+#### Reply.Err
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L21" />
+
+```go
+func (r Reply) Err() error
+```
+
+Err returns any error from running the command. A nil reply is not an error.
+
+#### Reply.Float64
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L184" />
+
+```go
+func (r Reply) Float64() (float64, error)
+```
+
+Float64 returns the reply as a float64, parsing string replies as floating-point numbers.
+
+#### Reply.Float64s
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L324" />
+
+```go
+func (r Reply) Float64s() ([]float64, error)
+```
+
+Float64s returns an array reply as a slice of float64 values.
+
+#### Reply.GeoPositions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L683" />
+
+```go
+func (r Reply) GeoPositions() ([]*GeoPosition, error)
+```
+
+GeoPositions decodes member coordinates from GeoPos, with nil entries for missing members.
+
+#### Reply.GeoRadius
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L708" />
+
+```go
+func (r Reply) GeoRadius() ([]GeoRadiusResult, error)
+```
+
+GeoRadius decodes matching members from GeoRadius and GeoRadiusByMember.
+
+#### Reply.Int64
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L155" />
+
+```go
+func (r Reply) Int64() (int64, error)
+```
+
+Int64 returns the reply as an int64, parsing string replies as base-10 integers.
+
+#### Reply.Int64s
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L321" />
+
+```go
+func (r Reply) Int64s() ([]int64, error)
+```
+
+Int64s returns an array reply as a slice of int64 values.
+
+#### Reply.IsNil
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L32" />
+
+```go
+func (r Reply) IsNil() bool
+```
+
+IsNil reports whether the command succeeded with a nil reply.
+
+#### Reply.OptionalTexts
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L310" />
+
+```go
+func (r Reply) OptionalTexts() ([]*string, error)
+```
+
+OptionalTexts returns an array reply as a slice of string pointers, with nil entries for missing keys or fields (as returned by Mget and Hmget).
+
+#### Reply.Popped
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L792" />
+
+```go
+func (r Reply) Popped() (*Popped, error)
+```
+
+Popped decodes the reply from Blpop or Brpop. Returns nil, nil on timeout.
+
+#### Reply.PoppedMany
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L805" />
+
+```go
+func (r Reply) PoppedMany() (*PoppedMany, error)
+```
+
+PoppedMany decodes the reply from Blmpop. Returns nil, nil on timeout.
+
+#### Reply.PoppedScored
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L822" />
+
+```go
+func (r Reply) PoppedScored() (*PoppedScored, error)
+```
+
+PoppedScored decodes the reply from Bzpopmin or Bzpopmax. Returns nil, nil on timeout.
+
+#### Reply.PoppedScoredMany
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L839" />
+
+```go
+func (r Reply) PoppedScoredMany() (*PoppedScoredMany, error)
+```
+
+PoppedScoredMany decodes the reply from Bzmpop. Returns nil, nil on timeout.
+
+#### Reply.Replies
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L250" />
+
+```go
+func (r Reply) Replies() ([]Reply, error)
+```
+
+Replies returns the elements of an array reply as individual [Reply](#reply) values.
+
+#### Reply.ScoredMembers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L362" />
+
+```go
+func (r Reply) ScoredMembers() ([]ScoredMember, error)
+```
+
+ScoredMembers decodes a sorted set reply containing members and scores, such as from ZrangeWithscores or Zpopmin.
+
+#### Reply.StreamAutoClaim
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L633" />
+
+```go
+func (r Reply) StreamAutoClaim() (StreamAutoClaim, error)
+```
+
+StreamAutoClaim decodes the reply from Xautoclaim.
+
+#### Reply.StreamEntries
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L429" />
+
+```go
+func (r Reply) StreamEntries() ([]StreamEntry, error)
+```
+
+StreamEntries decodes a list of stream entries, as returned by Xrange, Xrevrange, and Xclaim.
+
+#### Reply.StreamInfo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L578" />
+
+```go
+func (r Reply) StreamInfo() (StreamInfo, error)
+```
+
+StreamInfo decodes the reply from XinfoStream.
+
+#### Reply.StreamPending
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L522" />
+
+```go
+func (r Reply) StreamPending() (StreamPending, error)
+```
+
+StreamPending decodes the reply from Xpending.
+
+#### Reply.Streams
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L460" />
+
+```go
+func (r Reply) Streams() ([]Stream, error)
+```
+
+Streams decodes entries read across one or more streams, as returned by Xread and XreadGroup. Returns nil, nil if no entries were available.
+
+#### Reply.Text
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L112" />
+
+```go
+func (r Reply) Text() (string, error)
+```
+
+Text returns the reply as a string, formatting numeric replies as decimal strings.
+
+#### Reply.TextMap
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L331" />
+
+```go
+func (r Reply) TextMap() (map[string]string, error)
+```
+
+TextMap returns a map reply (or a flat alternating key-value array reply, such as from Hgetall) as a map\[string]string.
+
+#### Reply.Texts
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L306" />
+
+```go
+func (r Reply) Texts() ([]string, error)
+```
+
+Texts returns an array reply as a slice of strings. If any element is nil, Texts returns [ErrNil](#errnil); use [Reply.OptionalTexts](#replyoptionaltexts) to preserve missing elements.
+
+#### Reply.Value
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L47" />
+
+```go
+func (r Reply) Value() (any, error)
+```
+
+Value decodes the reply into plain Go values: nil, int64, float64, bool, string, \[]any, or map\[string]any.
+
+### ScanOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L203" />
+
+```go
+type ScanOptions struct {
+	// Pattern filters elements using a glob-style pattern such as "user:*".
+	Pattern string
+	// Count hints how many elements Redis should inspect per round trip when greater than 0.
+	Count int64
+}
+```
+
+ScanOptions configures SCAN, HSCAN, SSCAN, and ZSCAN iterations.
+
+### ScoredMember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L355" />
+
+```go
+type ScoredMember struct {
+	Member string
+	Score  float64
+}
+```
+
+ScoredMember represents a sorted set member and its score.
+
+### Script
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/script.go#L29" />
+
+```go
+type Script struct {
+
+	// hash is the source's SHA-1, which the server caches the script under.
+
+}
+```
+
+Script represents a Redis Lua script declared as a package-level variable.
+
+```go
+var Locks = redis.NewDatabase("locks", redis.DatabaseConfig{})
+
+var Release = redis.NewScript(`
+	if redis.call("get", KEYS[1]) == ARGV[1] then
+		return redis.call("del", KEYS[1])
+	end
+	return 0
+`)
+
+func release(ctx context.Context, job, token string) (bool, error) {
+	return Locks.Script(Release).Key("lock:" + job).Arg(token).Invoke(ctx).Bool()
+}
+```
+
+Encore applies the database's key prefix (see the package documentation) only to keys passed through KEYS, not to ARGV or hardcoded key names. Every key a script accesses must be passed via [Invocation.Key](#invocationkey); accessing keys any other way bypasses database isolation and is not checked by Redis or this package.
+
+#### NewReadOnlyScript
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/script.go#L44" />
+
+```go
+func NewReadOnlyScript(source string) *Script
+```
+
+NewReadOnlyScript declares a read-only Redis Lua script (executed with EVALSHA\_RO/EVAL\_RO). Redis rejects any writes from the script, allowing it to run on a [ReadOnlyDatabaseRef](#readonlydatabaseref).
+
+#### NewScript
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/script.go#L37" />
+
+```go
+func NewScript(source string) *Script
+```
+
+NewScript declares a Redis Lua script.
+
+### ServerError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L364" />
+
+```go
+type ServerError struct {
+	// Message is the error message returned by Redis, such as
+	// "WRONGTYPE Operation against a key holding the wrong kind of value".
+	Message string
+}
+```
+
+ServerError represents an error returned by the Redis server.
+
+#### ServerError.Code
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L374" />
+
+```go
+func (e *ServerError) Code() string
+```
+
+Code returns the Redis error code (the first word of Message, such as "WRONGTYPE").
+
+#### ServerError.Error
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/redis.go#L370" />
+
+```go
+func (e *ServerError) Error() string
+```
+
+### SetCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1228" />
+
+```go
+type SetCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+SetCommands are the commands of [Commands.Set](#commands-1), run as they are called.
+
+#### SetCommands.Sadd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1386" />
+
+```go
+func (c SetCommands) Sadd(ctx context.Context, key string, members ...any) (int64, error)
+```
+
+Sadd adds the members, returning how many are new.
+
+#### SetCommands.Scard
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1287" />
+
+```go
+func (c SetCommands) Scard(ctx context.Context, key string) (int64, error)
+```
+
+Scard is how many members the set has.
+
+#### SetCommands.Sdiff
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1338" />
+
+```go
+func (c SetCommands) Sdiff(ctx context.Context, keys ...string) Reply
+```
+
+Sdiff is the members of the first set that are in none of the others.
+
+#### SetCommands.Sdiffstore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1430" />
+
+```go
+func (c SetCommands) Sdiffstore(ctx context.Context, destination string, keys ...string) (int64, error)
+```
+
+Sdiffstore stores Sdiff of the sets at destination, returning its size.
+
+#### SetCommands.Sinter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1354" />
+
+```go
+func (c SetCommands) Sinter(ctx context.Context, keys ...string) Reply
+```
+
+Sinter is the members that are in every one of the sets.
+
+#### SetCommands.Sinterstore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1441" />
+
+```go
+func (c SetCommands) Sinterstore(ctx context.Context, destination string, keys ...string) (int64, error)
+```
+
+Sinterstore stores Sinter of the sets at destination, returning its size.
+
+#### SetCommands.Sismember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1255" />
+
+```go
+func (c SetCommands) Sismember(ctx context.Context, key string, member any) (bool, error)
+```
+
+Sismember is whether the value is a member.
+
+#### SetCommands.Smembers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1239" />
+
+```go
+func (c SetCommands) Smembers(ctx context.Context, key string) Reply
+```
+
+Smembers is every member.
+
+#### SetCommands.Smismember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1271" />
+
+```go
+func (c SetCommands) Smismember(ctx context.Context, key string, members ...any) ([]bool, error)
+```
+
+Smismember is whether each of the values is a member, in order.
+
+#### SetCommands.Smove
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1419" />
+
+```go
+func (c SetCommands) Smove(ctx context.Context, source, destination string, member any) (bool, error)
+```
+
+Smove moves a member from one set to another. False if it is not in source.
+
+#### SetCommands.Spop
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1408" />
+
+```go
+func (c SetCommands) Spop(ctx context.Context, key string) Reply
+```
+
+Spop removes and returns a member chosen at random.
+
+#### SetCommands.Srandmember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1303" />
+
+```go
+func (c SetCommands) Srandmember(ctx context.Context, key string) Reply
+```
+
+Srandmember is a member chosen at random.
+
+#### SetCommands.SrandmemberMultiple
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1320" />
+
+```go
+func (c SetCommands) SrandmemberMultiple(ctx context.Context, key string, count int64) Reply
+```
+
+SrandmemberMultiple is count distinct members chosen at random, or with a negative count that many, possibly repeated.
+
+#### SetCommands.Srem
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1397" />
+
+```go
+func (c SetCommands) Srem(ctx context.Context, key string, members ...any) (int64, error)
+```
+
+Srem removes the members, returning how many there were.
+
+#### SetCommands.Sscan
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/scan.go#L45" />
+
+```go
+func (c SetCommands) Sscan(ctx context.Context, key string, options ScanOptions) iter.Seq2[string, error]
+```
+
+Sscan iterates over members of the set stored at key.
+
+#### SetCommands.Sunion
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1370" />
+
+```go
+func (c SetCommands) Sunion(ctx context.Context, keys ...string) Reply
+```
+
+Sunion is the members that are in any of the sets.
+
+#### SetCommands.Sunionstore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1452" />
+
+```go
+func (c SetCommands) Sunionstore(ctx context.Context, destination string, keys ...string) (int64, error)
+```
+
+Sunionstore stores Sunion of the sets at destination, returning its size.
+
+### SetExpiry
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L43" />
+
+```go
+type SetExpiry struct {
+	// contains filtered or unexported fields
+}
+```
+
+SetExpiry specifies the expiration behavior for [StringCommands.SetOptions](#stringcommandssetoptions).
+
+#### SetExpiryEx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L46" />
+
+```go
+func SetExpiryEx(seconds int64) SetExpiry
+```
+
+SetExpiryEx sets the key to expire after the given number of seconds.
+
+#### SetExpiryExAt
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L52" />
+
+```go
+func SetExpiryExAt(timestamp int64) SetExpiry
+```
+
+SetExpiryExAt sets the key to expire at the given Unix timestamp in seconds.
+
+#### SetExpiryKeepTtl
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L58" />
+
+```go
+func SetExpiryKeepTtl() SetExpiry
+```
+
+SetExpiryKeepTtl retains the key's existing time to live.
+
+#### SetExpiryPx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L49" />
+
+```go
+func SetExpiryPx(milliseconds int64) SetExpiry
+```
+
+SetExpiryPx sets the key to expire after the given number of milliseconds.
+
+#### SetExpiryPxAt
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L55" />
+
+```go
+func SetExpiryPxAt(timestamp int64) SetExpiry
+```
+
+SetExpiryPxAt sets the key to expire at the given Unix timestamp in milliseconds.
+
+### SetOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L19" />
+
+```go
+type SetOptions struct {
+	// Condition restricts the write to only run if the key exists (XX) or does not exist (NX).
+	Condition ExistenceCheck
+	// Get returns the key's previous value, or nil if the key did not exist.
+	Get bool
+	// Expiry sets when the key expires. When zero, any existing expiration is removed.
+	Expiry SetExpiry
+}
+```
+
+SetOptions configures [StringCommands.SetOptions](#stringcommandssetoptions).
+
+### SetQueue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1236" />
+
+```go
+type SetQueue struct {
+	// contains filtered or unexported fields
+}
+```
+
+SetQueue queues the commands of [Commands.Set](#commands-1) on a pipeline or a transaction. What each replies is read from Exec, in the order queued.
+
+#### SetQueue.Sadd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1391" />
+
+```go
+func (q SetQueue) Sadd(key string, members ...any) SetQueue
+```
+
+Sadd adds the members, returning how many are new.
+
+#### SetQueue.Scard
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1297" />
+
+```go
+func (q SetQueue) Scard(key string) SetQueue
+```
+
+Scard is how many members the set has.
+
+#### SetQueue.Sdiff
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1348" />
+
+```go
+func (q SetQueue) Sdiff(keys ...string) SetQueue
+```
+
+Sdiff is the members of the first set that are in none of the others.
+
+#### SetQueue.Sdiffstore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1435" />
+
+```go
+func (q SetQueue) Sdiffstore(destination string, keys ...string) SetQueue
+```
+
+Sdiffstore stores Sdiff of the sets at destination, returning its size.
+
+#### SetQueue.Sinter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1364" />
+
+```go
+func (q SetQueue) Sinter(keys ...string) SetQueue
+```
+
+Sinter is the members that are in every one of the sets.
+
+#### SetQueue.Sinterstore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1446" />
+
+```go
+func (q SetQueue) Sinterstore(destination string, keys ...string) SetQueue
+```
+
+Sinterstore stores Sinter of the sets at destination, returning its size.
+
+#### SetQueue.Sismember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1265" />
+
+```go
+func (q SetQueue) Sismember(key string, member any) SetQueue
+```
+
+Sismember is whether the value is a member.
+
+#### SetQueue.Smembers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1249" />
+
+```go
+func (q SetQueue) Smembers(key string) SetQueue
+```
+
+Smembers is every member.
+
+#### SetQueue.Smismember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1281" />
+
+```go
+func (q SetQueue) Smismember(key string, members ...any) SetQueue
+```
+
+Smismember is whether each of the values is a member, in order.
+
+#### SetQueue.Smove
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1424" />
+
+```go
+func (q SetQueue) Smove(source, destination string, member any) SetQueue
+```
+
+Smove moves a member from one set to another. False if it is not in source.
+
+#### SetQueue.Spop
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1413" />
+
+```go
+func (q SetQueue) Spop(key string) SetQueue
+```
+
+Spop removes and returns a member chosen at random.
+
+#### SetQueue.Srandmember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1313" />
+
+```go
+func (q SetQueue) Srandmember(key string) SetQueue
+```
+
+Srandmember is a member chosen at random.
+
+#### SetQueue.SrandmemberMultiple
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1332" />
+
+```go
+func (q SetQueue) SrandmemberMultiple(key string, count int64) SetQueue
+```
+
+SrandmemberMultiple is count distinct members chosen at random, or with a negative count that many, possibly repeated.
+
+#### SetQueue.Srem
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1402" />
+
+```go
+func (q SetQueue) Srem(key string, members ...any) SetQueue
+```
+
+Srem removes the members, returning how many there were.
+
+#### SetQueue.Sunion
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1380" />
+
+```go
+func (q SetQueue) Sunion(keys ...string) SetQueue
+```
+
+Sunion is the members that are in any of the sets.
+
+#### SetQueue.Sunionstore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1457" />
+
+```go
+func (q SetQueue) Sunionstore(destination string, keys ...string) SetQueue
+```
+
+Sunionstore stores Sunion of the sets at destination, returning its size.
+
+### SetReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1232" />
+
+```go
+type SetReadCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+SetReadCommands are the commands of [Commands.Set](#commands-1) that only read, as [ReadCommands.Set](#readcommands) holds them.
+
+#### SetReadCommands.Scard
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1292" />
+
+```go
+func (c SetReadCommands) Scard(ctx context.Context, key string) (int64, error)
+```
+
+Scard is how many members the set has.
+
+#### SetReadCommands.Sdiff
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1343" />
+
+```go
+func (c SetReadCommands) Sdiff(ctx context.Context, keys ...string) Reply
+```
+
+Sdiff is the members of the first set that are in none of the others.
+
+#### SetReadCommands.Sinter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1359" />
+
+```go
+func (c SetReadCommands) Sinter(ctx context.Context, keys ...string) Reply
+```
+
+Sinter is the members that are in every one of the sets.
+
+#### SetReadCommands.Sismember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1260" />
+
+```go
+func (c SetReadCommands) Sismember(ctx context.Context, key string, member any) (bool, error)
+```
+
+Sismember is whether the value is a member.
+
+#### SetReadCommands.Smembers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1244" />
+
+```go
+func (c SetReadCommands) Smembers(ctx context.Context, key string) Reply
+```
+
+Smembers is every member.
+
+#### SetReadCommands.Smismember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1276" />
+
+```go
+func (c SetReadCommands) Smismember(ctx context.Context, key string, members ...any) ([]bool, error)
+```
+
+Smismember is whether each of the values is a member, in order.
+
+#### SetReadCommands.Srandmember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1308" />
+
+```go
+func (c SetReadCommands) Srandmember(ctx context.Context, key string) Reply
+```
+
+Srandmember is a member chosen at random.
+
+#### SetReadCommands.SrandmemberMultiple
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1326" />
+
+```go
+func (c SetReadCommands) SrandmemberMultiple(ctx context.Context, key string, count int64) Reply
+```
+
+SrandmemberMultiple is count distinct members chosen at random, or with a negative count that many, possibly repeated.
+
+#### SetReadCommands.Sscan
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/scan.go#L50" />
+
+```go
+func (c SetReadCommands) Sscan(ctx context.Context, key string, options ScanOptions) iter.Seq2[string, error]
+```
+
+Sscan iterates over members of the set stored at key.
+
+#### SetReadCommands.Sunion
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1375" />
+
+```go
+func (c SetReadCommands) Sunion(ctx context.Context, keys ...string) Reply
+```
+
+Sunion is the members that are in any of the sets.
+
+### SortedSetCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1464" />
+
+```go
+type SortedSetCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+SortedSetCommands are the commands of [Commands.SortedSet](#commands-1), run as they are called.
+
+#### SortedSetCommands.Bzmpop
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1832" />
+
+```go
+func (c SortedSetCommands) Bzmpop(ctx context.Context, timeout time.Duration, which MinMax, count int64, keys ...string) (*PoppedScoredMany, error)
+```
+
+Bzmpop removes and returns up to count of the lowest (Min) or highest (Max) scored members of the first of keys that has any, with its key and their scores, waiting up to timeout for one: 0 waits for ever. Nil once the timeout passes.
+
+#### SortedSetCommands.Bzpopmax
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1824" />
+
+```go
+func (c SortedSetCommands) Bzpopmax(ctx context.Context, timeout time.Duration, keys ...string) (*PoppedScored, error)
+```
+
+Bzpopmax is Bzpopmin, the highest scored member.
+
+#### SortedSetCommands.Bzpopmin
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1819" />
+
+```go
+func (c SortedSetCommands) Bzpopmin(ctx context.Context, timeout time.Duration, keys ...string) (*PoppedScored, error)
+```
+
+Bzpopmin removes and returns the lowest scored member of the first of keys that has one, with its key and score, waiting up to timeout for one to be added: 0 waits for ever. Nil once the timeout passes.
+
+#### SortedSetCommands.Zadd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1692" />
+
+```go
+func (c SortedSetCommands) Zadd(ctx context.Context, key string, member any, score float64) (int64, error)
+```
+
+Zadd adds a member with a score, or updates its score. Returns 1 if it is new.
+
+#### SortedSetCommands.ZaddMultiple
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1705" />
+
+```go
+func (c SortedSetCommands) ZaddMultiple(ctx context.Context, key string, items map[string]float64) (int64, error)
+```
+
+ZaddMultiple adds several members, each with its score, returning how many are new.
+
+#### SortedSetCommands.Zcard
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1643" />
+
+```go
+func (c SortedSetCommands) Zcard(ctx context.Context, key string) (int64, error)
+```
+
+Zcard is how many members the set has.
+
+#### SortedSetCommands.Zcount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1659" />
+
+```go
+func (c SortedSetCommands) Zcount(ctx context.Context, key string, min, max any) (int64, error)
+```
+
+Zcount is how many members have a score from min to max.
+
+#### SortedSetCommands.Zincr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1728" />
+
+```go
+func (c SortedSetCommands) Zincr(ctx context.Context, key string, member any, delta float64) (float64, error)
+```
+
+Zincr adds delta to a member's score, returning the result.
+
+#### SortedSetCommands.Zinterstore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1792" />
+
+```go
+func (c SortedSetCommands) Zinterstore(ctx context.Context, destination string, keys ...string) (int64, error)
+```
+
+Zinterstore stores at destination the members in every one of the sets, their scores summed. Returns its size.
+
+#### SortedSetCommands.Zpopmax
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1753" />
+
+```go
+func (c SortedSetCommands) Zpopmax(ctx context.Context, key string, count int64) Reply
+```
+
+Zpopmax removes and returns the count members with the highest scores, each with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetCommands.Zpopmin
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1740" />
+
+```go
+func (c SortedSetCommands) Zpopmin(ctx context.Context, key string, count int64) Reply
+```
+
+Zpopmin removes and returns the count members with the lowest scores, each with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetCommands.Zrandmember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1675" />
+
+```go
+func (c SortedSetCommands) Zrandmember(ctx context.Context, key string) Reply
+```
+
+Zrandmember is a member chosen at random.
+
+#### SortedSetCommands.Zrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1476" />
+
+```go
+func (c SortedSetCommands) Zrange(ctx context.Context, key string, start, stop int64) Reply
+```
+
+Zrange is the members ranked start to stop, inclusive, lowest score first. Negative ranks count from the highest: 0, -1 is every member.
+
+#### SortedSetCommands.ZrangeWithscores
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1495" />
+
+```go
+func (c SortedSetCommands) ZrangeWithscores(ctx context.Context, key string, start, stop int64) Reply
+```
+
+ZrangeWithscores is Zrange, each member with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetCommands.Zrangebyscore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1552" />
+
+```go
+func (c SortedSetCommands) Zrangebyscore(ctx context.Context, key string, min, max any) Reply
+```
+
+Zrangebyscore is the members with a score from min to max, lowest first. A bound is a number, "-inf" or "+inf", or exclusive as "(1.5".
+
+#### SortedSetCommands.ZrangebyscoreWithscores
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1571" />
+
+```go
+func (c SortedSetCommands) ZrangebyscoreWithscores(ctx context.Context, key string, min, max any) Reply
+```
+
+ZrangebyscoreWithscores is Zrangebyscore, each member with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetCommands.Zrank
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1606" />
+
+```go
+func (c SortedSetCommands) Zrank(ctx context.Context, key string, member any) (int64, error)
+```
+
+Zrank is a member's rank, lowest score first, from 0. ErrNil if it is not a member.
+
+#### SortedSetCommands.Zrem
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1717" />
+
+```go
+func (c SortedSetCommands) Zrem(ctx context.Context, key string, members ...any) (int64, error)
+```
+
+Zrem removes the members, returning how many there were.
+
+#### SortedSetCommands.Zrembyscore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1766" />
+
+```go
+func (c SortedSetCommands) Zrembyscore(ctx context.Context, key string, min, max any) (int64, error)
+```
+
+Zrembyscore removes the members with a score from min to max, returning how many.
+
+#### SortedSetCommands.Zremrangebyrank
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1779" />
+
+```go
+func (c SortedSetCommands) Zremrangebyrank(ctx context.Context, key string, start, stop int64) (int64, error)
+```
+
+Zremrangebyrank removes the members ranked start to stop, returning how many.
+
+#### SortedSetCommands.Zrevrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1514" />
+
+```go
+func (c SortedSetCommands) Zrevrange(ctx context.Context, key string, start, stop int64) Reply
+```
+
+Zrevrange is the members ranked start to stop, inclusive, highest score first.
+
+#### SortedSetCommands.ZrevrangeWithscores
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1533" />
+
+```go
+func (c SortedSetCommands) ZrevrangeWithscores(ctx context.Context, key string, start, stop int64) Reply
+```
+
+ZrevrangeWithscores is Zrevrange, each member with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetCommands.Zrevrank
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1625" />
+
+```go
+func (c SortedSetCommands) Zrevrank(ctx context.Context, key string, member any) (int64, error)
+```
+
+Zrevrank is a member's rank, highest score first, from 0. ErrNil if it is not a member.
+
+#### SortedSetCommands.Zscan
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/scan.go#L55" />
+
+```go
+func (c SortedSetCommands) Zscan(ctx context.Context, key string, options ScanOptions) iter.Seq2[ScoredMember, error]
+```
+
+Zscan iterates over members and scores of the sorted set stored at key.
+
+#### SortedSetCommands.Zscore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1589" />
+
+```go
+func (c SortedSetCommands) Zscore(ctx context.Context, key string, member any) (float64, error)
+```
+
+Zscore is a member's score. ErrNil if it is not a member.
+
+#### SortedSetCommands.Zunionstore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1805" />
+
+```go
+func (c SortedSetCommands) Zunionstore(ctx context.Context, destination string, keys ...string) (int64, error)
+```
+
+Zunionstore stores at destination the members in any of the sets, their scores summed. Returns its size.
+
+### SortedSetQueue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1472" />
+
+```go
+type SortedSetQueue struct {
+	// contains filtered or unexported fields
+}
+```
+
+SortedSetQueue queues the commands of [Commands.SortedSet](#commands-1) on a pipeline or a transaction. What each replies is read from Exec, in the order queued.
+
+#### SortedSetQueue.Zadd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1698" />
+
+```go
+func (q SortedSetQueue) Zadd(key string, member any, score float64) SortedSetQueue
+```
+
+Zadd adds a member with a score, or updates its score. Returns 1 if it is new.
+
+#### SortedSetQueue.ZaddMultiple
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1711" />
+
+```go
+func (q SortedSetQueue) ZaddMultiple(key string, items map[string]float64) SortedSetQueue
+```
+
+ZaddMultiple adds several members, each with its score, returning how many are new.
+
+#### SortedSetQueue.Zcard
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1653" />
+
+```go
+func (q SortedSetQueue) Zcard(key string) SortedSetQueue
+```
+
+Zcard is how many members the set has.
+
+#### SortedSetQueue.Zcount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1669" />
+
+```go
+func (q SortedSetQueue) Zcount(key string, min, max any) SortedSetQueue
+```
+
+Zcount is how many members have a score from min to max.
+
+#### SortedSetQueue.Zincr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1733" />
+
+```go
+func (q SortedSetQueue) Zincr(key string, member any, delta float64) SortedSetQueue
+```
+
+Zincr adds delta to a member's score, returning the result.
+
+#### SortedSetQueue.Zinterstore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1798" />
+
+```go
+func (q SortedSetQueue) Zinterstore(destination string, keys ...string) SortedSetQueue
+```
+
+Zinterstore stores at destination the members in every one of the sets, their scores summed. Returns its size.
+
+#### SortedSetQueue.Zpopmax
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1759" />
+
+```go
+func (q SortedSetQueue) Zpopmax(key string, count int64) SortedSetQueue
+```
+
+Zpopmax removes and returns the count members with the highest scores, each with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetQueue.Zpopmin
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1746" />
+
+```go
+func (q SortedSetQueue) Zpopmin(key string, count int64) SortedSetQueue
+```
+
+Zpopmin removes and returns the count members with the lowest scores, each with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetQueue.Zrandmember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1685" />
+
+```go
+func (q SortedSetQueue) Zrandmember(key string) SortedSetQueue
+```
+
+Zrandmember is a member chosen at random.
+
+#### SortedSetQueue.Zrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1488" />
+
+```go
+func (q SortedSetQueue) Zrange(key string, start, stop int64) SortedSetQueue
+```
+
+Zrange is the members ranked start to stop, inclusive, lowest score first. Negative ranks count from the highest: 0, -1 is every member.
+
+#### SortedSetQueue.ZrangeWithscores
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1507" />
+
+```go
+func (q SortedSetQueue) ZrangeWithscores(key string, start, stop int64) SortedSetQueue
+```
+
+ZrangeWithscores is Zrange, each member with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetQueue.Zrangebyscore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1564" />
+
+```go
+func (q SortedSetQueue) Zrangebyscore(key string, min, max any) SortedSetQueue
+```
+
+Zrangebyscore is the members with a score from min to max, lowest first. A bound is a number, "-inf" or "+inf", or exclusive as "(1.5".
+
+#### SortedSetQueue.ZrangebyscoreWithscores
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1583" />
+
+```go
+func (q SortedSetQueue) ZrangebyscoreWithscores(key string, min, max any) SortedSetQueue
+```
+
+ZrangebyscoreWithscores is Zrangebyscore, each member with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetQueue.Zrank
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1618" />
+
+```go
+func (q SortedSetQueue) Zrank(key string, member any) SortedSetQueue
+```
+
+Zrank is a member's rank, lowest score first, from 0. ErrNil if it is not a member.
+
+#### SortedSetQueue.Zrem
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1722" />
+
+```go
+func (q SortedSetQueue) Zrem(key string, members ...any) SortedSetQueue
+```
+
+Zrem removes the members, returning how many there were.
+
+#### SortedSetQueue.Zrembyscore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1772" />
+
+```go
+func (q SortedSetQueue) Zrembyscore(key string, min, max any) SortedSetQueue
+```
+
+Zrembyscore removes the members with a score from min to max, returning how many.
+
+#### SortedSetQueue.Zremrangebyrank
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1785" />
+
+```go
+func (q SortedSetQueue) Zremrangebyrank(key string, start, stop int64) SortedSetQueue
+```
+
+Zremrangebyrank removes the members ranked start to stop, returning how many.
+
+#### SortedSetQueue.Zrevrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1526" />
+
+```go
+func (q SortedSetQueue) Zrevrange(key string, start, stop int64) SortedSetQueue
+```
+
+Zrevrange is the members ranked start to stop, inclusive, highest score first.
+
+#### SortedSetQueue.ZrevrangeWithscores
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1545" />
+
+```go
+func (q SortedSetQueue) ZrevrangeWithscores(key string, start, stop int64) SortedSetQueue
+```
+
+ZrevrangeWithscores is Zrevrange, each member with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetQueue.Zrevrank
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1637" />
+
+```go
+func (q SortedSetQueue) Zrevrank(key string, member any) SortedSetQueue
+```
+
+Zrevrank is a member's rank, highest score first, from 0. ErrNil if it is not a member.
+
+#### SortedSetQueue.Zscore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1599" />
+
+```go
+func (q SortedSetQueue) Zscore(key string, member any) SortedSetQueue
+```
+
+Zscore is a member's score. ErrNil if it is not a member.
+
+#### SortedSetQueue.Zunionstore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1811" />
+
+```go
+func (q SortedSetQueue) Zunionstore(destination string, keys ...string) SortedSetQueue
+```
+
+Zunionstore stores at destination the members in any of the sets, their scores summed. Returns its size.
+
+### SortedSetReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1468" />
+
+```go
+type SortedSetReadCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+SortedSetReadCommands are the commands of [Commands.SortedSet](#commands-1) that only read, as [ReadCommands.SortedSet](#readcommands) holds them.
+
+#### SortedSetReadCommands.Zcard
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1648" />
+
+```go
+func (c SortedSetReadCommands) Zcard(ctx context.Context, key string) (int64, error)
+```
+
+Zcard is how many members the set has.
+
+#### SortedSetReadCommands.Zcount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1664" />
+
+```go
+func (c SortedSetReadCommands) Zcount(ctx context.Context, key string, min, max any) (int64, error)
+```
+
+Zcount is how many members have a score from min to max.
+
+#### SortedSetReadCommands.Zrandmember
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1680" />
+
+```go
+func (c SortedSetReadCommands) Zrandmember(ctx context.Context, key string) Reply
+```
+
+Zrandmember is a member chosen at random.
+
+#### SortedSetReadCommands.Zrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1482" />
+
+```go
+func (c SortedSetReadCommands) Zrange(ctx context.Context, key string, start, stop int64) Reply
+```
+
+Zrange is the members ranked start to stop, inclusive, lowest score first. Negative ranks count from the highest: 0, -1 is every member.
+
+#### SortedSetReadCommands.ZrangeWithscores
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1501" />
+
+```go
+func (c SortedSetReadCommands) ZrangeWithscores(ctx context.Context, key string, start, stop int64) Reply
+```
+
+ZrangeWithscores is Zrange, each member with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetReadCommands.Zrangebyscore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1558" />
+
+```go
+func (c SortedSetReadCommands) Zrangebyscore(ctx context.Context, key string, min, max any) Reply
+```
+
+Zrangebyscore is the members with a score from min to max, lowest first. A bound is a number, "-inf" or "+inf", or exclusive as "(1.5".
+
+#### SortedSetReadCommands.ZrangebyscoreWithscores
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1577" />
+
+```go
+func (c SortedSetReadCommands) ZrangebyscoreWithscores(ctx context.Context, key string, min, max any) Reply
+```
+
+ZrangebyscoreWithscores is Zrangebyscore, each member with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetReadCommands.Zrank
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1612" />
+
+```go
+func (c SortedSetReadCommands) Zrank(ctx context.Context, key string, member any) (int64, error)
+```
+
+Zrank is a member's rank, lowest score first, from 0. ErrNil if it is not a member.
+
+#### SortedSetReadCommands.Zrevrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1520" />
+
+```go
+func (c SortedSetReadCommands) Zrevrange(ctx context.Context, key string, start, stop int64) Reply
+```
+
+Zrevrange is the members ranked start to stop, inclusive, highest score first.
+
+#### SortedSetReadCommands.ZrevrangeWithscores
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1539" />
+
+```go
+func (c SortedSetReadCommands) ZrevrangeWithscores(ctx context.Context, key string, start, stop int64) Reply
+```
+
+ZrevrangeWithscores is Zrevrange, each member with its score: read it with Reply.ScoredMembers.
+
+#### SortedSetReadCommands.Zrevrank
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1631" />
+
+```go
+func (c SortedSetReadCommands) Zrevrank(ctx context.Context, key string, member any) (int64, error)
+```
+
+Zrevrank is a member's rank, highest score first, from 0. ErrNil if it is not a member.
+
+#### SortedSetReadCommands.Zscan
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/scan.go#L60" />
+
+```go
+func (c SortedSetReadCommands) Zscan(ctx context.Context, key string, options ScanOptions) iter.Seq2[ScoredMember, error]
+```
+
+Zscan iterates over members and scores of the sorted set stored at key.
+
+#### SortedSetReadCommands.Zscore
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1594" />
+
+```go
+func (c SortedSetReadCommands) Zscore(ctx context.Context, key string, member any) (float64, error)
+```
+
+Zscore is a member's score. ErrNil if it is not a member.
+
+### Stream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L453" />
+
+```go
+type Stream struct {
+	Key     string
+	Entries []StreamEntry
+}
+```
+
+Stream holds entries read from a single Redis stream.
+
+### StreamAutoClaim
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L622" />
+
+```go
+type StreamAutoClaim struct {
+	// Next is the start ID to pass to the next Xautoclaim call, or "0-0" when
+	// scanning pending entries is complete.
+	Next string
+	// Claimed contains the entries now owned by the consumer.
+	Claimed []StreamEntry
+	// Deleted lists IDs of pending entries that no longer exist in the stream.
+	Deleted []string
+}
+```
+
+StreamAutoClaim holds the result of an Xautoclaim command.
+
+### StreamCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1954" />
+
+```go
+type StreamCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+StreamCommands are the commands of [Commands.Stream](#commands-1), run as they are called.
+
+#### StreamCommands.Xack
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2211" />
+
+```go
+func (c StreamCommands) Xack(ctx context.Context, key, group string, ids ...string) (int64, error)
+```
+
+Xack acknowledges entries a consumer group was given, returning how many were pending.
+
+#### StreamCommands.Xadd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2109" />
+
+```go
+func (c StreamCommands) Xadd(ctx context.Context, key, id string, fields ...Field) Reply
+```
+
+Xadd appends an entry with the given fields, replying its id. Pass "\*" as the id to have the server choose it.
+
+#### StreamCommands.XaddMaxlen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2121" />
+
+```go
+func (c StreamCommands) XaddMaxlen(ctx context.Context, key string, maxlen StreamMaxlen, id string, fields ...Field) Reply
+```
+
+XaddMaxlen is Xadd, trimming the stream to a maximum length.
+
+#### StreamCommands.Xautoclaim
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2237" />
+
+```go
+func (c StreamCommands) Xautoclaim(ctx context.Context, key, group, consumer string, minIdleMs int64, start string) Reply
+```
+
+Xautoclaim takes over the pending entries from id start that have been idle for minIdleMs, for consumer: read it with Reply.StreamAutoClaim.
+
+#### StreamCommands.Xclaim
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2224" />
+
+```go
+func (c StreamCommands) Xclaim(ctx context.Context, key, group, consumer string, minIdleMs int64, ids ...string) Reply
+```
+
+Xclaim takes over pending entries that have been idle for minIdleMs, for consumer: read it with Reply.StreamEntries.
+
+#### StreamCommands.Xdel
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2132" />
+
+```go
+func (c StreamCommands) Xdel(ctx context.Context, key string, ids ...string) (int64, error)
+```
+
+Xdel deletes the entries with the given ids, returning how many existed.
+
+#### StreamCommands.XgroupCreate
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2157" />
+
+```go
+func (c StreamCommands) XgroupCreate(ctx context.Context, key, group, id string) error
+```
+
+XgroupCreate creates a consumer group that starts reading after id: "$" for only new entries, "0" for all. The stream must exist.
+
+#### StreamCommands.XgroupCreateMkstream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2170" />
+
+```go
+func (c StreamCommands) XgroupCreateMkstream(ctx context.Context, key, group, id string) error
+```
+
+XgroupCreateMkstream is XgroupCreate, creating the stream if it does not exist.
+
+#### StreamCommands.XgroupDestroy
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2182" />
+
+```go
+func (c StreamCommands) XgroupDestroy(ctx context.Context, key, group string) (bool, error)
+```
+
+XgroupDestroy deletes a consumer group. False if there was none.
+
+#### StreamCommands.XinfoStream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2090" />
+
+```go
+func (c StreamCommands) XinfoStream(ctx context.Context, key string) Reply
+```
+
+XinfoStream is what the server knows about the stream: read it with Reply.StreamInfo.
+
+#### StreamCommands.Xlen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2032" />
+
+```go
+func (c StreamCommands) Xlen(ctx context.Context, key string) (int64, error)
+```
+
+Xlen is how many entries the stream has.
+
+#### StreamCommands.Xpending
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2071" />
+
+```go
+func (c StreamCommands) Xpending(ctx context.Context, key, group string) Reply
+```
+
+Xpending is a summary of the entries a consumer group has been given and not acknowledged: read it with Reply.StreamPending.
+
+#### StreamCommands.Xrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1966" />
+
+```go
+func (c StreamCommands) Xrange(ctx context.Context, key, start, end string) Reply
+```
+
+Xrange is the entries with an id from start to end, oldest first. "-" and "+" are the lowest and highest ids. Read it with Reply.StreamEntries.
+
+#### StreamCommands.XrangeCount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1984" />
+
+```go
+func (c StreamCommands) XrangeCount(ctx context.Context, key, start, end string, count int64) Reply
+```
+
+XrangeCount is Xrange, at most count entries.
+
+#### StreamCommands.Xread
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2050" />
+
+```go
+func (c StreamCommands) Xread(ctx context.Context, keys, ids []string) Reply
+```
+
+Xread is the entries after an id in each of the streams, ids giving the id for each of keys in order. Returns at once with what is there. Read it with Reply.Streams.
+
+#### StreamCommands.XreadBlock
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2251" />
+
+```go
+func (c StreamCommands) XreadBlock(ctx context.Context, block time.Duration, count int64, keys, ids []string) Reply
+```
+
+XreadBlock is Xread, waiting up to block for an entry if there is none yet: 0 waits for ever. With a count other than 0, at most that many per stream. A nil reply once the wait passes.
+
+#### StreamCommands.XreadGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2196" />
+
+```go
+func (c StreamCommands) XreadGroup(ctx context.Context, group, consumer string, keys, ids []string, count int64) Reply
+```
+
+XreadGroup reads entries as consumer of a group: ">" as the id for the ones no consumer has been given yet. With a count other than 0, at most that many per stream. A write: it records them as given to the consumer. Read it with Reply.Streams.
+
+#### StreamCommands.XreadGroupBlock
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2264" />
+
+```go
+func (c StreamCommands) XreadGroupBlock(ctx context.Context, group, consumer string, block time.Duration, count int64, keys, ids []string) Reply
+```
+
+XreadGroupBlock is XreadGroup, waiting up to block for an entry if there is none yet: 0 waits for ever. A nil reply once the wait passes.
+
+#### StreamCommands.Xrevrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2000" />
+
+```go
+func (c StreamCommands) Xrevrange(ctx context.Context, key, end, start string) Reply
+```
+
+Xrevrange is the entries with an id from end down to start, newest first.
+
+#### StreamCommands.XrevrangeCount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2016" />
+
+```go
+func (c StreamCommands) XrevrangeCount(ctx context.Context, key, end, start string, count int64) Reply
+```
+
+XrevrangeCount is Xrevrange, at most count entries.
+
+#### StreamCommands.Xtrim
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2144" />
+
+```go
+func (c StreamCommands) Xtrim(ctx context.Context, key string, maxlen StreamMaxlen) (int64, error)
+```
+
+Xtrim trims the stream to a maximum length, returning how many entries were removed.
+
+### StreamEntry
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L422" />
+
+```go
+type StreamEntry struct {
+	ID     string
+	Fields map[string]string
+}
+```
+
+StreamEntry represents a single entry in a Redis stream.
+
+### StreamInfo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L566" />
+
+```go
+type StreamInfo struct {
+	Length          int64
+	RadixTreeKeys   int64
+	RadixTreeNodes  int64
+	Groups          int64
+	LastGeneratedID string
+	// FirstEntry and LastEntry are nil if the stream is empty.
+	FirstEntry *StreamEntry
+	LastEntry  *StreamEntry
+}
+```
+
+StreamInfo holds metadata about a stream, as returned by XinfoStream.
+
+### StreamMaxlen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L168" />
+
+```go
+type StreamMaxlen struct {
+	// contains filtered or unexported fields
+}
+```
+
+StreamMaxlen specifies the maximum length to trim a stream to.
+
+#### MaxlenApprox
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L178" />
+
+```go
+func MaxlenApprox(n int64) StreamMaxlen
+```
+
+MaxlenApprox trims a stream to approximately n entries (never fewer), which is more efficient than exact trimming.
+
+#### MaxlenEquals
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L174" />
+
+```go
+func MaxlenEquals(n int64) StreamMaxlen
+```
+
+MaxlenEquals trims a stream to at most n entries exactly.
+
+### StreamPending
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L505" />
+
+```go
+type StreamPending struct {
+	// Count is the total number of pending entries.
+	Count int64
+	// Lowest and Highest are the smallest and largest pending entry IDs, or
+	// empty if no entries are pending.
+	Lowest, Highest string
+	// Consumers lists each consumer with pending entries and its pending count.
+	Consumers []StreamPendingConsumer
+}
+```
+
+StreamPending summarizes unacknowledged entries in a stream consumer group, as returned by Xpending.
+
+### StreamPendingConsumer
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/reply.go#L516" />
+
+```go
+type StreamPendingConsumer struct {
+	Name    string
+	Pending int64
+}
+```
+
+StreamPendingConsumer holds a consumer name and its count of pending entries.
+
+### StreamQueue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1962" />
+
+```go
+type StreamQueue struct {
+	// contains filtered or unexported fields
+}
+```
+
+StreamQueue queues the commands of [Commands.Stream](#commands-1) on a pipeline or a transaction. What each replies is read from Exec, in the order queued.
+
+#### StreamQueue.Xack
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2217" />
+
+```go
+func (q StreamQueue) Xack(key, group string, ids ...string) StreamQueue
+```
+
+Xack acknowledges entries a consumer group was given, returning how many were pending.
+
+#### StreamQueue.Xadd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2115" />
+
+```go
+func (q StreamQueue) Xadd(key, id string, fields ...Field) StreamQueue
+```
+
+Xadd appends an entry with the given fields, replying its id. Pass "\*" as the id to have the server choose it.
+
+#### StreamQueue.XaddMaxlen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2126" />
+
+```go
+func (q StreamQueue) XaddMaxlen(key string, maxlen StreamMaxlen, id string, fields ...Field) StreamQueue
+```
+
+XaddMaxlen is Xadd, trimming the stream to a maximum length.
+
+#### StreamQueue.Xautoclaim
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2243" />
+
+```go
+func (q StreamQueue) Xautoclaim(key, group, consumer string, minIdleMs int64, start string) StreamQueue
+```
+
+Xautoclaim takes over the pending entries from id start that have been idle for minIdleMs, for consumer: read it with Reply.StreamAutoClaim.
+
+#### StreamQueue.Xclaim
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2230" />
+
+```go
+func (q StreamQueue) Xclaim(key, group, consumer string, minIdleMs int64, ids ...string) StreamQueue
+```
+
+Xclaim takes over pending entries that have been idle for minIdleMs, for consumer: read it with Reply.StreamEntries.
+
+#### StreamQueue.Xdel
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2137" />
+
+```go
+func (q StreamQueue) Xdel(key string, ids ...string) StreamQueue
+```
+
+Xdel deletes the entries with the given ids, returning how many existed.
+
+#### StreamQueue.XgroupCreate
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2163" />
+
+```go
+func (q StreamQueue) XgroupCreate(key, group, id string) StreamQueue
+```
+
+XgroupCreate creates a consumer group that starts reading after id: "$" for only new entries, "0" for all. The stream must exist.
+
+#### StreamQueue.XgroupCreateMkstream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2176" />
+
+```go
+func (q StreamQueue) XgroupCreateMkstream(key, group, id string) StreamQueue
+```
+
+XgroupCreateMkstream is XgroupCreate, creating the stream if it does not exist.
+
+#### StreamQueue.XgroupDestroy
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2187" />
+
+```go
+func (q StreamQueue) XgroupDestroy(key, group string) StreamQueue
+```
+
+XgroupDestroy deletes a consumer group. False if there was none.
+
+#### StreamQueue.XinfoStream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2102" />
+
+```go
+func (q StreamQueue) XinfoStream(key string) StreamQueue
+```
+
+XinfoStream is what the server knows about the stream: read it with Reply.StreamInfo.
+
+#### StreamQueue.Xlen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2042" />
+
+```go
+func (q StreamQueue) Xlen(key string) StreamQueue
+```
+
+Xlen is how many entries the stream has.
+
+#### StreamQueue.Xpending
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2083" />
+
+```go
+func (q StreamQueue) Xpending(key, group string) StreamQueue
+```
+
+Xpending is a summary of the entries a consumer group has been given and not acknowledged: read it with Reply.StreamPending.
+
+#### StreamQueue.Xrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1978" />
+
+```go
+func (q StreamQueue) Xrange(key, start, end string) StreamQueue
+```
+
+Xrange is the entries with an id from start to end, oldest first. "-" and "+" are the lowest and highest ids. Read it with Reply.StreamEntries.
+
+#### StreamQueue.XrangeCount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1994" />
+
+```go
+func (q StreamQueue) XrangeCount(key, start, end string, count int64) StreamQueue
+```
+
+XrangeCount is Xrange, at most count entries.
+
+#### StreamQueue.Xread
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2064" />
+
+```go
+func (q StreamQueue) Xread(keys, ids []string) StreamQueue
+```
+
+Xread is the entries after an id in each of the streams, ids giving the id for each of keys in order. Returns at once with what is there. Read it with Reply.Streams.
+
+#### StreamQueue.XreadGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2204" />
+
+```go
+func (q StreamQueue) XreadGroup(group, consumer string, keys, ids []string, count int64) StreamQueue
+```
+
+XreadGroup reads entries as consumer of a group: ">" as the id for the ones no consumer has been given yet. With a count other than 0, at most that many per stream. A write: it records them as given to the consumer. Read it with Reply.Streams.
+
+#### StreamQueue.Xrevrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2010" />
+
+```go
+func (q StreamQueue) Xrevrange(key, end, start string) StreamQueue
+```
+
+Xrevrange is the entries with an id from end down to start, newest first.
+
+#### StreamQueue.XrevrangeCount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2026" />
+
+```go
+func (q StreamQueue) XrevrangeCount(key, end, start string, count int64) StreamQueue
+```
+
+XrevrangeCount is Xrevrange, at most count entries.
+
+#### StreamQueue.Xtrim
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2150" />
+
+```go
+func (q StreamQueue) Xtrim(key string, maxlen StreamMaxlen) StreamQueue
+```
+
+Xtrim trims the stream to a maximum length, returning how many entries were removed.
+
+### StreamReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1958" />
+
+```go
+type StreamReadCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+StreamReadCommands are the commands of [Commands.Stream](#commands-1) that only read, as [ReadCommands.Stream](#readcommands) holds them.
+
+#### StreamReadCommands.XinfoStream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2096" />
+
+```go
+func (c StreamReadCommands) XinfoStream(ctx context.Context, key string) Reply
+```
+
+XinfoStream is what the server knows about the stream: read it with Reply.StreamInfo.
+
+#### StreamReadCommands.Xlen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2037" />
+
+```go
+func (c StreamReadCommands) Xlen(ctx context.Context, key string) (int64, error)
+```
+
+Xlen is how many entries the stream has.
+
+#### StreamReadCommands.Xpending
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2077" />
+
+```go
+func (c StreamReadCommands) Xpending(ctx context.Context, key, group string) Reply
+```
+
+Xpending is a summary of the entries a consumer group has been given and not acknowledged: read it with Reply.StreamPending.
+
+#### StreamReadCommands.Xrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1972" />
+
+```go
+func (c StreamReadCommands) Xrange(ctx context.Context, key, start, end string) Reply
+```
+
+Xrange is the entries with an id from start to end, oldest first. "-" and "+" are the lowest and highest ids. Read it with Reply.StreamEntries.
+
+#### StreamReadCommands.XrangeCount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L1989" />
+
+```go
+func (c StreamReadCommands) XrangeCount(ctx context.Context, key, start, end string, count int64) Reply
+```
+
+XrangeCount is Xrange, at most count entries.
+
+#### StreamReadCommands.Xread
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2057" />
+
+```go
+func (c StreamReadCommands) Xread(ctx context.Context, keys, ids []string) Reply
+```
+
+Xread is the entries after an id in each of the streams, ids giving the id for each of keys in order. Returns at once with what is there. Read it with Reply.Streams.
+
+#### StreamReadCommands.XreadBlock
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2258" />
+
+```go
+func (c StreamReadCommands) XreadBlock(ctx context.Context, block time.Duration, count int64, keys, ids []string) Reply
+```
+
+XreadBlock is Xread, waiting up to block for an entry if there is none yet: 0 waits for ever. With a count other than 0, at most that many per stream. A nil reply once the wait passes.
+
+#### StreamReadCommands.Xrevrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2005" />
+
+```go
+func (c StreamReadCommands) Xrevrange(ctx context.Context, key, end, start string) Reply
+```
+
+Xrevrange is the entries with an id from end down to start, newest first.
+
+#### StreamReadCommands.XrevrangeCount
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L2021" />
+
+```go
+func (c StreamReadCommands) XrevrangeCount(ctx context.Context, key, end, start string, count int64) Reply
+```
+
+XrevrangeCount is Xrevrange, at most count entries.
+
+### StringCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L396" />
+
+```go
+type StringCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+StringCommands are the commands of [Commands.String](#commands-1), run as they are called.
+
+#### StringCommands.Append
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L569" />
+
+```go
+func (c StringCommands) Append(ctx context.Context, key string, value any) (int64, error)
+```
+
+Append appends to the value at the key, returning its new length.
+
+#### StringCommands.Decr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L617" />
+
+```go
+func (c StringCommands) Decr(ctx context.Context, key string, delta int64) (int64, error)
+```
+
+Decr subtracts delta from the integer at the key, returning the result.
+
+#### StringCommands.Get
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L407" />
+
+```go
+func (c StringCommands) Get(ctx context.Context, key string) Reply
+```
+
+Get is the value at the key: nil if it does not exist.
+
+#### StringCommands.GetDel
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L547" />
+
+```go
+func (c StringCommands) GetDel(ctx context.Context, key string) Reply
+```
+
+GetDel is the value at the key, which is deleted.
+
+#### StringCommands.GetEx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L558" />
+
+```go
+func (c StringCommands) GetEx(ctx context.Context, key string, expiry Expiry) Reply
+```
+
+GetEx is the value at the key, whose expiry is set as expiry says.
+
+#### StringCommands.Getrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L459" />
+
+```go
+func (c StringCommands) Getrange(ctx context.Context, key string, from, to int64) Reply
+```
+
+Getrange is the part of the value from byte from to byte to, inclusive. Negative offsets count from the end.
+
+#### StringCommands.Incr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L592" />
+
+```go
+func (c StringCommands) Incr(ctx context.Context, key string, delta int64) (int64, error)
+```
+
+Incr adds delta to the integer at the key, returning the result. A missing key counts as 0.
+
+#### StringCommands.IncrFloat
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L605" />
+
+```go
+func (c StringCommands) IncrFloat(ctx context.Context, key string, delta float64) (float64, error)
+```
+
+IncrFloat adds delta to the number at the key, returning the result. A missing key counts as 0.
+
+#### StringCommands.Mget
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L424" />
+
+```go
+func (c StringCommands) Mget(ctx context.Context, keys ...string) Reply
+```
+
+Mget is the values at the keys, in order, each missing one as nil: read it with Reply.OptionalTexts.
+
+#### StringCommands.Mset
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L523" />
+
+```go
+func (c StringCommands) Mset(ctx context.Context, items map[string]any) error
+```
+
+Mset sets each key to its value, all at once.
+
+#### StringCommands.MsetNx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L535" />
+
+```go
+func (c StringCommands) MsetNx(ctx context.Context, items map[string]any) (bool, error)
+```
+
+MsetNx sets each key to its value unless any of the keys exists. False if one does, in which case none is set.
+
+#### StringCommands.Set
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L477" />
+
+```go
+func (c StringCommands) Set(ctx context.Context, key string, value any) error
+```
+
+Set sets the key to the value.
+
+#### StringCommands.SetEx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L488" />
+
+```go
+func (c StringCommands) SetEx(ctx context.Context, key string, value any, seconds int64) error
+```
+
+SetEx sets the key to the value, expiring in seconds.
+
+#### StringCommands.SetNx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L499" />
+
+```go
+func (c StringCommands) SetNx(ctx context.Context, key string, value any) (bool, error)
+```
+
+SetNx sets the key to the value unless the key exists. False if it does.
+
+#### StringCommands.SetOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L511" />
+
+```go
+func (c StringCommands) SetOptions(ctx context.Context, key string, value any, options SetOptions) Reply
+```
+
+SetOptions sets the key to the value as options say: only if it exists or does not, with an expiry, replying the old value.
+
+#### StringCommands.Setrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L580" />
+
+```go
+func (c StringCommands) Setrange(ctx context.Context, key string, offset int64, value any) (int64, error)
+```
+
+Setrange overwrites the value from byte offset, returning its new length.
+
+#### StringCommands.Strlen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L442" />
+
+```go
+func (c StringCommands) Strlen(ctx context.Context, key string) (int64, error)
+```
+
+Strlen is the length of the value at the key, in bytes.
+
+### StringQueue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L404" />
+
+```go
+type StringQueue struct {
+	// contains filtered or unexported fields
+}
+```
+
+StringQueue queues the commands of [Commands.String](#commands-1) on a pipeline or a transaction. What each replies is read from Exec, in the order queued.
+
+#### StringQueue.Append
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L574" />
+
+```go
+func (q StringQueue) Append(key string, value any) StringQueue
+```
+
+Append appends to the value at the key, returning its new length.
+
+#### StringQueue.Decr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L622" />
+
+```go
+func (q StringQueue) Decr(key string, delta int64) StringQueue
+```
+
+Decr subtracts delta from the integer at the key, returning the result.
+
+#### StringQueue.Get
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L417" />
+
+```go
+func (q StringQueue) Get(key string) StringQueue
+```
+
+Get is the value at the key: nil if it does not exist.
+
+#### StringQueue.GetDel
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L552" />
+
+```go
+func (q StringQueue) GetDel(key string) StringQueue
+```
+
+GetDel is the value at the key, which is deleted.
+
+#### StringQueue.GetEx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L563" />
+
+```go
+func (q StringQueue) GetEx(key string, expiry Expiry) StringQueue
+```
+
+GetEx is the value at the key, whose expiry is set as expiry says.
+
+#### StringQueue.Getrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L471" />
+
+```go
+func (q StringQueue) Getrange(key string, from, to int64) StringQueue
+```
+
+Getrange is the part of the value from byte from to byte to, inclusive. Negative offsets count from the end.
+
+#### StringQueue.Incr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L598" />
+
+```go
+func (q StringQueue) Incr(key string, delta int64) StringQueue
+```
+
+Incr adds delta to the integer at the key, returning the result. A missing key counts as 0.
+
+#### StringQueue.IncrFloat
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L611" />
+
+```go
+func (q StringQueue) IncrFloat(key string, delta float64) StringQueue
+```
+
+IncrFloat adds delta to the number at the key, returning the result. A missing key counts as 0.
+
+#### StringQueue.Mget
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L436" />
+
+```go
+func (q StringQueue) Mget(keys ...string) StringQueue
+```
+
+Mget is the values at the keys, in order, each missing one as nil: read it with Reply.OptionalTexts.
+
+#### StringQueue.Mset
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L528" />
+
+```go
+func (q StringQueue) Mset(items map[string]any) StringQueue
+```
+
+Mset sets each key to its value, all at once.
+
+#### StringQueue.MsetNx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L541" />
+
+```go
+func (q StringQueue) MsetNx(items map[string]any) StringQueue
+```
+
+MsetNx sets each key to its value unless any of the keys exists. False if one does, in which case none is set.
+
+#### StringQueue.Set
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L482" />
+
+```go
+func (q StringQueue) Set(key string, value any) StringQueue
+```
+
+Set sets the key to the value.
+
+#### StringQueue.SetEx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L493" />
+
+```go
+func (q StringQueue) SetEx(key string, value any, seconds int64) StringQueue
+```
+
+SetEx sets the key to the value, expiring in seconds.
+
+#### StringQueue.SetNx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L504" />
+
+```go
+func (q StringQueue) SetNx(key string, value any) StringQueue
+```
+
+SetNx sets the key to the value unless the key exists. False if it does.
+
+#### StringQueue.SetOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L517" />
+
+```go
+func (q StringQueue) SetOptions(key string, value any, options SetOptions) StringQueue
+```
+
+SetOptions sets the key to the value as options say: only if it exists or does not, with an expiry, replying the old value.
+
+#### StringQueue.Setrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L585" />
+
+```go
+func (q StringQueue) Setrange(key string, offset int64, value any) StringQueue
+```
+
+Setrange overwrites the value from byte offset, returning its new length.
+
+#### StringQueue.Strlen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L452" />
+
+```go
+func (q StringQueue) Strlen(key string) StringQueue
+```
+
+Strlen is the length of the value at the key, in bytes.
+
+### StringReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L400" />
+
+```go
+type StringReadCommands struct {
+	// contains filtered or unexported fields
+}
+```
+
+StringReadCommands are the commands of [Commands.String](#commands-1) that only read, as [ReadCommands.String](#readcommands) holds them.
+
+#### StringReadCommands.Get
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L412" />
+
+```go
+func (c StringReadCommands) Get(ctx context.Context, key string) Reply
+```
+
+Get is the value at the key: nil if it does not exist.
+
+#### StringReadCommands.Getrange
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L465" />
+
+```go
+func (c StringReadCommands) Getrange(ctx context.Context, key string, from, to int64) Reply
+```
+
+Getrange is the part of the value from byte from to byte to, inclusive. Negative offsets count from the end.
+
+#### StringReadCommands.Mget
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L430" />
+
+```go
+func (c StringReadCommands) Mget(ctx context.Context, keys ...string) Reply
+```
+
+Mget is the values at the keys, in order, each missing one as nil: read it with Reply.OptionalTexts.
+
+#### StringReadCommands.Strlen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/commands_gen.go#L447" />
+
+```go
+func (c StringReadCommands) Strlen(ctx context.Context, key string) (int64, error)
+```
+
+Strlen is the length of the value at the key, in bytes.
+
+### Subscription
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/pubsub.go#L60" />
+
+```go
+type Subscription struct {
+
+	// done is closed by Close, so a delivery nobody is waiting for does not
+	// keep the subscription open.
+
+	// mu guards the handle's release against closing it, which may come
+	// after the subscription ended by itself.
+
+	// err is what ended the subscription, if not Close; read after messages
+	// is closed.
+
+}
+```
+
+Subscription represents an active Redis pub/sub subscription on a dedicated connection. Call [Subscription.Close](#subscriptionclose) when finished to unsubscribe and close the connection.
+
+#### Subscription.Close
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/pubsub.go#L145" />
+
+```go
+func (s *Subscription) Close() error
+```
+
+Close unsubscribes and closes the subscription. Safe to call multiple times.
+
+#### Subscription.Messages
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/pubsub.go#L140" />
+
+```go
+func (s *Subscription) Messages() <-chan Message
+```
+
+Messages returns a channel that receives published messages and is closed when the subscription ends.
+
+#### Subscription.Next
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/pubsub.go#L123" />
+
+```go
+func (s *Subscription) Next(ctx context.Context) (Message, error)
+```
+
+Next waits for and returns the next message. It returns [ErrClosed](#errclosed) after the subscription is closed, or ctx.Err() if ctx is canceled first.
+
+### Transaction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L171" />
+
+```go
+type Transaction struct {
+	Queues
+	// contains filtered or unexported fields
+}
+```
+
+Transaction batches commands into an atomic Redis transaction (MULTI/EXEC), created by [Database.Transaction](#databasetransaction). Queue commands through its command groups.
+
+#### Transaction.Command
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L104" />
+
+```go
+func (tx *Transaction) Command(name string) *QueuedCommandInvocation
+```
+
+Command prepares an arbitrary Redis command to queue in this transaction. See [Pipeline.Command](#pipelinecommand).
+
+#### Transaction.Discard
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L202" />
+
+```go
+func (tx *Transaction) Discard()
+```
+
+Discard clears all queued commands without sending them.
+
+#### Transaction.Exec
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L197" />
+
+```go
+func (tx *Transaction) Exec(ctx context.Context) ([]Reply, error)
+```
+
+Exec runs all queued commands in a single transaction and returns their replies in order, as in [Pipeline.Exec](#pipelineexec). A command rejected by Redis at runtime does not abort the remaining commands, as Redis does not support rollback.
+
+#### Transaction.Len
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L185" />
+
+```go
+func (tx *Transaction) Len() int
+```
+
+Len returns the number of queued commands.
+
+#### Transaction.Script
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L189" />
+
+```go
+func (tx *Transaction) Script(s *Script) *QueuedInvocation
+```
+
+Script prepares a call to script s to queue in this transaction. Finish by calling [QueuedInvocation.Queue](#queuedinvocationqueue).
+
+### Unit
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/options.go#L96" />
+
+```go
+type Unit int
+```
+
+Unit specifies a unit of distance for geospatial commands.
+
+```go
+const (
+	Meters Unit = iota + 1
+	Kilometers
+	Miles
+	Feet
+)
+```
+
+### WatchedTransaction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L207" />
+
+```go
+type WatchedTransaction struct {
+	Queues
+	// contains filtered or unexported fields
+}
+```
+
+WatchedTransaction is a transaction on a [Conn](#conn), created by [Conn.Transaction](#conntransaction), that aborts if any key watched by the connection changes before execution.
+
+#### WatchedTransaction.Command
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/command.go#L110" />
+
+```go
+func (tx *WatchedTransaction) Command(name string) *QueuedCommandInvocation
+```
+
+Command prepares an arbitrary Redis command to queue in this watched transaction. See [Pipeline.Command](#pipelinecommand).
+
+#### WatchedTransaction.Exec
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L227" />
+
+```go
+func (tx *WatchedTransaction) Exec(ctx context.Context) ([]Reply, error)
+```
+
+Exec runs all queued commands as a transaction and returns their replies as in [Transaction.Exec](#transactionexec). If a watched key changed before execution, none of the commands run and Exec returns [ErrAborted](#erraborted). In either case, all watched keys on the connection are cleared afterward.
+
+#### WatchedTransaction.Len
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L215" />
+
+```go
+func (tx *WatchedTransaction) Len() int
+```
+
+Len returns the number of queued commands.
+
+#### WatchedTransaction.Script
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/redis/exec.go#L219" />
+
+```go
+func (tx *WatchedTransaction) Script(s *Script) *QueuedInvocation
+```
+
+Script prepares a call to script s to queue in this transaction. Finish by calling [QueuedInvocation.Queue](#queuedinvocationqueue).

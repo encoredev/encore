@@ -1,29 +1,124 @@
 [workspace]
-resolver = "2"
+resolver = "3"
+# Vendored as published, only patched: see each one's ENCORE.md.
+exclude = ["crates/pingora-proxy", "tests/conformance/basics/rs", "tests/conformance/gateway/rs", "tests/conformance/storage/rs", "tests/conformance/pubsub/rs", "tests/conformance/config/rs", "tests/conformance/cron/rs"]
 members = [
-    "runtimes/core",
-    "runtimes/js",
-    "tsparser",
-    "tsparser/wasm",
-    "supervisor",
-    "miniredis",
+    "crates/encore-postgres/codegen",
+    "crates/encore-postgres/postgres",
+    "crates/encore-postgres/postgres-derive",
+    "crates/encore-postgres/postgres-derive-test",
+    "crates/encore-postgres/postgres-native-tls",
+    "crates/encore-postgres/postgres-openssl",
+    "crates/encore-postgres/postgres-protocol",
+    "crates/encore-postgres/postgres-rustls",
+    "crates/encore-postgres/postgres-types",
+    "crates/encore-postgres/tokio-postgres",
+    "crates/encore_api_annotations",
+    "crates/encore_apimodel",
+    "crates/encore_appconfig",
+    "crates/encore_goapi",
+    "crates/encore_goparser",
+    "crates/encore_goparser_derive",
+    "crates/encore_gotypes",
+    "crates/encore_lib",
+    "crates/encore_log_collector",
+    "crates/encore_litparser",
+    "crates/encore_litparser_derive",
+    "crates/encore_browser",
+    "crates/encore_build_tui",
+    "crates/encore_call_signing",
+    "crates/encore_log_files",
+    "crates/encore_cli",
+    "crates/encore_clickhouse",
+    "crates/encore_clientgen",
+    "crates/encore_daemon_api",
+    "crates/encore_devdash",
+    "crates/encore_docker_build",
+    "crates/encore_gateway",
+    "crates/encore_git_remote",
+    "crates/encore_infra_emu",
+    "crates/encore_infra_proxy",
+    "crates/encore_migrate",
+    "crates/encore_miniredis",
+    "crates/encore_nsq",
+    "crates/encore_parser",
+    "crates/encore_policy",
+    "crates/encore_pgproto",
+    "crates/encore_redis_commands",
+    "crates/encore_platform",
+    "crates/encore_procmgr",
+    "crates/encore_pubsub_filter",
+    "crates/encore_pubsub_push",
+    "crates/encore_reqauth",
+    "crates/encore_run_model",
+    "crates/encore_run_tui",
+    "crates/encore_runtime_proxy",
+    "crates/encore_runtimecfg",
+    "crates/encore_sdk_core",
+    "crates/encore_sdk_core_gateway",
+    "crates/encore_telemetry",
+    "crates/encore_sqlproxy",
+    "crates/encore_supervisor",
+    "crates/encore_tail_sampler",
+    "crates/encore_tsapi",
+    "crates/encore_tstypes",
+    "crates/encore_ts_build",
+    "sdk/rs/encore",
+    "sdk/rs/encore-macros",
+    "sdk/ts",
+    "sdk/ts-api",
+    "sdk/py",
+    "tests/rs/axum-hello-world",
+    "tests/rs/clients",
+    "tests/rs/clients-2021",
+    "tests/multi/multi-service-example/rust",
+    "tests/smoke",
+    "tests/conformance/grpc-clients/servers/rs",
+    "tests/conformance/grpc-clients/runner",
+    "tests/conformance/grpc-clients/rs",
+    "xtask",
+    "crates/encore_os",
 ]
+
+# Keep the default build/test scope unchanged. The imported PostgreSQL packages
+# include integration tests requiring their own database fixture on port 5433.
+# They remain workspace members and can be selected explicitly with -p.
+default-members = [
+    "crates/encore_*",
+    "sdk/rs/encore",
+    "sdk/rs/encore-macros",
+    "sdk/ts",
+    "sdk/py",
+    "tests/rs/axum-hello-world",
+    "tests/multi/multi-service-example/rust",
+    "xtask",
+]
+
+[workspace.dependencies]
+tokio-postgres = { package = "encore-tokio-postgres", version = "0.7.13", path = "crates/encore-postgres/tokio-postgres" }
+postgres-protocol = { package = "encore-postgres-protocol", version = "0.6.8", path = "crates/encore-postgres/postgres-protocol" }
+postgres-native-tls = { package = "encore-postgres-native-tls", version = "0.5.1", path = "crates/encore-postgres/postgres-native-tls" }
+postgres-rustls = { package = "encore-postgres-rustls", version = "0.1.0", path = "crates/encore-postgres/postgres-rustls" }
+matchit = "0.9"
 
 [profile.dev.package]
 insta.opt-level = 3
 
 [profile.release]
 codegen-units = 1
-lto = true
+lto = "thin"
+
+# One codegen unit makes the SDK core, the largest crate here, compile on a
+# single thread (85s of a 245s release build of a Rust app). Thin LTO above
+# still optimizes across its units.
+[profile.release.package.encore-sdk-core]
+codegen-units = 16
+
+# Likewise the CLI, whose crate compiled alone for 8 to 15 of a distribution
+# build's minutes with one unit, leaving every other core idle.
+[profile.release.package.encore-cli]
+codegen-units = 16
 
 [patch.crates-io]
-tokio-postgres = { git = "https://github.com/encoredev/rust-postgres", branch = "encore-patches-sync" }
-postgres-protocol = { git = "https://github.com/encoredev/rust-postgres", branch = "encore-patches-sync" }
-postgres-types = { git = "https://github.com/encoredev/rust-postgres", branch = "encore-patches-sync" }
-swc_ecma_parser = { git = "https://github.com/encoredev/swc", branch = "node-resolve-exports" }
-swc_ecma_ast = { git = "https://github.com/encoredev/swc", branch = "node-resolve-exports" }
-swc_ecma_transforms_base = { git = "https://github.com/encoredev/swc", branch = "node-resolve-exports" }
-swc_atoms = { git = "https://github.com/encoredev/swc", branch = "node-resolve-exports" }
-swc_common = { git = "https://github.com/encoredev/swc", branch = "node-resolve-exports" }
-swc_ecma_loader = { git = "https://github.com/encoredev/swc", branch = "node-resolve-exports" }
-swc_ecma_visit = { git = "https://github.com/encoredev/swc", branch = "node-resolve-exports" }
+# Keeps a WebSocket whose 101 comes early: see crates/pingora-proxy/ENCORE.md.
+pingora-proxy = { path = "crates/pingora-proxy" }

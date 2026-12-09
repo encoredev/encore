@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style>
+/*{{replay_css}}*/
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f4; --panel: #ffffff; --line: #e2e2dd; --text: #1c1c1a; --dim: #6f6f68;
+  --accent: #2f6fde; --bad: #c8321e; --good: #23803f; --hover: #f0f0ec; --active: #e6eefc;
+  --stage: #dcdcd6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141413; --panel: #1c1c1a; --line: #2e2e2b; --text: #ecece8; --dim: #96968e;
+    --accent: #6ea0f5; --bad: #f0705c; --good: #58c07a; --hover: #252523; --active: #1e2b44;
+    --stage: #0c0c0b;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  background: var(--bg); color: var(--text);
+  display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr) 440px;
+}
+header {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 12px;
+  padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+header h1 { font-size: 14px; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header .suite { color: var(--dim); white-space: nowrap; }
+.badge { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 10px; border: 1px solid currentColor; text-transform: uppercase; letter-spacing: .04em; }
+.badge.failed { color: var(--bad); } .badge.passed { color: var(--good); } .badge.other { color: var(--dim); }
+header .spacer { flex: 1; }
+header .note { color: var(--dim); font-size: 12px; }
+
+main { display: grid; grid-template-rows: auto 1fr auto; min-height: 0; border-right: 1px solid var(--line); }
+.tabs { display: flex; gap: 2px; padding: 6px 12px 0; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; }
+.tabs button {
+  font: inherit; color: var(--dim); background: none; border: 0; border-bottom: 2px solid transparent;
+  padding: 6px 10px; cursor: pointer; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis;
+}
+.tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+#stage { position: relative; overflow: hidden; background: var(--stage); min-height: 0; }
+#stage .replayer-wrapper { position: absolute; top: 0; left: 0; transform-origin: 0 0; background: #fff; box-shadow: 0 2px 16px rgba(0,0,0,.25); }
+#stage iframe { border: 0; display: block; }
+#stage img.shot { position: absolute; inset: 16px; width: calc(100% - 32px); height: calc(100% - 32px); object-fit: contain; }
+#stage .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); padding: 24px; text-align: center; }
+.controls { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--panel); border-top: 1px solid var(--line); }
+.controls button {
+  font: inherit; color: var(--text); background: var(--hover); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 10px; cursor: pointer; min-width: 58px;
+}
+.controls .time { font-variant-numeric: tabular-nums; color: var(--dim); white-space: nowrap; min-width: 108px; text-align: right; }
+.scrub { position: relative; flex: 1; height: 22px; cursor: pointer; }
+.scrub .track { position: absolute; left: 0; right: 0; top: 9px; height: 4px; border-radius: 2px; background: var(--line); }
+.scrub .fill { position: absolute; left: 0; top: 9px; height: 4px; border-radius: 2px; background: var(--accent); }
+.scrub .knob { position: absolute; top: 5px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--accent); }
+.scrub .mark { position: absolute; top: 3px; width: 2px; height: 16px; margin-left: -1px; background: var(--accent); opacity: .55; }
+.scrub .mark.bad { background: var(--bad); opacity: .9; }
+.scrub .mark.step { height: 6px; top: 8px; background: var(--dim); }
+
+aside { display: grid; grid-template-rows: auto 1fr; min-height: 0; background: var(--panel); }
+aside .head { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--line); color: var(--dim); font-size: 12px; }
+aside .head label { margin-left: auto; display: flex; gap: 5px; align-items: center; cursor: pointer; }
+#rows { overflow: auto; padding: 4px 0 24px; }
+.row { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 3px 14px 3px 0; cursor: pointer; border-left: 2px solid transparent; }
+.row:hover { background: var(--hover); }
+.row.past .at { color: var(--text); }
+.row.now { background: var(--active); border-left-color: var(--accent); }
+.row .at { color: var(--dim); font-variant-numeric: tabular-nums; text-align: right; font-size: 11px; }
+.row .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .what .who { font-size: 10.5px; font-weight: 600; padding: 0 5px; border-radius: 3px; margin-right: 6px; background: var(--hover); color: var(--dim); border: 1px solid var(--line); }
+.row.step .what { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.row.action .what .who { color: var(--accent); }
+.row.failed .what, .row.problem .what { color: var(--bad); }
+.row .took { color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+.row .why { grid-column: 2 / -1; color: var(--bad); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.row .where { color: var(--dim); font: 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; margin-left: 10px; }
+body.browser-only .row.app { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <span id="outcome" class="badge other"></span>
+  <h1 id="name"></h1>
+  <span id="suite" class="suite"></span>
+  <span class="spacer"></span>
+  <span id="note" class="note"></span>
+</header>
+<main>
+  <div class="tabs" id="tabs"></div>
+  <div id="stage"></div>
+  <div class="controls">
+    <button id="play">Play</button>
+    <button id="speed" title="Playback speed">1×</button>
+    <div class="scrub" id="scrub"><div class="track"></div><div class="fill" id="fill"></div><div class="knob" id="knob"></div></div>
+    <span class="time" id="time"></span>
+  </div>
+</main>
+<aside>
+  <div class="head"><span id="count"></span><label><input type="checkbox" id="apponly" checked> what the app did</label></div>
+  <div id="rows"></div>
+</aside>
+<script>
+/*{{replay_js}}*/
+</script>
+<script>
+(() => {
+  const DATA = /*{{data}}*/null;
+  const $ = id => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+
+  // --- what there is ------------------------------------------------------
+  const meta = DATA.meta || {};
+  const rows = (DATA.rows || []).slice().sort((a, b) => a.start_ms - b.start_ms);
+  const pages = (DATA.pages || []).map(page => ({
+    url: page.url,
+    events: page.events,
+    start: page.events[0].timestamp,
+    end: page.events[page.events.length - 1].timestamp,
+    replayer: null,
+  }));
+  let t0 = Infinity, t1 = -Infinity;
+  for (const page of pages) { t0 = Math.min(t0, page.start); t1 = Math.max(t1, page.end); }
+  for (const row of rows) { t0 = Math.min(t0, row.start_ms); t1 = Math.max(t1, row.end_ms); }
+  if (!isFinite(t0)) { t0 = 0; t1 = 1; }
+  if (t1 <= t0) t1 = t0 + 1;
+
+  $('name').textContent = meta.name || 'Recording';
+  $('suite').textContent = meta.suite || '';
+  const outcome = meta.outcome || '';
+  $('outcome').textContent = outcome || 'recorded';
+  $('outcome').className = 'badge ' + (outcome === 'failed' || outcome === 'passed' ? outcome : 'other');
+  if (DATA.truncated) $('note').textContent = 'The recording was cut short: it grew too large.';
+
+  const fmt = ms => {
+    const s = Math.max(0, ms) / 1000;
+    return s < 60 ? s.toFixed(2) + 's' : Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0');
+  };
+  const took = ms => (ms < 1 ? '' : ms < 1000 ? Math.round(ms) + 'ms' : (ms / 1000).toFixed(2) + 's');
+
+  // --- the timeline -------------------------------------------------------
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const children = new Map();
+  const roots = [];
+  for (const row of rows) {
+    if (row.parent && byId.has(row.parent)) {
+      if (!children.has(row.parent)) children.set(row.parent, []);
+      children.get(row.parent).push(row);
+    } else roots.push(row);
+  }
+  const ordered = [];
+  const walk = (row, depth) => {
+    row.depth = depth;
+    ordered.push(row);
+    for (const child of children.get(row.id) || []) walk(child, depth + 1);
+  };
+  for (const root of roots) walk(root, 0);
+
+  const list = $('rows');
+  for (const row of ordered) {
+    const browser = row.service === 'browser';
+    const node = el('div', 'row ' + (browser ? row.kind : 'app') + (row.error ? ' failed' : ''));
+    node.appendChild(el('span', 'at', '+' + fmt(row.start_ms - t0)));
+    const what = el('span', 'what');
+    what.style.paddingLeft = row.depth * 14 + 'px';
+    if (!(browser && row.kind === 'step')) what.appendChild(el('span', 'who', browser ? row.kind : row.service || row.kind));
+    what.appendChild(document.createTextNode(row.name));
+    what.title = row.name;
+    node.appendChild(what);
+    node.appendChild(el('span', 'took', took(row.end_ms - row.start_ms)));
+    const attrs = Object.fromEntries(row.attributes || []);
+    if (attrs['code.file.path']) {
+      const file = attrs['code.file.path'].split(/[\\/]/).pop();
+      const where = el('span', 'where', file + (attrs['code.line.number'] ? ':' + attrs['code.line.number'] : ''));
+      where.title = attrs['code.file.path'];
+      what.appendChild(where);
+    }
+    if (row.error) {
+      const why = el('span', 'why', row.error);
+      why.style.paddingLeft = row.depth * 14 + 'px';
+      node.appendChild(why);
+    }
+    node.onclick = () => { pinned = null; seek(row.start_ms); highlight(attrs['encore.browser.node']); };
+    row.node = node;
+    list.appendChild(node);
+  }
+  const app = rows.filter(row => row.service !== 'browser').length;
+  $('count').textContent = rows.length === 0 ? 'Nothing was recorded of what the test did.' : `${rows.length - app} in the browser · ${app} in the app`;
+  $('apponly').onchange = event => document.body.classList.toggle('browser-only', !event.target.checked);
+
+  const scrub = $('scrub');
+  for (const row of rows) {
+    if (row.service !== 'browser') continue;
+    const bad = !!row.error;
+    if (row.kind === 'request' && !bad) continue;
+    const mark = el('div', 'mark' + (bad ? ' bad' : row.kind === 'step' ? ' step' : ''));
+    mark.style.left = ((row.start_ms - t0) / (t1 - t0)) * 100 + '%';
+    mark.title = row.name;
+    scrub.appendChild(mark);
+  }
+
+  // --- the pages ----------------------------------------------------------
+  const stage = $('stage');
+  const tabs = $('tabs');
+  const views = pages.map((page, i) => ({kind: 'page', page, label: `${i + 1}. ${page.url || 'page'}`}));
+  (DATA.screenshots || []).forEach(shot => views.push({kind: 'shot', shot, label: 'As it ended: ' + shot.url}));
+  let current = null;
+  // The page picked by hand, which is then shown whatever the time.
+  let pinned = null;
+  let now = t0;
+  let playing = false;
+  let speed = 1;
+
+  const fit = () => {
+    const wrapper = stage.querySelector('.replayer-wrapper');
+    const frame = wrapper && wrapper.querySelector('iframe');
+    if (!frame) return;
+    const w = parseFloat(frame.getAttribute('width')) || frame.offsetWidth || 1280;
+    const h = parseFloat(frame.getAttribute('height')) || frame.offsetHeight || 800;
+    const scale = Math.min((stage.clientWidth - 24) / w, (stage.clientHeight - 24) / h, 1);
+    wrapper.style.transform = `translate(${(stage.clientWidth - w * scale) / 2}px, ${(stage.clientHeight - h * scale) / 2}px) scale(${scale})`;
+  };
+  new ResizeObserver(fit).observe(stage);
+
+  const show = view => {
+    if (current === view) return;
+    if (current && current.kind === 'page' && current.page.replayer) current.page.replayer.pause();
+    current = view;
+    stage.textContent = '';
+    [...tabs.children].forEach((tab, i) => tab.classList.toggle('on', views[i] === view));
+    if (!view) {
+      stage.appendChild(el('div', 'empty', 'No page was recorded: the test opened none, or none did anything.'));
+      return;
+    }
+    if (view.kind === 'shot') {
+      const img = el('img', 'shot');
+      img.src = 'data:image/png;base64,' + view.shot.png;
+      stage.appendChild(img);
+      setPlaying(false);
+      return;
+    }
+    const page = view.page;
+    try {
+      page.replayer = new rrwebReplay.Replayer(page.events, {
+        root: stage, speed, skipInactive: false, showWarning: false, mouseTail: {strokeStyle: '#2f6fde'},
+      });
+      page.replayer.on('resize', fit);
+      page.replayer.on('finish', () => { if (current === view) { setPlaying(false); } });
+      page.replayer.pause(Math.max(0, Math.min(now, page.end) - page.start));
+      fit();
+    } catch (err) {
+      stage.appendChild(el('div', 'empty', 'This page could not be played back: ' + err));
+    }
+  };
+  views.forEach(view => {
+    const tab = el('button', '', view.label);
+    tab.title = view.label;
+    tab.onclick = () => { pinned = view; show(view); seek(now); };
+    tabs.appendChild(tab);
+  });
+  if (views.length < 2) tabs.style.display = 'none';
+
+  // The page that was open at a time: the last one begun by then.
+  const pageAt = t => {
+    let found = null;
+    for (const view of views) if (view.kind === 'page' && view.page.start <= t) found = view;
+    return found || views.find(view => view.kind === 'page') || null;
+  };
+
+  // --- the clock ----------------------------------------------------------
+  const paint = () => {
+    const part = (now - t0) / (t1 - t0);
+    $('fill').style.width = part * 100 + '%';
+    $('knob').style.left = part * 100 + '%';
+    $('time').textContent = fmt(now - t0) + ' / ' + fmt(t1 - t0);
+    let last = null;
+    for (const row of ordered) {
+      const past = row.start_ms <= now;
+      row.node.classList.toggle('past', past);
+      row.node.classList.remove('now');
+      if (past && row.service === 'browser') last = row;
+    }
+    if (last) {
+      last.node.classList.add('now');
+      if (playing) last.node.scrollIntoView({block: 'nearest'});
+    }
+  };
+  const setPlaying = on => {
+    playing = on;
+    $('play').textContent = on ? 'Pause' : 'Play';
+  };
+  const seek = t => {
+    now = Math.max(t0, Math.min(t1, t));
+    const view = pinned || pageAt(now);
+    if (view !== current) show(view);
+    const page = current && current.kind === 'page' && current.page;
+    if (page && page.replayer) {
+      const offset = Math.max(0, Math.min(now, page.end) - page.start);
+      if (playing) page.replayer.play(offset); else page.replayer.pause(offset);
+    }
+    paint();
+  };
+  let before = 0;
+  const tick = at => {
+    if (playing) {
+      now = Math.min(t1, now + (at - before) * speed);
+      const page = current && current.kind === 'page' && current.page;
+      // The replayer keeps its own time while a page plays: follow it.
+      if (page && page.replayer && now >= page.start && now <= page.end) {
+        const there = page.start + page.replayer.getCurrentTime();
+        if (Math.abs(there - now) > 250) page.replayer.play(now - page.start);
+      }
+      if (now >= t1) { setPlaying(false); if (page && page.replayer) page.replayer.pause(); }
+      paint();
+    }
+    before = at;
+    requestAnimationFrame(tick);
+  };
+  $('play').onclick = () => {
+    if (!playing && now >= t1) now = t0;
+    setPlaying(!playing);
+    seek(now);
+  };
+  $('speed').onclick = () => {
+    speed = speed === 1 ? 2 : speed === 2 ? 4 : speed === 4 ? 0.5 : 1;
+    $('speed').textContent = speed + '×';
+    for (const page of pages) if (page.replayer) page.replayer.setConfig({speed});
+  };
+  const scrubTo = event => {
+    const box = scrub.getBoundingClientRect();
+    seek(t0 + Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * (t1 - t0));
+  };
+  scrub.onpointerdown = event => {
+    scrub.setPointerCapture(event.pointerId);
+    scrubTo(event);
+    scrub.onpointermove = scrubTo;
+  };
+  scrub.onpointerup = () => { scrub.onpointermove = null; };
+  document.onkeydown = event => {
+    if (event.target.tagName === 'INPUT') return;
+    if (event.key === ' ') { event.preventDefault(); $('play').click(); }
+    if (event.key === 'ArrowRight') seek(now + 1000);
+    if (event.key === 'ArrowLeft') seek(now - 1000);
+  };
+
+  // Shows which element an action was done to, in the page as played back.
+  const highlight = id => {
+    const page = current && current.kind === 'page' && current.page;
+    if (!id || !page || !page.replayer) return;
+    setTimeout(() => {
+      try {
+        const node = page.replayer.getMirror().getNode(Number(id));
+        if (!node || !node.style) return;
+        const was = node.style.outline;
+        node.style.outline = '3px solid #2f6fde';
+        setTimeout(() => { node.style.outline = was; }, 1500);
+      } catch {}
+    }, 60);
+  };
+
+  // Once this document has loaded: the replayer leaves the document it
+  // plays in open, which a document still loading would wait for.
+  const begin = () => {
+    show(pageAt(t0));
+    if (!current) show(views[0] || null);
+    // Open where it went wrong, when it did.
+    const failure = rows.find(row => row.error && row.service === 'browser') || rows.find(row => row.error);
+    seek(failure ? failure.start_ms : t1);
+    if (failure) failure.node.scrollIntoView({block: 'center'});
+    requestAnimationFrame(tick);
+  };
+  if (document.readyState === 'complete') setTimeout(begin);
+  else addEventListener('load', () => setTimeout(begin));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+file_format: definition/2
+attributes:
+  - key: encore.payload.kind
+    type:
+      members:
+        - id: pubsub_message
+          value: pubsub.message
+          stability: development
+        - id: request
+          value: request
+          stability: development
+        - id: response
+          value: response
+          stability: development
+    stability: development
+    brief: What a payload event carries.
+  - key: encore.payload.pubsub.batch_index
+    type: int
+    stability: development
+    brief: The zero-based position of the message in the original publish batch.
+  - key: encore.payload.truncated
+    type: boolean
+    stability: development
+    brief: Whether the payload was truncated to the capture size limit.
+  - key: encore.payload.withheld
+    type:
+      members:
+        - id: compressed
+          value: compressed
+          brief: The body is compressed.
+          stability: development
+        - id: unrecognized
+          value: unrecognized
+          brief: The body is none of the formats its endpoint's redaction rules read.
+          stability: development
+        - id: malformed
+          value: malformed
+          brief: The body's framing, or its message in the format it was read as, does not parse.
+          stability: development
+        - id: too_large
+          value: too_large
+          brief: The body is larger than the capture size limit.
+          stability: development
+        - id: streaming
+          value: streaming
+          brief: The body is a stream of messages or events.
+          stability: development
+    stability: development
+    brief: Why the payload event carries no content.
+    note: >
+      Set when the endpoint's Sensitive Values could not be redacted from the
+      body, or it is a stream; the event then has no body.
+
+events:
+  - name: encore.payload
+    requirement_level: recommended
+    stability: development
+    brief: Captured content correlated to its span; the payload is the log record body.
+    attributes:
+      - ref: encore.payload.kind
+        requirement_level: required
+      - ref: encore.payload.pubsub.batch_index
+        requirement_level:
+          conditionally_required: When the message is published in a batch.
+      - ref: encore.payload.truncated
+        requirement_level: required
+      - ref: encore.payload.withheld
+        requirement_level:
+          conditionally_required: When the event carries no content for a reason.

@@ -1,0 +1,65 @@
+[package]
+name = "encore-infra-proxy"
+version = "0.1.0"
+edition = "2024"
+# PgDog's license, which the binary as a whole takes: LICENSE, and NOTICE for
+# where its source is. Images carry both beside the binary.
+license = "AGPL-3.0-only"
+
+[lib]
+name = "encore_infra_proxy"
+path = "src/lib.rs"
+
+# The Postgres pooler a container image runs when one of its services uses SQL.
+[[bin]]
+name = "encore-infra-proxy"
+path = "src/main.rs"
+
+[dependencies]
+# The process-wide rustls provider, `aws-lc-rs`, installed at the start of
+# `main`: it has the post-quantum key exchange `ring` lacks, and PgDog builds
+# its TLS configurations on the process default. See DEVELOPING.md.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+anyhow = "1"
+# The proxy's slice of the runtime config, and the resolver for the role
+# passwords and client keys in it.
+encore-runtimecfg = { path = "../encore_runtimecfg" }
+# Resolving each database (server, role, TLS) the way the SDK does, so the two
+# cannot disagree.
+encore-sqlproxy = { path = "../encore_sqlproxy", default-features = false }
+# The pooler, embedded through `pgdog::embed`, which Encore's fork adds.
+# PgDog is AGPL-3.0, and so is this binary.
+pgdog = { git = "https://github.com/encoredev/pgdog", branch = "encore" }
+serde_json = "1"
+# The private directory PgDog reads the certificates from.
+tempfile = "3"
+tokio = { version = "1.38", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+tracing = "0.1"
+# The binary's logs, and PgDog's, in the Encore log format.
+encore-telemetry = { path = "../encore_telemetry", features = ["console-tracing"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = [
+    "env-filter",
+    "registry",
+    "std",
+    "tracing-log",
+] }
+
+# PgDog's allocator: it is tuned for jemalloc, whose background thread hands
+# memory back to the OS after bursts.
+[target.'cfg(not(target_env = "msvc"))'.dependencies]
+tikv-jemallocator = "0.7"
+tikv-jemalloc-ctl = "0.7"
+
+# `prctl`, to keep other processes from reading the binary's environment,
+# which holds the database passwords.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+bytes = "1"
+futures-util = "0.3"
+# Frontend messages, for the tests that speak the protocol by hand.
+postgres-protocol = { workspace = true }
+tokio = { version = "1.38", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "time"] }
+# A real client for the tests that run against a real Postgres.
+tokio-postgres = { workspace = true }

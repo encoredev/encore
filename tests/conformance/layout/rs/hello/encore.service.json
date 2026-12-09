@@ -1,0 +1,8 @@
+{
+  "name": "hello",
+  "lang": "rust",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "hello" }],
+    "expose": [{ "gateway": "api", "path": "/{*rest}" }]
+  }
+}

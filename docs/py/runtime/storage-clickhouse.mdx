@@ -1,0 +1,626 @@
+---
+title: "encore.storage.clickhouse"
+toc: true
+---
+
+ClickHouse database declarations, access levels, and streaming queries.
+
+Declare databases at module scope and run parameterized queries using
+ClickHouse's server-side named parameters (`{name:Type}` in SQL, with values
+passed in a `params` mapping). Parameter values are never interpolated into
+SQL strings.
+
+Example:
+
+```python
+from encore.storage import clickhouse
+
+events = clickhouse.Database("events", migrations="./migrations")
+
+async def recent(user_id: int) -> list[clickhouse.Row]:
+    return await events.query(
+        "SELECT * FROM events WHERE user_id = {id:UInt64} LIMIT 10",
+        {"id": user_id},
+    ).all()
+```
+
+ClickHouse calls are independent HTTP requests without multi-statement
+transactions, so temporary tables and `SET` statements do not persist across
+calls. Pass per-query `settings` on each call instead.
+
+Decoded row values map ClickHouse types to Python types:
+
+- Integers -&gt; `int`, floats -&gt; `float`, decimals -&gt; `decimal.Decimal`
+- Strings -&gt; `str` (or `bytes` if not valid UTF-8)
+- `UUID` -&gt; `uuid.UUID`
+- `Date` / `Date32` -&gt; `datetime.date`
+- `DateTime` / `DateTime64` -&gt; timezone-aware `datetime.datetime` in the
+  column's time zone (UTC if unspecified, microsecond precision)
+- `Time` / `Time64` -&gt; `datetime.timedelta`
+- `IPv4` / `IPv6` -&gt; `ipaddress.IPv4Address` / `IPv6Address`
+- `Enum` -&gt; `str` (variant name), `Array` -&gt; `list`, `Tuple` -&gt;
+  `tuple`, `Map` -&gt; `dict`, `JSON` -&gt; decoded JSON value, `NULL` -&gt;
+  `None`
+
+Query parameters and inserted rows accept the same types plus `bool`,
+`bytes`, and `None`. Integers default to `Int64` (or the narrowest of
+`UInt64`, `Int128`, `UInt128` that fits), and naive `datetime` values
+are treated as UTC. Wrap a value in [`Typed`](/py/runtime/storage-clickhouse#typed) when Python's type alone is
+ambiguous—for example, `Typed(payload, "JSON")` sends a `dict` as JSON
+rather than as a `Map`.
+
+## Classes
+
+### Cursor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L235" />
+
+```python
+class Cursor:
+    def __init__(self, rows: AsyncGenerator[Row, None]) -> None: ...
+```
+
+Streaming query cursor consumed once via iteration, `one()`, `first()`, or `all()`.
+
+Execution begins lazily when iteration advances or a helper method is
+awaited. Rows stream in as the server produces them. Each cursor can only
+be consumed once, even after an error or partial iteration.
+
+Closing a cursor early cancels a read-only query on the server: exhaust the
+cursor, call `aclose()`, or use it as an async context manager (entering
+the context does not start the query). `one()`, `first()`, and
+`all()` close the cursor automatically.
+
+#### Cursor.__init__
+
+Initialize a cursor wrapping a deferred row stream.
+
+**Args**
+
+- `rows` (`AsyncGenerator[Row, None]`): Async generator that executes the query when advanced.
+
+#### Cursor.one
+
+```python
+async def one(self) -> Row
+```
+
+Return the single row produced by the query and close the cursor.
+
+Use `first()` if zero rows is valid.
+
+**Returns**
+
+- [`Row`](/py/runtime/storage-clickhouse#row): A dictionary mapping column names to values.
+
+**Raises**
+
+- [`NoRowsError`](/py/runtime/storage-clickhouse#norowserror): If the query returns no rows.
+- [`TooManyRowsError`](/py/runtime/storage-clickhouse#toomanyrowserror): If the query returns more than one row.
+- [`DatabaseError`](/py/runtime/storage-clickhouse#databaseerror): If the query fails.
+
+#### Cursor.first
+
+```python
+async def first(self) -> Row | None
+```
+
+Return the first row produced by the query, or `None`, and close the cursor.
+
+**Returns**
+
+- `Row | None`: A dictionary mapping column names to values, or `None` if no rows match.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-clickhouse#databaseerror): If the query fails.
+
+#### Cursor.all
+
+```python
+async def all(self) -> list[Row]
+```
+
+Collect all remaining rows into a list and close the cursor.
+
+**Returns**
+
+- `list[Row]`: List of row dictionaries (empty if no rows match).
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-clickhouse#databaseerror): If the query fails.
+
+#### Cursor.aclose
+
+```python
+async def aclose(self) -> None
+```
+
+Close the row stream and prevent further consumption.
+
+Closing an unstarted cursor executes nothing. Repeated calls are
+no-ops.
+
+### Database
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L567" />
+
+```python
+class Database(DatabaseRef):
+    def __init__(
+        self,
+        name: str,
+        /,
+        *,
+        migrations: str | None = None,
+        tags: Mapping[str, str] | None = None,
+    ) -> None: ...
+```
+
+Module-level ClickHouse database declaration.
+
+Direct `query()`, `exec()`, and `insert()` calls run with write
+access (inferred automatically by Encore). Use `read()`, `write()`, or
+`admin()` to obtain a scoped [`DatabaseRef`](/py/runtime/storage-clickhouse#databaseref) that can be passed to
+helper functions.
+
+#### Database.__init__
+
+Declare a ClickHouse database at module scope.
+
+Encore discovers this declaration statically and provisions the
+database. Declaring it makes no network request.
+
+**Args**
+
+- `name` (`str`): Logical database name as a positional string literal so
+  Encore's static analyzer can resolve it.
+- `migrations` (`str | None`): Optional slash-separated path relative to the declaring
+  file (for example, `"./migrations"`) containing
+  `{n}_{description}.up.sql` files. Must be a string literal or
+  `None`.
+- `tags` (`Mapping[str, str] | None`): Optional key-value metadata for Encore policies (for example,
+  `{"data": "pci"}`). Up to 32 entries. Keys and values must
+  be at most 63 characters of lowercase letters, digits, `_`,
+  and `-`; keys must start with a letter and may not start
+  with `encore`. Must be a dict of string literals (read by
+  Encore's static analyzer and ignored at runtime).
+
+#### Database.named
+
+```python
+@classmethod
+def named(cls, name: str, /) -> Database
+```
+
+Reference a ClickHouse database declared elsewhere without re-declaring it.
+
+Call at module scope. Configuration is owned by the original
+declaration.
+
+**Args**
+
+- `name` (`str`): Declared database name as a positional string literal.
+
+**Returns**
+
+- [`Database`](/py/runtime/storage-clickhouse#database): A [`Database`](/py/runtime/storage-clickhouse#database) referencing the existing resource.
+
+#### Database.name
+
+```python
+@property
+def name(self) -> str
+```
+
+The declared name of the database.
+
+#### Database.read
+
+```python
+def read(self) -> DatabaseRef
+```
+
+Return a read-only reference for this service.
+
+**Returns**
+
+- [`DatabaseRef`](/py/runtime/storage-clickhouse#databaseref): A [`DatabaseRef`](/py/runtime/storage-clickhouse#databaseref) using the database's read-only user (writes
+  are rejected).
+
+#### Database.write
+
+```python
+def write(self) -> DatabaseRef
+```
+
+Return a read-write reference for this service.
+
+**Returns**
+
+- [`DatabaseRef`](/py/runtime/storage-clickhouse#databaseref): A [`DatabaseRef`](/py/runtime/storage-clickhouse#databaseref) using the database's write user.
+
+#### Database.admin
+
+```python
+def admin(self) -> DatabaseRef
+```
+
+Return an admin reference for this service.
+
+**Returns**
+
+- [`DatabaseRef`](/py/runtime/storage-clickhouse#databaseref): A [`DatabaseRef`](/py/runtime/storage-clickhouse#databaseref) using the database's admin user (permitted
+  to run DDL and schema changes).
+
+### DatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L399" />
+
+```python
+class DatabaseRef:
+    def __init__(
+        self,
+        get_handle: Callable[[], _native.ClickHouseDatabase],
+        *,
+        access: _Access,
+    ) -> None: ...
+```
+
+Scoped ClickHouse database reference that can be passed to helper functions.
+
+Obtain a reference via [`Database.read()`](/py/runtime/storage-clickhouse#databaseread), [`Database.write()`](/py/runtime/storage-clickhouse#databasewrite), or
+[`Database.admin()`](/py/runtime/storage-clickhouse#databaseadmin) so Encore can infer the service's required
+permissions. Each access level authenticates as a distinct ClickHouse user:
+
+- `read`: `SELECT` and `SHOW` only (writes are rejected).
+- `write`: `read` plus `INSERT`, `ALTER UPDATE`, `ALTER DELETE`,
+  and lightweight `DELETE`.
+- `admin`: Full access including DDL, `TRUNCATE`, `OPTIMIZE`, and
+  views.
+
+#### DatabaseRef.__init__
+
+Initialize a reference without resolving its native handle.
+
+Application code should call [`Database.read()`](/py/runtime/storage-clickhouse#databaseread), [`Database.write()`](/py/runtime/storage-clickhouse#databasewrite),
+or [`Database.admin()`](/py/runtime/storage-clickhouse#databaseadmin) so Encore can discover required permissions.
+
+**Args**
+
+- `get_handle` (`Callable[[], _native.ClickHouseDatabase]`): Factory returning the native handle for this access level.
+- `access` (`_Access`): Access level (`"reader"`, `"writer"`, or `"admin"`).
+
+#### DatabaseRef.connection_string
+
+```python
+@property
+def connection_string(self) -> str
+```
+
+HTTP connection URL for connecting with an external ClickHouse client.
+
+Formatted as `http[s]://user:password@host:port/database` using the
+credentials for this reference's access level (compatible with
+`clickhouse-connect` and other HTTP clients).
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-clickhouse#databaseerror): If the database is not configured or has no user for
+  this access level.
+
+#### DatabaseRef.query
+
+```python
+def query(
+    self,
+    sql: str,
+    params: Mapping[str, Any] | None = None,
+    *,
+    settings: Mapping[str, Any] | None = None,
+    query_id: str | None = None,
+) -> Cursor
+```
+
+Create a lazy query cursor for streaming or fetching rows.
+
+Consume the cursor once with async iteration, `one()`, `first()`,
+or `all()`. Nothing is sent until iteration begins or a helper is
+awaited.
+
+Example:
+
+```python
+rows = await db.read().query(
+    "SELECT name, count() AS n FROM events"
+    " WHERE ts >= {since:DateTime64(6)} GROUP BY name",
+    {"since": since},
+).all()
+```
+
+**Args**
+
+- `sql` (`str`): SQL query using `{name:Type}` parameter placeholders.
+- `params` (`Mapping[str, Any] | None`): Mapping of parameter names to values.
+- `settings` (`Mapping[str, Any] | None`): Optional ClickHouse settings for this query only (for
+  example, `{"max_execution_time": 5}`). Booleans are sent as
+  `1` or `0`.
+- `query_id` (`str | None`): Optional server query ID for `system.query_log`. When
+  `None`, ClickHouse generates one automatically.
+
+**Returns**
+
+- [`Cursor`](/py/runtime/storage-clickhouse#cursor): A [`Cursor`](/py/runtime/storage-clickhouse#cursor) yielding row dictionaries.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-clickhouse#databaseerror): Raised during consumption if a parameter cannot be
+  encoded, the server is unreachable, or the query fails.
+
+#### DatabaseRef.exec
+
+```python
+async def exec(
+    self,
+    sql: str,
+    params: Mapping[str, Any] | None = None,
+    *,
+    settings: Mapping[str, Any] | None = None,
+    query_id: str | None = None,
+) -> ExecResult
+```
+
+Execute a statement and discard any returned rows.
+
+**Args**
+
+- `sql` (`str`): SQL statement using `{name:Type}` parameter placeholders.
+- `params` (`Mapping[str, Any] | None`): Mapping of parameter names to values.
+- `settings` (`Mapping[str, Any] | None`): Optional ClickHouse settings for this statement only (for
+  example, `{"mutations_sync": 1}`). Booleans are sent as `1`
+  or `0`.
+- `query_id` (`str | None`): Optional server query ID. When `None`, ClickHouse
+  generates one automatically.
+
+**Returns**
+
+- [`ExecResult`](/py/runtime/storage-clickhouse#execresult): An [`ExecResult`](/py/runtime/storage-clickhouse#execresult) with server execution statistics.
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-clickhouse#databaseerror): If a parameter cannot be encoded, the server is
+  unreachable, or the statement fails.
+
+#### DatabaseRef.insert
+
+```python
+async def insert(
+    self,
+    table: str,
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    settings: Mapping[str, Any] | None = None,
+) -> ExecResult
+```
+
+Insert rows into `table` in a single request.
+
+Columns are inferred from the union of keys across `rows` in order of
+first appearance. Omitted keys receive their column `DEFAULT` (or
+type default); `None` sends `NULL` (which non-Nullable columns also
+treat as their default). Rows are serialized as `JSONEachRow`, so
+arbitrary non-UTF-8 `bytes` are lossy—use `exec()` with a
+parameterized `INSERT ... VALUES` statement for raw binary data.
+
+Example:
+
+```python
+await db.insert(
+    "events",
+    [{"user_id": 1, "name": "signup", "ts": datetime.now(UTC)}],
+)
+```
+
+**Args**
+
+- `table` (`str`): Target table name (`"table"` or `"database.table"`).
+- `rows` (`Iterable[Mapping[str, Any]]`): Iterable of row mappings from column names to values.
+- `settings` (`Mapping[str, Any] | None`): Optional ClickHouse settings for this insert only (for
+  example, `{"async_insert": 1}`). Booleans are sent as `1`
+  or `0`.
+
+**Returns**
+
+- [`ExecResult`](/py/runtime/storage-clickhouse#execresult): An [`ExecResult`](/py/runtime/storage-clickhouse#execresult) with server statistics (empty `rows` sends
+  no request and returns zero counts).
+
+**Raises**
+
+- [`DatabaseError`](/py/runtime/storage-clickhouse#databaseerror): If a value cannot be encoded, the table name is
+  invalid, the server is unreachable, or the insert fails.
+
+### ErrorKind
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L80" />
+
+```python
+class ErrorKind(str, Enum)
+```
+
+Category of a ClickHouse operation failure.
+
+**Members**
+
+- `SERVER` = `'server'`: The ClickHouse server rejected or failed the request; see `code` and `name`.
+- `UNAVAILABLE` = `'unavailable'`: The server could not be reached or the database is not configured.
+- `CANCELED` = `'canceled'`: The operation was canceled.
+- `DECODE` = `'decode'`: The server's response could not be decoded.
+- `INVALID_ARGUMENT` = `'invalid_argument'`: An invalid argument was supplied (for example, an unsupported parameter type).
+- `NO_ROWS` = `'no_rows'`: [`Cursor.one()`](/py/runtime/storage-clickhouse#cursorone) matched no rows.
+- `TOO_MANY_ROWS` = `'too_many_rows'`: [`Cursor.one()`](/py/runtime/storage-clickhouse#cursorone) matched more than one row.
+
+### ExecResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L217" />
+
+```python
+class ExecResult:
+    def __init__(
+        self,
+        rows_written: int,
+        bytes_written: int,
+        rows_read: int,
+        query_id: str,
+    ) -> None: ...
+```
+
+Execution statistics returned by ClickHouse for a statement or insert.
+
+**Attributes**
+
+- `rows_written` (`int`): Number of rows written.
+- `bytes_written` (`int`): Uncompressed bytes written.
+- `rows_read` (`int`): Number of rows read.
+- `query_id` (`str`): Server query ID (as recorded in `system.query_log`), or
+  empty for an empty insert that sent no request.
+
+### Typed
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L176" />
+
+```python
+class Typed:
+    def __init__(self, value: Any, type: str) -> None: ...
+```
+
+Pairs a parameter or inserted value with an explicit ClickHouse type.
+
+Use [`Typed`](/py/runtime/storage-clickhouse#typed) when the Python type alone does not determine how to encode a
+value:
+
+- `"JSON"`: Serializes dicts, lists, and other JSON values with
+  `json.dumps` (or sends `str` as-is), rather than encoding a dict as a
+  `Map`.
+- `"DateTime"` / `"DateTime64(p)"`: Formats a `datetime` to whole
+  seconds or `p` fractional digits (plain `datetime` includes 6
+  fractional digits when non-zero, which `DateTime` rejects).
+- `"Time"` / `"Time64(p)"`: Same precision formatting for
+  `timedelta`.
+- `"Tuple(...)"`, `"Array(T)"`, `"Map(K, V)"`, `"Nullable(T)"`:
+  Converts nested elements according to their declared ClickHouse types
+  (for example, sending a `list` as a `Tuple`).
+- `"UUID"`, `"IPv4"`, `"IPv6"`: Also accepts and parses `str`.
+- `"Decimal(P, S)"`: Also accepts `int` or `str`.
+- `"Float32"`: Rounds `float` to single precision.
+
+All other ClickHouse types encode the value using the default conversion.
+
+Example:
+
+```python
+await db.exec(
+    "INSERT INTO docs VALUES ({id:UInt64}, {doc:JSON})",
+    {"id": 1, "doc": Typed({"a": [1, 2]}, "JSON")},
+)
+```
+
+**Attributes**
+
+- `value` (`Any`): The Python value to encode.
+- `type` (`str`): Target ClickHouse type name (for example, `"JSON"` or
+  `"DateTime64(3, 'UTC')"`).
+
+## Exceptions
+
+### DatabaseError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L99" />
+
+```python
+class DatabaseError(EncoreError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        kind: ErrorKind | str,
+        code: int | None = None,
+        name: str | None = None,
+    ) -> None: ...
+```
+
+Error raised by ClickHouse queries, statements, and inserts.
+
+Example:
+
+```python
+try:
+    await events.exec("INSERT INTO nope VALUES (1)")
+except clickhouse.DatabaseError as e:
+    if e.name == "UNKNOWN_TABLE":
+        ...
+    raise
+```
+
+**Attributes**
+
+- `kind` ([`ErrorKind`](/py/runtime/storage-clickhouse#errorkind)): The [`ErrorKind`](/py/runtime/storage-clickhouse#errorkind) classifying the failure.
+- `code` (`int | None`): ClickHouse server exception code (for example, `60`) for
+  `ErrorKind.SERVER`, or `None` otherwise.
+- `name` (`str | None`): ClickHouse exception name (for example, `"UNKNOWN_TABLE"`) when
+  present in a `SERVER` error, or `None` otherwise.
+
+#### DatabaseError.__init__
+
+Initialize a [`DatabaseError`](/py/runtime/storage-clickhouse#databaseerror) (normally constructed by the runtime).
+
+**Args**
+
+- `message` (`str`): Error description returned by `str()` (for `SERVER`
+  errors, the server message such as
+  `"Code: 60. DB::Exception: Unknown table ..."`).
+- `kind` (`ErrorKind | str`): The failure category.
+- `code` (`int | None`): Optional ClickHouse server exception code.
+- `name` (`str | None`): Optional ClickHouse server exception name.
+
+### NoRowsError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L147" />
+
+```python
+class NoRowsError(DatabaseError, LookupError):
+    def __init__(self, message: str = "the query returned no rows") -> None: ...
+```
+
+Raised by [`Cursor.one()`](/py/runtime/storage-clickhouse#cursorone) when a query returns no rows.
+
+Use `first()` when zero rows is expected. Subclasses both
+[`DatabaseError`](/py/runtime/storage-clickhouse#databaseerror) (with `kind=ErrorKind.NO_ROWS`) and
+`LookupError`.
+
+#### NoRowsError.__init__
+
+Initialize a [`NoRowsError`](/py/runtime/storage-clickhouse#norowserror).
+
+**Args**
+
+- `message` (`str`): Human-readable error message.
+
+### TooManyRowsError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L164" />
+
+```python
+class TooManyRowsError(DatabaseError):
+    def __init__(self, message: str = "the query returned more than one row") -> None: ...
+```
+
+Raised by [`Cursor.one()`](/py/runtime/storage-clickhouse#cursorone) when a query returns more than one row.
+
+#### TooManyRowsError.__init__
+
+Initialize a [`TooManyRowsError`](/py/runtime/storage-clickhouse#toomanyrowserror).
+
+**Args**
+
+- `message` (`str`): Human-readable error message.
+
+## Attributes
+
+### Row
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L71" />
+
+```python
+Row = dict[str, Any]
+```

@@ -1,0 +1,15 @@
+[package]
+name = "encore-grpc-conformance"
+version = "0.0.0"
+description = "Runs each language's driver of generated gRPC clients against the reference servers"
+edition = "2024"
+publish = false
+
+[dependencies]
+expect-test = "1.5"
+rcgen = "0.14"
+serde_json = "1"
+socket2 = "0.6"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

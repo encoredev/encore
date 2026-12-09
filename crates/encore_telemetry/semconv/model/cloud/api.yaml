@@ -1,0 +1,189 @@
+file_format: definition/2
+attributes:
+  - key: encore.endpoint.name
+    type: string
+    stability: development
+    brief: Declared name of the endpoint handling or targeted by a request, independent of protocol.
+    examples: ["GetOrder"]
+  - key: encore.cors.refusal
+    type: string
+    stability: development
+    brief: Why a browser refuses the gateway's CORS answer to the request.
+    note: >
+      Set by the gateway on the span of a cross-origin request (one with an
+      `Origin` header) its CORS policy does not let through: its origin is
+      not allowed, or not with the credentials the request carries; or, a
+      preflight's, its method, some of its headers, or private network
+      access are not. A refused preflight is answered by the gateway; any
+      other request is still sent on, but the browser hides its response
+      from the page.
+    examples: ["origin not allowed", "headers x-tenant not allowed"]
+  - key: encore.request.protocol
+    type:
+      members:
+        - id: grpc
+          value: grpc
+          stability: development
+          brief: A gRPC call.
+        - id: graphql
+          value: graphql
+          stability: development
+          brief: A GraphQL request.
+    stability: development
+    brief: The protocol a request speaks over HTTP, where it is not plain HTTP.
+    note: >
+      Told by the hop from the request and its response as they pass, not
+      from what its endpoint declares: a gRPC content type
+      (`application/grpc*`) is a gRPC call; a GraphQL document (a GET's
+      `query` parameter, an `application/graphql` body, a JSON body's
+      top-level `query` string), or the `application/graphql-response+json`
+      media type in its `accept` header or its response's content type, a
+      GraphQL request.
+    examples: ["grpc"]
+  - key: encore.grpc.status_code
+    type: int
+    stability: development
+    brief: The gRPC status code a call ended with.
+    note: >
+      Read from the response's `grpc-status` trailer, or its header in a
+      trailers-only response. Absent when the call ended without one.
+    examples: [0, 3]
+  - key: encore.graphql.operation.type
+    type:
+      members:
+        - id: query
+          value: query
+          stability: development
+        - id: mutation
+          value: mutation
+          stability: development
+        - id: subscription
+          value: subscription
+          stability: development
+    stability: development
+    brief: The type of the GraphQL operation a request ran.
+    note: >
+      Read from the request's document: the operation `operationName` names,
+      else its only one; a shorthand `{ ... }` is a query. Absent when the
+      document could not be read.
+    examples: ["query"]
+  - key: encore.graphql.operation.name
+    type: string
+    stability: development
+    brief: The name of the GraphQL operation a request ran; absent for an anonymous one.
+    examples: ["GetProduct"]
+  - key: encore.graphql.error_count
+    type: int
+    stability: development
+    brief: How many errors the response to a GraphQL request lists in its `errors`.
+    note: Absent when the response was not read, as when it is compressed, or not JSON.
+    examples: [0, 2]
+  - key: encore.gateway.name
+    type: string
+    stability: development
+    brief: Logical API gateway selected, served, or relayed by this operation.
+    note: Absent on plain service dispatch and when no gateway matches.
+    examples: ["api"]
+  - key: encore.target.service.name
+    type: string
+    stability: development
+    brief: Logical Encore service to which an operation is addressed.
+    note: Distinct from the emitting process and the immediate network peer.
+    examples: ["billing"]
+  - key: encore.propagation
+    type:
+      members:
+        - id: untraced
+          value: untraced
+          stability: development
+          brief: The call carries no `traceparent`; the client is not instrumented.
+        - id: detached
+          value: detached
+          stability: development
+          brief: >
+            The call carries a `traceparent` without the propagation mark: it
+            started a trace of its own, the context dropped between handler and
+            client.
+        - id: context_dropped
+          value: context_dropped
+          stability: development
+          brief: >
+            The mark says the request carried Request Context, and the call
+            carries none: the trace propagates, the fields do not.
+        - id: propagated
+          value: propagated
+          stability: development
+          brief: The call carries its request's trace, and its Request Context where the mark says it had some.
+    stability: development
+    brief: Whether a call between services carried the context of the request it was made for, as the propagation check judged it.
+    note: >
+      Set where the runtime config's `check_propagation` is on, on the span
+      of a call that egress, or locally the run proxy, records.
+    examples: ["detached"]
+
+metrics:
+  - name: encore.propagation.broken
+    annotations:
+      encore.scope.name: encore.runtime
+    instrument: counter
+    unit: "{call}"
+    requirement_level: recommended
+    stability: development
+    brief: Calls between services that did not carry their request's trace or Request Context.
+    note: >
+      Counted by egress, and locally the run proxy, where the runtime
+      config's `check_propagation` is on; every such call, where its warning
+      and event are deduplicated. Recorded under the proxy's resource.
+    attributes:
+      - ref: encore.target.service.name
+      - ref: encore.propagation
+        requirement_level: required
+
+# Each hop's span of a request is the stable upstream HTTP server span, and
+# each attempt to send it on the stable upstream HTTP client span; it records
+# the request's duration as the stable upstream metric, under the span's
+# resource.
+imports:
+  spans:
+    - span.http.server
+    - span.http.client
+  metrics:
+    - http.server.request.duration
+
+span_refinements:
+  - id: span.encore.http.server
+    ref: http.server
+    annotations:
+      encore.scope.names: [encore.runtime, encore.sdk]
+    attributes:
+      - ref: encore.endpoint.name
+      - ref: encore.gateway.name
+      - ref: encore.pubsub.subscription
+      - ref: encore.target.service.name
+      - ref: encore.request.protocol
+      - ref: encore.grpc.status_code
+      - ref: encore.graphql.operation.type
+      - ref: encore.graphql.operation.name
+      - ref: encore.graphql.error_count
+      - ref: encore.propagation
+      - ref: encore.middleware
+      - ref: encore.middleware.failure
+      - ref: encore.cors.refusal
+      - ref: encore.ctx
+  - id: span.encore.http.client
+    ref: http.client
+    annotations:
+      encore.scope.names: [encore.runtime, encore.sdk]
+    attributes:
+      - ref: encore.gateway.name
+      - ref: encore.target.service.name
+      - ref: encore.endpoint.name
+metric_refinements:
+  - id: metric.encore.http.server.request.duration
+    ref: http.server.request.duration
+    annotations:
+      encore.scope.name: encore.runtime
+    attributes:
+      - ref: encore.endpoint.name
+      - ref: encore.gateway.name
+      - ref: encore.target.service.name

@@ -1,0 +1,1613 @@
+---
+title: "encore::storage::redis"
+toc: true
+---
+
+Redis databases.
+
+Databases are declared at module scope. Connection pools are initialized
+lazily on first use and reused across calls.
+
+```rust
+use encore::storage::redis::Database;
+
+static SESSIONS: Database = Database::new("sessions");
+
+async fn touch(user: &str) -> Result<Option<String>, encore::Error> {
+    SESSIONS.string().incr(format!("visits:{user}"), 1).await?;
+    SESSIONS.string().get(format!("name:{user}")).await
+}
+```
+
+Each Redis database is a standalone resource with no separate cluster or
+keyspace declarations; use whatever key naming scheme your application needs.
+
+## Commands
+
+Commands are grouped by data type and accessed through methods on
+[`Database::set`](#databaseset), [`Database::sorted_set`](#databasesorted_set), [`Database::stream`](#databasestream),
+[`Database::geo`](#databasegeo), [`Database::bitmap`](#databasebitmap), [`Database::hyperloglog`](#databasehyperloglog), and
+[`Database::generic`](#databasegeneric) for key-agnostic commands. Command names follow the
+[`redis`](https://docs.rs/redis/latest/redis/) crate (`get`, `hset`, `zadd`, `xadd`), using [`ToRedisArgs`](/rs/runtime/storage-redis-types#toredisargs) and
+[`FromRedisValue`](/rs/runtime/storage-redis-types#fromredisvalue) for conversions. In most cases, you choose the return
+type at the call site:
+
+```rust
+let name: Option<String> = SESSIONS.string().get("name:1").await?;
+let visits: u64 = SESSIONS.string().get("visits:1").await?;
+let fields: std::collections::HashMap<String, String> =
+    SESSIONS.hash().hgetall("user:1").await?;
+```
+
+Call each command directly on the group expression (for example,
+`SESSIONS.string().get(...)`). This allows Encore to analyze command usage
+statically and grant each service only the permissions it needs. Storing or
+passing a command group value directly is a static analysis error—use a
+database handle instead.
+
+Blocking commands such as [`list::Commands::blpop`](/rs/runtime/storage-redis-list#commandsblpop),
+[`sorted_set::Commands::bzpopmin`](/rs/runtime/storage-redis-sorted-set#commandsbzpopmin), and [`stream::Commands::xread_block`](/rs/runtime/storage-redis-stream#commandsxread_block)
+run on a dedicated connection so they never block other calls. Dropping the
+future cancels the wait and closes that connection. Blocking commands cannot
+be queued in pipelines or transactions, and cannot run on an
+[acquired](#databaseacquire) connection.
+
+## Arbitrary commands
+
+Use [`Database::command`](#databasecommand) to run a Redis command not covered by the typed
+groups, marking key arguments explicitly with `.key(...)`:
+
+```rust
+let freq: i64 = SESSIONS.command("OBJECT").arg("FREQ").key("hot").invoke().await?;
+```
+
+The command name must be a string literal so Encore can grant the required
+permissions statically. Before sending, Encore validates the command against
+Redis's command table:
+
+- Every key argument must be passed via `.key(...)` so it receives the
+  database's key prefix.
+- Commands that bypass database isolation, mutate shared connection state,
+  or have dedicated SDK methods (`MULTI`, `SUBSCRIBE`, `EVAL`, `SCAN`,
+  `FLUSHALL`, etc.) are rejected with `ErrCode::InvalidArgument`.
+- Read-only handles reject commands marked as writes by Redis.
+- Unknown commands (such as Redis module commands) are sent as-is with the
+  marked keys prefixed.
+
+## Errors
+
+- Server rejections (such as `WRONGTYPE` or script errors) return
+  `ErrCode::Internal` with the server's message.
+- Aborted transactions return `ErrCode::Aborted`.
+- Connection failures return `ErrCode::Unavailable`.
+
+## Handles
+
+A `Database` cannot be passed around by value. To pass it to helper
+functions or libraries, create a handle with the access level it
+needs—[`Database::write`](#databasewrite), [`Database::read`](#databaseread), or
+[`Database::read_primary`](#databaseread_primary)—which grants that access level to the service:
+
+```rust
+use encore::storage::redis::{Database, ReadOnlyDatabaseRef};
+
+static SESSIONS: Database = Database::new("sessions");
+
+// Library code takes a handle, and can only do what the handle allows.
+async fn name_of(db: ReadOnlyDatabaseRef, user: &str) -> Result<Option<String>, encore::Error> {
+    db.string().get(format!("name:{user}")).await
+}
+
+async fn greet(user: &str) -> Result<Option<String>, encore::Error> {
+    name_of(SESSIONS.read(), user).await
+}
+```
+
+## Keys
+
+Encore automatically namespaces every key with a per-database prefix to
+isolate databases sharing a server and to isolate each test. The prefix is
+added to outgoing keys and stripped from returned keys, so application code
+never sees it. Keep two caveats in mind:
+
+* In a [`Script`](#script), only keys passed through `KEYS` are prefixed. Script
+  source code and `ARGV` values are sent untouched, so any key hardcoded in
+  the script or built from `ARGV` bypasses database isolation. Always pass
+  every key a script accesses through `KEYS`.
+* [`Database::connection_string`](#databaseconnection_string) connects directly to Redis without
+  applying the prefix, so external clients will not see keys under their
+  unprefixed names.
+
+## Modules
+
+- [`encore::storage::redis::types`](/rs/runtime/storage-redis-types): Conversions between Rust and Redis values via [`ToRedisArgs`](/rs/runtime/storage-redis-types#toredisargs) (for command arguments) and [`FromRedisValue`](/rs/runtime/storage-redis-types#fromredisvalue) (for replies).
+- [`encore::storage::redis::bitmap`](/rs/runtime/storage-redis-bitmap): Commands on the bits of a string.
+- [`encore::storage::redis::generic`](/rs/runtime/storage-redis-generic): Commands that work on a key of any type.
+- [`encore::storage::redis::geo`](/rs/runtime/storage-redis-geo): Commands on geospatial indexes.
+- [`encore::storage::redis::hash`](/rs/runtime/storage-redis-hash): Commands on hashes: a key holding fields, each with a value.
+- [`encore::storage::redis::hyperloglog`](/rs/runtime/storage-redis-hyperloglog): Commands on HyperLogLogs: estimates of how many distinct elements were added, in a fixed amount of memory.
+- [`encore::storage::redis::list`](/rs/runtime/storage-redis-list): Commands on lists.
+- [`encore::storage::redis::pubsub`](/rs/runtime/storage-redis-pubsub): Publishing to channels, and subscribing to them.
+- [`encore::storage::redis::set`](/rs/runtime/storage-redis-set): Commands on sets.
+- [`encore::storage::redis::sorted_set`](/rs/runtime/storage-redis-sorted-set): Commands on sorted sets: members ordered by a score.
+- [`encore::storage::redis::stream`](/rs/runtime/storage-redis-stream): Commands on streams.
+- [`encore::storage::redis::string`](/rs/runtime/storage-redis-string): Commands on strings, which is what a plain value is.
+
+## Re-exports
+
+- [`encore::storage::redis::types::FromRedisValue`](/rs/runtime/storage-redis-types#fromredisvalue)
+- [`encore::storage::redis::types::Increment`](/rs/runtime/storage-redis-types#increment)
+- [`encore::storage::redis::types::Json`](/rs/runtime/storage-redis-types#json)
+- [`encore::storage::redis::types::Popped`](/rs/runtime/storage-redis-types#popped)
+- [`encore::storage::redis::types::PoppedMany`](/rs/runtime/storage-redis-types#poppedmany)
+- [`encore::storage::redis::types::PoppedScored`](/rs/runtime/storage-redis-types#poppedscored)
+- [`encore::storage::redis::types::PoppedScoredMany`](/rs/runtime/storage-redis-types#poppedscoredmany)
+- [`encore::storage::redis::types::ToRedisArgs`](/rs/runtime/storage-redis-types#toredisargs)
+- [`Value`](https://docs.rs/redis/1.3.0/redis/types/enum.Value.html), from `redis`
+- [`Direction`](https://docs.rs/redis/1.3.0/redis/commands/enum.Direction.html), from `redis`
+- [`ExistenceCheck`](https://docs.rs/redis/1.3.0/redis/types/enum.ExistenceCheck.html), from `redis`
+- [`Expiry`](https://docs.rs/redis/1.3.0/redis/types/enum.Expiry.html), from `redis`
+- [`SetExpiry`](https://docs.rs/redis/1.3.0/redis/types/enum.SetExpiry.html), from `redis`
+- [`SetOptions`](https://docs.rs/redis/1.3.0/redis/commands/struct.SetOptions.html), from `redis`
+
+## Structs
+
+### Scan
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1019" />
+
+```rust
+pub struct Scan<'a, T> { /* private fields */ }
+```
+
+An iteration over the keys of a database, or the elements of one key, a
+batch per round trip.
+
+```rust
+let mut keys = SESSIONS.generic().scan::<String>(ScanOptions::default().pattern("user:*"));
+while let Some(key) = keys.next().await {
+    let key = key?;
+}
+```
+
+As with Redis's own `SCAN`, an element present for the whole iteration is
+returned at least once — possibly more — and one added or removed during it
+may or may not be.
+
+#### Scan::next
+
+```rust
+impl<'a, T: FromRedisValue> Scan<'a, T> {
+    pub async fn next(&mut self) -> Option<Result<T, Error>>;
+}
+```
+
+The next element, or `None` when the iteration is done.
+
+### ScanOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L968" />
+
+```rust
+pub struct ScanOptions { /* private fields */ }
+```
+
+What a scan looks through, and how much at a time.
+
+Implements `Clone`, `Debug`, `Default`.
+
+#### ScanOptions::pattern
+
+```rust
+pub fn pattern(self, pattern: impl Into<String>) -> Self
+```
+
+Only what matches a glob-style pattern: `user:*`.
+
+#### ScanOptions::count
+
+```rust
+pub fn count(self, count: usize) -> Self
+```
+
+A hint for how many elements to look at per round trip.
+
+### Database
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L155" />
+
+```rust
+pub struct Database { /* private fields */ }
+```
+
+A Redis database, backed by a lazily-built connection pool.
+
+#### Database::new
+
+```rust
+pub const fn new(name: &'static str) -> Self
+```
+
+Declares a new Redis database.
+
+This function is `const` so it can initialize a module-scope `static`.
+The connection pool is created on first use. Chain builder methods to
+configure options:
+
+```rust
+use encore::storage::redis::Database;
+
+static SESSIONS: Database = Database::new("sessions");
+static LEDGER: Database = Database::new("ledger").persistent();
+```
+
+#### Database::named
+
+```rust
+pub const fn named(name: &'static str) -> Self
+```
+
+References an existing Redis database by name. To declare a new
+database, use [`Database::new`](#databasenew) instead.
+
+`name` must be a string literal so Encore can resolve it statically.
+Referenced databases take no configuration options; options are set
+where the database is declared.
+
+#### Database::persistent
+
+```rust
+pub const fn persistent(self) -> Self
+```
+
+Marks the database as persistent so its data survives restarts and is
+never evicted. Without this option, the database behaves as a cache and
+entries may be evicted or lost on restart.
+
+Must be called as part of the `static` declaration.
+
+#### Database::tag
+
+```rust
+pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self
+```
+
+Attaches a classification tag (`key`, `value`) to the database, such as
+`.tag("data", "pii")`, for policy evaluation.
+
+Call once per tag with unique keys. Both `key` and `value` must be
+string literals of at most 63 characters (up to 32 tags per database).
+Keys may contain lowercase letters, digits, `_`, and `-`, must start
+with a letter, and cannot start with `encore` (reserved for Encore).
+Values use the same character set or may be empty.
+
+Must be called as part of the `static` declaration.
+
+```rust
+use encore::storage::redis::Database;
+
+static SESSIONS: Database = Database::new("sessions").tag("data", "pii");
+```
+
+#### Database::write
+
+```rust
+pub const fn write(&'static self) -> DatabaseRef
+```
+
+A handle to the database that can read and write.
+
+`const`, so a handle can initialize a module-scope `static`.
+
+#### Database::read
+
+```rust
+pub const fn read(&'static self) -> ReadOnlyDatabaseRef
+```
+
+A handle to the database that can only read. It reads from a read
+replica where the database has a read-only connection pool on one, and
+otherwise from the primary. Either way a command that writes is
+refused before it is sent. To always read from the primary server, use
+[`Database::read_primary`](#databaseread_primary).
+
+#### Database::read_primary
+
+```rust
+pub const fn read_primary(&'static self) -> ReadOnlyDatabaseRef
+```
+
+A handle to the database that can only read, and reads from the
+primary server even where there are read replicas. A command that
+writes is refused before it is sent.
+
+#### Database::generic
+
+```rust
+pub fn generic(&self) -> generic::Commands<'_>
+```
+
+Commands that work on a key of any type: expiry, deletion, renaming.
+
+#### Database::string
+
+```rust
+pub fn string(&self) -> string::Commands<'_>
+```
+
+Commands on strings, which is what a plain value is.
+
+#### Database::bitmap
+
+```rust
+pub fn bitmap(&self) -> bitmap::Commands<'_>
+```
+
+Commands on the bits of a string.
+
+#### Database::hash
+
+```rust
+pub fn hash(&self) -> hash::Commands<'_>
+```
+
+Commands on hashes: a key holding fields, each with a value.
+
+#### Database::list
+
+```rust
+pub fn list(&self) -> list::Commands<'_>
+```
+
+Commands on lists.
+
+#### Database::set
+
+```rust
+pub fn set(&self) -> set::Commands<'_>
+```
+
+Commands on sets.
+
+#### Database::sorted_set
+
+```rust
+pub fn sorted_set(&self) -> sorted_set::Commands<'_>
+```
+
+Commands on sorted sets: members ordered by a score.
+
+#### Database::geo
+
+```rust
+pub fn geo(&self) -> geo::Commands<'_>
+```
+
+Commands on geospatial indexes.
+
+#### Database::stream
+
+```rust
+pub fn stream(&self) -> stream::Commands<'_>
+```
+
+Commands on streams.
+
+#### Database::hyperloglog
+
+```rust
+pub fn hyperloglog(&self) -> hyperloglog::Commands<'_>
+```
+
+Commands on HyperLogLogs: estimates of how many distinct elements
+were added.
+
+#### Database::pubsub
+
+```rust
+pub fn pubsub(&self) -> pubsub::Commands<'_>
+```
+
+Publishing to channels, and subscribing to them.
+
+#### Database::pipeline
+
+```rust
+pub fn pipeline(&self) -> Pipeline<'_>
+```
+
+A batch of commands sent in one round trip. Not a transaction:
+other clients' commands may run between them, and one failing does
+not stop the rest.
+
+```rust
+let mut pipe = SESSIONS.pipeline();
+pipe.string().get("name:1");
+pipe.string().get("name:2");
+let (first, second): (Option<String>, Option<String>) = pipe.exec().await?;
+```
+
+#### Database::transaction
+
+```rust
+pub fn transaction(&self) -> Transaction<'_>
+```
+
+A transaction (`MULTI`/`EXEC`): the commands queued on it run
+together, with no other client's in between, or not at all.
+
+Nothing is sent until [`Transaction::exec`](#transactionexec), so a transaction is
+never left open across an `.await`.
+
+```rust
+let mut tx = LEDGER.transaction();
+tx.string().incr("hits", 1);
+tx.hash().hset("user:1", "seen", now);
+let (hits, _): (i64, u64) = tx.exec().await?;
+```
+
+#### Database::acquire
+
+```rust
+pub async fn acquire(&self) -> Result<Connection, Error>
+```
+
+Takes a connection out of the pool, for what must run on one
+connection: watching keys, then a transaction that depends on them.
+It is returned to the pool when dropped.
+
+#### Database::watch
+
+```rust
+pub async fn watch<T>(
+    &self,
+    keys: impl ToRedisArgs,
+    body: impl AsyncFnMut(&Connection, &mut WatchedTransaction<'_>) -> Result<T, Error>,
+) -> Result<T, Error>
+```
+
+Runs `body` as an optimistic transaction watching `keys`.
+
+Read values through the connection and queue writes on the
+transaction. Changes are applied atomically only if none of `keys`
+changed in the meantime; otherwise, `body` is retried.
+
+```rust
+let left: i64 = LEDGER
+    .watch("balance", async |conn, tx| {
+        let balance: i64 = conn.string().get("balance").await?;
+        tx.string().set("balance", balance - 10);
+        Ok(balance - 10)
+    })
+    .await?;
+```
+
+#### Database::script
+
+```rust
+pub fn script(&self, script: &'static Script) -> Invocation<'_>
+```
+
+A call to `script`, to give its keys and arguments and then
+[`Invocation::invoke`](#invocationinvoke).
+
+#### Database::command
+
+```rust
+pub fn command(&self, name: &'static str) -> CommandInvocation<'_>
+```
+
+Builds an arbitrary Redis command by name (for example, `"OBJECT"`).
+
+`name` must be a string literal. Pass arguments in order using
+[`CommandInvocation::key`](#commandinvocationkey) and [`CommandInvocation::arg`](#commandinvocationarg), then call
+[`CommandInvocation::invoke`](#commandinvocationinvoke). See the
+[module docs](/rs/runtime/storage-redis) for validation rules.
+
+#### Database::connection_string
+
+```rust
+pub fn connection_string(&self) -> Result<String, Error>
+```
+
+Returns a Redis connection URL for use with external clients.
+
+External clients connect directly without this SDK's key prefix
+(see the [module docs](/rs/runtime/storage-redis)), so keys written there do not
+match the unprefixed names used by this SDK.
+
+### DatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L311" />
+
+```rust
+pub struct DatabaseRef { /* private fields */ }
+```
+
+A handle to a [`Database`](#database) that can read and write, made by
+[`Database::write`](#databasewrite). `Copy`, and free to pass to other code.
+
+Implements `Clone`, `Copy`.
+
+#### DatabaseRef::generic
+
+```rust
+pub fn generic(&self) -> generic::Commands<'static>
+```
+
+Commands that work on a key of any type: expiry, deletion, renaming.
+
+#### DatabaseRef::string
+
+```rust
+pub fn string(&self) -> string::Commands<'static>
+```
+
+Commands on strings, which is what a plain value is.
+
+#### DatabaseRef::bitmap
+
+```rust
+pub fn bitmap(&self) -> bitmap::Commands<'static>
+```
+
+Commands on the bits of a string.
+
+#### DatabaseRef::hash
+
+```rust
+pub fn hash(&self) -> hash::Commands<'static>
+```
+
+Commands on hashes: a key holding fields, each with a value.
+
+#### DatabaseRef::list
+
+```rust
+pub fn list(&self) -> list::Commands<'static>
+```
+
+Commands on lists.
+
+#### DatabaseRef::set
+
+```rust
+pub fn set(&self) -> set::Commands<'static>
+```
+
+Commands on sets.
+
+#### DatabaseRef::sorted_set
+
+```rust
+pub fn sorted_set(&self) -> sorted_set::Commands<'static>
+```
+
+Commands on sorted sets: members ordered by a score.
+
+#### DatabaseRef::geo
+
+```rust
+pub fn geo(&self) -> geo::Commands<'static>
+```
+
+Commands on geospatial indexes.
+
+#### DatabaseRef::stream
+
+```rust
+pub fn stream(&self) -> stream::Commands<'static>
+```
+
+Commands on streams.
+
+#### DatabaseRef::hyperloglog
+
+```rust
+pub fn hyperloglog(&self) -> hyperloglog::Commands<'static>
+```
+
+Commands on HyperLogLogs: estimates of how many distinct elements
+were added.
+
+#### DatabaseRef::pubsub
+
+```rust
+pub fn pubsub(&self) -> pubsub::Commands<'static>
+```
+
+Publishing to channels, and subscribing to them.
+
+#### DatabaseRef::pipeline
+
+```rust
+pub fn pipeline(&self) -> Pipeline<'static>
+```
+
+A batch of commands sent in one round trip. Not a transaction:
+other clients' commands may run between them, and one failing does
+not stop the rest.
+
+```rust
+let mut pipe = SESSIONS.pipeline();
+pipe.string().get("name:1");
+pipe.string().get("name:2");
+let (first, second): (Option<String>, Option<String>) = pipe.exec().await?;
+```
+
+#### DatabaseRef::transaction
+
+```rust
+pub fn transaction(&self) -> Transaction<'static>
+```
+
+A transaction (`MULTI`/`EXEC`): the commands queued on it run
+together, with no other client's in between, or not at all.
+
+Nothing is sent until [`Transaction::exec`](#transactionexec), so a transaction is
+never left open across an `.await`.
+
+```rust
+let mut tx = LEDGER.transaction();
+tx.string().incr("hits", 1);
+tx.hash().hset("user:1", "seen", now);
+let (hits, _): (i64, u64) = tx.exec().await?;
+```
+
+#### DatabaseRef::acquire
+
+```rust
+pub async fn acquire(&self) -> Result<Connection, Error>
+```
+
+Takes a connection out of the pool, for what must run on one
+connection: watching keys, then a transaction that depends on them.
+It is returned to the pool when dropped.
+
+#### DatabaseRef::watch
+
+```rust
+pub async fn watch<T>(
+    &self,
+    keys: impl ToRedisArgs,
+    body: impl AsyncFnMut(&Connection, &mut WatchedTransaction<'_>) -> Result<T, Error>,
+) -> Result<T, Error>
+```
+
+Runs `body` as an optimistic transaction watching `keys`.
+
+Read values through the connection and queue writes on the
+transaction. Changes are applied atomically only if none of `keys`
+changed in the meantime; otherwise, `body` is retried.
+
+```rust
+let left: i64 = LEDGER
+    .watch("balance", async |conn, tx| {
+        let balance: i64 = conn.string().get("balance").await?;
+        tx.string().set("balance", balance - 10);
+        Ok(balance - 10)
+    })
+    .await?;
+```
+
+#### DatabaseRef::script
+
+```rust
+pub fn script(&self, script: &'static Script) -> Invocation<'static>
+```
+
+A call to `script`, to give its keys and arguments and then
+[`Invocation::invoke`](#invocationinvoke).
+
+#### DatabaseRef::command
+
+```rust
+pub fn command(&self, name: &'static str) -> CommandInvocation<'static>
+```
+
+Builds an arbitrary Redis command by name (for example, `"OBJECT"`).
+
+`name` must be a string literal. Pass arguments in order using
+[`CommandInvocation::key`](#commandinvocationkey) and [`CommandInvocation::arg`](#commandinvocationarg), then call
+[`CommandInvocation::invoke`](#commandinvocationinvoke). See the
+[module docs](/rs/runtime/storage-redis) for validation rules.
+
+#### DatabaseRef::connection_string
+
+```rust
+pub fn connection_string(&self) -> Result<String, Error>
+```
+
+Returns a Redis connection URL for use with external clients.
+
+External clients connect directly without this SDK's key prefix
+(see the [module docs](/rs/runtime/storage-redis)), so keys written there do not
+match the unprefixed names used by this SDK.
+
+### ReadOnlyDatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L320" />
+
+```rust
+pub struct ReadOnlyDatabaseRef { /* private fields */ }
+```
+
+A handle to a [`Database`](#database) that can only read, made by [`Database::read`](#databaseread)
+or [`Database::read_primary`](#databaseread_primary). `Copy`, and free to pass to other code.
+
+Its command groups hold the commands that read, and nothing else.
+
+Implements `Clone`, `Copy`.
+
+#### ReadOnlyDatabaseRef::generic
+
+```rust
+pub fn generic(&self) -> generic::ReadCommands<'static>
+```
+
+Commands that work on a key of any type: expiry, deletion, renaming.
+
+#### ReadOnlyDatabaseRef::string
+
+```rust
+pub fn string(&self) -> string::ReadCommands<'static>
+```
+
+Commands on strings, which is what a plain value is.
+
+#### ReadOnlyDatabaseRef::bitmap
+
+```rust
+pub fn bitmap(&self) -> bitmap::ReadCommands<'static>
+```
+
+Commands on the bits of a string.
+
+#### ReadOnlyDatabaseRef::hash
+
+```rust
+pub fn hash(&self) -> hash::ReadCommands<'static>
+```
+
+Commands on hashes: a key holding fields, each with a value.
+
+#### ReadOnlyDatabaseRef::list
+
+```rust
+pub fn list(&self) -> list::ReadCommands<'static>
+```
+
+Commands on lists.
+
+#### ReadOnlyDatabaseRef::set
+
+```rust
+pub fn set(&self) -> set::ReadCommands<'static>
+```
+
+Commands on sets.
+
+#### ReadOnlyDatabaseRef::sorted_set
+
+```rust
+pub fn sorted_set(&self) -> sorted_set::ReadCommands<'static>
+```
+
+Commands on sorted sets: members ordered by a score.
+
+#### ReadOnlyDatabaseRef::geo
+
+```rust
+pub fn geo(&self) -> geo::ReadCommands<'static>
+```
+
+Commands on geospatial indexes.
+
+#### ReadOnlyDatabaseRef::stream
+
+```rust
+pub fn stream(&self) -> stream::ReadCommands<'static>
+```
+
+Commands on streams.
+
+#### ReadOnlyDatabaseRef::hyperloglog
+
+```rust
+pub fn hyperloglog(&self) -> hyperloglog::ReadCommands<'static>
+```
+
+Commands on HyperLogLogs: estimates of how many distinct elements
+were added.
+
+#### ReadOnlyDatabaseRef::pubsub
+
+```rust
+pub fn pubsub(&self) -> pubsub::ReadCommands<'static>
+```
+
+Publishing to channels, and subscribing to them.
+
+#### ReadOnlyDatabaseRef::command
+
+```rust
+pub fn command(&self, name: &'static str) -> CommandInvocation<'static>
+```
+
+A command the groups lack, by its name: see [`Database::command`](#databasecommand). Only
+a command Redis says doesn't write is sent.
+
+#### ReadOnlyDatabaseRef::script
+
+```rust
+pub fn script(&self, script: &'static Script) -> Invocation<'static>
+```
+
+A call to `script`, which must be a [`Script::read_only`](#scriptread_only) one.
+
+### Pipeline
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L685" />
+
+```rust
+pub struct Pipeline<'a> { /* private fields */ }
+```
+
+A batch of commands sent in one round trip, made by
+[`Database::pipeline`](#databasepipeline). Not a transaction.
+
+#### Pipeline::generic
+
+```rust
+pub fn generic(&mut self) -> generic::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Pipeline::string
+
+```rust
+pub fn string(&mut self) -> string::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Pipeline::bitmap
+
+```rust
+pub fn bitmap(&mut self) -> bitmap::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Pipeline::hash
+
+```rust
+pub fn hash(&mut self) -> hash::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Pipeline::list
+
+```rust
+pub fn list(&mut self) -> list::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Pipeline::set
+
+```rust
+pub fn set(&mut self) -> set::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Pipeline::sorted_set
+
+```rust
+pub fn sorted_set(&mut self) -> sorted_set::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Pipeline::geo
+
+```rust
+pub fn geo(&mut self) -> geo::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Pipeline::stream
+
+```rust
+pub fn stream(&mut self) -> stream::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Pipeline::hyperloglog
+
+```rust
+pub fn hyperloglog(&mut self) -> hyperloglog::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Pipeline::pubsub
+
+```rust
+pub fn pubsub(&mut self) -> pubsub::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Pipeline::script
+
+```rust
+pub fn script(&mut self, script: &'static Script) -> QueuedInvocation<'_>
+```
+
+Queues a call to `script`. Finish it with [`QueuedInvocation::queue`](#queuedinvocationqueue).
+
+#### Pipeline::command
+
+```rust
+pub fn command(&mut self, name: &'static str) -> QueuedCommandInvocation<'_>
+```
+
+Queues a command the groups lack, by its name: see
+[`Database::command`](#databasecommand). Finish it with
+[`QueuedCommandInvocation::queue`](#queuedcommandinvocationqueue). A command that blocks can't be
+queued: the batch fails.
+
+#### Pipeline::len
+
+```rust
+pub fn len(&self) -> usize
+```
+
+How many commands are queued.
+
+#### Pipeline::is_empty
+
+```rust
+pub fn is_empty(&self) -> bool
+```
+
+Whether nothing is queued.
+
+#### Pipeline::exec
+
+```rust
+pub async fn exec<T: FromRedisValue>(self) -> Result<T, Error>
+```
+
+Sends the queued commands and returns their replies, in order, as a
+tuple or a `Vec`.
+
+### Transaction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L703" />
+
+```rust
+pub struct Transaction<'a> { /* private fields */ }
+```
+
+A transaction, made by [`Database::transaction`](#databasetransaction): the commands queued on it
+run together or not at all.
+
+#### Transaction::generic
+
+```rust
+pub fn generic(&mut self) -> generic::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Transaction::string
+
+```rust
+pub fn string(&mut self) -> string::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Transaction::bitmap
+
+```rust
+pub fn bitmap(&mut self) -> bitmap::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Transaction::hash
+
+```rust
+pub fn hash(&mut self) -> hash::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Transaction::list
+
+```rust
+pub fn list(&mut self) -> list::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Transaction::set
+
+```rust
+pub fn set(&mut self) -> set::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Transaction::sorted_set
+
+```rust
+pub fn sorted_set(&mut self) -> sorted_set::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Transaction::geo
+
+```rust
+pub fn geo(&mut self) -> geo::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Transaction::stream
+
+```rust
+pub fn stream(&mut self) -> stream::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Transaction::hyperloglog
+
+```rust
+pub fn hyperloglog(&mut self) -> hyperloglog::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Transaction::pubsub
+
+```rust
+pub fn pubsub(&mut self) -> pubsub::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### Transaction::script
+
+```rust
+pub fn script(&mut self, script: &'static Script) -> QueuedInvocation<'_>
+```
+
+Queues a call to `script`. Finish it with [`QueuedInvocation::queue`](#queuedinvocationqueue).
+
+#### Transaction::command
+
+```rust
+pub fn command(&mut self, name: &'static str) -> QueuedCommandInvocation<'_>
+```
+
+Queues a command the groups lack, by its name: see
+[`Database::command`](#databasecommand). Finish it with
+[`QueuedCommandInvocation::queue`](#queuedcommandinvocationqueue). A command that blocks can't be
+queued: the batch fails.
+
+#### Transaction::len
+
+```rust
+pub fn len(&self) -> usize
+```
+
+How many commands are queued.
+
+#### Transaction::is_empty
+
+```rust
+pub fn is_empty(&self) -> bool
+```
+
+Whether nothing is queued.
+
+#### Transaction::exec
+
+```rust
+pub async fn exec<T: FromRedisValue>(self) -> Result<T, Error>
+```
+
+Runs the queued commands as one transaction and returns their replies,
+in order, as a tuple or a `Vec`.
+
+#### Transaction::discard
+
+```rust
+pub fn discard(self)
+```
+
+Abandons the transaction. Nothing was sent, so there is nothing to
+undo: this is dropping it, by name.
+
+### WatchedTransaction
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L725" />
+
+```rust
+pub struct WatchedTransaction<'a> { /* private fields */ }
+```
+
+A transaction on a [`Connection`](#connection), made by [`Connection::transaction`](#connectiontransaction): it
+does nothing if a key the connection watches has changed.
+
+#### WatchedTransaction::generic
+
+```rust
+pub fn generic(&mut self) -> generic::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### WatchedTransaction::string
+
+```rust
+pub fn string(&mut self) -> string::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### WatchedTransaction::bitmap
+
+```rust
+pub fn bitmap(&mut self) -> bitmap::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### WatchedTransaction::hash
+
+```rust
+pub fn hash(&mut self) -> hash::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### WatchedTransaction::list
+
+```rust
+pub fn list(&mut self) -> list::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### WatchedTransaction::set
+
+```rust
+pub fn set(&mut self) -> set::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### WatchedTransaction::sorted_set
+
+```rust
+pub fn sorted_set(&mut self) -> sorted_set::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### WatchedTransaction::geo
+
+```rust
+pub fn geo(&mut self) -> geo::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### WatchedTransaction::stream
+
+```rust
+pub fn stream(&mut self) -> stream::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### WatchedTransaction::hyperloglog
+
+```rust
+pub fn hyperloglog(&mut self) -> hyperloglog::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### WatchedTransaction::pubsub
+
+```rust
+pub fn pubsub(&mut self) -> pubsub::Queue<'_>
+```
+
+Queues commands of this group. Nothing is sent until `exec`.
+
+#### WatchedTransaction::script
+
+```rust
+pub fn script(&mut self, script: &'static Script) -> QueuedInvocation<'_>
+```
+
+Queues a call to `script`. Finish it with [`QueuedInvocation::queue`](#queuedinvocationqueue).
+
+#### WatchedTransaction::command
+
+```rust
+pub fn command(&mut self, name: &'static str) -> QueuedCommandInvocation<'_>
+```
+
+Queues a command the groups lack, by its name: see
+[`Database::command`](#databasecommand). Finish it with
+[`QueuedCommandInvocation::queue`](#queuedcommandinvocationqueue). A command that blocks can't be
+queued: the batch fails.
+
+#### WatchedTransaction::len
+
+```rust
+pub fn len(&self) -> usize
+```
+
+How many commands are queued.
+
+#### WatchedTransaction::is_empty
+
+```rust
+pub fn is_empty(&self) -> bool
+```
+
+Whether nothing is queued.
+
+#### WatchedTransaction::exec
+
+```rust
+pub async fn exec<T: FromRedisValue>(&mut self) -> Result<Option<T>, Error>
+```
+
+Runs the queued commands as one transaction and returns their replies.
+`None` if a watched key changed, in which case none of them ran. Either
+way the connection watches nothing afterwards.
+
+### Connection
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L747" />
+
+```rust
+pub struct Connection { /* private fields */ }
+```
+
+A connection taken out of the database's pool, made by
+[`Database::acquire`](#databaseacquire). It is returned to the pool when dropped.
+
+#### Connection::generic
+
+```rust
+pub fn generic(&self) -> generic::Commands<'_>
+```
+
+Commands that work on a key of any type: expiry, deletion, renaming.
+
+#### Connection::string
+
+```rust
+pub fn string(&self) -> string::Commands<'_>
+```
+
+Commands on strings, which is what a plain value is.
+
+#### Connection::bitmap
+
+```rust
+pub fn bitmap(&self) -> bitmap::Commands<'_>
+```
+
+Commands on the bits of a string.
+
+#### Connection::hash
+
+```rust
+pub fn hash(&self) -> hash::Commands<'_>
+```
+
+Commands on hashes: a key holding fields, each with a value.
+
+#### Connection::list
+
+```rust
+pub fn list(&self) -> list::Commands<'_>
+```
+
+Commands on lists.
+
+#### Connection::set
+
+```rust
+pub fn set(&self) -> set::Commands<'_>
+```
+
+Commands on sets.
+
+#### Connection::sorted_set
+
+```rust
+pub fn sorted_set(&self) -> sorted_set::Commands<'_>
+```
+
+Commands on sorted sets: members ordered by a score.
+
+#### Connection::geo
+
+```rust
+pub fn geo(&self) -> geo::Commands<'_>
+```
+
+Commands on geospatial indexes.
+
+#### Connection::stream
+
+```rust
+pub fn stream(&self) -> stream::Commands<'_>
+```
+
+Commands on streams.
+
+#### Connection::hyperloglog
+
+```rust
+pub fn hyperloglog(&self) -> hyperloglog::Commands<'_>
+```
+
+Commands on HyperLogLogs: estimates of how many distinct elements
+were added.
+
+#### Connection::pubsub
+
+```rust
+pub fn pubsub(&self) -> pubsub::Commands<'_>
+```
+
+Publishing to channels, and subscribing to them.
+
+#### Connection::watch
+
+```rust
+pub async fn watch(&self, keys: impl ToRedisArgs) -> Result<(), Error>
+```
+
+Watches `keys`: a [`Connection::transaction`](#connectiontransaction) then does nothing if any
+of them has changed by the time it is run.
+
+#### Connection::unwatch
+
+```rust
+pub async fn unwatch(&self) -> Result<(), Error>
+```
+
+Stops watching every key.
+
+#### Connection::transaction
+
+```rust
+pub fn transaction(&self) -> WatchedTransaction<'_>
+```
+
+A transaction on this connection, which depends on the keys it watches.
+
+#### Connection::pipeline
+
+```rust
+pub fn pipeline(&self) -> Pipeline<'_>
+```
+
+A batch of commands sent in one round trip on this connection.
+
+#### Connection::command
+
+```rust
+pub fn command(&self, name: &'static str) -> CommandInvocation<'_>
+```
+
+A command the groups lack, on this connection: see
+[`Database::command`](#databasecommand). One that blocks is refused here.
+
+#### Connection::script
+
+```rust
+pub fn script(&self, script: &'static Script) -> Invocation<'_>
+```
+
+A call to `script` on this connection.
+
+### Script
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L833" />
+
+```rust
+pub struct Script { /* private fields */ }
+```
+
+A Lua script the database runs, declared at module scope.
+
+```rust
+use encore::storage::redis::{Database, Script};
+
+static LOCKS: Database = Database::new("locks");
+
+static RELEASE: Script = Script::new(
+    r#"
+    if redis.call("get", KEYS[1]) == ARGV[1] then
+        return redis.call("del", KEYS[1])
+    end
+    return 0
+    "#,
+);
+
+async fn release(job: &str, token: &str) -> Result<bool, encore::Error> {
+    LOCKS.script(&RELEASE).key(format!("lock:{job}")).arg(token).invoke().await
+}
+```
+
+Only keys passed through `KEYS` receive the database's key prefix (see the
+[module docs](/rs/runtime/storage-redis)). Script source code and `ARGV` are sent unchanged,
+so any key hardcoded in the script or built from `ARGV` bypasses database
+isolation. Always pass every key the script accesses through `KEYS`.
+
+#### Script::new
+
+```rust
+pub const fn new(source: &'static str) -> Self
+```
+
+Declare a script. `const`, so it can initialize a module-scope `static`.
+
+#### Script::read_only
+
+```rust
+pub const fn read_only(source: &'static str) -> Self
+```
+
+Declare a script that only reads. The server refuses to let it write,
+which is what lets it run on a [`ReadOnlyDatabaseRef`](#readonlydatabaseref).
+
+### Invocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L888" />
+
+```rust
+pub struct Invocation<'a> { /* private fields */ }
+```
+
+A call to a [`Script`](#script), made by [`Database::script`](#databasescript).
+
+#### Invocation::key
+
+```rust
+pub fn key(self, key: impl ToRedisArgs) -> Self
+```
+
+A key the script works on: the next of its `KEYS`.
+
+#### Invocation::arg
+
+```rust
+pub fn arg(self, arg: impl ToRedisArgs) -> Self
+```
+
+An argument: the next of the script's `ARGV`, sent without the
+database's key prefix.
+
+#### Invocation::invoke
+
+```rust
+pub async fn invoke<T: FromRedisValue>(self) -> Result<T, Error>
+```
+
+Runs the script and converts what it returns.
+
+### QueuedInvocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L934" />
+
+```rust
+pub struct QueuedInvocation<'a> { /* private fields */ }
+```
+
+A call to a [`Script`](#script) being queued on a pipeline or a transaction.
+
+#### QueuedInvocation::key
+
+```rust
+pub fn key(self, key: impl ToRedisArgs) -> Self
+```
+
+A key the script works on: the next of its `KEYS`.
+
+#### QueuedInvocation::arg
+
+```rust
+pub fn arg(self, arg: impl ToRedisArgs) -> Self
+```
+
+An argument: the next of the script's `ARGV`, sent without the
+database's key prefix.
+
+#### QueuedInvocation::queue
+
+```rust
+pub fn queue(self)
+```
+
+Queues the call. Sent by source rather than by hash: a batch cannot
+stop halfway to send a script the server turns out not to have.
+
+### CommandInvocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L964" />
+
+```rust
+pub struct CommandInvocation<'a> { /* private fields */ }
+```
+
+A command the groups lack, made by [`Database::command`](#databasecommand).
+
+#### CommandInvocation::key
+
+```rust
+pub fn key(self, key: impl ToRedisArgs) -> Self
+```
+
+The next argument, which is a key: it gets the database's prefix.
+
+#### CommandInvocation::arg
+
+```rust
+pub fn arg(self, arg: impl ToRedisArgs) -> Self
+```
+
+The next argument, which is not a key: it is sent as it is.
+
+#### CommandInvocation::invoke
+
+```rust
+pub async fn invoke<T: FromRedisValue>(self) -> Result<T, Error>
+```
+
+Sends the command and converts its reply. The reply is returned as sent
+by Redis, except that keys returned by blocking pops and stream reads
+have the database prefix stripped.
+
+### QueuedCommandInvocation
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L996" />
+
+```rust
+pub struct QueuedCommandInvocation<'a> { /* private fields */ }
+```
+
+A command the groups lack being queued on a pipeline or a transaction.
+
+#### QueuedCommandInvocation::key
+
+```rust
+pub fn key(self, key: impl ToRedisArgs) -> Self
+```
+
+The next argument, which is a key: it gets the database's prefix.
+
+#### QueuedCommandInvocation::arg
+
+```rust
+pub fn arg(self, arg: impl ToRedisArgs) -> Self
+```
+
+The next argument, which is not a key: it is sent as it is.
+
+#### QueuedCommandInvocation::queue
+
+```rust
+pub fn queue(self)
+```
+
+Queues the command.

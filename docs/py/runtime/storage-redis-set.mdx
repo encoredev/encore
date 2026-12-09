@@ -1,0 +1,330 @@
+---
+title: "encore.storage.redis.set"
+toc: true
+---
+
+Redis set commands.
+
+Keys are strings without Encore prefixes. Values accept bytes, str, int, float,
+or
+RedisValue implementations; value reads default to bytes. Use command[T](...) to
+decode values as T. Custom encoding and decoding errors propagate to the caller.
+Repeated arguments are variadic. Individual commands document their reply
+shapes and any option-dependent behavior.
+
+## Classes
+
+### Interface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/set.py#L453" />
+
+```python
+class Interface(ReadOnlyInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Read and write commands.
+
+#### Interface.sadd
+
+```python
+async def sadd(self, key: str, member: Value, *members: Value) -> int
+```
+
+Add members to a set, creating it if needed.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `member` (`Value`): The first member to encode.
+- `*members` (`Value`): Additional members to encode, in order.
+
+**Returns**
+
+- `int`: The number of newly added members, excluding existing members.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.sdiffstore
+
+```python
+async def sdiffstore(self, destination: str, key: str, *keys: str) -> int
+```
+
+Store the difference between the first set and subsequent sets.
+
+**Args**
+
+- `destination` (`str`): The destination key, without an Encore key prefix.
+- `key` (`str`): The first database key, without an Encore prefix.
+- `*keys` (`str`): Additional database keys, without Encore prefixes.
+
+**Returns**
+
+- `int`: The number of members stored, replacing the destination's previous
+  value.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.sinterstore
+
+```python
+async def sinterstore(self, destination: str, key: str, *keys: str) -> int
+```
+
+Store the intersection of the supplied sets.
+
+**Args**
+
+- `destination` (`str`): The destination key, without an Encore key prefix.
+- `key` (`str`): The first database key, without an Encore prefix.
+- `*keys` (`str`): Additional database keys, without Encore prefixes.
+
+**Returns**
+
+- `int`: The number of members stored, replacing the destination's previous
+  value.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.smove
+
+```python
+async def smove(self, key: str, destination: str, member: Value) -> bool
+```
+
+Move a member from one set to another atomically.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `destination` (`str`): The destination key, without an Encore key prefix.
+- `member` (`Value`): The member to encode.
+
+**Returns**
+
+- `bool`: True if the member was removed from the source and added to the
+  destination; False if it was absent from the source.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.spop
+
+```python
+@property
+def spop(self) -> _SpopCommand[bytes]
+```
+
+The callable SPOP command.
+
+Use spop[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### Interface.srem
+
+```python
+async def srem(self, key: str, member: Value, *members: Value) -> int
+```
+
+Remove members from a set.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `member` (`Value`): The first member to encode.
+- `*members` (`Value`): Additional members to encode, in order.
+
+**Returns**
+
+- `int`: The number of members removed; absent members are ignored.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.sunionstore
+
+```python
+async def sunionstore(self, destination: str, key: str, *keys: str) -> int
+```
+
+Store the union of the supplied sets.
+
+**Args**
+
+- `destination` (`str`): The destination key, without an Encore key prefix.
+- `key` (`str`): The first database key, without an Encore prefix.
+- `*keys` (`str`): Additional database keys, without Encore prefixes.
+
+**Returns**
+
+- `int`: The number of members stored, replacing the destination's previous
+  value.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+### ReadOnlyInterface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/set.py#L336" />
+
+```python
+class ReadOnlyInterface(CommandInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Commands available through a read-only database handle.
+
+#### ReadOnlyInterface.sscan_iter
+
+```python
+@property
+def sscan_iter(self) -> ScanIter[bytes]
+```
+
+Iterate over decoded members of a set using `SSCAN`.
+
+Call as `sscan_iter(key, *, pattern=None, count=None)`, or
+`sscan_iter[T](...)` to decode members as `T`.
+
+#### ReadOnlyInterface.scard
+
+```python
+async def scard(self, key: str) -> int
+```
+
+Return the number of members in a set.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `int`: The set size, or zero if the key does not exist.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.sdiff
+
+```python
+@property
+def sdiff(self) -> _SdiffCommand[bytes]
+```
+
+The callable SDIFF command.
+
+Use sdiff[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.sinter
+
+```python
+@property
+def sinter(self) -> _SinterCommand[bytes]
+```
+
+The callable SINTER command.
+
+Use sinter[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.sismember
+
+```python
+async def sismember(self, key: str, member: Value) -> bool
+```
+
+Check whether a set contains a member.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `member` (`Value`): The member to encode.
+
+**Returns**
+
+- `bool`: True if the member exists, otherwise False.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.smembers
+
+```python
+@property
+def smembers(self) -> _SmembersCommand[bytes]
+```
+
+The callable SMEMBERS command.
+
+Use smembers[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.smismember
+
+```python
+async def smismember(self, key: str, member: Value, *members: Value) -> list[bool]
+```
+
+Check membership for several values in input order.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `member` (`Value`): The first member to encode.
+- `*members` (`Value`): Additional members to encode, in order.
+
+**Returns**
+
+- `list[bool]`: One boolean per supplied member.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.srandmember
+
+```python
+@property
+def srandmember(self) -> _SrandmemberCommand[bytes]
+```
+
+The callable SRANDMEMBER command.
+
+Use srandmember[T](...) to select the decoded value type. Plain calls
+keep stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.sscan
+
+```python
+@property
+def sscan(self) -> _SscanCommand[bytes]
+```
+
+The callable SSCAN command.
+
+Use sscan[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.sunion
+
+```python
+@property
+def sunion(self) -> _SunionCommand[bytes]
+```
+
+The callable SUNION command.
+
+Use sunion[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.

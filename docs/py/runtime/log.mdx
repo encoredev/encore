@@ -1,0 +1,198 @@
+---
+title: "encore.logs"
+toc: true
+---
+
+Structured application logs.
+
+Use the logging helpers with a positional message and structured keyword
+fields:
+
+```python
+from encore import logs
+
+logs.info("Order placed", order_id=42)
+```
+
+All helpers log through the [`encore.logs`](/py/runtime/log) logger. When no application handler
+is configured, records are written to stderr via Encore's
+[`StructuredLogHandler`](/py/runtime/log#structuredloghandler) at `INFO` level (when the root logger is still
+at its default `WARNING` level with no handlers). To suppress `INFO` logs,
+set the [`encore.logs`](/py/runtime/log) logger level to `WARNING` or attach an application
+handler with the desired level. Root handlers and levels are never modified.
+Explicit levels, filters, and logger disabling are respected, and configuring
+any application handler replaces the fallback (even if that handler filters out
+the record).
+
+Reserved field names are `message`, `level`, `time`, `logger`,
+`trace_id`, `span_id`, `sampled`, `service.name`, `exception.type`,
+`exception.message`, `exception.stacktrace`, `code.function.name`,
+`code.file.path`, `code.line.number`, `code.column.number`, and
+`encore.runtime.target`, as well as `LogRecord` attributes, methods, and
+factory-added attributes. Colliding keyword names are prefixed with `raw.`
+(repeatedly if necessary) to avoid overwriting existing fields. [`exception`](/py/runtime/log#exception)
+logs the active exception at `ERROR` level. All keyword arguments are treated
+as structured fields, not `logging` options.
+
+**Python logging**
+
+To emit structured logs from standard `logging` calls, attach
+[`StructuredLogHandler`](/py/runtime/log#structuredloghandler) to the root logger:
+
+```python
+import logging
+
+from encore.logs import StructuredLogHandler
+
+logging.basicConfig(level=logging.INFO, handlers=[StructuredLogHandler()])
+```
+
+When using [`StructuredLogHandler`](/py/runtime/log#structuredloghandler) directly, valid reserved-key attributes on
+a `LogRecord` override the corresponding output fields. Runtime log lines use
+the `encore.sdk` logger.
+
+**OpenTelemetry**
+
+Encore collects process output and exports it via an out-of-process collector
+as OpenTelemetry logs over OTLP. Encore-formatted logs preserve structured
+fields, severity, and active trace/span IDs (including those created by
+OpenTelemetry instrumentation); all other output is collected as unstructured
+text. Use these helpers or `logging` with [`StructuredLogHandler`](/py/runtime/log#structuredloghandler) for
+structured logs. Global OpenTelemetry logger providers are left unchanged.
+
+## Classes
+
+### StructuredLogHandler
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_console.py#L27" />
+
+```python
+class StructuredLogHandler(logging.StreamHandler):
+    def __init__(
+        self,
+        stream: Optional[TextIO] = None,
+        level: int | str = logging.NOTSET,
+    ) -> None: ...
+```
+
+A logging handler that writes one structured JSON line per record.
+
+Writes records to `stream` (or `sys.stderr` by default). Each line
+includes the timestamp, severity level, message, logger name, caller
+location (`code.*`), exception details (`exception.*`), `extra`
+attributes, and the active span's trace/span IDs and sampled flag. Encoding
+is handled by the native library without requiring the full runtime. Custom
+`Formatter` instances are ignored.
+
+An `extra` attribute matching a reserved key (such as `message` or
+`trace_id`) overrides that field if its value is valid for that key;
+invalid values and attributes colliding with caller or exception keys are
+written under `raw.<key>`.
+
+#### StructuredLogHandler.__init__
+
+Initialize an Encore structured log handler.
+
+**Args**
+
+- `stream` (`Optional[TextIO]`): The text stream to write to, or `None` to use `sys.stderr`.
+- `level` (`int | str`): The minimum logging level as a number or logging level name.
+
+#### StructuredLogHandler.format
+
+```python
+def format(self, record: logging.LogRecord) -> str
+```
+
+Return the record as one Encore log line without a trailing newline.
+
+Custom logging formatters are ignored.
+
+**Args**
+
+- `record` (`logging.LogRecord`): The log record to encode.
+
+## Functions
+
+### critical
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_api.py#L167" />
+
+```python
+def critical(message: str, /, **fields: Any) -> None
+```
+
+Log a critical error with structured fields.
+
+**Args**
+
+- `message` (`str`): The message to log.
+- `**fields` (`Any`): Structured attributes.
+
+### debug
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_api.py#L127" />
+
+```python
+def debug(message: str, /, **fields: Any) -> None
+```
+
+Log a debug message with structured fields.
+
+**Args**
+
+- `message` (`str`): The message to log.
+- `**fields` (`Any`): Structured attributes.
+
+### error
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_api.py#L157" />
+
+```python
+def error(message: str, /, **fields: Any) -> None
+```
+
+Log an error with structured fields.
+
+**Args**
+
+- `message` (`str`): The message to log.
+- `**fields` (`Any`): Structured attributes.
+
+### exception
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_api.py#L177" />
+
+```python
+def exception(message: str, /, **fields: Any) -> None
+```
+
+Log an error with the active exception and structured fields.
+
+**Args**
+
+- `message` (`str`): The message to log.
+- `**fields` (`Any`): Structured attributes.
+
+### info
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_api.py#L137" />
+
+```python
+def info(message: str, /, **fields: Any) -> None
+```
+
+Log an informational message with structured fields.
+
+**Args**
+
+- `message` (`str`): The message to log.
+- `**fields` (`Any`): Structured attributes.
+
+### warning
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_api.py#L147" />
+
+```python
+def warning(message: str, /, **fields: Any) -> None
+```
+
+Log a warning with structured fields.
+
+**Args**
+
+- `message` (`str`): The message to log.
+- `**fields` (`Any`): Structured attributes.

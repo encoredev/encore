@@ -1,0 +1,334 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+
+// Configs is an app's config values: what each config the app declares
+// resolves to in an environment, the schema its values are checked against,
+// and checking them.
+//
+// A config's value is layered from its files, TOML or JSON, lowest first:
+// `<name>.config.<ext>`, `<name>.<env-type>.config.<ext>`,
+// `<name>.@<env-name>.config.<ext>`, and the user override
+// `<name>.user.config.<ext>` (a developer's own values, on their own
+// `encore run`). A service's own config's files are beside its
+// `encore.service.json`; a shared or global one's beside `encore.app.json`.
+//
+// Only Link and Set write files. Every RPC parses the app if its workspace
+// is not open, so none needs a session.
+service Configs {
+  // List lists the configs the app declares, and whether each one's value
+  // for `encore run` is valid.
+  rpc List(ListConfigsRequest) returns (ListConfigsResponse);
+
+  // Get resolves one config's effective value for an environment: its
+  // layers merged, which layer set each value, and what is wrong with it.
+  rpc Get(GetConfigRequest) returns (GetConfigResponse);
+
+  // Schema returns the JSON Schema a config's values are checked against,
+  // as the parser derives it from the declared type.
+  rpc Schema(GetConfigSchemaRequest) returns (GetConfigSchemaResponse);
+
+  // Validate checks the app's config files: for one environment, or for
+  // every environment type and every environment an `@<name>` overlay is
+  // written for.
+  rpc Validate(ValidateConfigsRequest) returns (ValidateConfigsResponse);
+
+  // ValidateValue checks a value for one config against its schema, without
+  // writing it anywhere: what an editor or an agent asks before it writes a
+  // file.
+  rpc ValidateValue(ValidateConfigValueRequest) returns (ValidateConfigValueResponse);
+
+  // Link names each config file's schema in the file, the way editors read
+  // it — a `#:schema <url>` comment in TOML, a `"$schema"` key in JSON — so
+  // that an editor checks and completes what is written.
+  // The URL is Config.schema_url. A file already naming it is left alone;
+  // one naming another URL is updated.
+  rpc Link(LinkConfigFilesRequest) returns (LinkConfigFilesResponse);
+
+  // Set sets or removes one value in one of a config's files, leaving the
+  // rest of the file — comments, layout, the order of keys — as it was. The
+  // file is made if it doesn't exist, in the format of the config's base
+  // file (TOML when it has none). The value is checked first: one the
+  // file's layer can't hold is refused, and nothing is written.
+  rpc Set(SetConfigValueRequest) returns (SetConfigValueResponse);
+}
+
+// ConfigRef names one config.
+message ConfigRef {
+  // The config's name. "<service>.<name>" names a service's own config, as
+  // `service` does.
+  string name = 1;
+  // The service whose own config it is. Empty for a shared or global config,
+  // or for a name only one service declares a config of.
+  string service = 2;
+}
+
+// ConfigScope is who a config belongs to, as its declaration says.
+enum ConfigScope {
+  CONFIG_SCOPE_UNSPECIFIED = 0;
+  // The declaring service's own (`Config`).
+  CONFIG_SCOPE_SERVICE = 1;
+  // One value for the app, read by the services that use it (scope shared).
+  CONFIG_SCOPE_SHARED = 2;
+  // One value for the app, provided to every service (scope global).
+  CONFIG_SCOPE_GLOBAL = 3;
+}
+
+// Config is a config the app declares.
+message Config {
+  string name = 1;
+  // The service whose own config it is; empty for a shared or global one.
+  string service = 2;
+  ConfigScope scope = 3;
+  // The declaration's doc comment, or else its type's.
+  string doc = 4;
+  // The fields that read a secret instead of holding a value.
+  repeated ConfigSecretField secret_fields = 5;
+  // The directory its files are in, relative to the app root ("" for the
+  // app root itself).
+  string dir = 6;
+  // Where the daemon serves the schema an editor checks one of its files
+  // against — every field optional, since a file may be an overlay — on its
+  // HTTP listener: `<listener>/schemas/<app-ref>/<config>.json`, where
+  // `<app-ref>` names the workspace (`<app-id>%23<workspace>`, or the id
+  // alone for the default one). The schema of a whole value is beside it, as
+  // `<config>.value.json`. Empty when the daemon serves no HTTP.
+  string schema_url = 7;
+}
+
+// ConfigSecretField is a field that reads a secret: config never sets it.
+message ConfigSecretField {
+  // A JSON pointer ("/stripe/api_key").
+  string pointer = 1;
+  string secret = 2;
+  // "service", "shared" or "global": whose secret it is.
+  string scope = 3;
+}
+
+// ConfigEnvironment is the environment a config is resolved for: which of
+// its overlays apply.
+message ConfigEnvironment {
+  // The environment type: "local" (`encore run`), "test" (`encore test`),
+  // "development", "preview" or "production". Empty means "local".
+  string type = 1;
+  // The environment's name, whose `@<name>` overlays apply. Empty: for
+  // "local" and "test", the names `encore run` and `encore test` resolve
+  // for ("local", "test"); for the other types, none apply.
+  string name = 2;
+  // Whether the user overrides apply. Unset: for "local" only, as on
+  // `encore run`.
+  optional bool user_overrides = 3;
+}
+
+message ListConfigsRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ListConfigsResponse {
+  // Sorted by service ("" first), then name.
+  repeated ConfigSummary configs = 1;
+}
+
+message ConfigSummary {
+  Config config = 1;
+  // Whether its value for `encore run` satisfies its schema.
+  bool valid = 2;
+  // The files its value for `encore run` came from, relative to the app
+  // root, lowest layer first.
+  repeated string files = 3;
+}
+
+message GetConfigRequest {
+  WorkspaceRef workspace = 1;
+  ConfigRef config = 2;
+  // Unset resolves it for `encore run`.
+  ConfigEnvironment environment = 3;
+}
+
+message GetConfigResponse {
+  Config config = 1;
+  // The environment it was resolved for, with the defaults filled in.
+  ConfigEnvironment environment = 2;
+  // The effective value: its layers merged, as JSON text. Fields no layer
+  // sets take their default in code, which is not shown here.
+  string value_json = 3;
+  // Whether every layer and the merged value satisfy the schema.
+  bool valid = 4;
+  // The files that contributed, lowest first.
+  repeated ConfigLayer layers = 5;
+  // Where each value in `value_json` was set, by JSON pointer, sorted.
+  repeated ConfigValueOrigin origins = 6;
+  // The top-level fields no layer sets that the type has a default for in
+  // code.
+  repeated string defaulted = 7;
+  // What is wrong with this config's value in this environment.
+  repeated ConfigDiagnostic diagnostics = 8;
+}
+
+// ConfigLayer is one file a config's value came from.
+message ConfigLayer {
+  // Relative to the app root.
+  string file = 1;
+  ConfigLayerKind kind = 2;
+  // The environment type or name the overlay is for; empty for the base and
+  // user files.
+  string environment = 3;
+  // What the file itself sets, as JSON text: the patch merged onto the
+  // layers below it, where `null` deletes.
+  string value_json = 4;
+  // Where each value the file sets is written, by JSON pointer, sorted: its
+  // scalars, arrays and empty objects, and its nulls. `layer` is this
+  // layer's own index.
+  repeated ConfigValueOrigin origins = 5;
+}
+
+enum ConfigLayerKind {
+  CONFIG_LAYER_KIND_UNSPECIFIED = 0;
+  CONFIG_LAYER_KIND_BASE = 1;
+  CONFIG_LAYER_KIND_ENV_TYPE = 2;
+  CONFIG_LAYER_KIND_ENV_NAME = 3;
+  CONFIG_LAYER_KIND_USER = 4;
+}
+
+// ConfigValueOrigin says which layer set one value.
+message ConfigValueOrigin {
+  // A JSON pointer into the value: a scalar, an array or an empty object.
+  string pointer = 1;
+  // Which of GetConfigResponse.layers.
+  uint32 layer = 2;
+  // Where in that file; 0 when not known.
+  uint32 line = 3;
+  uint32 column = 4;
+}
+
+// ConfigDiagnostic is something wrong with config values.
+message ConfigDiagnostic {
+  bool warning = 1;
+  string message = 2;
+  // The file it is in, relative to the app root; empty when it is in none
+  // (a required field no layer sets).
+  string file = 3;
+  // 0 when not known.
+  uint32 line = 4;
+  uint32 column = 5;
+  // The config it is about, when it is about one: "<service>.<name>" or
+  // "<name>".
+  string config = 6;
+  // The environments it is a problem in, as ValidateConfigsResponse.checked
+  // names them. Only Validate fills it.
+  repeated string environments = 7;
+}
+
+message GetConfigSchemaRequest {
+  WorkspaceRef workspace = 1;
+  ConfigRef config = 2;
+}
+
+message GetConfigSchemaResponse {
+  Config config = 1;
+  // The JSON Schema (2020-12), with Encore's `x-encore-*` keywords, as JSON
+  // text.
+  string json_schema = 2;
+}
+
+message ValidateConfigsRequest {
+  WorkspaceRef workspace = 1;
+  // Check for this environment only. Unset checks for every environment
+  // type, and for every environment named by an `@<name>` overlay (its base
+  // files and that overlay).
+  ConfigEnvironment environment = 2;
+  // Report only on these configs; every one when empty.
+  repeated ConfigRef configs = 3;
+}
+
+message ValidateConfigsResponse {
+  // Whether there are no errors (warnings may remain).
+  bool valid = 1;
+  // The environments checked: environment types by type ("production"),
+  // named environments as "@<name>".
+  repeated string checked = 2;
+  // Each problem once, with the environments it is a problem in.
+  repeated ConfigDiagnostic diagnostics = 3;
+}
+
+message ValidateConfigValueRequest {
+  WorkspaceRef workspace = 1;
+  ConfigRef config = 2;
+  // The value, as JSON text.
+  string value_json = 3;
+  // Check it as one layer, which later layers are merged onto: it may leave
+  // out required fields, and `null` deletes. Otherwise it is checked as the
+  // config's whole value.
+  bool layer = 4;
+}
+
+message ValidateConfigValueResponse {
+  bool valid = 1;
+  // Each reason it is not, at a JSON pointer.
+  repeated ConfigValueError errors = 2;
+}
+
+message ConfigValueError {
+  // A JSON pointer; empty for the value itself.
+  string pointer = 1;
+  string message = 2;
+}
+
+message LinkConfigFilesRequest {
+  WorkspaceRef workspace = 1;
+  // Link only these configs' files; every config's when empty.
+  repeated ConfigRef configs = 2;
+  // Say what would change, without writing anything.
+  bool check = 3;
+}
+
+message LinkConfigFilesResponse {
+  // Every file of the configs, of every layer, sorted by path.
+  repeated LinkedConfigFile files = 1;
+}
+
+message LinkedConfigFile {
+  // Relative to the app root.
+  string file = 1;
+  // "<service>.<name>" or "<name>".
+  string config = 2;
+  // Whether it was changed (with `check`: whether it would be).
+  bool changed = 3;
+  // Set when the file can't name its schema, and so was left as it is: why
+  // ("its root is not a JSON object").
+  string not_linked = 4;
+}
+
+message SetConfigValueRequest {
+  WorkspaceRef workspace = 1;
+  ConfigRef config = 2;
+  // Which of its files: "base" (`<name>.config.<ext>`), an environment type
+  // ("production": `<name>.production.config.<ext>`), an environment name
+  // ("@prod-eu": `<name>.@prod-eu.config.<ext>`), or "user" (the user
+  // override, `<name>.user.config.<ext>`).
+  string layer = 3;
+  // Where the value goes: "max_items", "promo.code", "rules[0].id", or a
+  // JSON pointer ("/promo/code"). Tables along it are made when missing; an
+  // array element must exist, or be the one just past the end.
+  string path = 4;
+  // The value, as JSON text.
+  string value_json = 5;
+  // Remove the value instead, so that a lower layer's applies, or its
+  // default in code.
+  bool remove = 6;
+}
+
+message SetConfigValueResponse {
+  // The file, relative to the app root.
+  string file = 1;
+  // Whether the file was made.
+  bool created = 2;
+  // Whether the file changed: not when it held the value already, or had
+  // none to remove.
+  bool changed = 3;
+  // What is wrong with the config's files now, in any environment, as
+  // Validate reports it: a required field no layer sets, say.
+  repeated ConfigDiagnostic diagnostics = 4;
+}

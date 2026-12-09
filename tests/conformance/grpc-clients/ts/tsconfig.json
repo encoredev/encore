@@ -1,0 +1,20 @@
+{
+  // The driver and the generated client, under Node's own resolution with
+  // every strict flag; `npm run build` compiles them to dist/ for Node.
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM"],
+    "target": "ES2022",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "outDir": "dist",
+    "types": ["node"]
+  },
+  "include": ["encore_gen/**/*.ts", "driver.ts"]
+}

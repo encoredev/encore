@@ -1,0 +1,8 @@
+{
+  "name": "hello-world",
+  "lang": "go",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "go_hello_world" }],
+    "expose": [{ "gateway": "api", "path": "/{*rest}" }]
+  }
+}

@@ -1,50 +1,66 @@
 ---
-title: encore.dev/log
-lang: ts
+title: "@encore.dev/sdk/log"
 toc: true
 ---
 
 ## Enumerations
 
 <!-- symbol-start: LogLevel -->
-### LogLevel <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L28" />
+### LogLevel
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/logger.ts#L21" />
 
 #### Enumeration Members
 
 ##### Debug
 
-`Debug: number`
+`Debug: 2`
 
 ##### Error
 
-`Error: number`
+`Error: 5`
+
+##### Fatal
+
+`Fatal: 6`
 
 ##### Info
 
-`Info: number`
+`Info: 3`
 
 ##### Trace
 
-`Trace: number`
+`Trace: 1`
 
 ##### Warn
 
-`Warn: number`
+`Warn: 4`
 
 <!-- symbol-end -->
 
 ## Interfaces
 
 <!-- symbol-start: Logger -->
-### Logger <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L36" />
+### Logger
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/logger.ts#L105" />
+
+Structured logger that writes one Encore-formatted log record per line to
+stderr, including the logger name, bound and per-call attributes, and active
+span IDs.
+
+Lines are encoded by the native SDK core without requiring the full runtime,
+and are written synchronously so no records are lost on `process.exit`.
+Attributes colliding with reserved log keys are promoted when valid or stored
+under `raw.<key>` otherwise; attributes colliding with exception fields are
+always stored under `raw.<key>`.
 
 #### Methods
 
-##### debug() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L67" />
+##### debug()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/logger.ts#L161" />
 
 `debug(msg, fields?): void`
 
-Debug logs a message at the debug level.
+Logs a message at the debug level.
 
 ###### Parameters
 
@@ -65,6 +81,8 @@ Debug logs a message at the debug level.
 ###### Call Signature
 
 `error(err, fields?): void`
+
+Logs a message or error at the error level.
 
 ###### Parameters
 
@@ -89,6 +107,8 @@ error(
    fields?): void;
 ```
 
+Logs a message or error at the error level.
+
 ###### Parameters
 
 ###### err
@@ -111,6 +131,8 @@ error(
 
 `error(msg, fields?): void`
 
+Logs a message or error at the error level.
+
 ###### Parameters
 
 ###### msg
@@ -125,11 +147,83 @@ error(
 
 `void`
 
-##### info() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L74" />
+##### fatal()
+
+###### Call Signature
+
+`fatal(err, fields?): void`
+
+Logs a message or error at the fatal level.
+
+###### Parameters
+
+###### err
+
+`unknown`
+
+###### fields?
+
+`any`
+
+###### Returns
+
+`void`
+
+###### Call Signature
+
+```ts
+fatal(
+   err, 
+   msg, 
+   fields?): void;
+```
+
+Logs a message or error at the fatal level.
+
+###### Parameters
+
+###### err
+
+`unknown`
+
+###### msg
+
+`string`
+
+###### fields?
+
+`any`
+
+###### Returns
+
+`void`
+
+###### Call Signature
+
+`fatal(msg, fields?): void`
+
+Logs a message or error at the fatal level.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### fields?
+
+`any`
+
+###### Returns
+
+`void`
+
+##### info()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/logger.ts#L168" />
 
 `info(msg, fields?): void`
 
-Info logs a message at the info level.
+Logs a message at the info level.
 
 ###### Parameters
 
@@ -145,11 +239,12 @@ Info logs a message at the info level.
 
 `void`
 
-##### trace() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L60" />
+##### trace()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/logger.ts#L154" />
 
 `trace(msg, fields?): void`
 
-Trace logs a message at the trace level.
+Logs a message at the trace level.
 
 ###### Parameters
 
@@ -171,7 +266,7 @@ Trace logs a message at the trace level.
 
 `warn(err, fields?): void`
 
-Warn logs a message at the warn level.
+Logs a message or error at the warn level.
 
 ###### Parameters
 
@@ -196,7 +291,7 @@ warn(
    fields?): void;
 ```
 
-Warn logs a message at the warn level.
+Logs a message or error at the warn level.
 
 ###### Parameters
 
@@ -220,7 +315,7 @@ Warn logs a message at the warn level.
 
 `warn(msg, fields?): void`
 
-Warn logs a message at the warn level.
+Logs a message or error at the warn level.
 
 ###### Parameters
 
@@ -236,11 +331,12 @@ Warn logs a message at the warn level.
 
 `void`
 
-##### with() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L53" />
+##### with()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/logger.ts#L144" />
 
 `with(fields): Logger`
 
-Returns a new logger with the given fields added to the context.
+Returns a new logger with the given fields merged into its default context.
 
 ###### Parameters
 
@@ -252,11 +348,12 @@ Returns a new logger with the given fields added to the context.
 
 [`Logger`](#logger)
 
-##### withLevel() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L46" />
+##### withLevel()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/logger.ts#L124" />
 
 `withLevel(level): Logger`
 
-Returns a new logger with the specified level.
+Returns a new logger with the specified minimum level.
 
 ###### Parameters
 
@@ -268,23 +365,43 @@ Returns a new logger with the specified level.
 
 [`Logger`](#logger)
 
+##### withName()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/logger.ts#L132" />
+
+`withName(name): Logger`
+
+Returns a new logger with the given `name` (recorded as `logger` on each
+log line), inheriting this logger's level and fields.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+[`Logger`](#logger)
+
 <!-- symbol-end -->
 
 ## Type Aliases
 
 <!-- symbol-start: FieldsObject -->
-### FieldsObject <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L26" />
+### FieldsObject
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/logger.ts#L19" />
 
 `type FieldsObject = Record<string, FieldValue>`
 
-A map of fields that can be logged
+A map of structured fields attached to a log record.
 
 ***
 
 <!-- symbol-end -->
 
 <!-- symbol-start: FieldValue -->
-### FieldValue <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L12" />
+### FieldValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/logger.ts#L11" />
 
 ```ts
 type FieldValue = 
@@ -297,23 +414,27 @@ type FieldValue =
   | FieldValue[];
 ```
 
-A field value we support logging
+A field value supported by structured logging.
 
 <!-- symbol-end -->
 
 ## Variables
 
 <!-- symbol-start: default -->
-### default <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L149" />
+### default
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/index.ts#L14" />
 
 `const default: Logger`
+
+`ENCORE_LOG`: the lowest level logged, `off` for none; trace by default.
 
 <!-- symbol-end -->
 
 ## Functions
 
 <!-- symbol-start: debug() -->
-### debug() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L166" />
+### debug()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/index.ts#L31" />
 
 `function debug(msg, fields?): void`
 
@@ -339,6 +460,7 @@ Debug logs a message at the debug level
 
 <!-- symbol-start: error() -->
 ### error()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/index.ts#L68" />
 
 #### Call Signature
 
@@ -413,8 +535,86 @@ Error logs a message at the error level
 
 <!-- symbol-end -->
 
+<!-- symbol-start: fatal() -->
+### fatal()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/index.ts#L90" />
+
+#### Call Signature
+
+`function fatal(err, fields?): void`
+
+Fatal logs a message at the fatal level
+
+##### Parameters
+
+###### err
+
+`unknown`
+
+###### fields?
+
+`any`
+
+##### Returns
+
+`void`
+
+#### Call Signature
+
+```ts
+function fatal(
+   err, 
+   msg, 
+   fields?): void;
+```
+
+Fatal logs a message at the fatal level
+
+##### Parameters
+
+###### err
+
+`unknown`
+
+###### msg
+
+`string`
+
+###### fields?
+
+`any`
+
+##### Returns
+
+`void`
+
+#### Call Signature
+
+`function fatal(msg, fields?): void`
+
+Fatal logs a message at the fatal level
+
+##### Parameters
+
+###### msg
+
+`string`
+
+###### fields?
+
+`any`
+
+##### Returns
+
+`void`
+
+***
+
+<!-- symbol-end -->
+
 <!-- symbol-start: info() -->
-### info() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L173" />
+### info()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/index.ts#L38" />
 
 `function info(msg, fields?): void`
 
@@ -439,7 +639,8 @@ Info logs a message at the info level
 <!-- symbol-end -->
 
 <!-- symbol-start: trace() -->
-### trace() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/log/mod.ts#L159" />
+### trace()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/index.ts#L24" />
 
 `function trace(msg, fields?): void`
 
@@ -465,6 +666,7 @@ Trace logs a message at the trace level
 
 <!-- symbol-start: warn() -->
 ### warn()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/log/index.ts#L45" />
 
 #### Call Signature
 

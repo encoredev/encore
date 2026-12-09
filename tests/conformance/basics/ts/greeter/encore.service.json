@@ -1,0 +1,5 @@
+{
+  "name": "greeter",
+  "lang": "typescript",
+  "dev": { "cmd": ["bun", "index.ts"] }
+}

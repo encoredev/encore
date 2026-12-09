@@ -1,0 +1,171 @@
+---
+title: "encore::telemetry"
+toc: true
+---
+
+Application-owned telemetry APIs.
+
+Use [`tracing`](/rs/runtime/tracing) to compose Encore's tracing layers, or [`log`](/rs/runtime/log) to install
+Encore's direct logger for the standard log facade. These are separate
+logging paths; choose one. The tracing bridge forwards `log` records to the
+tracing subscriber; it does not forward tracing events to `log`.
+
+Metrics remain SDK-owned; pass [`crate::metrics::meter_provider`](/rs/runtime/metrics#meter_provider) directly
+to instrumentation libraries. The SDK does not enable `tracing/log`.
+
+[`start`](/rs/runtime/encore-dev#start) and [`run`](/rs/runtime/encore-dev#run) register
+[`tracer_provider`](#tracer_provider) and [`propagator`](#propagator-1) as the OpenTelemetry global tracer
+provider and propagator, so instrumentation written against the
+OpenTelemetry API records into the app's traces. An app with its own
+registers them after `start`, or opts out with
+[`without_tracing`](/rs/runtime/encore-dev#builderwithout_tracing). No other
+OpenTelemetry global is registered.
+
+Entered tracing spans activate their OpenTelemetry context for Encore
+resources and other OTel instrumentation, restoring the prior context on
+exit. Use `tracing::Instrument` for futures; never hold an enter guard over
+an await. Explicit tracing parents and `OpenTelemetrySpanExt::set_parent`
+are supported. Native OTel contexts nested inside a tracing span take
+precedence until detached.
+
+## Modules
+
+- [`encore::telemetry::http`](/rs/runtime/telemetry-http): Server spans for HTTP handlers.
+- [`encore::telemetry::log`](/rs/runtime/log): Encore integrations for the standard `log` facade.
+- [`encore::telemetry::tracing`](/rs/runtime/tracing): Encore's tracing subscriber layers.
+
+## Structs
+
+### Tracer
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_telemetry/src/pipeline.rs#L394" />
+
+```rust
+pub struct Tracer { /* private fields */ }
+```
+
+An OTel `Tracer` recording into a `Pipeline` under one
+instrumentation scope. Cheap to clone.
+
+Implements `Clone`, `Debug`, `Tracer`.
+
+#### Tracer::pipeline
+
+```rust
+pub fn pipeline(&self) -> &Pipeline
+```
+
+#### Tracer::scope
+
+```rust
+pub fn scope(&self) -> &InstrumentationScope
+```
+
+#### Tracer::build_with_root
+
+```rust
+pub fn build_with_root(
+    &self,
+    builder: SpanBuilder,
+    parent_cx: &Context,
+    root: TraceRoot<'_>,
+) -> Span
+```
+
+`build_with_context`,
+a new trace's sampled flag decided by the rule for `root`.
+
+#### Tracer::build_sampled
+
+```rust
+pub fn build_sampled(&self, builder: SpanBuilder, parent_cx: &Context) -> Span
+```
+
+`build_with_context`,
+a new trace sampled whatever the head sampler's rules say. Under a
+valid parent the span follows the parent's flags all the same.
+
+#### Tracer::build_with_sampling
+
+```rust
+pub fn build_with_sampling(&self, builder: SpanBuilder, parent_cx: &Context, sampled: bool) -> Span
+```
+
+A new trace with the chosen sampled bit, ignoring head rules.
+A valid parent still supplies its context and flags.
+
+### TracerProvider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry.rs#L50" />
+
+```rust
+pub struct TracerProvider(/* private field */);
+```
+
+Encore's tracer provider, an OpenTelemetry
+`TracerProvider` recording
+into the runtime's telemetry pipeline. Cheap to clone.
+
+Implements `Clone`, `Debug`, `TracerProvider`.
+
+### Propagator
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry.rs#L90" />
+
+```rust
+pub struct Propagator { /* private fields */ }
+```
+
+Encore's OpenTelemetry `TextMapPropagator`. It carries W3C Trace
+Context, and on extraction also reads the
+[Request Context](/rs/runtime/reqctx) fields the carrier holds. Each replaces
+the value the context had for that field; the fields the context has and
+the carrier does not hold are kept.
+
+It injects only the W3C Trace Context, so a request to a third party
+never carries Request Context fields; [`clients`](/rs/runtime/clients)
+send those to the app's own services.
+
+Implements `Clone`, `Copy`, `Debug`, `Default`, `TextMapPropagator`.
+
+## Functions
+
+### tracer_provider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry.rs#L61" />
+
+```rust
+pub fn tracer_provider() -> TracerProvider
+```
+
+Encore's tracer provider.
+
+### tracer
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry.rs#L67" />
+
+```rust
+pub fn tracer(name: impl Into<std::borrow::Cow<'static, str>>) -> Tracer
+```
+
+A [`Tracer`](#tracer) recording into Encore's pipeline with instrumentation scope
+`name`.
+
+### parse_traceparent
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry.rs#L73" />
+
+```rust
+pub fn parse_traceparent(
+    traceparent: &str,
+    tracestate: Option<&str>,
+) -> Option<encore_sdk_core::telemetry::SpanContext>
+```
+
+Parses a W3C `traceparent` header value and an optional `tracestate` into
+a remote span context. `None` for malformed input.
+
+### propagator
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry.rs#L97" />
+
+```rust
+pub fn propagator() -> Propagator
+```
+
+Encore's text map propagator. [`start`](/rs/runtime/encore-dev#start) and
+[`run`](/rs/runtime/encore-dev#run) register it as the OpenTelemetry global unless tracing
+is opted out of.

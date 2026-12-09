@@ -1,0 +1,119 @@
+---
+title: "encore.clients.aiohttp"
+toc: true
+---
+
+[`encore.clients`](/py/runtime/clients) adapter for `aiohttp`.
+
+Re-exports [`encore.clients`](/py/runtime/clients) so it can be used as a drop-in import:
+
+```python
+from encore.clients import aiohttp as clients
+
+async def invoices():
+    async with clients.service_client("billing") as billing:
+        async with billing.get("invoices") as response:
+            return await response.json()
+```
+
+Note that `aiohttp` resolves relative URLs against `base_url` using RFC 3986
+rules, so omit the leading slash: `get("invoices")` resolves to the service's
+`/invoices` path, whereas `get("/invoices")` resolves against the host root.
+
+Sessions created by [`service_client`](/py/runtime/clients-aiohttp#service_client) propagate Request Context and trace calls to
+app services under the [`encore.clients`](/py/runtime/clients) tracing policy. A custom
+`raise_for_status` callback runs before aiohttp's request-end hook, so the
+span can include body reads in the callback.
+
+To propagate context without creating client spans on your own
+`aiohttp.ClientSession`, include
+`clients.middleware`:
+
+```python
+session = aiohttp.ClientSession(middlewares=(clients.middleware,))
+```
+
+Requires `aiohttp` 3.12 or later: `pip install 'encore-dev[aiohttp]'`.
+
+## Classes
+
+### ClientDefault
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L110" />
+
+Re-exported from [`encore.clients.ClientDefault`](/py/runtime/clients#clientdefault).
+
+### Headers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L122" />
+
+Re-exported from [`encore.clients.Headers`](/py/runtime/clients#headers).
+
+### ResponseInfo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L171" />
+
+Re-exported from [`encore.clients.ResponseInfo`](/py/runtime/clients#responseinfo).
+
+## Exceptions
+
+### CallError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L210" />
+
+Re-exported from [`encore.clients.CallError`](/py/runtime/clients#callerror).
+
+### GraphQLRequestError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L254" />
+
+Re-exported from [`encore.clients.GraphQLRequestError`](/py/runtime/clients#graphqlrequesterror).
+
+## Functions
+
+### middleware
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/aiohttp.py#L74" />
+
+```python
+async def middleware(
+    request: aiohttp.ClientRequest,
+    handler: aiohttp.ClientHandlerType,
+) -> aiohttp.ClientResponse
+```
+
+`aiohttp` client middleware that propagates Request Context to app services.
+
+### service_client
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/aiohttp.py#L82" />
+
+```python
+def service_client(name: str, **kwargs: Any) -> aiohttp.ClientSession
+```
+
+Return an `aiohttp.ClientSession` configured for calling the service `name`.
+
+Use relative URLs without a leading slash (for example,
+`service_client("billing").get("invoices")`). Because `aiohttp` requires a
+running event loop to create a session, call this inside an async function
+such as a lifespan handler. Like [`encore.env.service`](/py/runtime/env#service), `name` must be a string
+literal called directly inside a service so Encore's static analyzer can
+detect the service dependency.
+
+**Args**
+
+- `name` (`str`): The name of the target service.
+- `**kwargs` (`Any`): Forwarded to `aiohttp.ClientSession`. Encore's middleware
+  runs after any caller-supplied session middleware and honors its
+  `traceparent`. Per-request `middlewares` replace the session
+  middleware, bypassing Encore's propagation and tracing.
+
+**Raises**
+
+- `RuntimeError`: If this process has no URL for the service `name`.
+
+### unless_not_found
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L285" />
+
+Re-exported from [`encore.clients.unless_not_found`](/py/runtime/clients#unless_not_found).
+
+## Attributes
+
+### CLIENT_DEFAULT
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L119" />
+
+Re-exported from [`encore.clients.CLIENT_DEFAULT`](/py/runtime/clients#client_default).

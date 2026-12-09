@@ -1,0 +1,10 @@
+{
+  "name": "edge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@encore.dev/sdk": "file:../../../../../sdk/ts/infra",
+    "@opentelemetry/api": "^1.9.0"
+  }
+}

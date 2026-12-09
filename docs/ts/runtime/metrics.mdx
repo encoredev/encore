@@ -1,22 +1,90 @@
 ---
-title: encore.dev/metrics
-lang: ts
+title: "@encore.dev/sdk/metrics"
 toc: true
 ---
+
+Application metrics: counters, up-down counters, histograms, and gauges.
+
+Declare metrics at module level and record to them wherever the measured
+event occurs. A metric's JSDoc comment is used as its description (falling
+back to the `description` option):
+
+```typescript
+import { Counter, Histogram } from "@encore.dev/sdk/metrics";
+
+export const ordersPlaced = new Counter("orders_placed", { unit: "{order}" });
+export const uploadSize = new Histogram("upload_size", {
+  unit: "By",
+  buckets: [1024, 65536, 1048576]
+});
+
+ordersPlaced.increment();
+uploadSize.record(2048);
+```
+
+Each metric is backed by an OpenTelemetry Metrics API (`@opentelemetry/api`)
+instrument on the `encore.sdk` meter, created lazily on first use and exported
+through Encore's meter provider regardless of any global provider.
+Service-scoped metrics are exported with their service name as a prefix
+(e.g. `orders_placed` in service `shop` is exported as `shop.orders_placed`).
+Custom OpenTelemetry instruments created via `meterProvider().getMeter(...)`
+— such as observable instruments — are exported alongside Encore metrics.
+
+Use the `scope` option (as a string literal) to control which services can
+record to a metric:
+- `"service"` (default): owned by the declaring service alone.
+- `"shared"`: shared across services, with each recording service tracked.
+- `"global"`: app-wide and recordable from any code without usage tracking.
+
+`export const signups = new Counter("signups", { scope: "shared" })`
+
+Use the `*Group` classes to attach typed labels as metric attributes:
+
+```typescript
+import { CounterGroup } from "@encore.dev/sdk/metrics";
+
+interface Outcome {
+  method: string;
+  status: number;
+}
+
+export const requests = new CounterGroup<Outcome>("requests_handled");
+
+requests.with({ method: "GET", status: 200 }).increment();
+```
+
+Like shared secrets, a shared or global metric is declared once in the app.
+Other services record to it by importing the declaration, or (for example,
+across languages) by binding it by name with `named(...)`, which inherits the
+declaration's scope, unit, description, and buckets. Bound metrics are
+exported as declared without a service prefix:
+
+```typescript
+import { CounterGroup } from "@encore.dev/sdk/metrics";
+
+const served = CounterGroup.named<Served>("greetings.served");
+```
+
+To pass a metric handle to helper functions or other modules, pass `ref()`
+(calling `ref()` counts as recording to the metric).
 
 ## Classes
 
 <!-- symbol-start: Counter -->
-### Counter <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L71" />
+### Counter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L205" />
 
-A Counter tracks cumulative values that only increase.
-Use counters for metrics like request counts, errors, etc.
+A monotonically increasing metric for counting occurrences or totals.
+Scoped to the declaring service by default.
 
 #### Constructors
 
-##### Constructor <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L77" />
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L210" />
 
-`new Counter(name, cfg?): Counter`
+`new Counter(name, opts?): Counter`
+
+Declares a counter named `name`.
 
 ###### Parameters
 
@@ -24,9 +92,9 @@ Use counters for metrics like request counts, errors, etc.
 
 `string`
 
-###### cfg?
+###### opts?
 
-[`MetricConfig`](#metricconfig)
+[`MetricOptions`](#metricoptions)
 
 ###### Returns
 
@@ -34,25 +102,63 @@ Use counters for metrics like request counts, errors, etc.
 
 #### Methods
 
-##### increment() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L87" />
+##### add()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L225" />
 
-`increment(value?): void`
+`add(n): void`
 
-Increment the counter by the given value (default 1).
+Adds `n` to the counter. Negative values are ignored.
 
 ###### Parameters
 
-###### value?
+###### n
 
-`number` = `1`
+`number`
 
 ###### Returns
 
 `void`
 
-##### ref() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L116" />
+##### increment()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L220" />
 
-`ref(): Counter`
+`increment(): void`
+
+Increments the counter by 1.
+
+###### Returns
+
+`void`
+
+##### ref()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L230" />
+
+`ref(): this`
+
+Returns this counter handle so it can be passed to other code.
+
+###### Returns
+
+`this`
+
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L215" />
+
+`static named<N>(name): Counter`
+
+Binds to a shared or global counter declared elsewhere.
+
+###### Type Parameters
+
+###### N
+
+`N` *extends* `string`
+
+###### Parameters
+
+###### name
+
+`StringLiteral`\<`N`\>
 
 ###### Returns
 
@@ -63,25 +169,26 @@ Increment the counter by the given value (default 1).
 <!-- symbol-end -->
 
 <!-- symbol-start: CounterGroup -->
-### CounterGroup <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L128" />
+### CounterGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L345" />
 
-A CounterGroup tracks counters with labels.
-Each unique combination of label values creates a separate counter time series.
+A labeled group of [Counter](#counter) metrics keyed by `L`. Scoped to the
+declaring service by default.
 
 #### Type Parameters
 
 ##### L
 
-`L` *extends* `Record`\<keyof `L`, `string` \| `number` \| `boolean`\>
-
-The label interface (must have string/number/boolean fields)
-Note: Number values in labels are converted to integers using Math.floor().
+`L` *extends* [`Labels`](#labels)\<`L`\>
 
 #### Constructors
 
-##### Constructor <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L135" />
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L349" />
 
-`new CounterGroup<L>(name, cfg?): CounterGroup<L>`
+`new CounterGroup<L>(name, opts?): CounterGroup<L>`
+
+Declares a counter group named `name`.
 
 ###### Parameters
 
@@ -89,9 +196,9 @@ Note: Number values in labels are converted to integers using Math.floor().
 
 `string`
 
-###### cfg?
+###### opts?
 
-[`MetricConfig`](#metricconfig)
+[`MetricOptions`](#metricoptions)
 
 ###### Returns
 
@@ -99,21 +206,24 @@ Note: Number values in labels are converted to integers using Math.floor().
 
 #### Methods
 
-##### ref() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L163" />
+##### ref()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L367" />
 
-`ref(): CounterGroup<L>`
+`ref(): this`
+
+Returns this metric group handle so it can be passed to other code.
 
 ###### Returns
 
-[`CounterGroup`](#countergroup)\<`L`\>
+`this`
 
-##### with() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L146" />
+##### with()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L362" />
 
 `with(labels): Counter`
 
-Get a counter for the given label values.
-
-Note: Number values in labels are converted to integers using Math.floor().
+Returns a [Counter](#counter) bound to `labels`. Cache the returned handle on
+hot paths to avoid re-encoding the label attributes.
 
 ###### Parameters
 
@@ -125,21 +235,18 @@ Note: Number values in labels are converted to integers using Math.floor().
 
 [`Counter`](#counter)
 
-***
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L354" />
 
-<!-- symbol-end -->
+`static named<L>(name): CounterGroup<L>`
 
-<!-- symbol-start: Gauge -->
-### Gauge <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L172" />
+Binds to a shared or global counter group declared elsewhere with labels `L`.
 
-A Gauge tracks values that can go up or down.
-Use gauges for metrics like memory usage, active connections, temperature, etc.
+###### Type Parameters
 
-#### Constructors
+###### L
 
-##### Constructor <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L178" />
-
-`new Gauge(name, cfg?): Gauge`
+`L` *extends* [`Labels`](#labels)\<`L`\>
 
 ###### Parameters
 
@@ -147,9 +254,39 @@ Use gauges for metrics like memory usage, active connections, temperature, etc.
 
 `string`
 
-###### cfg?
+###### Returns
 
-[`MetricConfig`](#metricconfig)
+[`CounterGroup`](#countergroup)\<`L`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Gauge -->
+### Gauge
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L282" />
+
+A metric that records the latest instantaneous value of something. Scoped to
+the declaring service by default.
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L287" />
+
+`new Gauge(name, opts?): Gauge`
+
+Declares a gauge named `name`.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### opts?
+
+[`MetricOptions`](#metricoptions)
 
 ###### Returns
 
@@ -157,19 +294,23 @@ Use gauges for metrics like memory usage, active connections, temperature, etc.
 
 #### Methods
 
-##### ref() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L217" />
+##### ref()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L302" />
 
-`ref(): Gauge`
+`ref(): this`
+
+Returns this gauge handle so it can be passed to other code.
 
 ###### Returns
 
-[`Gauge`](#gauge)
+`this`
 
-##### set() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L188" />
+##### set()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L297" />
 
 `set(value): void`
 
-Set the gauge to the given value.
+Sets the gauge to `value`.
 
 ###### Parameters
 
@@ -181,24 +322,54 @@ Set the gauge to the given value.
 
 `void`
 
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L292" />
+
+`static named<N>(name): Gauge`
+
+Binds to a shared or global gauge declared elsewhere.
+
+###### Type Parameters
+
+###### N
+
+`N` *extends* `string`
+
+###### Parameters
+
+###### name
+
+`StringLiteral`\<`N`\>
+
+###### Returns
+
+[`Gauge`](#gauge)
+
 ***
 
 <!-- symbol-end -->
 
 <!-- symbol-start: GaugeGroup -->
-### GaugeGroup <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L222" />
+### GaugeGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L410" />
+
+A labeled group of [Gauge](#gauge) metrics keyed by `L`. Scoped to the
+declaring service by default.
 
 #### Type Parameters
 
 ##### L
 
-`L` *extends* `Record`\<keyof `L`, `string` \| `number` \| `boolean`\>
+`L` *extends* [`Labels`](#labels)\<`L`\>
 
 #### Constructors
 
-##### Constructor <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L227" />
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L414" />
 
-`new GaugeGroup<L>(name, cfg?): GaugeGroup<L>`
+`new GaugeGroup<L>(name, opts?): GaugeGroup<L>`
+
+Declares a gauge group named `name`.
 
 ###### Parameters
 
@@ -206,9 +377,9 @@ Set the gauge to the given value.
 
 `string`
 
-###### cfg?
+###### opts?
 
-[`MetricConfig`](#metricconfig)
+[`MetricOptions`](#metricoptions)
 
 ###### Returns
 
@@ -216,21 +387,24 @@ Set the gauge to the given value.
 
 #### Methods
 
-##### ref() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L255" />
+##### ref()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L432" />
 
-`ref(): GaugeGroup<L>`
+`ref(): this`
+
+Returns this metric group handle so it can be passed to other code.
 
 ###### Returns
 
-[`GaugeGroup`](#gaugegroup)\<`L`\>
+`this`
 
-##### with() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L238" />
+##### with()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L427" />
 
 `with(labels): Gauge`
 
-Get a gauge for the given label values.
-
-Note: Number values in labels are converted to integers using Math.floor().
+Returns a [Gauge](#gauge) bound to `labels`. Cache the returned handle on
+hot paths to avoid re-encoding the label attributes.
 
 ###### Parameters
 
@@ -242,12 +416,575 @@ Note: Number values in labels are converted to integers using Math.floor().
 
 [`Gauge`](#gauge)
 
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L419" />
+
+`static named<L>(name): GaugeGroup<L>`
+
+Binds to a shared or global gauge group declared elsewhere with labels `L`.
+
+###### Type Parameters
+
+###### L
+
+`L` *extends* [`Labels`](#labels)\<`L`\>
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+[`GaugeGroup`](#gaugegroup)\<`L`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Histogram -->
+### Histogram
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L311" />
+
+A metric that records the distribution of values, such as request latencies
+or upload sizes. Scoped to the declaring service by default.
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L316" />
+
+`new Histogram(name, opts?): Histogram`
+
+Declares a histogram named `name`.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### opts?
+
+[`HistogramOptions`](#histogramoptions)
+
+###### Returns
+
+[`Histogram`](#histogram)
+
+#### Methods
+
+##### record()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L326" />
+
+`record(value): void`
+
+Records `value` in the histogram.
+
+###### Parameters
+
+###### value
+
+`number`
+
+###### Returns
+
+`void`
+
+##### ref()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L331" />
+
+`ref(): this`
+
+Returns this histogram handle so it can be passed to other code.
+
+###### Returns
+
+`this`
+
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L321" />
+
+`static named<N>(name): Histogram`
+
+Binds to a shared or global histogram declared elsewhere.
+
+###### Type Parameters
+
+###### N
+
+`N` *extends* `string`
+
+###### Parameters
+
+###### name
+
+`StringLiteral`\<`N`\>
+
+###### Returns
+
+[`Histogram`](#histogram)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: HistogramGroup -->
+### HistogramGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L441" />
+
+A labeled group of [Histogram](#histogram) metrics keyed by `L`. Scoped to the
+declaring service by default.
+
+#### Type Parameters
+
+##### L
+
+`L` *extends* [`Labels`](#labels)\<`L`\>
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L445" />
+
+`new HistogramGroup<L>(name, opts?): HistogramGroup<L>`
+
+Declares a histogram group named `name`.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### opts?
+
+[`HistogramOptions`](#histogramoptions)
+
+###### Returns
+
+[`HistogramGroup`](#histogramgroup)\<`L`\>
+
+#### Methods
+
+##### ref()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L463" />
+
+`ref(): this`
+
+Returns this metric group handle so it can be passed to other code.
+
+###### Returns
+
+`this`
+
+##### with()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L458" />
+
+`with(labels): Histogram`
+
+Returns a [Histogram](#histogram) bound to `labels`. Cache the returned handle
+on hot paths to avoid re-encoding the label attributes.
+
+###### Parameters
+
+###### labels
+
+`L`
+
+###### Returns
+
+[`Histogram`](#histogram)
+
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L450" />
+
+`static named<L>(name): HistogramGroup<L>`
+
+Binds to a shared or global histogram group declared elsewhere with labels `L`.
+
+###### Type Parameters
+
+###### L
+
+`L` *extends* [`Labels`](#labels)\<`L`\>
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+[`HistogramGroup`](#histogramgroup)\<`L`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: UpDownCounter -->
+### UpDownCounter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L240" />
+
+A metric that can increase or decrease by arbitrary deltas, such as
+in-flight requests or queued jobs. Scoped to the declaring service by
+default.
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L245" />
+
+`new UpDownCounter(name, opts?): UpDownCounter`
+
+Declares an up-down counter named `name`.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### opts?
+
+[`MetricOptions`](#metricoptions)
+
+###### Returns
+
+[`UpDownCounter`](#updowncounter)
+
+#### Methods
+
+##### add()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L258" />
+
+`add(n): void`
+
+Adds `n` (positive or negative) to the counter.
+
+###### Parameters
+
+###### n
+
+`number`
+
+###### Returns
+
+`void`
+
+##### decrement()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L268" />
+
+`decrement(): void`
+
+Decrements the counter by 1.
+
+###### Returns
+
+`void`
+
+##### increment()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L263" />
+
+`increment(): void`
+
+Increments the counter by 1.
+
+###### Returns
+
+`void`
+
+##### ref()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L273" />
+
+`ref(): this`
+
+Returns this up-down counter handle so it can be passed to other code.
+
+###### Returns
+
+`this`
+
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L250" />
+
+`static named<N>(name): UpDownCounter`
+
+Binds to a shared or global up-down counter declared elsewhere.
+
+###### Type Parameters
+
+###### N
+
+`N` *extends* `string`
+
+###### Parameters
+
+###### name
+
+`StringLiteral`\<`N`\>
+
+###### Returns
+
+[`UpDownCounter`](#updowncounter)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: UpDownCounterGroup -->
+### UpDownCounterGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L376" />
+
+A labeled group of [UpDownCounter](#updowncounter) metrics keyed by `L`. Scoped to the
+declaring service by default.
+
+#### Type Parameters
+
+##### L
+
+`L` *extends* [`Labels`](#labels)\<`L`\>
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L380" />
+
+`new UpDownCounterGroup<L>(name, opts?): UpDownCounterGroup<L>`
+
+Declares an up-down counter group named `name`.
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### opts?
+
+[`MetricOptions`](#metricoptions)
+
+###### Returns
+
+[`UpDownCounterGroup`](#updowncountergroup)\<`L`\>
+
+#### Methods
+
+##### ref()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L401" />
+
+`ref(): this`
+
+Returns this metric group handle so it can be passed to other code.
+
+###### Returns
+
+`this`
+
+##### with()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L396" />
+
+`with(labels): UpDownCounter`
+
+Returns an [UpDownCounter](#updowncounter) bound to `labels`. Cache the returned
+handle on hot paths to avoid re-encoding the label attributes.
+
+###### Parameters
+
+###### labels
+
+`L`
+
+###### Returns
+
+[`UpDownCounter`](#updowncounter)
+
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L385" />
+
+`static named<L>(name): UpDownCounterGroup<L>`
+
+Binds to a shared or global up-down counter group declared elsewhere with labels `L`.
+
+###### Type Parameters
+
+###### L
+
+`L` *extends* [`Labels`](#labels)\<`L`\>
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+[`UpDownCounterGroup`](#updowncountergroup)\<`L`\>
+
 <!-- symbol-end -->
 
 ## Interfaces
 
-<!-- symbol-start: MetricConfig -->
-### MetricConfig <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/metrics/mod.ts#L41" />
+<!-- symbol-start: HistogramOptions -->
+### HistogramOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L105" />
+
+Options for declaring a histogram metric.
+
+#### Extends
+
+- [`MetricOptions`](#metricoptions)
+
+#### Properties
+
+##### buckets?
+
+`optional buckets?: number[]`
+
+Strictly increasing upper bounds for histogram buckets. Each recorded value
+falls into the first bucket whose bound is greater than or equal to it (or
+the overflow bucket above the last bound). Uses OpenTelemetry defaults when
+omitted.
+
+##### description?
+
+`optional description?: string`
+
+Human-readable description used when the declaration has no JSDoc comment.
+
+###### Inherited from
+
+[`MetricOptions`](#metricoptions).[`description`](#description-1)
+
+##### scope?
+
+`optional scope?: "service" | "shared" | "global"`
+
+Controls which services can record to this metric. Must be a string
+literal:
+- `"service"` (default): only the declaring service; exported as
+  `<service>.<name>`.
+- `"shared"`: any service, with each recording service tracked; exported
+  as declared.
+- `"global"`: any code, untracked; exported as declared.
+
+###### Inherited from
+
+[`MetricOptions`](#metricoptions).[`scope`](#scope-1)
+
+##### tags?
+
+`optional tags?: Record<string, string>`
+
+Static string-literal tags that classify the metric for policy checks
+(e.g. `{data: "pci"}`). Keys and values may contain lowercase letters,
+digits, `_`, and `-`, up to 63 characters. Keys must start with a letter
+and cannot start with the reserved prefix `encore`. At most 32 tags.
+
+###### Inherited from
+
+[`MetricOptions`](#metricoptions).[`tags`](#tags-1)
+
+##### unit?
+
+`optional unit?: string`
+
+Unit of measurement using [UCUM](https://ucum.org/ucum) syntax (e.g. `"s"`, `"By"`, `"{request}"`).
+
+###### Inherited from
+
+[`MetricOptions`](#metricoptions).[`unit`](#unit-1)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MetricOptions -->
+### MetricOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L80" />
+
+Common options for declaring a metric.
+
+#### Extended by
+
+- [`HistogramOptions`](#histogramoptions)
+
+#### Properties
+
+##### description?
+
+`optional description?: string`
+
+Human-readable description used when the declaration has no JSDoc comment.
+
+##### scope?
+
+`optional scope?: "service" | "shared" | "global"`
+
+Controls which services can record to this metric. Must be a string
+literal:
+- `"service"` (default): only the declaring service; exported as
+  `<service>.<name>`.
+- `"shared"`: any service, with each recording service tracked; exported
+  as declared.
+- `"global"`: any code, untracked; exported as declared.
+
+##### tags?
+
+`optional tags?: Record<string, string>`
+
+Static string-literal tags that classify the metric for policy checks
+(e.g. `{data: "pci"}`). Keys and values may contain lowercase letters,
+digits, `_`, and `-`, up to 63 characters. Keys must start with a letter
+and cannot start with the reserved prefix `encore`. At most 32 tags.
+
+##### unit?
+
+`optional unit?: string`
+
+Unit of measurement using [UCUM](https://ucum.org/ucum) syntax (e.g. `"s"`, `"By"`, `"{request}"`).
+
+<!-- symbol-end -->
+
+## Type Aliases
+
+<!-- symbol-start: Labels -->
+### Labels
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L121" />
+
+`type Labels<L> = { [K in keyof L]: string | number | boolean }`
+
+Label type for a metric group: an interface or type whose fields are strings,
+numbers, or booleans. Field names are converted to `snake_case` attribute
+keys, and numbers are floored to integers (`Math.floor`, so `200.7` becomes
+`200`).
+
+#### Type Parameters
+
+##### L
+
+`L`
+
+<!-- symbol-end -->
+
+## References
+
+<!-- symbol-start: meterProvider -->
+### meterProvider
+
+Re-exports [meterProvider](/ts/runtime/encore-dev#meterprovider-1)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MeterProvider -->
+### MeterProvider
+
+Re-exports [MeterProvider](/ts/runtime/encore-dev#meterprovider)
 
 
 <!-- symbol-end -->

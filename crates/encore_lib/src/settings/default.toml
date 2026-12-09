@@ -1,0 +1,312 @@
+# Built-in default settings for the Encore tooling.
+#
+# Every value here is overridden by user settings
+# (`<config_dir>/encore/settings.toml`, `<config_dir>/encore/settings.d/*.toml`)
+# and then by app settings (`<app-root>/.encore/settings.toml`).
+
+[run]
+# The services to run when `encore run` is not given a `--services` flag. A
+# service-set expression (see the svcset language); "all()" runs every service.
+default-services = "all()"
+
+# Whether `encore run` watches the source tree and live-reloads (re-parses,
+# re-builds, and restarts the services that changed) on file changes. The
+# `--watch[=bool]` flag overrides this per run. Changes to files ignored by
+# `.gitignore` / `.encoreignore` never trigger a reload.
+watch = true
+
+# The address of `encore run`'s app port: an interface, or an interface and a
+# port ("host" / "host:port" / ":port"). The `--listen` and `--port` flags
+# override this per run, and a port in `--listen` wins over `--port`.
+#
+# The app port serves every service, gateway and frontend of the app by name:
+# `http://<name>.localhost:4000` reaches the one named whole, and a service or
+# gateway is also at `http://localhost:4000/<name>/`, where `*.localhost` does
+# not resolve and from other machines. `http://localhost:4000/` lists them.
+# Gateways have no ports of their own. Each frontend also keeps a port of its
+# own, the first free one after this one, as a fallback.
+#
+# The port is fixed by default because the app's URLs are user-facing: they
+# are what browsers key cookies and bookmarks to, and what a frontend is
+# configured to call. A port that moved every run would invalidate all of
+# those. The cost is that two apps running at once collide on it — the run
+# says so, and serves on a port of its own instead. Set port 0 to have the OS
+# assign a free port each run instead, accepting a URL that changes.
+#
+# The default binds loopback only, so the app is reachable from this machine
+# alone. Bind a wildcard interface to expose it to your network — e.g.
+# "0.0.0.0:4000" for IPv4, "[::]:4000" for IPv6. Local runs have permissive
+# CORS and no gateway authentication, and the app port reaches every service,
+# so only do that on networks you trust.
+listen = "127.0.0.1:4000"
+
+[run.dashboard]
+# Whether to open the local development dashboard in a browser on `encore run`.
+# One of: "auto", "always", "never".
+browser = "auto"
+
+# Trace sampling. By default every trace is recorded, as in v1; the local
+# receiver writes every recorded trace directly to the local store.
+#
+#   head.ratio  How many new traces to record at all, 0 to 1. Decided once
+#               per trace where it starts and followed by every service. A
+#               trace that isn't recorded has no spans; its log records are
+#               still exported.
+#   head.rule   A ratio for the traces starting at one service (`service`),
+#               endpoint (`service` and `endpoint`), topic (`topic`) or
+#               subscription (`topic` and `subscription`), over `ratio`.
+#               The most specific matching rule wins: an endpoint's over its
+#               service's, a subscription's over its topic's.
+#
+# [run.telemetry.sampling.head]
+# ratio = 1.0
+#
+# [[run.telemetry.sampling.head.rule]]
+# service = "users"
+# endpoint = "Health"
+# ratio = 0.0               # never a health check
+#
+# [[run.telemetry.sampling.head.rule]]
+# service = "users"
+# ratio = 0.5               # half of the rest of users
+#
+# [[run.telemetry.sampling.head.rule]]
+# topic = "signups"
+# subscription = "welcome"
+# ratio = 0.1
+
+# [test]
+# How many services `encore test` runs tests for in parallel when deriving
+# per-service commands. Defaults to the number of available CPUs; the
+# `--concurrency` flag overrides it per invocation.
+#
+# concurrency = 4
+
+# Service-set aliases: shorthand names usable anywhere a service-set expression
+# is accepted (`--services` and `run.default-services`). Each key is an alias,
+# each value the expression it expands to. Aliases may reference other aliases.
+#
+# [svcset-aliases]
+# critical = "users | billing"
+# workers  = "glob:\"*_worker\""
+
+# Local Postgres drivers used by `encore run` to provision SQL databases.
+#
+# `postgres.default-driver` names a [postgres.driver.<name>] section to use.
+# When it is unset (the default), Encore uses an implicit Docker driver, so a
+# stock application needs no settings here.
+#
+# postgres.default-driver = "local"
+#
+# Each [postgres.driver.<name>] section has a `type`:
+#   - "docker":   run a local Postgres container via Docker (no other settings).
+#   - "external": connect to an already-running cluster. Requires `host`; the
+#                 `database`, `superuser-username`, and `superuser-password`
+#                 settings are optional and default to "postgres". `sslmode`
+#                 is "disable" (the default) or "require", which connects with
+#                 TLS without checking the server's certificate.
+#
+# [postgres.driver.local]
+# type = "docker"
+#
+# [postgres.driver.prod-mirror]
+# type = "external"
+# host = "db.example.com:5432"
+# superuser-username = "postgres"
+# superuser-password = "secret"
+# sslmode = "require"
+
+# The local Redis server `encore run` hosts for the app's Redis databases.
+#
+# `redis.max-memory` bounds what its data may take up in memory, by the
+# server's own estimate of its keys' sizes (actual memory use is somewhat
+# higher). Past it, the keys written least recently are evicted, as a deployed
+# cache's would be. A persistent Redis database's keys are never evicted: the
+# server keeps them on disk, and holds in memory only those in use or not yet
+# written there. Bytes, or a size with a KiB, MiB or GiB suffix; 0 for no limit.
+# Defaults to 1GiB. One server serves every run of an app in a namespace, and
+# it keeps the limit of the run that started it.
+#
+# [redis]
+# max-memory = "1GiB"
+
+# The local ClickHouse server `encore run` hosts for the app's ClickHouse
+# databases: one per app and infra namespace, started on first use.
+#
+# `clickhouse.driver` says how it is run:
+#   - "native": the single ClickHouse binary (`clickhouse server`), from
+#               ENCORE_CLICKHOUSE_BIN, else the `clickhouse` component, else
+#               `clickhouse` on the PATH. The default, except on Windows.
+#   - "docker": Encore's ClickHouse image, `encoredotdev/clickhouse`, in Docker.
+#               The default on Windows.
+#
+# [clickhouse]
+# driver = "native"
+
+# The Pub/Sub broker `encore run` puts the app's topics on.
+#
+# `pubsub.default-broker` names a [pubsub.broker.<name>] section to use. When
+# it is unset (the default), the run serves the topics from a broker of its
+# own, which the dashboard and `encore pubsub` can inspect and drive.
+#
+# pubsub.default-broker = "team-nsq"
+#
+# Each [pubsub.broker.<name>] section has a `type`:
+#   - "local": the run's own broker (no other settings).
+#   - "nsq":   an NSQ Encore doesn't run. `hosts` lists its nsqds
+#              ("host[:port]", port 4150 by default) or the nsqlookupds that
+#              know of them ("http://host[:port]", port 4161 by default).
+#              A topic is the topic of the same name there, and a
+#              subscription the topic's channel of the same name;
+#              `topic-prefix` puts something in front of each topic's name.
+#
+# Encore doesn't manage a topic on an external NSQ: the dashboard and
+# `encore pubsub` refuse it, and every infra namespace and checkout sharing
+# the NSQ shares its topics and channels. Messages are Encore's envelope when
+# Encore publishes them; one that isn't (from a service not built with
+# Encore) is delivered with the whole message as its body. NSQ doesn't
+# deliver an ordered topic's messages in order, as the run's own broker does:
+# the run warns of each ordered topic on one. `encore test` ignores this
+# setting: a test's topics are its own.
+#
+# [pubsub.broker.team-nsq]
+# type = "nsq"
+# hosts = ["nsq-a:4150", "nsq-b:4150"]
+# topic-prefix = "myapp."
+
+# Infra namespaces: what an app's local data — its databases, Redis data,
+# objects and Pub/Sub messages — is divided by. Each checkout has one of its
+# own, named after it, so a new worktree or jj workspace gets a new namespace.
+#
+# `namespaces.fork` says whether a new namespace starts as a fork of the app's
+# `default` namespace: its Postgres databases, Redis data and objects copied,
+# copy-on-write, the first time it is used, rather than empty. Pub/Sub messages
+# are not copied. Forking needs the native Postgres driver. `encore namespace
+# fork` and `encore namespace empty` act on one namespace whatever this says.
+[namespaces]
+fork = true
+
+# The secret values `encore run`, `encore test` and `encore exec` give the app.
+#
+# `secrets.cloud` says whether they include the values the team shares on
+# Encore Cloud (`encore secret set --type local`), fetched with this machine's
+# login, under the ones in the app's `secrets.user.toml`. Turned off, the file
+# is the only source, and nothing warns that Encore Cloud could not be reached:
+# for a machine that is never logged in, such as CI that writes the file itself.
+[secrets]
+cloud = true
+
+# Bug reports: agents report problems with Encore itself to the Encore team
+# with the MCP server's `bug_report` tool, and the daemon follows the reports
+# to their fixes. false turns that off: the MCP server has no bug report
+# tools, nothing is filed, and Encore Cloud isn't asked about earlier
+# reports. In an app's settings, it turns them off for that app only.
+[bug-reports]
+enabled = true
+
+# Re-map infrastructure resources to external providers.
+#
+# By default `encore run` backs every resource with a local emulator. The
+# [resources.<kind>] tables override an individual resource — addressed by its
+# Encore name — with a "resource URI" whose scheme picks the provider. Resources
+# not listed here keep using the local emulator.
+#
+# Query-string options carry provider settings. An option value of the form
+# `$NAME` or `${NAME}` is an environment-variable reference; secret options
+# (`secret_access_key`, `password`) must be such a reference (no inline secrets).
+# When credentials are omitted, the provider's default chain is used (AWS
+# env/profile, GCP Application Default Credentials).
+#
+# Object-storage buckets ([resources.objects]):
+#   gs://CLOUD_BUCKET    GCS. Options: endpoint, anonymous, key_prefix, public_base_url
+#   s3://CLOUD_BUCKET    S3.  Options: region (required), endpoint (for S3-compatible
+#                             providers like R2/MinIO), key_prefix, public_base_url,
+#                             access_key_id, secret_access_key, force_path_style
+#                             (true: address buckets by path, as MinIO behind a
+#                             host name needs)
+#
+# [resources.objects]
+# foo    = "gs://my-foo"
+# images = "s3://my-images?region=us-west-2"
+# backup = "s3://bkt?region=auto&endpoint=https://acct.r2.cloudflarestorage.com&access_key_id=$R2_KEY&secret_access_key=$R2_SECRET"
+# files  = "s3://files?region=us-east-1&endpoint=http://minio:9000&force_path_style=true"
+#
+# Postgres databases ([resources.postgres]):
+#   postgres://HOST[:PORT]/DBNAME  External Postgres. Options: user, password
+#                                  ($ENV ref), sslmode ("disable" or "require").
+#
+# [resources.postgres]
+# users = "postgres://db.example.com:5432/users_prod?user=app&password=$DB_PASS"
+#
+# Pub/Sub topics ([resources.pubsub]), on an NSQ Encore doesn't run. A topic
+# listed here goes there whatever `pubsub.default-broker` says:
+#   nsq://HOST[:PORT][,HOST[:PORT]...]         nsqds (port 4150 by default)
+#   nsqlookupd://HOST[:PORT][,HOST[:PORT]...]  the nsqds these nsqlookupds
+#                                              know of (port 4161 by default)
+#   Options: topic (its name on the broker; the Encore name by default).
+# Each of the topic's subscriptions is its channel of the same name.
+#
+# [resources.pubsub]
+# order-events = "nsq://localhost:4150"
+# signups      = "nsq://nsq-a:4150,nsq-b:4150"
+# audit        = "nsqlookupd://localhost:4161"
+# payments     = "nsq://localhost:4150?topic=payments_v2"
+
+# The optional integrations `encore build` compiles into an app's runtime, when
+# `--include` is not given: "all", "none", or a list of "category:name":
+#
+#   cloud:aws  S3 buckets, SNS/SQS Pub/Sub, CloudWatch metrics
+#   cloud:gcp  GCS buckets, GCP Pub/Sub, Cloud Monitoring metrics
+#
+# A build leaving one out compiles faster, and an app it is deployed with that
+# needs it logs an error and treats the resources as unconfigured. Only Rust
+# services compile them in; the other languages' runtimes ship with them all.
+[build]
+include = ["all"]
+
+# Which agent instruction files `encore app new` and `encore app init` write
+# when `--llm-rules` is not given. A list of: "agentsmd", "cursor",
+# "claudecode", "vscode", "zed" — or "none".
+#
+# Unset means none: instruction files nobody asked for are a surprising side
+# effect of "make me an app", and the convention a repository follows is the
+# repository's to choose. Set this once if you always want them; `--llm-rules`
+# overrides it per run, and "none" turns it off.
+#
+# [bootstrap]
+# llm-rules = ["agentsmd", "cursor"]
+
+# Coding agents of your own for `encore migrate`, beside the ACP registry's:
+# a command that speaks the Agent Client Protocol on stdin and stdout. One with
+# a registry agent's id (e.g. "claude-acp") takes its place.
+#
+# [migrate.agents.my-agent]
+# name = "My agent"
+# command = "my-agent"         # a path, or a name looked up on PATH
+# args = ["--acp"]
+# env = { MY_AGENT_MODE = "fast" }
+
+# Encore's optional components: the parts installed apart from the CLI, such
+# as the Postgres local databases run on, its extensions, and each language's
+# runtime (`encore component ls`). This version of Encore pins each one's
+# version, and keeps them in one store shared by every installed version.
+#
+#   auto-install       Whether something that needs a component that isn't
+#                      installed (a database starting, a service building)
+#                      installs it, and whether the daemon fetches what an app
+#                      needs as soon as it parses it. When false, it fails
+#                      instead, saying what to run: `encore component add`.
+#   keep-unused-days   How long `encore component prune`, and the daemon once
+#                      a day, keep a version this version of Encore doesn't use
+#                      and no database cluster runs on, after its last use:
+#                      another installed version of Encore may use it.
+#   dir                Where components are kept. Defaults to
+#                      `encore/components` in the user's data directory
+#                      (ENCORE_COMPONENTS_DIR overrides it).
+#   url                Where they are downloaded from, for a mirror
+#                      (ENCORE_COMPONENTS_URL overrides it).
+[components]
+auto-install = true
+keep-unused-days = 30
+# dir = "/path/to/components"
+# url = "https://storage.googleapis.com/encore-optional/v2"

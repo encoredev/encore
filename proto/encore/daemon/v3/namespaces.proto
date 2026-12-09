@@ -1,0 +1,112 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+
+// Namespaces are an app's infra namespaces: what its local data — its
+// databases, Redis data, objects and Pub/Sub messages — is divided by. Each
+// workspace has one, its name unless the workspace sets another, so a new git
+// worktree or jj workspace gets a namespace of its own.
+//
+// A new namespace is a fork of the app's `default` namespace: the first time
+// it is used, its Postgres databases, Redis data and objects begin as a copy
+// of the parent's, which shares storage with it until either side writes, and
+// are its own from then on. Pub/Sub messages are not copied. Forking needs the
+// native Postgres driver; the `namespaces.fork` setting turns it off.
+//
+// A request names the app with its WorkspaceRef, and the namespace with the
+// ref's `namespace`: the workspace's own when that is empty.
+service Namespaces {
+  // List lists the app's namespaces.
+  rpc List(ListNamespacesRequest) returns (ListNamespacesResponse);
+
+  // Fork makes a namespace a fork of another of the app's, as it is now. One
+  // that has data is forked over only when asked to (`replace`), and its data
+  // is gone then even if the fork fails. The sessions of the workspaces that
+  // use it are stopped first. FAILED_PRECONDITION when something else still
+  // uses it, such as a connection to its database, or the app's Postgres
+  // driver can't fork.
+  rpc Fork(ForkNamespaceRequest) returns (ForkNamespaceResponse);
+
+  // Empty removes what a namespace holds, Pub/Sub messages included, and
+  // keeps it empty: it is not forked on its next use. The sessions of the
+  // workspaces that use it are stopped first.
+  rpc Empty(EmptyNamespaceRequest) returns (EmptyNamespaceResponse);
+
+  // Delete removes a namespace: what it holds, and the record of it, so that
+  // it is a new namespace if it is used again. Forks of it keep their data.
+  // FAILED_PRECONDITION while a session of a workspace that uses it is open.
+  // The namespace has to be named: it is never the workspace's own by
+  // default.
+  rpc Delete(DeleteNamespaceRequest) returns (DeleteNamespaceResponse);
+}
+
+message ListNamespacesRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ListNamespacesResponse {
+  // Sorted by name.
+  repeated Namespace namespaces = 1;
+}
+
+message Namespace {
+  string name = 1;
+  // The namespace it was forked from; empty when it wasn't.
+  string parent = 2;
+  // When it was forked; 0 when it wasn't.
+  uint64 forked_unix_ms = 3;
+  // The app's workspaces whose namespace it is, by name. Empty for one no
+  // workspace uses any more, as namespaces are left behind by worktrees that
+  // are gone.
+  repeated string workspaces = 4;
+  // Whether a session of one of those workspaces is open.
+  bool open = 5;
+  // Whether the daemon has recorded it. A namespace with data from before
+  // namespaces were recorded, unused since, is listed for its data alone.
+  bool recorded = 6;
+}
+
+message ForkNamespaceRequest {
+  // The app, and in `namespace` the namespace to fork into.
+  WorkspaceRef workspace = 1;
+  // The namespace to fork from.
+  string parent = 2;
+  // Fork over a namespace that has data.
+  bool replace = 3;
+}
+
+message ForkNamespaceResponse {
+  // The namespace forked into.
+  string namespace = 1;
+  string parent = 2;
+  // What the parent had to copy: a Postgres cluster, Redis data, buckets.
+  bool postgres = 3;
+  bool redis = 4;
+  uint32 buckets = 5;
+  uint64 took_ms = 6;
+  // The sessions stopped first, by id.
+  repeated string stopped_sessions = 7;
+  // Whether the parent had a ClickHouse server to copy.
+  bool clickhouse = 8;
+}
+
+message EmptyNamespaceRequest {
+  // The app, and in `namespace` the namespace to empty.
+  WorkspaceRef workspace = 1;
+}
+
+message EmptyNamespaceResponse {
+  // The namespace emptied.
+  string namespace = 1;
+  // The sessions stopped first, by id.
+  repeated string stopped_sessions = 2;
+}
+
+message DeleteNamespaceRequest {
+  // The app, and in `namespace` the namespace to delete, which is required.
+  WorkspaceRef workspace = 1;
+}
+
+message DeleteNamespaceResponse {}

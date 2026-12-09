@@ -1,24 +1,62 @@
 name: CI
 
-# Every job runs on a Blacksmith runner (like the Latest Release workflow):
-# 8 vCPUs everywhere except the TS runtime docs check, which gets 4. The
-# cache steps stay as they are: on Blacksmith runners actions/cache, and the
-# caching built into actions/setup-go/-node, transparently use Blacksmith's
-# colocated cache.
-
 on:
   push:
+    # main is Encore v1's, whose own workflows run there.
     branches:
-      - main
-      - v1
+      - v2
+  # PRs to any branch, so a PR stacked on another one is checked too.
   pull_request:
-    branches:
-      - main
-      - v1
-  schedule:
-    - cron: "30 2 * * *" # Every night at 2:30am UTC (if you change this schedule, also change the if statement in the test steps)
 
 jobs:
+  # See DEVELOPING.md#adding-workspace-dependencies-to-published-crates.
+  rust-sdk-publishing:
+    name: "Rust SDK publishing"
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      # The validation builds its staged copy in this target/ (below), so that
+      # the crates.io dependencies' builds are kept from run to run.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: rust-sdk-publishing
+      - name: Check publication dependency order
+        run: cargo run --locked -p xtask -- rust-release plan
+      - name: Test release validation
+        run: cargo test --locked -p xtask rust_release::tests
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev cmake pkg-config libssl-dev
+      - uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          version: "36.0"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify archives and standalone SDK consumer
+        # Exercise coordinated prerelease versions without publishing.
+        run: cargo run --locked -p xtask -- rust-release validate --version 0.0.0-dev.0
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+  rust-sdk-protos:
+    name: "Rust SDK generated protobuf types"
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          version: "36.0"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check generated Rust SDK types
+        run: cargo xtask generate-sdk-protos --check
+
   build:
     name: "Build"
     runs-on: blacksmith-8vcpu-ubuntu-2404
@@ -66,7 +104,7 @@ jobs:
           cache-dependency-path: "encr.dev/go.sum"
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
       - name: Install Protoc
@@ -85,25 +123,12 @@ jobs:
             target/
           key: ${{ runner.os }}-cargo
 
-      - name: Install encore-go
-        run: |
-          URL=$(curl -s https://api.github.com/repos/encoredev/go/releases/latest | grep "browser_download_url.*linux_x86-64.tar.gz" | cut -d : -f 2,3 | tr -d \" | tr -d '[:space:]')
-          curl --fail -L -o encore-go.tar.gz $URL && tar -C . -xzf ./encore-go.tar.gz
-
-      - name: Install tsparser
-        run: cargo install --path encr.dev/tsparser --force --debug
-
       # If we're not running on a schedule, we only want to run tests on changed code
       - name: Run tests on changed code on the CLI
         run: cd encr.dev && go test -short -tags=dev_build 2>&1 ./...
         if: github.event.schedule != '30 2 * * *'
         env:
-          ENCORE_GOROOT: ${{ github.workspace }}/encore-go
           ENCORE_RUNTIMES_PATH: ${{ github.workspace }}/encr.dev/runtimes
-
-      - name: Run tests on changed runtime code
-        run: cd encr.dev/runtimes/go && go test -short -tags=dev_build ./...
-        if: github.event.schedule != '30 2 * * *'
 
       # Each night we want to run all tests multiple times to catch any flaky tests
       # We will shuffle the order in which tests are run and run them 25 times looking
@@ -113,94 +138,6 @@ jobs:
         run: cd encr.dev && go test -v --count=5 -failfast -shuffle=on -timeout=30m -tags=dev_build ./...
         if: github.event.schedule == '30 2 * * *'
         env:
-          ENCORE_GOROOT: ${{ github.workspace }}/encore-go
-          ENCORE_RUNTIMES_PATH: ${{ github.workspace }}/encr.dev/runtimes
-
-      - name: Run all tests multiple times on the runtime
-        run: cd encr.dev/runtimes/go && go test -v --count=5 -failfast -shuffle=on -timeout=30m -tags=dev_build ./...
-        if: github.event.schedule == '30 2 * * *'
-
-      - name: Report Nightly Failure
-        uses: ravsamhq/notify-slack-action@bca2d7f5660b833a27bda4f6b8bef389ebfefd25
-        if: ${{ failure() && github.event.schedule == '30 2 * * *' }}
-        with:
-          status: ${{ job.status }} # required
-          notification_title: "{workflow} has {status_message}"
-          message_format: "{emoji} *{workflow}* {status_message} in <{repo_url}|{repo}>"
-          footer: "Linked Repo <{repo_url}|{repo}> | <{workflow_url}|View Workflow>"
-        env:
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_ALERT_WEBHOOK_URL }} # required
-
-  test-e2e:
-    name: "Test e2e"
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: encr.dev
-
-      - name: Set up Node
-        uses: actions/setup-node@v3
-
-      - name: Set up Go
-        uses: actions/setup-go@v4
-        with:
-          go-version-file: "encr.dev/go.mod"
-          check-latest: true
-          cache-dependency-path: "encr.dev/go.sum"
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable
-      - name: Install Protoc
-        uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
-        with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Set up cargo cache
-        uses: actions/cache@v3
-        continue-on-error: false
-        with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo
-
-      - name: Install encore-go
-        run: |
-          URL=$(curl -s https://api.github.com/repos/encoredev/go/releases/latest | grep "browser_download_url.*linux_x86-64.tar.gz" | cut -d : -f 2,3 | tr -d \" | tr -d '[:space:]')
-          curl --fail -L -o encore-go.tar.gz $URL && tar -C . -xzf ./encore-go.tar.gz
-
-      - name: Install tsparser
-        run: cargo install --path encr.dev/tsparser --force --debug
-
-      - name: Install tsbundler
-        run: cd encr.dev && go install ./cli/cmd/tsbundler-encore
-
-      - name: Build jsruntime
-        run: cd encr.dev && go run ./pkg/encorebuild/cmd/build-local-binary encore-runtime.node
-
-      # If we're not running on a schedule, we only want to run tests on changed code
-      - name: Run tests on changed code on the CLI
-        run: cd encr.dev && go test -short -tags=e2e 2>&1 ./e2e-tests
-        if: github.event.schedule != '30 2 * * *'
-        env:
-          ENCORE_GOROOT: ${{ github.workspace }}/encore-go
-          ENCORE_RUNTIMES_PATH: ${{ github.workspace }}/encr.dev/runtimes
-
-      # Each night we want to run all tests multiple times to catch any flaky tests
-      # We will shuffle the order in which tests are run and run them 25 times looking
-      # for failures. We will also fail fast so that we don't waste time running tests
-      # that are already failing.
-      - name: Run all tests multiple times on the CLI
-        run: cd encr.dev && go test -v --count=5 -failfast -shuffle=on -timeout=30m -tags=e2e ./e2e-tests
-        if: github.event.schedule == '30 2 * * *'
-        env:
-          ENCORE_GOROOT: ${{ github.workspace }}/encore-go
           ENCORE_RUNTIMES_PATH: ${{ github.workspace }}/encr.dev/runtimes
 
       - name: Report Nightly Failure
@@ -252,88 +189,429 @@ jobs:
 
   rust_core:
     name: "Test core runtime"
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-16vcpu-ubuntu-2404
     steps:
       - name: Checkout codebase
         uses: actions/checkout@v4
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - name: Install Protoc
+        uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      # The Go parser's golden tests compare it with go/parser and
+      # go/packages, so the Go they run must be the one go.mod names: the
+      # runner's own is another release, which parses and lists otherwise.
+      - name: Set up Go
+        uses: actions/setup-go@v4
+        with:
+          go-version-file: "go.mod"
+          cache: false
+      # The dependencies' build, keyed by the toolchain and Cargo.lock, so it
+      # follows them. (actions/cache under one fixed key kept the first build
+      # ever saved there, and failed to save over it, after minutes of
+      # compressing, on every run.)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: core-runtime
+      # The protoc plugins the client generators run (encore_parser ADR 0019),
+      # built from their pinned releases and staged where encore_clientgen's
+      # tests find them: protoc-gen-es runs on Node.js, protoc-gen-py on the
+      # runner's Python (3.11 or later).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Stage the protoc plugin components
+        run: cargo xtask stage-components
+        env:
+          ENCORE_COMPONENTS_DIR: ${{ runner.temp }}/components
+      - uses: taiki-e/install-action@nextest
+      - name: Run test
+        # axum-hello-world is an example app whose tests run under
+        # `encore test`, which gives each its runtime config and resources.
+        # The imported PostgreSQL suite requires its own database fixture on
+        # port 5433. Keep it out of this job, as in workspace.default-members.
+        run: >-
+          cargo nextest run --workspace --no-fail-fast
+          --exclude axum-hello-world
+          --exclude codegen
+          --exclude postgres
+          --exclude postgres-derive
+          --exclude postgres-derive-test
+          --exclude encore-postgres-native-tls
+          --exclude postgres-openssl
+          --exclude encore-postgres-protocol
+          --exclude encore-postgres-rustls
+          --exclude postgres-types
+          --exclude encore-tokio-postgres
+        env:
+          CARGO_TERM_COLOR: always
+          ENCORE_COMPONENTS_DIR: ${{ runner.temp }}/components
+
+  # rustfmt and clippy, beside the tests rather than after them: clippy
+  # checks rather than builds, so it shares no build with them anyway.
+  rust_lint:
+    name: "Lint core runtime"
+    runs-on: blacksmith-16vcpu-ubuntu-2404
+    steps:
+      - name: Checkout codebase
+        uses: actions/checkout@v4
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
           components: rustfmt,clippy
+      - name: Run rustfmt
+        run: cargo fmt --all --check
       - name: Install Protoc
         uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Set up cargo cache
-        uses: actions/cache@v3
-        continue-on-error: false
+      # As the tests': the build scripts clippy runs are theirs.
+      - name: Set up Go
+        uses: actions/setup-go@v4
         with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo
-      - uses: taiki-e/install-action@nextest
-      - name: Run test
-        run: cargo nextest run
-        env:
-          CARGO_TERM_COLOR: always
-      - name: Run rustfmt
-        run: cargo fmt --all --check
+          go-version-file: "go.mod"
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: core-lint
       - name: Run clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
 
-  ts_runtime_docs:
-    name: "Verify TS runtime docs in sync"
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+  # tests/conformance/grpc-clients: the gRPC client Encore generates in each
+  # language, driven against grpc-go, connect-go and tonic servers. Every
+  # driver's toolchain is here, and the native runtimes the TypeScript and
+  # Python SDKs load.
+  grpc_clients_conformance:
+    name: "gRPC clients conformance"
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Node
-        uses: actions/setup-node@v3
         with:
-          node-version: "20"
-      - name: Install deps
-        run: cd runtimes/js/encore.dev && npm ci
-      - name: Regenerate docs
-        run: cd runtimes/js/encore.dev && npm run docs
-      - name: Verify docs are committed in sync with source
-        run: |
-          if ! git diff --exit-code -- docs/ts/runtime; then
-            echo "::error::Generated TS runtime docs are out of sync with source. Run 'npm run docs' in runtimes/js/encore.dev and commit the result."
-            exit 1
-          fi
-
-  wasm_build:
-    name: "Build tsparser WASM"
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    steps:
-      - name: Checkout codebase
-        uses: actions/checkout@v4
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable
-          targets: wasm32-unknown-unknown
-          components: clippy
-      - name: Install Protoc
-        uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Set up cargo cache
-        uses: actions/cache@v3
-        continue-on-error: false
+      - uses: actions/setup-go@v4
         with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-wasm
-      - name: Build
-        run: cargo build --target wasm32-unknown-unknown -p tsparser-wasm
-      - name: Run clippy for WASM
-        run: cargo clippy --target wasm32-unknown-unknown -p tsparser-wasm -- -D warnings
+          go-version-file: "go.mod"
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          version: "0.12.10"
+      # As in the core runtime's job.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: grpc-conformance
+      - name: Build the SDKs' native runtimes
+        run: |
+          cargo xtask build-ts-runtime
+          cargo xtask build-py-runtime
+      # build-py-runtime regenerates the Python SDK's stub of the native
+      # module, which ty checks the SDK against: the checked-in one must be
+      # what it generates. Here because this job builds the runtime anyway.
+      - name: Check the Python native module's stub
+        run: |
+          stub=sdk/py/infra/encore/internal/_native.pyi
+          git diff --exit-code -- "$stub" || {
+            echo "::error file=$stub::$stub is stale: run cargo xtask build-py-runtime and commit it"
+            exit 1
+          }
+      # The protoc plugins the gRPC clients' messages are generated with,
+      # staged as a component store, which the daemon installs from nowhere
+      # else when the clients are generated here.
+      - name: Stage the protoc plugin components
+        run: cargo xtask stage-components
+        env:
+          ENCORE_COMPONENTS_DIR: ${{ runner.temp }}/components
+      # The servers are checked on their own first, with grpc-go's client,
+      # so that a failure here is theirs rather than a generated client's.
+      - name: Check the reference servers
+        working-directory: tests/conformance/grpc-clients/servers/go
+        run: go test ./...
+      - name: Run the drivers
+        run: cargo test --locked -p encore-grpc-conformance --test conformance
+        env:
+          ENCORE_GRPC_CONFORMANCE: "1"
+          CARGO_TERM_COLOR: always
+          ENCORE_COMPONENTS_DIR: ${{ runner.temp }}/components
+      # The checked-in clients are what the generators write, with the staged
+      # plugins.
+      - name: Check the generated clients
+        run: cargo test --locked -p encore-clientgen --test conformance_fixture --test plugins
+        env:
+          CARGO_TERM_COLOR: always
+          ENCORE_COMPONENTS_DIR: ${{ runner.temp }}/components
+
+  # The Cloud SDKs' API references in docs/<lang>/runtime/, which the docs
+  # site (encoredev/www) fetches from v2: regenerated from the source with
+  # `cargo xtask docs`, which fails if they differ from the committed pages.
+  runtime_docs:
+    name: "Check SDK API references"
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      # The Rust reference is rustdoc's JSON output, on the nightly pinned
+      # as NIGHTLY in xtask/src/docs_rust.rs.
+      - name: Install the pinned nightly
+        run: |
+          nightly=$(sed -n 's/^pub const NIGHTLY: &str = "\(.*\)";$/\1/p' xtask/src/docs_rust.rs)
+          test -n "$nightly"
+          rustup toolchain install "$nightly" --profile minimal
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev cmake pkg-config libssl-dev
+      - uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          version: "36.0"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            sdk/ts/infra/package-lock.json
+            sdk/ts-api/api/package-lock.json
+            sdk/frontend/package-lock.json
+      - uses: actions/setup-go@v4
+        with:
+          go-version-file: "sdk/go/go.mod"
+          cache-dependency-path: "sdk/go/go.sum"
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          version: "0.12.10"
+      - name: Check the API references
+        run: cargo xtask docs --check
+        env:
+          CARGO_TERM_COLOR: always
+
+  typescript_sdk:
+    name: "Check TypeScript SDK"
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: sdk/ts/infra/package-lock.json
+      - name: Install dependencies
+        run: |
+          npm --prefix sdk/ts/infra ci
+      - name: Check lint
+        run: |
+          npm --prefix sdk/ts/infra run lint
+      - name: Check formatting
+        run: |
+          npm --prefix sdk/ts/infra run format:check
+
+  python_sdk:
+    name: "Check Python SDK"
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    defaults:
+      run:
+        working-directory: sdk/py/infra
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          version: "0.12.10"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Check lint
+        run: uv run --locked ruff check .
+      - name: Check formatting
+        run: uv run --locked ruff format --check .
+      - name: Check types
+        run: uv run --locked ty check
+
+  # The SDKs' own unit tests, each against the native runtime built from this
+  # checkout, as `cargo xtask build-*-runtime` stages it where the SDK finds
+  # it. No test reaches an Encore daemon: none is installed here, so nothing
+  # can start one, and ENCORE_HOME is the job's own. Linux x86_64 only.
+  python_sdk_tests:
+    name: "Test Python SDK"
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      # Less debug info and no incremental state, for a target/ small enough
+      # to cache.
+      - name: Slim the build
+        run: |
+          echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only" >> "$GITHUB_ENV"
+          echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+      - uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          version: "0.12.10"
+      # The dependencies' build: rust-cache leaves the workspace's own crates
+      # out, which a fresh checkout rebuilds anyway, so what it keeps is a
+      # fraction of target/. Saved whether or not the tests pass, so that a
+      # re-run is warm.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: sdk-py
+          cache-on-failure: true
+      # The runtime and its gateway variant, in sdk/py/infra/encore.
+      - name: Build the native runtime
+        run: cargo xtask build-py-runtime
+      # The Redis tests build and start encore-miniredis-server; the Postgres
+      # tests start a server in Docker. The ClickHouse tests need
+      # ENCORE_CLICKHOUSE_TEST_URL, and skip.
+      - name: Run tests
+        working-directory: sdk/py/infra
+        run: |
+          uv sync --locked
+          uv run --locked pytest -rs
+        env:
+          ENCORE_HOME: ${{ runner.temp }}/encore-home
+
+  typescript_sdk_tests:
+    name: "Test TypeScript SDK"
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Slim the build
+        run: |
+          echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only" >> "$GITHUB_ENV"
+          echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+      - uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: sdk-ts
+          cache-on-failure: true
+      # encore-runtime.node and its gateway variant in @encore.dev/sdk's dist,
+      # and encore-api.node in @encore.dev/api's, which installs the former.
+      - name: Build the native modules
+        run: |
+          cargo xtask build-ts-runtime
+          cargo xtask build-ts-api-runtime
+      # ENCORE_TEST=0: a test that starts the runtime without a config fails,
+      # rather than going to the daemon for one. ENCORE_RUNTIME_LIB lets the
+      # config tests, which load the runtime themselves, run.
+      - name: Test @encore.dev/sdk
+        working-directory: sdk/ts/infra
+        run: bun run test
+        env:
+          ENCORE_TEST: "0"
+          ENCORE_HOME: ${{ runner.temp }}/encore-home
+          ENCORE_RUNTIME_LIB: ${{ github.workspace }}/sdk/ts/infra/dist/encore-runtime.node
+      - name: Test @encore.dev/api
+        # Each suite runs, whether or not the one before passed.
+        if: ${{ !cancelled() }}
+        working-directory: sdk/ts-api/api
+        run: bun test
+        env:
+          ENCORE_TEST: "0"
+          ENCORE_HOME: ${{ runner.temp }}/encore-home
+      - name: Test the frontend client
+        if: ${{ !cancelled() }}
+        working-directory: sdk/frontend
+        run: bun test
+        env:
+          ENCORE_TEST: "0"
+          ENCORE_HOME: ${{ runner.temp }}/encore-home
+
+  go_sdk_tests:
+    name: "Test Go SDK"
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Slim the build
+        run: |
+          echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only" >> "$GITHUB_ENV"
+          echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+      - uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-go@v4
+        with:
+          go-version-file: "sdk/go/go.mod"
+          cache-dependency-path: "sdk/go/go.sum"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: sdk-go
+          cache-on-failure: true
+      # libencore_sdk_core_gateway.a, the C ABI every Go program links,
+      # staged in the platform's runtime module, sdk/go/runtime/<platform>.
+      - name: Build the native runtime
+        run: cargo xtask build-go-runtime --target x86_64-unknown-linux-gnu
+      # src/ffi compiles only with the ffi feature, which the workspace test
+      # run leaves off. Built for the target triple, as the runtime above is,
+      # to share its build.
+      - name: Test the C ABI
+        run: >-
+          cargo test -p encore-sdk-core --features ffi --lib
+          --target x86_64-unknown-linux-gnu -- ffi::
+        env:
+          CARGO_TERM_COLOR: always
+      # sdk/go is a module of its own, which the repo's `go test ./...` stops
+      # at. Its runtime encodes with encoding/json/v2 (DEVELOPING.md). Its
+      # go.mod replaces the runtime modules with sdk/go/runtime, so it links
+      # the core built above, as a build that is no release does.
+      - name: Run tests
+        if: ${{ !cancelled() }}
+        working-directory: sdk/go
+        run: go test ./...
+        env:
+          GOEXPERIMENT: jsonv2
+          ENCORE_HOME: ${{ runner.temp }}/encore-home
+      # The API framework, framework.encore.dev/v2, is a module of its own too,
+      # on sdk/go.
+      - name: Run the API framework's tests
+        if: ${{ !cancelled() }}
+        working-directory: sdk/go-api
+        run: go test ./...
+        env:
+          GOEXPERIMENT: jsonv2
+          ENCORE_HOME: ${{ runner.temp }}/encore-home

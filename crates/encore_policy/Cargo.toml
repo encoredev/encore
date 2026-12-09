@@ -1,0 +1,24 @@
+[package]
+name = "encore-policy"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_policy"
+path = "src/lib.rs"
+
+[dependencies]
+# The CEL parser policies' expressions are read with. It checks no types, so
+# this crate does, against the policy model's descriptors.
+cel = "0.15"
+# The policy model (`policypb`) and its descriptors.
+encore-lib = { path = "../encore_lib" }
+prost = "0.14"
+prost-types = "0.14"
+# Durations, as the `cel` crate holds them.
+chrono = { version = "0.4", default-features = false }
+# Reads the policy model's messages generically, by their descriptors, into
+# the values CEL evaluates.
+prost-reflect = "0.16"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["raw_value"] }

@@ -1,0 +1,322 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+
+// Migrations is `encore migrate`: moving an existing backend's services onto
+// Encore's Infra SDK phase by phase, the services of a phase side by side in
+// git worktrees, with coding agents the daemon runs over ACP and the
+// developer deciding what moves and when.
+//
+// The daemon runs the migration, not the client: the terminal and the
+// dashboard are two views of it, and either can start it, answer, pause and
+// talk to its agents, or go away while it works. See
+// crates/encore_cli/src/daemon/migrate/DESIGN.md.
+//
+// The migration's record is carried as JSON, as the journal in the checkout
+// keeps it (`.encore/migration/journal.jsonl`): the journal's format is the
+// record's one schema, versioned with it.
+service Migrations {
+  // Agents lists the coding agents a migration can run with: the ACP
+  // registry's, those found set up on this machine first.
+  rpc Agents(MigrationAgentsRequest) returns (MigrationAgentsResponse);
+
+  // Get returns a migration as it stands.
+  rpc Get(GetMigrationRequest) returns (Migration);
+
+  // Attach streams how a migration stands, then everything that happens to
+  // it: the record's events, the runner's state, what the agents say and do,
+  // the permissions they ask for.
+  rpc Attach(AttachMigrationRequest) returns (stream MigrationUpdate);
+
+  // Open is what `encore migrate` calls before it opens the dashboard on the
+  // migration: the checkout is noted as in use, so that the dashboard lists
+  // it, and the shell's environment is kept for when the migration is started
+  // from there. Nothing starts.
+  rpc Open(OpenMigrationRequest) returns (Migration);
+
+  // Start starts the migration, or continues it. The checkout must be an
+  // Encore app (have an encore.app.json).
+  rpc Start(StartMigrationRequest) returns (Migration);
+
+  // Answer answers a question the migration asked the developer.
+  rpc Answer(AnswerMigrationRequest) returns (Migration);
+
+  // Allow answers an agent's permission request.
+  rpc Allow(AllowMigrationRequest) returns (Migration);
+
+  // Say gives an agent session something to act on in its next turn.
+  rpc Say(SayMigrationRequest) returns (Migration);
+
+  // SetPlan sets the phases the services move in, and what waits. Before a
+  // plan is approved this approves it and starts its first phase; after, it
+  // changes the phases that have not started (those that have stay, first).
+  rpc SetPlan(SetMigrationPlanRequest) returns (Migration);
+
+  // StartPhase starts the next phase, once the one before it is done: its
+  // services move side by side, each in a git worktree of its own. It opens
+  // a migration marked complete again.
+  rpc StartPhase(StartMigrationPhaseRequest) returns (Migration);
+
+  // Complete marks the migration complete as it stands, when no phase is
+  // under way: the services that have not moved stay as they are. Starting
+  // another phase opens it again.
+  rpc Complete(CompleteMigrationRequest) returns (Migration);
+
+  // Pause stops the agents after cancelling the turn under way; nothing more
+  // happens until a client resumes.
+  rpc Pause(PauseMigrationRequest) returns (Migration);
+
+  // Resume continues a paused migration.
+  rpc Resume(ResumeMigrationRequest) returns (Migration);
+
+  // Undo puts the files a change touched back as they were before it.
+  rpc Undo(UndoMigrationChangeRequest) returns (Migration);
+
+  // ChangeAnswer gives an answered question a new answer. The question is
+  // asked again and answered at once, replacing the old one, which the record
+  // keeps; the session that asked is given the new answer as its next prompt.
+  // The plan is changed with SetPlan instead, and a question whose answer was
+  // acted on in a way that can't be taken back (`irreversible`) can't be.
+  rpc ChangeAnswer(ChangeMigrationAnswerRequest) returns (Migration);
+
+  // SetAgentOption sets one of the agent's own options (its permission mode,
+  // its model, its reasoning effort, …; see Migration.agent_options_json) for
+  // every session of the migration, now and when they start.
+  rpc SetAgentOption(SetMigrationAgentOptionRequest) returns (Migration);
+}
+
+message Migration {
+  // The checkout it is of.
+  string app_root = 1;
+  // Whether a migration has been started here.
+  bool started = 2;
+  MigrationState state = 3;
+  // The record: the journal, folded. See Record in
+  // crates/encore_cli/src/daemon/migrate/record.rs.
+  string record_json = 4;
+  // The permission requests waiting for an answer.
+  repeated MigrationPermission permissions = 5;
+  // The options the agent offers (ACP's `configOptions`, in JSON), as its
+  // latest session reported them: an array of {id, name, description,
+  // category, type, currentValue, options}. Empty until a session has
+  // started. The agent's own permission mode is one of them (category
+  // "mode"): what the agent asks about is up to it.
+  string agent_options_json = 6;
+  // Where the dev dashboard shows the migration, when the daemon serves one.
+  string dashboard_url = 7;
+}
+
+message MigrationState {
+  // "stopped": no agent runs (not started, the daemon restarted, or an
+  // error); "working": sessions have turns, or a phase is being merged or
+  // checked; "waiting": on the developer; "paused"; "done".
+  string state = 1;
+  // The first of `sessions`, when working.
+  string session = 2;
+  // What stopped it, when something did.
+  string error = 3;
+  // The sessions with a turn, when working: "lead", or services' names.
+  repeated string sessions = 4;
+  // What the daemon itself is doing to the phase under way, when it is:
+  // "merging", "verifying" or "finishing".
+  string doing = 5;
+}
+
+message MigrationPermission {
+  string id = 1;
+  // The agent session asking.
+  string session = 2;
+  // What it wants to do, as ACP's `toolCall`, in JSON.
+  string tool_call_json = 3;
+  repeated MigrationPermissionOption options = 4;
+}
+
+message MigrationPermissionOption {
+  string id = 1;
+  string name = 2;
+  // "allow_once", "allow_always", "reject_once", "reject_always".
+  string kind = 3;
+}
+
+message MigrationAgentsRequest {
+  WorkspaceRef workspace = 1;
+  // The environment to look for agents in. Empty: the one the migration was
+  // last started with, else the daemon's.
+  repeated string environ = 2;
+}
+
+message MigrationAgentsResponse {
+  repeated MigrationAgent agents = 1;
+}
+
+message MigrationAgent {
+  // The ACP registry's id.
+  string id = 1;
+  string name = 2;
+  string version = 3;
+  string description = 4;
+  // What says it is set up here, when something does.
+  string found = 5;
+  // What starting it needs and this machine lacks, when anything.
+  string missing = 6;
+}
+
+message GetMigrationRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message AttachMigrationRequest {
+  WorkspaceRef workspace = 1;
+  // Send the stored conversation after this cursor before following it. 0
+  // sends all of it; MigrationConversation.cursor says where to carry on.
+  uint64 conversation_after = 2;
+}
+
+message MigrationUpdate {
+  oneof update {
+    // First: how it stands.
+    Migration attached = 1;
+    // A line appended to the journal, as JSON.
+    string event_json = 2;
+    // The runner's state changed.
+    MigrationState state = 3;
+    // An agent said or did something.
+    MigrationConversation conversation = 4;
+    // An agent asks permission.
+    MigrationPermission permission_asked = 5;
+    // A permission request was answered (its id).
+    string permission_answered = 6;
+    // Something the daemon says about the migration.
+    string notice = 7;
+    // The agent's options changed: Migration.agent_options_json, anew.
+    string agent_options_json = 8;
+  }
+}
+
+message MigrationConversation {
+  // The agent session: "lead", or a service's name.
+  string session = 1;
+  // ACP's `session/update`, in JSON. Live, an agent's message comes in
+  // chunks; stored, it is whole.
+  string update_json = 2;
+  // For a stored update, its cursor; 0 for a live one.
+  uint64 cursor = 3;
+}
+
+message OpenMigrationRequest {
+  WorkspaceRef workspace = 1;
+  // The environment agents and services start in, each entry "KEY=VALUE".
+  repeated string environ = 2;
+}
+
+message StartMigrationRequest {
+  WorkspaceRef workspace = 1;
+  // The agent to run, by ACP registry id. Empty: the one it had, else the
+  // first found here.
+  string agent = 2;
+  // The environment agents and services start in, each entry "KEY=VALUE".
+  // Empty: the last one given, else the daemon's.
+  repeated string environ = 3;
+  // Who is starting it.
+  string by = 4;
+}
+
+message AnswerMigrationRequest {
+  WorkspaceRef workspace = 1;
+  string question = 2;
+  // The option chosen. Empty when `text` answers instead.
+  string option = 3;
+  string text = 4;
+  string by = 5;
+  // Where it was answered: "terminal", "dashboard".
+  string from = 6;
+}
+
+message AllowMigrationRequest {
+  WorkspaceRef workspace = 1;
+  string permission = 2;
+  // The option chosen. Empty refuses.
+  string option = 3;
+}
+
+message SayMigrationRequest {
+  WorkspaceRef workspace = 1;
+  // The session to say it to. Empty: the one the developer last spoke to,
+  // else the one working, else the lead.
+  string session = 2;
+  string text = 3;
+  string by = 4;
+}
+
+message SetMigrationPlanRequest {
+  WorkspaceRef workspace = 1;
+  // The phases, in the order they run. A phase that has started keeps its
+  // id and services; one with no id is new.
+  repeated MigrationPhase phases = 2;
+  // The services that wait.
+  repeated string later = 3;
+  string by = 4;
+  // The resources the developer keeps as they are, by id: kept when their
+  // service's phase starts. The whole list, each time: what isn't in it
+  // isn't kept, except what was kept already as its phase started, which
+  // stays kept.
+  repeated string keep = 5;
+}
+
+message MigrationPhase {
+  string id = 1;
+  repeated string services = 2;
+  // Why its services go together: the lead's.
+  string why = 3;
+}
+
+message CompleteMigrationRequest {
+  WorkspaceRef workspace = 1;
+  string by = 2;
+}
+
+message StartMigrationPhaseRequest {
+  WorkspaceRef workspace = 1;
+  // The phase the client means to start: refused if it is not the next one.
+  // Empty: the next one.
+  string phase = 2;
+  string by = 3;
+}
+
+message PauseMigrationRequest {
+  WorkspaceRef workspace = 1;
+  string by = 2;
+}
+
+message ResumeMigrationRequest {
+  WorkspaceRef workspace = 1;
+  string by = 2;
+}
+
+message UndoMigrationChangeRequest {
+  WorkspaceRef workspace = 1;
+  string change = 2;
+}
+
+message ChangeMigrationAnswerRequest {
+  WorkspaceRef workspace = 1;
+  // The answered question.
+  string question = 2;
+  // The option chosen now. Empty when `text` answers instead.
+  string option = 3;
+  string text = 4;
+  string by = 5;
+  // Where it was changed: "terminal", "dashboard".
+  string from = 6;
+}
+
+message SetMigrationAgentOptionRequest {
+  WorkspaceRef workspace = 1;
+  // The option's id, from Migration.agent_options_json.
+  string option = 2;
+  // Its value, in JSON: a select's value id as a string, or a boolean.
+  string value_json = 3;
+  string by = 4;
+}

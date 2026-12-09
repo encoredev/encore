@@ -1,0 +1,13 @@
+[project]
+name = "pubsub"
+version = "0.1.0"
+description = "The pubsub service of the conformance app: attributes, retries, ordered delivery and publishing from a subscription"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi",
+    "encore-dev",
+]
+
+# Use the local pure Python SDK with the separately built native runtime.
+[tool.uv.sources]
+encore-dev = { path = "../../../../../sdk/py/infra", editable = true }

@@ -1,23 +1,277 @@
 ---
-title: encore.dev/pubsub
-lang: ts
+title: "@encore.dev/sdk/pubsub"
 toc: true
 ---
 
 ## Classes
 
-<!-- symbol-start: Subscription -->
-### Subscription <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/subscription.ts#L7" />
+<!-- symbol-start: OrderedTopic -->
+### OrderedTopic
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L182" />
+
+A Pub/Sub topic that delivers messages sharing an ordering key in the exact
+order they were published:
+
+```ts
+const userEvents = new OrderedTopic<UserEvent>("user-events", {
+  deliveryGuarantee: "at-least-once",
+});
+
+await userEvents.publish({ action: "login" }, "user-1");  // Delivered before logout
+await userEvents.publish({ action: "login" }, "user-2");  // Independent ordering key
+await userEvents.publish({ action: "logout" }, "user-1"); // Delivered after login
+```
+
+If a handler fails on a message, that message is retried before any
+subsequent message with the same ordering key is delivered. Until it succeeds
+or exhausts its retry policy and moves to the dead-letter queue, later
+messages for that key wait behind it — configure your retry policy
+accordingly. On GCP, later messages already received when one fails can be
+handled before its retry, and are then delivered again after it, so handlers
+must be idempotent.
+
+Cloud provider throughput limits:
+- AWS: 300 messages/second per topic (see [AWS SQS Quotas]).
+- GCP: 1 MB/s per ordering key (see [GCP PubSub Quotas]).
+
+Locally (`encore run`, `encore test`), messages with the same ordering key
+are likewise delivered sequentially until processed or dead-lettered.
+
+[AWS SQS Quotas]: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages.html
+[GCP PubSub Quotas]: https://cloud.google.com/pubsub/quotas#resource_limits
+
+#### Extends
+
+- [`OrderedTopicPerms`](#orderedtopicperms)
 
 #### Type Parameters
 
 ##### Msg
 
-`Msg` *extends* `object`
+`Msg`
+
+#### Implements
+
+- [`OrderedPublisher`](#orderedpublisher)\<`Msg`\>
 
 #### Constructors
 
-##### Constructor <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/subscription.ts#L12" />
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L194" />
+
+`new OrderedTopic<Msg>(name, cfg?): OrderedTopic<Msg>`
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### cfg?
+
+[`OrderedTopicConfig`](#orderedtopicconfig)\<`Msg`\>
+
+###### Returns
+
+[`OrderedTopic`](#orderedtopic)\<`Msg`\>
+
+###### Overrides
+
+`OrderedTopicPerms.constructor`
+
+#### Properties
+
+##### cfg?
+
+`readonly optional cfg?: OrderedTopicConfig<Msg>`
+
+Topic configuration as declared, or `undefined` for topics referenced via
+[OrderedTopic.named](#named).
+
+##### name
+
+`readonly name: string`
+
+The topic's name.
+
+###### Implementation of
+
+[`OrderedPublisher`](#orderedpublisher).[`name`](#name-3)
+
+#### Methods
+
+##### publish()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L224" />
+
+```ts
+publish(
+   msg, 
+   orderingKey, 
+attributes?): Promise<string>;
+```
+
+Publishes a message with a non-empty `orderingKey` and returns its unique
+message ID. Messages sharing an ordering key are delivered in publish
+order.
+
+JSON values are serialized as JSON; `Buffer` and `Uint8Array` values are
+sent as raw bytes. Optional `attributes` are delivered alongside the
+payload. Any active Request Context fields declared with `pubsub: true`
+are propagated automatically (overwriting any reserved `encore_ctx_*`
+attributes).
+
+###### Parameters
+
+###### msg
+
+`Msg`
+
+###### orderingKey
+
+`string`
+
+###### attributes?
+
+`Record`\<`string`, `string`\>
+
+###### Returns
+
+`Promise`\<`string`\>
+
+###### Implementation of
+
+[`OrderedPublisher`](#orderedpublisher).[`publish`](#publish-2)
+
+##### publishBatch()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L257" />
+
+`publishBatch(messages): Promise<string[]>`
+
+Publishes up to [MaxBatchSize](#maxbatchsize) ordered messages and returns their
+message IDs in input order. Each message is encoded and propagates trace
+and Request Context the same way as [publish](#publish).
+
+Messages with the same ordering key are published in order; if one fails,
+subsequent messages with that key in the batch are not published. Batch
+publishing is not atomic across keys — on partial failure, rejects with
+[PublishBatchError](#publishbatcherror). Batches exceeding [MaxBatchSize](#maxbatchsize) or
+containing an empty `orderingKey` are rejected before any message is
+published. An empty batch resolves to `[]`.
+
+###### Parameters
+
+###### messages
+
+readonly [`OrderedBatchMessage`](#orderedbatchmessage)\<`Msg`\>[]
+
+###### Returns
+
+`Promise`\<`string`[]\>
+
+###### Implementation of
+
+[`OrderedPublisher`](#orderedpublisher).[`publishBatch`](#publishbatch-2)
+
+##### ref()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L279" />
+
+`ref<P>(): P`
+
+###### Type Parameters
+
+###### P
+
+`P` *extends* [`OrderedTopicPerms`](#orderedtopicperms)
+
+###### Returns
+
+`P`
+
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L208" />
+
+`static named<Msg>(name): OrderedTopic<Msg>`
+
+References an existing ordered topic by name (see [Topic.named](#named-1)).
+
+`const changes = OrderedTopic.named<ChangeEvent>("changes")`
+
+###### Type Parameters
+
+###### Msg
+
+`Msg`
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+[`OrderedTopic`](#orderedtopic)\<`Msg`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: PublishBatchError -->
+### PublishBatchError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L48" />
+
+Thrown when one or more messages in a `publishBatch` call fail to publish.
+[results](#results) contains each message's ID or error in input order.
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L51" />
+
+`new PublishBatchError(results): PublishBatchError`
+
+###### Parameters
+
+###### results
+
+readonly [`PublishBatchResult`](#publishbatchresult)[]
+
+###### Returns
+
+[`PublishBatchError`](#publishbatcherror)
+
+###### Overrides
+
+`Error.constructor`
+
+#### Properties
+
+##### results
+
+`readonly results: readonly PublishBatchResult[]`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Subscription -->
+### Subscription
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L83" />
+
+#### Type Parameters
+
+##### Msg
+
+`Msg`
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L97" />
 
 ```ts
 new Subscription<Msg>(
@@ -30,7 +284,7 @@ cfg): Subscription<Msg>;
 
 ###### topic
 
-[`Topic`](#topic)\<`Msg`\>
+[`Topic`](#topic)\<`Msg`\> \| [`OrderedTopic`](#orderedtopic)\<`Msg`\>
 
 ###### name
 
@@ -44,15 +298,24 @@ cfg): Subscription<Msg>;
 
 [`Subscription`](#subscription)\<`Msg`\>
 
+#### Properties
+
+##### name
+
+`readonly name: string`
+
+Subscription name, unique within its topic.
+
 ***
 
 <!-- symbol-end -->
 
 <!-- symbol-start: Topic -->
-### Topic <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/topic.ts#L10" />
+### Topic
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L67" />
 
-A topic is a resource to which you can publish messages
-to be delivered to subscribers of that topic.
+A Pub/Sub topic to which services can publish messages for asynchronous
+delivery to subscribers.
 
 #### Extends
 
@@ -62,7 +325,7 @@ to be delivered to subscribers of that topic.
 
 ##### Msg
 
-`Msg` *extends* `object`
+`Msg`
 
 #### Implements
 
@@ -70,9 +333,10 @@ to be delivered to subscribers of that topic.
 
 #### Constructors
 
-##### Constructor <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/topic.ts#L18" />
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L76" />
 
-`new Topic<Msg>(name, cfg): Topic<Msg>`
+`new Topic<Msg>(name, cfg?): Topic<Msg>`
 
 ###### Parameters
 
@@ -80,7 +344,7 @@ to be delivered to subscribers of that topic.
 
 `string`
 
-###### cfg
+###### cfg?
 
 [`TopicConfig`](#topicconfig)\<`Msg`\>
 
@@ -94,19 +358,37 @@ to be delivered to subscribers of that topic.
 
 #### Properties
 
-##### cfg
+##### cfg?
 
-`readonly cfg: TopicConfig<Msg>`
+`readonly optional cfg?: TopicConfig<Msg>`
+
+Topic configuration as declared, or `undefined` for topics referenced via
+[Topic.named](#named-1).
 
 ##### name
 
 `readonly name: string`
 
+The topic's name.
+
+###### Implementation of
+
+[`Publisher`](#publisher).[`name`](#name-4)
+
 #### Methods
 
-##### publish() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/topic.ts#L25" />
+##### publish()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L109" />
 
-`publish(msg): Promise<string>`
+`publish(msg, attributes?): Promise<string>`
+
+Publishes a message to the topic and returns its unique message ID.
+
+JSON values are serialized as JSON; `Buffer` and `Uint8Array` values are
+sent as raw bytes. Optional `attributes` are delivered alongside the
+payload. Any active Request Context fields declared with `pubsub: true`
+are propagated automatically (overwriting any reserved `encore_ctx_*`
+attributes).
 
 ###### Parameters
 
@@ -114,15 +396,48 @@ to be delivered to subscribers of that topic.
 
 `Msg`
 
+###### attributes?
+
+`Record`\<`string`, `string`\>
+
 ###### Returns
 
 `Promise`\<`string`\>
 
 ###### Implementation of
 
-[`Publisher`](#publisher).[`publish`](#publish-1)
+[`Publisher`](#publisher).[`publish`](#publish-3)
 
-##### ref() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/topic.ts#L30" />
+##### publishBatch()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L131" />
+
+`publishBatch(messages): Promise<string[]>`
+
+Publishes up to [MaxBatchSize](#maxbatchsize) messages to the topic and returns
+their message IDs in input order. Each message is encoded and propagates
+trace and Request Context the same way as [publish](#publish-1).
+
+Batch publishing is not atomic: if some messages fail, the others may still
+succeed, and the call rejects with [PublishBatchError](#publishbatcherror). Batches
+exceeding [MaxBatchSize](#maxbatchsize) are rejected before any message is
+published. An empty batch resolves to `[]`.
+
+###### Parameters
+
+###### messages
+
+readonly [`BatchMessage`](#batchmessage)\<`Msg`\>[]
+
+###### Returns
+
+`Promise`\<`string`[]\>
+
+###### Implementation of
+
+[`Publisher`](#publisher).[`publishBatch`](#publishbatch-3)
+
+##### ref()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L145" />
 
 `ref<P>(): P`
 
@@ -136,12 +451,276 @@ to be delivered to subscribers of that topic.
 
 `P`
 
+##### named()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L95" />
+
+`static named<Msg>(name): Topic<Msg>`
+
+References an existing topic declared elsewhere (including in another
+service or language). Use `new Topic(...)` to declare a new topic.
+
+Specify the message type explicitly since it cannot be inferred:
+
+`const signups = Topic.named<SignupEvent>("signups")`
+
+`name` must be a string literal so Encore can resolve it statically.
+
+###### Type Parameters
+
+###### Msg
+
+`Msg`
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### Returns
+
+[`Topic`](#topic)\<`Msg`\>
+
 <!-- symbol-end -->
 
 ## Interfaces
 
+<!-- symbol-start: BatchMessage -->
+### BatchMessage
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L28" />
+
+A single message entry for [Topic.publishBatch](#publishbatch-1).
+
+#### Extended by
+
+- [`OrderedBatchMessage`](#orderedbatchmessage)
+
+#### Type Parameters
+
+##### Msg
+
+`Msg`
+
+#### Properties
+
+##### attributes?
+
+`optional attributes?: Record<string, string>`
+
+Optional attributes delivered alongside the payload.
+
+##### data
+
+`data: Msg`
+
+Message payload, encoded the same way as [Topic.publish](#publish-1).
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Message -->
+### Message
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L22" />
+
+A delivered Pub/Sub message along with its raw bytes and broker metadata.
+
+The subscription handler runs inside the message's context: any spans or
+downstream calls continue the publisher's trace, and propagated Request
+Context fields (`@encore.dev/sdk/reqctx`) are available via `field.get()`.
+
+#### Type Parameters
+
+##### T
+
+`T` = `unknown`
+
+#### Properties
+
+##### attributes
+
+`attributes: Record<string, string>`
+
+Message attributes set by the publisher, excluding internal `encore_ctx_*`
+attributes used to propagate Request Context fields.
+
+##### data
+
+`data: T`
+
+Decoded payload according to the subscription's `encoding` and `decode` options.
+
+##### deliveryAttempt
+
+`deliveryAttempt: number`
+
+1-based delivery attempt counter. On GCP, it counts the message's failed
+deliveries plus one, so a message redelivered because an earlier one with
+its ordering key failed may keep its number.
+
+##### id
+
+`id: string`
+
+Unique message ID returned by `publish`; remains stable across redelivery attempts.
+
+##### orderingKey
+
+`orderingKey: string | null`
+
+Ordering key for ordered topics, or `null` for unordered topics.
+
+##### publishTime
+
+`publishTime: Date`
+
+Timestamp when the message was published.
+
+##### rawData
+
+`rawData: Buffer`
+
+Original payload bytes as published.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: OrderedBatchMessage -->
+### OrderedBatchMessage
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L36" />
+
+A single message entry for [OrderedTopic.publishBatch](#publishbatch).
+
+#### Extends
+
+- [`BatchMessage`](#batchmessage)\<`Msg`\>
+
+#### Type Parameters
+
+##### Msg
+
+`Msg`
+
+#### Properties
+
+##### attributes?
+
+`optional attributes?: Record<string, string>`
+
+Optional attributes delivered alongside the payload.
+
+###### Inherited from
+
+[`BatchMessage`](#batchmessage).[`attributes`](#attributes)
+
+##### data
+
+`data: Msg`
+
+Message payload, encoded the same way as [Topic.publish](#publish-1).
+
+###### Inherited from
+
+[`BatchMessage`](#batchmessage).[`data`](#data)
+
+##### orderingKey
+
+`orderingKey: string`
+
+Non-empty ordering key grouping messages for ordered delivery.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: OrderedPublisher -->
+### OrderedPublisher
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L25" />
+
+#### Extends
+
+- [`OrderedTopicPerms`](#orderedtopicperms)
+
+#### Type Parameters
+
+##### Msg
+
+`Msg`
+
+#### Properties
+
+##### name
+
+`abstract readonly name: string`
+
+The topic's name.
+
+#### Methods
+
+##### publish()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L29" />
+
+```ts
+abstract publish(
+   msg, 
+   orderingKey, 
+attributes?): Promise<string>;
+```
+
+###### Parameters
+
+###### msg
+
+`Msg`
+
+###### orderingKey
+
+`string`
+
+###### attributes?
+
+`Record`\<`string`, `string`\>
+
+###### Returns
+
+`Promise`\<`string`\>
+
+##### publishBatch()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L35" />
+
+`abstract publishBatch(messages): Promise<string[]>`
+
+###### Parameters
+
+###### messages
+
+readonly [`OrderedBatchMessage`](#orderedbatchmessage)\<`Msg`\>[]
+
+###### Returns
+
+`Promise`\<`string`[]\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: OrderedTopicPerms -->
+### OrderedTopicPerms
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L21" />
+
+#### Extended by
+
+- [`OrderedTopic`](#orderedtopic)
+- [`OrderedPublisher`](#orderedpublisher)
+
+***
+
+<!-- symbol-end -->
+
 <!-- symbol-start: Publisher -->
-### Publisher <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/refs.ts#L5" />
+### Publisher
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L7" />
 
 #### Extends
 
@@ -151,13 +730,22 @@ to be delivered to subscribers of that topic.
 
 ##### Msg
 
-`Msg` *extends* `object`
+`Msg`
+
+#### Properties
+
+##### name
+
+`abstract readonly name: string`
+
+The topic's name.
 
 #### Methods
 
-##### publish() <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/refs.ts#L6" />
+##### publish()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L11" />
 
-`abstract publish(msg): Promise<string>`
+`abstract publish(msg, attributes?): Promise<string>`
 
 ###### Parameters
 
@@ -165,62 +753,76 @@ to be delivered to subscribers of that topic.
 
 `Msg`
 
+###### attributes?
+
+`Record`\<`string`, `string`\>
+
 ###### Returns
 
 `Promise`\<`string`\>
+
+##### publishBatch()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L16" />
+
+`abstract publishBatch(messages): Promise<string[]>`
+
+###### Parameters
+
+###### messages
+
+readonly [`BatchMessage`](#batchmessage)\<`Msg`\>[]
+
+###### Returns
+
+`Promise`\<`string`[]\>
 
 ***
 
 <!-- symbol-end -->
 
 <!-- symbol-start: RetryPolicy -->
-### RetryPolicy <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/subscription.ts#L123" />
+### RetryPolicy
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L351" />
 
-RetryPolicy defines how a subscription should handle retries
-after errors either delivering the message or processing the message.
+Retry and dead-letter configuration for failed deliveries or handler errors.
 
-The values given to this structure are parsed at compile time, such that
-the correct Cloud resources can be provisioned to support the queue.
-
-As such the values given here may be clamped to the supported values by
-the target cloud. (i.e. min/max values brought within the supported range
-by the target cloud).
+Values are parsed statically at compile time to provision cloud resources,
+and may be clamped to each cloud provider's supported ranges.
 
 #### Properties
+
+##### maxAttempts?
+
+`optional maxAttempts?: number`
+
+Maximum number of times a message is delivered, including the first
+delivery, before it is forwarded to the dead-letter queue. Defaults to 100.
+
+Must be between 1 (no retries) and 100, written as a numeric literal so
+Encore can parse it statically. On GCP, the minimum is 5, so lower values
+behave as 5.
 
 ##### maxBackoff?
 
 `optional maxBackoff?: DurationString`
 
-The maximum time to wait between retries. Defaults to 10 minutes.
-
-##### maxRetries?
-
-`optional maxRetries?: number`
-
-MaxRetries is used to control deadletter queuing logic, when:
-  n == 0: A default value of 100 retries will be used
-  n > 0:  Encore will forward a message to a dead letter queue after n retries
-  n == pubsub.InfiniteRetries: Messages will not be forwarded to the dead letter queue by the Encore framework
+Maximum backoff delay between retry attempts. Defaults to 10 minutes.
 
 ##### minBackoff?
 
 `optional minBackoff?: DurationString`
 
-The minimum time to wait between retries. Defaults to 10 seconds.
+Minimum backoff delay between retry attempts. Defaults to 10 seconds.
 
 ***
 
 <!-- symbol-end -->
 
-<!-- symbol-start: SubscriptionConfig -->
-### SubscriptionConfig <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/subscription.ts#L56" />
+<!-- symbol-start: SubscriptionOptions -->
+### SubscriptionOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L251" />
 
-SubscriptionConfig is used when creating a subscription
-
-The values given here may be clamped to the supported values by
-the target cloud. (i.e. ack deadline may be brought within the supported range
-by the target cloud pubsub implementation).
+Subscription options other than payload decoding.
 
 #### Type Parameters
 
@@ -234,28 +836,57 @@ by the target cloud pubsub implementation).
 
 `optional ackDeadline?: DurationString`
 
-AckDeadline is the time a consumer has to process a message
-before it's returned to the subscription
+Maximum time the broker waits for acknowledgment before redelivering a
+message. For pulled subscriptions, Encore automatically extends the lease
+while the handler runs (up to 1 hour, or `ackDeadline` if longer); GCP push
+subscriptions are bounded by `ackDeadline`.
 
-Default is 30 seconds, however the ack deadline must be at least
-1 second.
+Defaults to 30 seconds; must be at least 1 second.
+
+##### filter?
+
+`optional filter?: string`
+
+Optional attribute filter expression selecting which messages this
+subscription receives. Unmatched messages are never delivered. Receives all
+messages when omitted.
+
+Written in a cloud-portable subset of [CEL](https://cel.dev), the
+language policies are written in:
+
+`filter: `attrs.region in ["eu-west-1", "eu-north-1"] && !attrs.kind.startsWith("test-")``
+
+Supported operators:
+- `attrs.region == "eu"`, `!=`, `in [...]`, and `.startsWith("eu-")`
+  (use `attrs["iana.org-lang"]` for attribute names containing characters
+  outside letters, digits, and `_`).
+- `has(attrs.region)` (or `"iana.org-lang" in attrs`) to check attribute
+  presence. A missing attribute reads as the empty string, so value checks
+  evaluate to `false` when it is missing, while negated checks evaluate to
+  `true`.
+- `&&`, `||`, `!`, and parentheses.
+
+Must be a string literal so Encore can validate it statically against cloud
+provider limits.
 
 ##### handler
 
 `handler: (msg) => Promise<unknown>`
 
-Handler is the function which will be called to process a message
-sent on the topic.
+Function invoked to process each message published to the topic.
 
-When this function returns an error the message will be
-negatively acknowledged (nacked), which will cause a redelivery
-attempt to be made (unless the retry policy's MaxRetries has been reached).
+Receives a [Message](#message) containing the decoded `data` and raw bytes in
+`rawData`. TypeScript types are not checked at runtime; use `decode` for
+runtime validation.
+
+Throwing or rejecting negatively acknowledges (nacks) the message,
+triggering redelivery until [RetryPolicy.maxAttempts](#maxattempts) is reached.
 
 ###### Parameters
 
 ###### msg
 
-`Msg`
+[`Message`](#message)\<`Msg`\>
 
 ###### Returns
 
@@ -265,117 +896,91 @@ attempt to be made (unless the retry policy's MaxRetries has been reached).
 
 `optional maxConcurrency?: number`
 
-MaxConcurrency is the maximum number of messages which will be processed
-simultaneously per instance of the service for this subscription.
+Maximum number of messages processed concurrently per service instance.
 
-Note that this is per instance of the service, so if your service has
-scaled to 10 instances and this is set to 10, then 100 messages could be
-processed simultaneously.
+For example, setting `maxConcurrency: 10` across 10 service instances
+allows up to 100 concurrent messages. On an ordered topic, messages sharing
+an ordering key are processed one at a time. If set, it must be at least 1,
+written as a numeric literal. Defaults to 100.
 
-If the value is negative, then there will be no limit on the number
-of messages processed simultaneously.
-
-Note: This is not supported by all cloud providers; specifically on GCP
-when using Cloud Run instances on an unordered topic the subscription will
-be configured as a Push Subscription and will have an adaptive concurrency
-See [GCP Push Delivery Rate](https://cloud.google.com/pubsub/docs/push#push_delivery_rate).
-
-This setting also has no effect on Encore Cloud environments.
-If not set, it uses a reasonable default based on the cloud provider.
+Note: Not supported on all providers — on GCP Cloud Run with unordered
+topics, subscriptions use Push Delivery with adaptive concurrency (see
+[GCP Push Delivery Rate](https://cloud.google.com/pubsub/docs/push#push_delivery_rate)).
+Also has no effect in Encore Cloud environments.
 
 ##### messageRetention?
 
 `optional messageRetention?: DurationString`
 
-MessageRetention is how long an undelivered message is kept
-on the topic before it's purged.
-
-Default is 7 days.
+How long undelivered messages are retained before being purged.
+Defaults to 7 days.
 
 ##### retryPolicy?
 
 `optional retryPolicy?: RetryPolicy`
 
-RetryPolicy defines how a message should be retried when
-the subscriber returns an error
+Retry policy controlling redelivery backoff and dead-lettering when the
+handler fails.
+
+##### tags?
+
+`optional tags?: Record<string, string>`
+
+Static string-literal tags that classify the subscription for policy checks
+(e.g. `{data: "pci"}`). Keys and values may contain lowercase letters,
+digits, `_`, and `-`, up to 63 characters. Keys must start with a letter
+and cannot start with the reserved prefix `encore`. At most 32 tags.
+
+##### worker?
+
+`optional worker?: string`
+
+Name of a worker declared in `encore.service.json` under `workers` that
+should consume this subscription instead of the service's main process.
+Only that worker processes messages for this subscription. Must be a string
+literal.
 
 ***
 
 <!-- symbol-end -->
 
 <!-- symbol-start: TopicConfig -->
-### TopicConfig <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/topic.ts#L80" />
+### TopicConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L403" />
 
-TopicConfig is used when creating a Topic
+Configuration options for declaring a [Topic](#topic).
 
 #### Type Parameters
 
-##### Msg
+##### _Msg
 
-`Msg` *extends* `object`
+`_Msg`
 
 #### Properties
 
-##### deliveryGuarantee
+##### deliveryGuarantee?
 
-`deliveryGuarantee: DeliveryGuarantee`
+`optional deliveryGuarantee?: DeliveryGuarantee`
 
-DeliveryGuarantee is used to configure the delivery guarantee of a Topic
+Delivery guarantee for the topic (`"at-least-once"` or `"exactly-once"`),
+written as a string literal. Defaults to `"at-least-once"`.
 
-##### orderingAttribute?
+##### tags?
 
-`optional orderingAttribute?: keyof { [Key in string | number | symbol as Extract<Msg[Key], brandedAttribute<string> | brandedAttribute<number> | brandedAttribute<false> | brandedAttribute<true>> extends never ? never : Key]: never }`
+`optional tags?: Record<string, string>`
 
-OrderingAttribute is the message attribute to use as a ordering key for
-messages and delivery will ensure that messages with the same value will
-be delivered in the order they where published.
-
-If OrderingAttribute is not set, messages can be delivered in any order.
-
-It is important to note, that in the case of an error being returned by a
-subscription handler, the message will be retried before any subsequent
-messages for that ordering key are delivered. This means depending on the
-retry configuration, a large backlog of messages for a given ordering key
-may build up. When using OrderingAttribute, it is recommended to use reason
-about your failure modes and set the retry configuration appropriately.
-
-Once the maximum number of retries has been reached, the message will be
-forwarded to the dead letter queue, and the next message for that ordering
-key will be delivered.
-
-To create attributes on a message, use the `Attribute` type:
-
- type UserEvent = {
-   user_id: Attribute<string>;
-   action:  string;
- }
-
- const topic = new Topic<UserEvent>("user-events", {
-   deliveryGuarantee: DeliveryGuarantee.AtLeastOnce,
-   orderingAttribute: "user_id", // Messages with the same user-id will be delivered in the order they where
-published
- })
-
- topic.publish(ctx, {user_id: "1", action: "login"})  // This message will be delivered before the logout
- topic.publish(ctx, {user_id: "2", action: "login"})  // This could be delivered at any time because it has a different user id
- topic.publish(ctx, {user_id: "1", action: "logout"}) // This message will be delivered after the first message
-
-By using OrderingAttribute, the throughput will be limited depending on the cloud provider:
-
-- AWS: 300 messages per second for the topic (see [AWS SQS Quotas]).
-- GCP: 1MB/s for each ordering key (see [GCP PubSub Quotas]).
-
-Note: OrderingAttribute currently has no effect during local development.
-
-[AWS SQS Quotas]: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages.html
-[GCP PubSub Quotas]: https://cloud.google.com/pubsub/quotas#resource_limits
+Static string-literal tags that classify the topic for policy checks
+(e.g. `{data: "pci"}`). Keys and values may contain lowercase letters,
+digits, `_`, and `-`, up to 63 characters. Keys must start with a letter
+and cannot start with the reserved prefix `encore`. At most 32 tags.
 
 ***
 
 <!-- symbol-end -->
 
 <!-- symbol-start: TopicPerms -->
-### TopicPerms <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/refs.ts#L1" />
+### TopicPerms
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L3" />
 
 #### Extended by
 
@@ -386,76 +991,135 @@ Note: OrderingAttribute currently has no effect during local development.
 
 ## Type Aliases
 
-<!-- symbol-start: Attribute -->
-### Attribute <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/mod.ts#L34" />
-
-`type Attribute<T> = T | brandedAttribute<T>`
-
-Attribute represents a field on a message that should be sent
-as an attribute in a PubSub message, rather than in the message
-body.
-
-This is useful for ordering messages, or for filtering messages
-on a subscription - otherwise you should not use this.
-
-To create attributes on a message, use the `Attribute` type:
-  type Message = {
-    user_id: Attribute<number>;
-    name: string;
-  };
-
-  const msg: Message = {
-    user_id: 123,
-    name:    "John Doe",
-  };
-
-The union of brandedAttribute is simply used to help the TypeScript compiler
-understand that the type is an attribute and allow the AttributesOf type
-to extract the keys of said type.
-
-#### Type Parameters
-
-##### T
-
-`T` *extends* `string` \| `number` \| `boolean`
-
-***
-
-<!-- symbol-end -->
-
-<!-- symbol-start: AttributesOf -->
-### AttributesOf <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/mod.ts#L51" />
-
-`type AttributesOf<T> = keyof { [Key in keyof T as Extract<T[Key], allBrandedTypes> extends never ? never : Key]: never }`
-
-AttributesOf is a helper type to extract all keys from an object
-who's type is an Attribute type.
-
-For example:
-   type Message = {
-       user_id: Attribute<number>;
-       name: string;
-       age: Attribute<number>;
-   };
-
-   type MessageAttributes = AttributesOf<Message>; // "user_id" | "age"
-
-#### Type Parameters
-
-##### T
-
-`T` *extends* `object`
-
-***
-
-<!-- symbol-end -->
-
 <!-- symbol-start: DeliveryGuarantee -->
-### DeliveryGuarantee <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/topic.ts#L38" />
+### DeliveryGuarantee
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L400" />
 
 `type DeliveryGuarantee = "at-least-once" | "exactly-once"`
 
-DeliveryGuarantee is used to configure the delivery contract for a topic.
+Delivery guarantee for a topic. Must be written as a string literal so
+Encore can read it statically:
+
+- `"at-least-once"`: guarantees each message is delivered at least once,
+  with no provider throughput limit on AWS or GCP.
+- `"exactly-once"`: delivers each message once on a best-effort basis. Edge
+  cases (such as a lost acknowledgment over the network) can still cause
+  redelivery, and publishing the same message twice will still deliver it
+  twice (no publish-side deduplication). Handlers should therefore remain
+  idempotent.
+
+`"exactly-once"` has higher delivery latency and lower throughput limits:
+- AWS: 300 messages/second per topic (see [AWS SQS Quotas]).
+- GCP: at least 3,000 messages/second across all topics in a region (see
+  [GCP PubSub Quotas]).
+
+[AWS SQS Quotas]: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages.html
+[GCP PubSub Quotas]: https://cloud.google.com/pubsub/quotas#quotas
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: OrderedTopicConfig -->
+### OrderedTopicConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L420" />
+
+`type OrderedTopicConfig<Msg> = TopicConfig<Msg>`
+
+Configuration options for declaring an [OrderedTopic](#orderedtopic).
+
+#### Type Parameters
+
+##### Msg
+
+`Msg` = `unknown`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: PublishBatchResult -->
+### PublishBatchResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L42" />
+
+```ts
+type PublishBatchResult = 
+  | {
+  id: string;
+}
+  | {
+  error: Error;
+};
+```
+
+Per-message outcome from `publishBatch`: either the message ID or the error.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: SubscriptionConfig -->
+### SubscriptionConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L244" />
+
+```ts
+type SubscriptionConfig<Msg> = SubscriptionOptions<Msg> & [Msg] extends [Uint8Array] ? {
+  decode?: never;
+  encoding: "raw";
+} : 
+  | {
+  decode?: (data) => Msg;
+  encoding?: "json";
+}
+  | {
+  decode: (data) => Msg;
+  encoding: "raw";
+};
+```
+
+Configuration for creating a [Subscription](#subscription), combining
+[SubscriptionOptions](#subscriptionoptions) with payload decoding settings.
+
+Messages are JSON-decoded by default; byte subscriptions must specify
+`encoding: "raw"`. Provide `decode` to validate or transform parsed JSON, or
+to decode a custom binary format.
+
+Cloud providers may clamp configuration values (such as `ackDeadline`) to
+their supported ranges.
+
+#### Type Parameters
+
+##### Msg
+
+`Msg`
+
+<!-- symbol-end -->
+
+## Variables
+
+<!-- symbol-start: ContentTypeAttribute -->
+### ContentTypeAttribute
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/encoding.ts#L27" />
+
+`const ContentTypeAttribute: "encore_content_type" = 'encore_content_type'`
+
+The message attribute each published message carries its payload's format
+in: `"application/json"`, or `"application/octet-stream"` for a `Buffer` or
+`Uint8Array` payload. It tells a subscriber that reads `rawData` how to
+read the bytes. A publisher that sets it in `attributes` keeps its own
+value, to name the format of a bytes payload, say.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MaxBatchSize -->
+### MaxBatchSize
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L25" />
+
+`const MaxBatchSize: 1000 = 1000`
+
+Maximum number of messages accepted by a single `publishBatch` call.
 
 <!-- symbol-end -->
 
@@ -464,7 +1128,7 @@ DeliveryGuarantee is used to configure the delivery contract for a topic.
 <!-- symbol-start: DurationString -->
 ### DurationString
 
-Re-exports [DurationString](/ts/runtime/types.mod#durationstring)
+Re-exports [DurationString](/ts/runtime/types#durationstring)
 
 
 <!-- symbol-end -->

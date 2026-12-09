@@ -1,0 +1,22 @@
+file_format: definition/2
+attributes:
+  - key: encore.process.mode
+    type:
+      members:
+        - id: test
+          value: test
+          stability: development
+          brief: The process runs an app's tests and hosts every service.
+        - id: exec
+          value: exec
+          stability: development
+          brief: The process runs `encore exec` and hosts every service.
+    stability: development
+    brief: Set when a process hosts every service instead of one.
+    note: Such processes report the app name as `service.name`.
+
+entity_refinements:
+  - id: entity.encore.process.local
+    ref: encore.process
+    description:
+      - ref: encore.process.mode

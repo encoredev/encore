@@ -1,0 +1,39 @@
+[package]
+name = "encore-clientgen"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_clientgen"
+
+[dependencies]
+# The in-spec exposure marks a Gateway Client is filtered by.
+encore-api-annotations = { path = "../encore_api_annotations" }
+apollo-parser = "0.8"
+base64 = "0.22"
+convert_case = "0.6"
+# prost-build's case conversion, to name the items it generates as it does.
+heck = "0.5"
+indexmap = "2.2"
+prost = "0.14"
+prost-build = "0.14"
+prost-reflect = "0.16"
+prost-types = "0.14"
+# Rewriting prost-build's Rust for the Rust gRPC client, whose messages keep
+# the fields their schema does not have, and printing it again: prost-build's
+# own formatter, with the parser it uses.
+prettyplease = "0.2"
+syn = { version = "2", features = ["full"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "1.0"
+
+[dev-dependencies]
+# Reading components.toml's pins, to find the staged protoc plugins.
+toml = "0.8"
+base64 = "0.22"
+insta = "1.38.0"
+prost-reflect = "0.16"
+protox = "0.9"
+syn = { version = "2", features = ["full"] }

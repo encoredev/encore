@@ -1,0 +1,12 @@
+[package]
+name = "multi-service-rust"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The native Rust SDK (linked directly, no FFI). Provides the SQL database
+# declaration + runtime.
+encore-dev = { path = "../../../../sdk/rs/encore" }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }

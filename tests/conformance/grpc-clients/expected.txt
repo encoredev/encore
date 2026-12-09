@@ -1,0 +1,120 @@
+== grpc-go h2c ==
+echo.scalars: {"b":true,"color":"COLOR_GREEN","d":1.5,"f":-2.25,"i32":-7,"i64":"9007199254740993","opt":0,"raw":"AP8Q","s":"héllo ✓","s64":"-9007199254740993","u64":"18446744073709551615","x64":"18446744073709551614"}
+echo.specials: {"byFlag":{"false":"f","true":"t"},"byId":{"-1":"m","9007199254740993":"big"},"d":"NaN","ds":["-Infinity","NaN",0.5],"f":"Infinity"}
+echo.collections: {"byName":{"a":"1","b":"-2"},"colors":["COLOR_RED","COLOR_GREEN"],"i64s":["1","-1","9007199254740993"],"itemByName":{"x":{"n":"3"}},"items":[{"n":"1"},{}]}
+echo.oneof_empty: {"choiceRaw":""}
+echo.wellknown: {"anyValue":"v","at":"2026-01-02T03:04:05.500Z","doc":{"a":[1,"x",null,true],"b":{"c":"d"}},"list":[1,"two"],"mask":"a.b,c","maybeD":0.5,"maybeFlag":false,"maybeI64":"9007199254740993","maybeRaw":"aGk=","maybeText":"","packed":{"@type":"type.googleapis.com/conformance.v1.Packed","note":"p"},"took":"1.500s"}
+echo.names: {"names":{"async":"async","classmethod":"classmethod","constructor":"constructor","default":"default","field":"field","from":"from","func":"func","none":"none","reset":"reset","self":"self","string":"string","toString":"to_string","type":"type","valueOf":"value_of"}}
+echo.presence: {"defaults":{"z":0}} n=5 s=x
+newer: {"color":7,"i32":1,"packed":{"@type":"type.googleapis.com/conformance.v1.Unknown","value":"CgF4"}} unknown=[99]
+newer.roundtrip: {"color":7,"i32":1,"packed":{"@type":"type.googleapis.com/conformance.v1.Unknown","value":"CgF4"}} unknown=[99]
+inspect: traceparent=true plan=pro header=yes
+fail: error not_found "nope" details=[type.googleapis.com/conformance.v1.Detail{"reason":"why"}]
+stall: error deadline_exceeded
+count: 1 2 3 end
+count.fail: 1 2 error permission_denied
+count.stall: 1 error deadline_exceeded
+sum: 10
+chat: 2 4 6 end
+large: 262144
+== grpc-go tls ==
+echo.scalars: {"b":true,"color":"COLOR_GREEN","d":1.5,"f":-2.25,"i32":-7,"i64":"9007199254740993","opt":0,"raw":"AP8Q","s":"héllo ✓","s64":"-9007199254740993","u64":"18446744073709551615","x64":"18446744073709551614"}
+echo.specials: {"byFlag":{"false":"f","true":"t"},"byId":{"-1":"m","9007199254740993":"big"},"d":"NaN","ds":["-Infinity","NaN",0.5],"f":"Infinity"}
+echo.collections: {"byName":{"a":"1","b":"-2"},"colors":["COLOR_RED","COLOR_GREEN"],"i64s":["1","-1","9007199254740993"],"itemByName":{"x":{"n":"3"}},"items":[{"n":"1"},{}]}
+echo.oneof_empty: {"choiceRaw":""}
+echo.wellknown: {"anyValue":"v","at":"2026-01-02T03:04:05.500Z","doc":{"a":[1,"x",null,true],"b":{"c":"d"}},"list":[1,"two"],"mask":"a.b,c","maybeD":0.5,"maybeFlag":false,"maybeI64":"9007199254740993","maybeRaw":"aGk=","maybeText":"","packed":{"@type":"type.googleapis.com/conformance.v1.Packed","note":"p"},"took":"1.500s"}
+echo.names: {"names":{"async":"async","classmethod":"classmethod","constructor":"constructor","default":"default","field":"field","from":"from","func":"func","none":"none","reset":"reset","self":"self","string":"string","toString":"to_string","type":"type","valueOf":"value_of"}}
+echo.presence: {"defaults":{"z":0}} n=5 s=x
+newer: {"color":7,"i32":1,"packed":{"@type":"type.googleapis.com/conformance.v1.Unknown","value":"CgF4"}} unknown=[99]
+newer.roundtrip: {"color":7,"i32":1,"packed":{"@type":"type.googleapis.com/conformance.v1.Unknown","value":"CgF4"}} unknown=[99]
+inspect: traceparent=true plan=pro header=yes
+fail: error not_found "nope" details=[type.googleapis.com/conformance.v1.Detail{"reason":"why"}]
+stall: error deadline_exceeded
+count: 1 2 3 end
+count.fail: 1 2 error permission_denied
+count.stall: 1 error deadline_exceeded
+sum: 10
+chat: 2 4 6 end
+large: 262144
+== connect-go h2c ==
+echo.scalars: {"b":true,"color":"COLOR_GREEN","d":1.5,"f":-2.25,"i32":-7,"i64":"9007199254740993","opt":0,"raw":"AP8Q","s":"héllo ✓","s64":"-9007199254740993","u64":"18446744073709551615","x64":"18446744073709551614"}
+echo.specials: {"byFlag":{"false":"f","true":"t"},"byId":{"-1":"m","9007199254740993":"big"},"d":"NaN","ds":["-Infinity","NaN",0.5],"f":"Infinity"}
+echo.collections: {"byName":{"a":"1","b":"-2"},"colors":["COLOR_RED","COLOR_GREEN"],"i64s":["1","-1","9007199254740993"],"itemByName":{"x":{"n":"3"}},"items":[{"n":"1"},{}]}
+echo.oneof_empty: {"choiceRaw":""}
+echo.wellknown: {"anyValue":"v","at":"2026-01-02T03:04:05.500Z","doc":{"a":[1,"x",null,true],"b":{"c":"d"}},"list":[1,"two"],"mask":"a.b,c","maybeD":0.5,"maybeFlag":false,"maybeI64":"9007199254740993","maybeRaw":"aGk=","maybeText":"","packed":{"@type":"type.googleapis.com/conformance.v1.Packed","note":"p"},"took":"1.500s"}
+echo.names: {"names":{"async":"async","classmethod":"classmethod","constructor":"constructor","default":"default","field":"field","from":"from","func":"func","none":"none","reset":"reset","self":"self","string":"string","toString":"to_string","type":"type","valueOf":"value_of"}}
+echo.presence: {"defaults":{"z":0}} n=5 s=x
+newer: {"color":7,"i32":1,"packed":{"@type":"type.googleapis.com/conformance.v1.Unknown","value":"CgF4"}} unknown=[99]
+newer.roundtrip: {"color":7,"i32":1,"packed":{"@type":"type.googleapis.com/conformance.v1.Unknown","value":"CgF4"}} unknown=[99]
+inspect: traceparent=true plan=pro header=yes
+fail: error not_found "nope" details=[type.googleapis.com/conformance.v1.Detail{"reason":"why"}]
+stall: error deadline_exceeded
+count: 1 2 3 end
+count.fail: 1 2 error permission_denied
+count.stall: 1 error deadline_exceeded
+sum: 10
+chat: 2 4 6 end
+large: 262144
+== connect-go tls ==
+echo.scalars: {"b":true,"color":"COLOR_GREEN","d":1.5,"f":-2.25,"i32":-7,"i64":"9007199254740993","opt":0,"raw":"AP8Q","s":"héllo ✓","s64":"-9007199254740993","u64":"18446744073709551615","x64":"18446744073709551614"}
+echo.specials: {"byFlag":{"false":"f","true":"t"},"byId":{"-1":"m","9007199254740993":"big"},"d":"NaN","ds":["-Infinity","NaN",0.5],"f":"Infinity"}
+echo.collections: {"byName":{"a":"1","b":"-2"},"colors":["COLOR_RED","COLOR_GREEN"],"i64s":["1","-1","9007199254740993"],"itemByName":{"x":{"n":"3"}},"items":[{"n":"1"},{}]}
+echo.oneof_empty: {"choiceRaw":""}
+echo.wellknown: {"anyValue":"v","at":"2026-01-02T03:04:05.500Z","doc":{"a":[1,"x",null,true],"b":{"c":"d"}},"list":[1,"two"],"mask":"a.b,c","maybeD":0.5,"maybeFlag":false,"maybeI64":"9007199254740993","maybeRaw":"aGk=","maybeText":"","packed":{"@type":"type.googleapis.com/conformance.v1.Packed","note":"p"},"took":"1.500s"}
+echo.names: {"names":{"async":"async","classmethod":"classmethod","constructor":"constructor","default":"default","field":"field","from":"from","func":"func","none":"none","reset":"reset","self":"self","string":"string","toString":"to_string","type":"type","valueOf":"value_of"}}
+echo.presence: {"defaults":{"z":0}} n=5 s=x
+newer: {"color":7,"i32":1,"packed":{"@type":"type.googleapis.com/conformance.v1.Unknown","value":"CgF4"}} unknown=[99]
+newer.roundtrip: {"color":7,"i32":1,"packed":{"@type":"type.googleapis.com/conformance.v1.Unknown","value":"CgF4"}} unknown=[99]
+inspect: traceparent=true plan=pro header=yes
+fail: error not_found "nope" details=[type.googleapis.com/conformance.v1.Detail{"reason":"why"}]
+stall: error deadline_exceeded
+count: 1 2 3 end
+count.fail: 1 2 error permission_denied
+count.stall: 1 error deadline_exceeded
+sum: 10
+chat: 2 4 6 end
+large: 262144
+== tonic h2c ==
+echo.scalars: {"b":true,"color":"COLOR_GREEN","d":1.5,"f":-2.25,"i32":-7,"i64":"9007199254740993","opt":0,"raw":"AP8Q","s":"héllo ✓","s64":"-9007199254740993","u64":"18446744073709551615","x64":"18446744073709551614"}
+echo.specials: {"byFlag":{"false":"f","true":"t"},"byId":{"-1":"m","9007199254740993":"big"},"d":"NaN","ds":["-Infinity","NaN",0.5],"f":"Infinity"}
+echo.collections: {"byName":{"a":"1","b":"-2"},"colors":["COLOR_RED","COLOR_GREEN"],"i64s":["1","-1","9007199254740993"],"itemByName":{"x":{"n":"3"}},"items":[{"n":"1"},{}]}
+echo.oneof_empty: {"choiceRaw":""}
+echo.wellknown: {"anyValue":"v","at":"2026-01-02T03:04:05.500Z","doc":{"a":[1,"x",null,true],"b":{"c":"d"}},"list":[1,"two"],"mask":"a.b,c","maybeD":0.5,"maybeFlag":false,"maybeI64":"9007199254740993","maybeRaw":"aGk=","maybeText":"","packed":{"@type":"type.googleapis.com/conformance.v1.Packed","note":"p"},"took":"1.500s"}
+echo.names: {"names":{"async":"async","classmethod":"classmethod","constructor":"constructor","default":"default","field":"field","from":"from","func":"func","none":"none","reset":"reset","self":"self","string":"string","toString":"to_string","type":"type","valueOf":"value_of"}}
+echo.presence: {"defaults":{"z":0}} n=5 s=x
+newer: {"color":7,"i32":1,"packed":{"@type":"type.googleapis.com/conformance.v1.Unknown","value":"CgF4"}} unknown=[99]
+newer.roundtrip: {"color":7,"i32":1,"packed":{"@type":"type.googleapis.com/conformance.v1.Unknown","value":"CgF4"}} unknown=[99]
+inspect: traceparent=true plan=pro header=yes
+fail: error not_found "nope" details=[type.googleapis.com/conformance.v1.Detail{"reason":"why"}]
+stall: error deadline_exceeded
+count: 1 2 3 end
+count.fail: 1 2 error permission_denied
+count.stall: 1 error deadline_exceeded
+sum: 10
+chat: 2 4 6 end
+large: 262144
+== tonic tls ==
+echo.scalars: {"b":true,"color":"COLOR_GREEN","d":1.5,"f":-2.25,"i32":-7,"i64":"9007199254740993","opt":0,"raw":"AP8Q","s":"héllo ✓","s64":"-9007199254740993","u64":"18446744073709551615","x64":"18446744073709551614"}
+echo.specials: {"byFlag":{"false":"f","true":"t"},"byId":{"-1":"m","9007199254740993":"big"},"d":"NaN","ds":["-Infinity","NaN",0.5],"f":"Infinity"}
+echo.collections: {"byName":{"a":"1","b":"-2"},"colors":["COLOR_RED","COLOR_GREEN"],"i64s":["1","-1","9007199254740993"],"itemByName":{"x":{"n":"3"}},"items":[{"n":"1"},{}]}
+echo.oneof_empty: {"choiceRaw":""}
+echo.wellknown: {"anyValue":"v","at":"2026-01-02T03:04:05.500Z","doc":{"a":[1,"x",null,true],"b":{"c":"d"}},"list":[1,"two"],"mask":"a.b,c","maybeD":0.5,"maybeFlag":false,"maybeI64":"9007199254740993","maybeRaw":"aGk=","maybeText":"","packed":{"@type":"type.googleapis.com/conformance.v1.Packed","note":"p"},"took":"1.500s"}
+echo.names: {"names":{"async":"async","classmethod":"classmethod","constructor":"constructor","default":"default","field":"field","from":"from","func":"func","none":"none","reset":"reset","self":"self","string":"string","toString":"to_string","type":"type","valueOf":"value_of"}}
+echo.presence: {"defaults":{"z":0}} n=5 s=x
+newer: {"color":7,"i32":1,"packed":{"@type":"type.googleapis.com/conformance.v1.Unknown","value":"CgF4"}} unknown=[99]
+newer.roundtrip: {"color":7,"i32":1,"packed":{"@type":"type.googleapis.com/conformance.v1.Unknown","value":"CgF4"}} unknown=[99]
+inspect: traceparent=true plan=pro header=yes
+fail: error not_found "nope" details=[type.googleapis.com/conformance.v1.Detail{"reason":"why"}]
+stall: error deadline_exceeded
+count: 1 2 3 end
+count.fail: 1 2 error permission_denied
+count.stall: 1 error deadline_exceeded
+sum: 10
+chat: 2 4 6 end
+large: 262144
+== reset ==
+echo: error unavailable
+== http502 ==
+echo: error unavailable
+== silent ==
+echo: error deadline_exceeded

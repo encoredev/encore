@@ -1,0 +1,30 @@
+[package]
+name = "encore-migrate"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_migrate"
+path = "src/lib.rs"
+
+[features]
+# The SQLite backend ([`SqliteDriver`]). Off by default; Postgres stays always-on.
+sqlite = ["dep:rusqlite"]
+# The ClickHouse backend ([`ClickHouseDriver`]).
+clickhouse = ["dep:encore-clickhouse"]
+
+[dependencies]
+async-trait = "0.1"
+encore-clickhouse = { path = "../encore_clickhouse", version = "0.1.0", optional = true }
+# `bundled` compiles libsqlite3 from source for a reproducible build (the Rust
+# analogue of the Go CLI's bundled `mattn/go-sqlite3`).
+rusqlite = { version = "0.31", features = ["bundled"], optional = true }
+thiserror = "1.0"
+tokio = { version = "1.38", features = ["fs", "rt", "sync", "macros"] }
+tokio-postgres = { workspace = true }
+tracing = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+url = "2.5.0"
+tokio = { version = "1.38", features = ["rt-multi-thread", "macros"] }

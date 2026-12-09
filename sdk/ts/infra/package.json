@@ -1,0 +1,307 @@
+{
+  "name": "@encore.dev/sdk",
+  "description": "Encore's TypeScript Infra SDK",
+  "version": "0.0.0-devel.202311141645",
+  "license": "MPL-2.0",
+  "bugs": {
+    "url": "https://github.com/encoredev/encore/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/encoredev/encore",
+    "directory": "sdk/ts/infra"
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings=0",
+    "test": "bun test --isolate",
+    "docs": "typedoc && typedoc --options typedoc.framework.json && typedoc --options typedoc.frontend.json && node scripts/postprocess-docs.mjs",
+    "lint:fix": "eslint . --fix --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "type": "module",
+  "sideEffects": false,
+  "types": "./dist/mod.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/mod.d.ts",
+      "bun": "./mod.ts",
+      "default": "./dist/mod.js"
+    },
+    "./config": {
+      "types": "./dist/config/mod.d.ts",
+      "bun": "./config/mod.ts",
+      "default": "./dist/config/mod.js"
+    },
+    "./cron": {
+      "types": "./dist/cron/mod.d.ts",
+      "bun": "./cron/mod.ts",
+      "default": "./dist/cron/mod.js"
+    },
+    "./pubsub": {
+      "types": "./dist/pubsub/mod.d.ts",
+      "bun": "./pubsub/mod.ts",
+      "default": "./dist/pubsub/mod.js"
+    },
+    "./redaction": {
+      "types": "./dist/redaction/mod.d.ts",
+      "bun": "./redaction/mod.ts",
+      "default": "./dist/redaction/mod.js"
+    },
+    "./tracing": {
+      "types": "./dist/tracing/mod.d.ts",
+      "bun": "./tracing/mod.ts",
+      "default": "./dist/tracing/mod.js"
+    },
+    "./tracing/bun": {
+      "types": "./dist/tracing/bun.d.ts",
+      "bun": "./tracing/bun.ts",
+      "default": "./dist/tracing/bun.js"
+    },
+    "./tracing/node": {
+      "types": "./dist/tracing/node.d.ts",
+      "bun": "./tracing/node.ts",
+      "default": "./dist/tracing/node.js"
+    },
+    "./reqctx": {
+      "types": "./dist/reqctx/mod.d.ts",
+      "bun": "./reqctx/mod.ts",
+      "default": "./dist/reqctx/mod.js"
+    },
+    "./storage/clickhouse": {
+      "types": "./dist/storage/clickhouse/mod.d.ts",
+      "bun": "./storage/clickhouse/mod.ts",
+      "default": "./dist/storage/clickhouse/mod.js"
+    },
+    "./storage/postgres": {
+      "types": "./dist/storage/postgres/mod.d.ts",
+      "bun": "./storage/postgres/mod.ts",
+      "default": "./dist/storage/postgres/mod.js"
+    },
+    "./storage/objects": {
+      "types": "./dist/storage/objects/mod.d.ts",
+      "bun": "./storage/objects/mod.ts",
+      "default": "./dist/storage/objects/mod.js"
+    },
+    "./storage/redis": {
+      "types": "./dist/storage/redis/mod.d.ts",
+      "bun": "./storage/redis/mod.ts",
+      "default": "./dist/storage/redis/mod.js"
+    },
+    "./types": {
+      "types": "./dist/types/mod.d.ts",
+      "bun": "./types/mod.ts",
+      "default": "./dist/types/mod.js"
+    },
+    "./metrics": {
+      "types": "./dist/metrics/mod.d.ts",
+      "bun": "./metrics/mod.ts",
+      "default": "./dist/metrics/mod.js"
+    },
+    "./log": {
+      "types": "./dist/log/index.d.ts",
+      "bun": "./log/index.ts",
+      "default": "./dist/log/index.js"
+    },
+    "./shutdown": {
+      "types": "./dist/shutdown/mod.d.ts",
+      "bun": "./shutdown/mod.ts",
+      "default": "./dist/shutdown/mod.js"
+    },
+    "./clients": {
+      "types": "./dist/clients/mod.d.ts",
+      "bun": "./clients/mod.ts",
+      "default": "./dist/clients/mod.js"
+    },
+    "./env": {
+      "types": "./dist/env/mod.d.ts",
+      "bun": "./env/mod.ts",
+      "default": "./dist/env/mod.js"
+    },
+    "./gateway": {
+      "types": "./dist/gateway/mod.d.ts",
+      "bun": "./gateway/mod.ts",
+      "default": "./dist/gateway/mod.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/mod.d.ts",
+      "bun": "./testing/mod.ts",
+      "default": "./dist/testing/mod.js"
+    },
+    "./testing/vitest": {
+      "types": "./dist/testing/vitest.d.ts",
+      "bun": "./testing/vitest.ts",
+      "default": "./dist/testing/vitest.js"
+    },
+    "./testing/jest": {
+      "types": "./dist/testing/jest.d.ts",
+      "bun": "./testing/jest.ts",
+      "default": "./dist/testing/jest.js"
+    },
+    "./testing/bun": {
+      "types": "./dist/testing/bun.d.ts",
+      "bun": "./testing/bun.ts",
+      "default": "./dist/testing/bun.js"
+    },
+    "./testing/node": {
+      "types": "./dist/testing/node.d.ts",
+      "bun": "./testing/node.ts",
+      "default": "./dist/testing/node.js"
+    },
+    "./testing/puppeteer": {
+      "types": "./dist/testing/puppeteer.d.ts",
+      "bun": "./testing/puppeteer.ts",
+      "default": "./dist/testing/puppeteer.js"
+    },
+    "./testing/playwright": {
+      "types": "./dist/testing/playwright.d.ts",
+      "bun": "./testing/playwright.ts",
+      "default": "./dist/testing/playwright.js"
+    },
+    "./internal/*": {
+      "types": "./dist/internal/*.d.ts",
+      "bun": "./internal/*.ts",
+      "default": "./dist/internal/*.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "config": [
+        "./dist/config/mod.d.ts"
+      ],
+      "cron": [
+        "./dist/cron/mod.d.ts"
+      ],
+      "pubsub": [
+        "./dist/pubsub/mod.d.ts"
+      ],
+      "redaction": [
+        "./dist/redaction/mod.d.ts"
+      ],
+      "tracing": [
+        "./dist/tracing/mod.d.ts"
+      ],
+      "tracing/bun": [
+        "./dist/tracing/bun.d.ts"
+      ],
+      "tracing/node": [
+        "./dist/tracing/node.d.ts"
+      ],
+      "reqctx": [
+        "./dist/reqctx/mod.d.ts"
+      ],
+      "storage/clickhouse": [
+        "./dist/storage/clickhouse/mod.d.ts"
+      ],
+      "storage/postgres": [
+        "./dist/storage/postgres/mod.d.ts"
+      ],
+      "storage/objects": [
+        "./dist/storage/objects/mod.d.ts"
+      ],
+      "storage/redis": [
+        "./dist/storage/redis/mod.d.ts"
+      ],
+      "types": [
+        "./dist/types/mod.d.ts"
+      ],
+      "metrics": [
+        "./dist/metrics/mod.d.ts"
+      ],
+      "log": [
+        "./dist/log/index.d.ts"
+      ],
+      "shutdown": [
+        "./dist/shutdown/mod.d.ts"
+      ],
+      "clients": [
+        "./dist/clients/mod.d.ts"
+      ],
+      "env": [
+        "./dist/env/mod.d.ts"
+      ],
+      "gateway": [
+        "./dist/gateway/mod.d.ts"
+      ],
+      "testing": [
+        "./dist/testing/mod.d.ts"
+      ],
+      "testing/vitest": [
+        "./dist/testing/vitest.d.ts"
+      ],
+      "testing/jest": [
+        "./dist/testing/jest.d.ts"
+      ],
+      "testing/bun": [
+        "./dist/testing/bun.d.ts"
+      ],
+      "testing/node": [
+        "./dist/testing/node.d.ts"
+      ],
+      "testing/puppeteer": [
+        "./dist/testing/puppeteer.d.ts"
+      ],
+      "testing/playwright": [
+        "./dist/testing/playwright.d.ts"
+      ],
+      "internal/*": [
+        "./dist/internal/*.d.ts"
+      ]
+    }
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "files": [
+    "dist/",
+    "*.ts",
+    "**/*.ts",
+    "*.cjs",
+    "*.cts",
+    "README.md",
+    "LICENSE"
+  ],
+  "devDependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "@connectrpc/connect": "^2.3.0",
+    "@connectrpc/connect-node": "^2.3.0",
+    "@eslint/js": "10.0.1",
+    "@opentelemetry/api": "^1.9.0",
+    "@types/bun": "^1.4.3",
+    "@types/node": "^20.19.43",
+    "@types/ws": "^8.18.1",
+    "eslint": "10.13.0",
+    "eslint-config-prettier": "10.1.8",
+    "prettier": "3.9.10",
+    "tsc-esm-fix": "^2.20.26",
+    "typedoc": "^0.28.19",
+    "typedoc-plugin-frontmatter": "^1.3.1",
+    "typedoc-plugin-markdown": "^4.11.0",
+    "typescript": "^5.3.3",
+    "typescript-eslint": "8.72.0",
+    "ws": "^8.18.3"
+  },
+  "peerDependencies": {
+    "@opentelemetry/api": "^1.9.0",
+    "@bufbuild/protobuf": "^2.17.0",
+    "@connectrpc/connect": "^2.2.0",
+    "@connectrpc/connect-node": "^2.2.0",
+    "ws": "^8.18.3"
+  },
+  "peerDependenciesMeta": {
+    "@bufbuild/protobuf": {
+      "optional": true
+    },
+    "@connectrpc/connect": {
+      "optional": true
+    },
+    "@connectrpc/connect-node": {
+      "optional": true
+    },
+    "ws": {
+      "optional": true
+    }
+  }
+}

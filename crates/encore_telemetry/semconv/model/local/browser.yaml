@@ -1,0 +1,54 @@
+file_format: definition/2
+attributes:
+  - key: encore.browser.kind
+    type:
+      members:
+        - {id: step, value: step, stability: development}
+        - {id: action, value: action, stability: development}
+        - {id: request, value: request, stability: development}
+        - {id: problem, value: problem, stability: development}
+    stability: development
+    brief: Entry kind in a system test's browser timeline.
+  - key: encore.browser.route
+    type: string
+    stability: development
+    brief: Local route that handled the browser's request.
+  - key: encore.browser.key
+    type: string
+    stability: development
+    brief: Key pressed in a browser action.
+  - key: encore.browser.element
+    type: string
+    stability: development
+    brief: Description of the element targeted by a browser action.
+  - key: encore.browser.node
+    type: string
+    stability: development
+    brief: Browser node identifier for the targeted element, encoded as a string.
+
+spans:
+  - type: encore.browser.timeline
+    kind: internal
+    requirement_level: recommended
+    stability: development
+    brief: A step, action, or problem in a system test's browser timeline.
+    name:
+      note: Description of the step, action, or problem.
+    attributes:
+      - ref: encore.test.id
+        requirement_level: required
+      - ref: encore.browser.kind
+        requirement_level: required
+      - ref: encore.browser.key
+      - ref: encore.browser.element
+      - ref: encore.browser.node
+
+span_refinements:
+  - id: span.encore.browser.request
+    ref: http.client
+    attributes:
+      - ref: encore.test.id
+        requirement_level: required
+      - ref: encore.browser.kind
+        requirement_level: required
+      - ref: encore.browser.route

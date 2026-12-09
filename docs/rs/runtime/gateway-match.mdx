@@ -1,0 +1,196 @@
+---
+title: "encore::gateway::matcher"
+toc: true
+---
+
+Request matchers that control which requests trigger a middleware.
+
+Matchers are evaluated by the gateway against the original request as sent
+by the client, so header edits made by earlier middleware do not affect
+whether later middleware runs.
+
+## Functions
+
+### all_of
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L688" />
+
+```rust
+pub fn all_of(ms: impl IntoIterator<Item = super::Match>) -> super::Match
+```
+
+Matches requests that satisfy all matchers in `ms` (or all requests if
+`ms` is empty).
+
+### any_of
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L694" />
+
+```rust
+pub fn any_of(ms: impl IntoIterator<Item = super::Match>) -> super::Match
+```
+
+Matches requests that satisfy at least one matcher in `ms` (or no
+requests if `ms` is empty).
+
+### not
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L699" />
+
+```rust
+pub fn not(m: super::Match) -> super::Match
+```
+
+Matches requests that do not match `m`.
+
+### service
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L704" />
+
+```rust
+pub fn service<S: Into<String>>(services: impl IntoIterator<Item = S>) -> super::Match
+```
+
+Matches requests routed by the gateway to any of the named `services`.
+
+### route
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L713" />
+
+```rust
+pub fn route(method: Option<&str>, template: impl Into<String>) -> super::Match
+```
+
+Matches requests routed to the route matching `template` (such as
+`/users/{id}`) and `method` (or any HTTP method when `method` is `None`).
+
+Parameter names in `template` are ignored during matching. A `method`
+of `"GET"` matches `HEAD` requests too, as for [`method`](#method).
+
+### method
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L724" />
+
+```rust
+pub fn method<S: Into<String>>(methods: impl IntoIterator<Item = S>) -> super::Match
+```
+
+Matches requests with any of the given HTTP `methods` (such as `"POST"`).
+`"GET"` matches `HEAD` requests too, since services answer `HEAD` with
+the `GET` handler; the Middleware still sees `HEAD` as the request's
+method.
+
+### path
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L732" />
+
+```rust
+pub fn path(path: impl Into<String>) -> super::Match
+```
+
+Matches requests whose path equals `path` exactly. Paths are matched as
+the router matches them, each segment percent-decoded (`/a%3Ab` is
+`/a:b`), so write `path` decoded too. Trailing slashes are normalized,
+matching router behavior.
+
+### path_prefix
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L740" />
+
+```rust
+pub fn path_prefix(prefix: impl Into<String>) -> super::Match
+```
+
+Matches requests whose path begins with `prefix` on a segment boundary
+(for example, `/admin` matches `/admin/users` but not `/administrators`).
+Like [`path`](#path), it matches the path with each segment percent-decoded, so
+write `prefix` decoded too.
+
+### path_glob
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L748" />
+
+```rust
+pub fn path_glob(glob: impl Into<String>) -> super::Match
+```
+
+Matches requests whose path matches `glob`: `*` matches a single path
+segment and `**` matches zero or more segments (for example,
+`/users/*/posts/**`). Like [`path`](#path), it matches the path with each
+segment percent-decoded, so write `glob` decoded too.
+
+### header
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L754" />
+
+```rust
+pub fn header(name: impl Into<String>, cond: super::Cond) -> super::Match
+```
+
+Matches requests where header `name` (case-insensitive) satisfies `cond`.
+Header values are compared as sent.
+
+### query
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L763" />
+
+```rust
+pub fn query(name: impl Into<String>, cond: super::Cond) -> super::Match
+```
+
+Matches requests where query parameter `name` satisfies `cond`.
+Values are percent-decoded before comparison.
+
+### cookie
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L771" />
+
+```rust
+pub fn cookie(name: impl Into<String>, cond: super::Cond) -> super::Match
+```
+
+Matches requests where cookie `name` satisfies `cond`.
+
+### present
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L779" />
+
+```rust
+pub fn present() -> super::Cond
+```
+
+Matches when the field is present.
+
+### absent
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L784" />
+
+```rust
+pub fn absent() -> super::Cond
+```
+
+Matches when the field is absent.
+
+### equals
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L789" />
+
+```rust
+pub fn equals(value: impl Into<String>) -> super::Cond
+```
+
+Matches when the field equals `value`.
+
+### prefix
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L794" />
+
+```rust
+pub fn prefix(prefix: impl Into<String>) -> super::Cond
+```
+
+Matches when the field starts with `prefix` (for example, `"Bearer "`).
+
+### one_of
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L799" />
+
+```rust
+pub fn one_of<S: Into<String>>(values: impl IntoIterator<Item = S>) -> super::Cond
+```
+
+Matches when the field equals any element of `values`.
+
+### regex
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L806" />
+
+```rust
+pub fn regex(pattern: impl Into<String>) -> super::Cond
+```
+
+Matches when the entire field value matches the RE2 regular expression
+`pattern`. An invalid pattern causes [`serve`](/rs/runtime/gateway#serve) to return
+an error.

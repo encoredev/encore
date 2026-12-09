@@ -1,0 +1,1268 @@
+---
+title: "framework.encore.dev/v2/api"
+toc: true
+---
+
+Package api serves declarative, typed HTTP and streaming endpoints for Go services in Encore v2.
+
+It is Encore's API framework for Go, published in its own module (framework.encore.dev/v2) alongside the errs package and built on the Encore Infra SDK (sdk.encore.dev/v2). Services that declare their API in a spec or use another HTTP framework do not need this package.
+
+```go
+import "framework.encore.dev/v2/api"
+```
+
+To opt in, set "type": "encore-api" in the service's encore.service.json. Encore then derives the service's API specification from the service's declarative [Service](#service) (or [Stateless](#stateless)) tree:
+
+```json
+{"name": "users", "lang": "go", "type": "encore-api"}
+```
+
+Declare exactly one package-level [Service](#service) (or [Stateless](#stateless)) variable anywhere in the service's directory subtree (in package main, the root package, or a dedicated subpackage such as users/api):
+
+```go
+type Service struct{ DB *postgres.Database }
+
+var API = api.Service[*Service]{
+	Routes: api.Routes[*Service]{
+		"GET /users/{id}": {
+			Expose: []string{"api"},
+			Tags:   api.Tags{"access": "public"},
+			Handle: api.Handler((*Service).Get),
+		},
+		"POST /users": {
+			Expose: []string{"api"},
+			Handle: api.Handler((*Service).Create),
+		},
+	},
+}
+```
+
+In main, construct the service, bind it to the API tree, and serve it with [sdk.encore.dev/v2.Run](/go/runtime/encore-dev#run):
+
+```go
+func main() {
+	svc := newService()
+	srv := users.API.Bind(svc)
+	if err := encore.Run(srv); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+[Service.Bind](#servicebind) compiles all request/response codecs and checks route configuration eagerly at startup, returning a [\*Server](#server) that implements [http.Handler](https://pkg.go.dev/net/http#Handler). Unlike legacy Encore, it works standalone outside Encore (for example, in unit tests with [net/http/httptest.NewServer](https://pkg.go.dev/net/http/httptest#NewServer) or plain "go run").
+
+## Receivers, interfaces, stateless APIs, and subpackages
+
+The receiver type S of [Service](#service) may be a pointer (\*Service), a value (Service), or an interface (type Handler interface &#123; Get(...); ... &#125; using Handler.Get). Declaring the API against an interface lets the API definition live in a separate subpackage without circular imports and makes handler mocking trivial in tests.
+
+For services whose endpoints are plain package-level functions with no receiver struct, declare [Stateless](#stateless) with [Func](#func), [FuncNoReq](#funcnoreq), [FuncNoResp](#funcnoresp), [FuncVoid](#funcvoid), [FuncRaw](#funcraw), or [FuncStreamIn](#funcstreamin)… adapters and call API.Bind().
+
+Subpackages can export reusable [Group](#group) values and compose them under a URL prefix via [Service.Groups](#service) or [Group.Groups](#group). When a subpackage has its own receiver type C, adapt it with [Sub](#sub):
+
+```go
+Groups: api.Groups[*Service]{
+	"/admin": api.Sub((*Service).Admin, admin.Routes),
+}
+```
+
+## Route keys, inheritance, and options
+
+Keys in [Routes](#routes) take the form "METHOD /path", "M1,M2 /path", or "/path". When a key omits the HTTP method (and [Route.Methods](#route) is empty), defaults apply: GET for streams, all methods for [Raw](#raw), POST when taking a request struct, and GET and POST otherwise. Specifying methods in both the key and [Route.Methods](#route) is an error.
+
+Groups and routes inherit properties from their parent:
+
+  - Expose: nil inherits the parent's gateways; a non-nil slice overrides it (so \[]string&#123;&#125; explicitly marks a route internal-only inside an exposed group).
+  - Tags: key-value [Tags](#tags) merge by key (Domain -> Service -> Group -> Route, child overrides parent).
+  - Sensitive: inherited (parent || child); limits request recording to method, route, status code, and timing.
+  - BodyLimit: 0 inherits (defaulting to [DefaultBodyLimit](#b-kb-kib-mb-mib-gb-gib-defaultbodylimit-nobodylimit), 2 MiB); a positive byte count (using [KB](#b-kb-kib-mb-mib-gb-gib-defaultbodylimit-nobodylimit), [KiB](#b-kb-kib-mb-mib-gb-gib-defaultbodylimit-nobodylimit), [MB](#b-kb-kib-mb-mib-gb-gib-defaultbodylimit-nobodylimit), [MiB](#b-kb-kib-mb-mib-gb-gib-defaultbodylimit-nobodylimit), [GB](#b-kb-kib-mb-mib-gb-gib-defaultbodylimit-nobodylimit), [GiB](#b-kb-kib-mb-mib-gb-gib-defaultbodylimit-nobodylimit)) sets an explicit limit; [NoBodyLimit](#b-kb-kib-mb-mib-gb-gib-defaultbodylimit-nobodylimit) (-1) disables the limit. It applies to [Raw](#raw) and [FuncRaw](#funcraw) routes too. A request whose Content-Length is over the limit is answered with 413 (code invalid\_argument) and the handler is not called. A body sent without a length is limited before any middleware runs: the read that passes the limit fails with a [\*net/http.MaxBytesError](https://pkg.go.dev/net/http#MaxBytesError), which a typed route answers with 413 and a raw route's handler answers as it sees fit. A raw route that takes large uploads sets a higher limit or [NoBodyLimit](#b-kb-kib-mb-mib-gb-gib-defaultbodylimit-nobodylimit). Streams take no body and have no limit.
+  - Use: middleware chains compose outermost-first (Service -> Group -> Route).
+
+Endpoint names default to the Go method or function name (overridable with [Route.Name](#route)); documentation comments are read from the handler declaration (overridable with [Route.Doc](#route)).
+
+## Handler adapters and signatures
+
+Every route sets [Route.Handle](#route) using a typed adapter that preserves compile- time type checking and dispatches directly without reflection call overhead:
+
+  - [Handler](#handler): func(S, context.Context, \*Req) (\*Resp, error)
+  - [NoReq](#noreq):   func(S, context.Context) (\*Resp, error)
+  - [NoResp](#noresp):  func(S, context.Context, \*Req) error
+  - [Void](#void):    func(S, context.Context) error
+  - [Raw](#raw):     func(S, http.ResponseWriter, \*http.Request)
+  - Streams:   [HandleStreamIn](#handlestreamin), [HandleStreamInReq](#handlestreaminreq), [HandleStreamInResp](#handlestreaminresp), [HandleStreamInReqResp](#handlestreaminreqresp), [HandleStreamOut](#handlestreamout), [HandleStreamOutReq](#handlestreamoutreq), [HandleStreamInOut](#handlestreaminout), [HandleStreamInOutReq](#handlestreaminoutreq)
+  - Stateless: [Func](#func), [FuncNoReq](#funcnoreq), [FuncNoResp](#funcnoresp), [FuncVoid](#funcvoid), [FuncRaw](#funcraw), and [FuncStreamIn](#funcstreamin)… equivalents
+
+Req and Resp must be struct types. The context passed to the handler carries its trace, Encore Request Context (sdk.encore.dev/v2/reqctx), and matched endpoint metadata ([EndpointFromContext](#endpointfromcontext)).
+
+## Request and response mapping
+
+On a request struct, field tags control where each field is read from: path:"name" binds the route's &#123;name&#125; parameter, while header:"Name", query:"name", and cookie:"name" read from an HTTP header, query parameter, or cookie. Using "-" as the tag name excludes the field. Untagged fields default to query parameters in snake\_case (for example, PageSize becomes page\_size) on GET, HEAD, and DELETE requests, and to JSON body fields (named according to encoding/json/v2) on all other methods.
+
+Path, query, header, and cookie fields can be strings, booleans, integers, floats, named types with those underlying types, or types implementing encoding.TextUnmarshaler (such as time.Time, which parses RFC 3339). Query and header fields may also be slices of those types for repeated values. An empty value leaves a number or boolean at its zero value; an unparseable value returns 400 Bad Request.
+
+Request bodies are decoded using encoding/json/v2 with its default options, and an empty body is allowed. Fields bound to a path, query, header, or cookie keep the value from that location even if the JSON body contains a matching key. Standard encoding/json/v2 rules apply: field names are case-sensitive, duplicate object keys and invalid UTF-8 are rejected, nil slices and maps marshal as \[] and &#123;&#125;, `json:",string"` quotes numbers, an embedded map\[string]T or jsontext.Value tagged `json:",embed"` captures unknown fields, and time.Duration has no default JSON representation.
+
+On a response struct, fields tagged header:"Name" are sent as HTTP response headers and omitted from the body (empty strings and empty slices are not sent). Fields tagged cookie:"name" set response cookies using an http.Cookie (or \*http.Cookie) or a plain value; if an http.Cookie has an empty Name, the tag name is used, and an empty value sets no cookie. An integer field tagged encore:"httpstatus" sets the HTTP status code (defaulting to 200 when zero). All other fields are encoded into the JSON response body with encoding/json/v2. Returning a nil response pointer writes the JSON body null, and an endpoint with no response type returns 200 OK with an empty body. Headers prefixed with X-Encore- are reserved by Encore and cannot be set by struct fields.
+
+The final segment of a route may be a wildcard, &#123;\*name&#125; (or \*name), capturing the remainder of the path into a string field tagged path:"name".
+
+## Validation
+
+If the request struct (or a pointer to it) has a Validate() error method, it is called once the request is decoded and before the endpoint runs. An error stops the request: an \*errs.Error is answered as it is, and any other error with 400 Bad Request, code invalid\_argument, and the message "validation failed: " followed by the error's text.
+
+A stream's handshake is validated the same way, before the connection is accepted. Stream messages are not validated.
+
+## Errors
+
+Returning an \*errs.Error (framework.encore.dev/v2/errs) writes the error as encoded by the errs package, with the HTTP status derived from its error code. Standard errors mapped by errs.Code—such as context errors, sql.ErrNoRows (not\_found), and database errors identified by SQLSTATE—are converted automatically. Any other error is logged and returned as 500 Internal Server Error with code internal and no internal details exposed to the client. Panics in endpoints are recovered, logged, and handled the same way.
+
+## Streams
+
+An endpoint whose last parameter is a [\*StreamIn](#streamin), [\*StreamOut](#streamout), or [\*StreamInOut](#streaminout) exchanges JSON messages with its client over a WebSocket. The optional handshake parameter is decoded like a GET request's struct before the connection is accepted. A stream's method is always GET (omitting the method or writing GET are both accepted; other methods and route-level BodyLimit cannot be set). A \*Resp returned from a [StreamIn](#streamin) endpoint is sent as the last message.
+
+To test a stream endpoint directly without a server, create an in-memory pair with package apitest.
+
+## Middleware and endpoint metadata
+
+Middleware can be attached in three places, running outermost-first in this order:
+
+ 1. [Server.Use](#serveruse) wraps every request handled by the server (including 404/405).
+ 2. [Server.UseFor](#serverusefor) applies middleware to endpoints matching a [Predicate](#predicate) (such as [Exposed](#exposed), [Gateway](#gateway), [HasTag](#hastag), [Tag](#tag), [IsRaw](#israw), [IsStream](#isstream), composed with [And](#and), [Or](#or), [Not](#not)). Predicates run once at server build time against effective metadata (including domain/service tags and encore.service.json / gateway expose rules when running under Encore).
+ 3. [Service.Use](#service), [Group.Use](#group), and [Route.Use](#route) wrap routes in that subtree.
+
+Inside any middleware or endpoint handler, [EndpointFromContext](#endpointfromcontext) returns the matched [EndpointInfo](#endpointinfo). [MiddlewareFunc](#middlewarefunc) adapts an error-returning middleware function so returned errors are encoded with [errs.HTTPError](/go/runtime/errs#httperror).
+
+## Tracing
+
+When running under Encore (or with [sdk.encore.dev/v2.Run](/go/runtime/encore-dev#run)), the server records or enriches an OpenTelemetry SERVER span named after the matched route (such as "GET /users/&#123;id&#125;") with HTTP semantic convention attributes and sensitive-field redaction. Do not wrap the server in otelhttp.
+
+**Example**
+
+Serve a service's endpoints from its main.
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"log/slog"
+	"net/http"
+
+	"framework.encore.dev/v2/api"
+	"framework.encore.dev/v2/errs"
+
+	encore "sdk.encore.dev/v2"
+)
+
+// Users is the users service.
+type Users struct {
+	users map[int64]*User
+}
+
+// API declares the HTTP endpoints of Users.
+var API = api.Service[*Users]{
+	Routes: api.Routes[*Users]{
+		"GET /users/{id}":           {Expose: []string{"api"}, Handle: api.Handler((*Users).Get)},
+		"POST /users":               {Expose: []string{"api"}, Handle: api.Handler((*Users).Create)},
+		"POST /webhooks/{provider}": {Expose: []string{"api"}, Handle: api.Raw((*Users).Webhook)},
+	},
+}
+
+// User is a user of the app.
+type User struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// GetParams are where Get's parameters travel: the path, a header and,
+// untagged, the query string of a GET.
+type GetParams struct {
+	ID     int64  `path:"id"`
+	Locale string `header:"Accept-Language"`
+
+	Fields []string
+}
+
+// UserResponse is a user, with a header beside it.
+type UserResponse struct {
+	User
+
+	Greeting string `header:"X-Greeting"`
+}
+
+// Get returns a user.
+func (s *Users) Get(ctx context.Context, p *GetParams) (*UserResponse, error) {
+	u, ok := s.users[p.ID]
+	if !ok {
+		return nil, &errs.Error{Code: errs.NotFound, Message: "no such user"}
+	}
+	greeting := "hello"
+	if p.Locale == "sv" {
+		greeting = "hej"
+	}
+	return &UserResponse{User: *u, Greeting: greeting}, nil
+}
+
+// CreateParams are the JSON body of a POST.
+type CreateParams struct {
+	Name string `json:"name"`
+}
+
+// Create adds a user.
+func (s *Users) Create(ctx context.Context, p *CreateParams) (*User, error) {
+	u := &User{ID: int64(len(s.users) + 1), Name: p.Name}
+	s.users[u.ID] = u
+	return u, nil
+}
+
+// Webhook takes the request itself.
+func (s *Users) Webhook(w http.ResponseWriter, r *http.Request) {
+	slog.InfoContext(r.Context(), "webhook", "provider", r.PathValue("provider"))
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func main() {
+	svc := &Users{users: map[int64]*User{}}
+	if err := encore.Run(API.Bind(svc)); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+## Constants
+
+### B, KB, KiB, MB, MiB, GB, GiB, DefaultBodyLimit, NoBodyLimit
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L13" />
+
+```go
+const (
+	B   int64 = 1
+	KB  int64 = 1000
+	KiB int64 = 1 << 10
+	MB  int64 = 1000 * 1000
+	MiB int64 = 1 << 20
+	GB  int64 = 1000 * 1000 * 1000
+	GiB int64 = 1 << 30
+
+	// DefaultBodyLimit is the default maximum request body size (2 MiB).
+	DefaultBodyLimit int64 = 2 * MiB
+	// NoBodyLimit disables the request body size limit.
+	NoBodyLimit int64 = -1
+)
+```
+
+Byte-size constants for [Route.BodyLimit](#route), [Group.BodyLimit](#group), and [Service.BodyLimit](#service).
+
+## Variables
+
+### ErrStreamClosed
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L100" />
+
+```go
+var ErrStreamClosed = errors.New("api: the stream is closed")
+```
+
+ErrStreamClosed is wrapped by the errors of sending to a stream that is closed, and of receiving from one whose connection was lost.
+
+## Types
+
+### EndpointInfo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L15" />
+
+```go
+type EndpointInfo struct {
+	// Service is the Encore service name (populated under Encore).
+	Service string
+	// Name is the endpoint name (explicit Route.Name, or the Go method/function name).
+	Name string
+	// Path is the route path template in matchit syntax (for example "/users/{id}").
+	Path string
+	// Methods are the allowed uppercase HTTP methods, or nil for all methods.
+	Methods []string
+	// Tags holds the endpoint's effective key-value tags (Domain -> Service -> Group -> Route).
+	Tags Tags
+	// Gateways lists the gateway names exposing this endpoint (including
+	// encore.service.json / encore.gateway.json expose rules under Encore).
+	Gateways []string
+	// Exposed reports whether the endpoint is exposed on at least one gateway.
+	Exposed bool
+	// Raw reports whether this is a raw HTTP endpoint.
+	Raw bool
+	// Stream reports whether this is a streaming endpoint.
+	Stream bool
+	// Sensitive reports whether the endpoint is marked sensitive.
+	Sensitive bool
+}
+```
+
+EndpointInfo describes the matched endpoint for a request, accessible from middleware and handlers via [EndpointFromContext](#endpointfromcontext).
+
+Callers must not modify the returned slices or Tags map.
+
+#### EndpointFromContext
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L54" />
+
+```go
+func EndpointFromContext(ctx context.Context) (EndpointInfo, bool)
+```
+
+EndpointFromContext returns metadata about the matched endpoint for the current request. It returns (\_, false) when no endpoint matched (for example, inside global middleware registered with [Server.Use](#serveruse) handling a 404 or 405).
+
+### Group
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L96" />
+
+```go
+type Group[S any] struct {
+	Expose    []string
+	Tags      Tags
+	Sensitive bool
+	BodyLimit int64
+	Use       []Middleware
+	Routes    Routes[S]
+	Groups    Groups[S]
+}
+```
+
+Group declares a reusable subtree of routes and nested groups sharing a receiver type S, path prefix, exposure, tags, sensitivity, body limit, and middleware.
+
+#### Sub
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L148" />
+
+```go
+func Sub[P, C any](get func(P) C, g Group[C]) Group[P]
+```
+
+Sub adapts a child [Group](#group) with receiver C into a parent [Group](#group) with receiver P by extracting C from P via get when [Service.Bind](#servicebind) runs.
+
+### Groups
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L116" />
+
+```go
+type Groups[S any] map[string]Group[S]
+```
+
+Groups maps URL path prefixes (starting with "/") to nested route groups.
+
+### MethodHandler
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L21" />
+
+```go
+type MethodHandler[S any] interface {
+	// contains filtered or unexported methods
+}
+```
+
+MethodHandler binds a Go method or function to an endpoint route for receiver type S. Construct values with [Handler](#handler), [NoReq](#noreq), [NoResp](#noresp), [Void](#void), [Raw](#raw), [HandleStreamIn](#handlestreamin), [HandleStreamOut](#handlestreamout), [HandleStreamInOut](#handlestreaminout), and their request/response or stateless ([Func](#func)…) variants.
+
+#### Func
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L611" />
+
+```go
+func Func[Req, Resp any](fn func(context.Context, *Req) (*Resp, error)) MethodHandler[NoService]
+```
+
+Func adapts a stateless function func(context.Context, \*Req) (\*Resp, error).
+
+#### FuncNoReq
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L621" />
+
+```go
+func FuncNoReq[Resp any](fn func(context.Context) (*Resp, error)) MethodHandler[NoService]
+```
+
+FuncNoReq adapts a stateless function func(context.Context) (\*Resp, error).
+
+#### FuncNoResp
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L631" />
+
+```go
+func FuncNoResp[Req any](fn func(context.Context, *Req) error) MethodHandler[NoService]
+```
+
+FuncNoResp adapts a stateless function func(context.Context, \*Req) error.
+
+#### FuncRaw
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L651" />
+
+```go
+func FuncRaw(fn func(http.ResponseWriter, *http.Request)) MethodHandler[NoService]
+```
+
+FuncRaw adapts a stateless raw HTTP handler func(http.ResponseWriter, \*http.Request).
+
+#### FuncStreamIn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L661" />
+
+```go
+func FuncStreamIn[In any](fn func(context.Context, *StreamIn[In]) error) MethodHandler[NoService]
+```
+
+FuncStreamIn adapts func(context.Context, \*StreamIn\[In]) error.
+
+#### FuncStreamInOut
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L721" />
+
+```go
+func FuncStreamInOut[In, Out any](fn func(context.Context, *StreamInOut[In, Out]) error) MethodHandler[NoService]
+```
+
+FuncStreamInOut adapts func(context.Context, \*StreamInOut\[In, Out]) error.
+
+#### FuncStreamInOutReq
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L731" />
+
+```go
+func FuncStreamInOutReq[Req, In, Out any](fn func(context.Context, *Req, *StreamInOut[In, Out]) error) MethodHandler[NoService]
+```
+
+FuncStreamInOutReq adapts func(context.Context, \*Req, \*StreamInOut\[In, Out]) error.
+
+#### FuncStreamInReq
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L671" />
+
+```go
+func FuncStreamInReq[Req, In any](fn func(context.Context, *Req, *StreamIn[In]) error) MethodHandler[NoService]
+```
+
+FuncStreamInReq adapts func(context.Context, \*Req, \*StreamIn\[In]) error.
+
+#### FuncStreamInReqResp
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L691" />
+
+```go
+func FuncStreamInReqResp[Req, In, Resp any](fn func(context.Context, *Req, *StreamIn[In]) (*Resp, error)) MethodHandler[NoService]
+```
+
+FuncStreamInReqResp adapts func(context.Context, \*Req, \*StreamIn\[In]) (\*Resp, error).
+
+#### FuncStreamInResp
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L681" />
+
+```go
+func FuncStreamInResp[In, Resp any](fn func(context.Context, *StreamIn[In]) (*Resp, error)) MethodHandler[NoService]
+```
+
+FuncStreamInResp adapts func(context.Context, \*StreamIn\[In]) (\*Resp, error).
+
+#### FuncStreamOut
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L701" />
+
+```go
+func FuncStreamOut[Out any](fn func(context.Context, *StreamOut[Out]) error) MethodHandler[NoService]
+```
+
+FuncStreamOut adapts func(context.Context, \*StreamOut\[Out]) error.
+
+#### FuncStreamOutReq
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L711" />
+
+```go
+func FuncStreamOutReq[Req, Out any](fn func(context.Context, *Req, *StreamOut[Out]) error) MethodHandler[NoService]
+```
+
+FuncStreamOutReq adapts func(context.Context, \*Req, \*StreamOut\[Out]) error.
+
+#### FuncVoid
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L641" />
+
+```go
+func FuncVoid(fn func(context.Context) error) MethodHandler[NoService]
+```
+
+FuncVoid adapts a stateless function func(context.Context) error.
+
+#### HandleStreamIn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L423" />
+
+```go
+func HandleStreamIn[S, In any](fn func(S, context.Context, *StreamIn[In]) error) MethodHandler[S]
+```
+
+HandleStreamIn adapts func(S, context.Context, \*StreamIn\[In]) error.
+
+#### HandleStreamInOut
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L563" />
+
+```go
+func HandleStreamInOut[S, In, Out any](fn func(S, context.Context, *StreamInOut[In, Out]) error) MethodHandler[S]
+```
+
+HandleStreamInOut adapts func(S, context.Context, \*StreamInOut\[In, Out]) error.
+
+#### HandleStreamInOutReq
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L584" />
+
+```go
+func HandleStreamInOutReq[S, Req, In, Out any](fn func(S, context.Context, *Req, *StreamInOut[In, Out]) error) MethodHandler[S]
+```
+
+HandleStreamInOutReq adapts func(S, context.Context, \*Req, \*StreamInOut\[In, Out]) error.
+
+#### HandleStreamInReq
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L444" />
+
+```go
+func HandleStreamInReq[S, Req, In any](fn func(S, context.Context, *Req, *StreamIn[In]) error) MethodHandler[S]
+```
+
+HandleStreamInReq adapts func(S, context.Context, \*Req, \*StreamIn\[In]) error.
+
+#### HandleStreamInReqResp
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L491" />
+
+```go
+func HandleStreamInReqResp[S, Req, In, Resp any](fn func(S, context.Context, *Req, *StreamIn[In]) (*Resp, error)) MethodHandler[S]
+```
+
+HandleStreamInReqResp adapts func(S, context.Context, \*Req, \*StreamIn\[In]) (\*Resp, error).
+
+#### HandleStreamInResp
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L469" />
+
+```go
+func HandleStreamInResp[S, In, Resp any](fn func(S, context.Context, *StreamIn[In]) (*Resp, error)) MethodHandler[S]
+```
+
+HandleStreamInResp adapts func(S, context.Context, \*StreamIn\[In]) (\*Resp, error).
+
+#### HandleStreamOut
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L517" />
+
+```go
+func HandleStreamOut[S, Out any](fn func(S, context.Context, *StreamOut[Out]) error) MethodHandler[S]
+```
+
+HandleStreamOut adapts func(S, context.Context, \*StreamOut\[Out]) error.
+
+#### HandleStreamOutReq
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L538" />
+
+```go
+func HandleStreamOutReq[S, Req, Out any](fn func(S, context.Context, *Req, *StreamOut[Out]) error) MethodHandler[S]
+```
+
+HandleStreamOutReq adapts func(S, context.Context, \*Req, \*StreamOut\[Out]) error.
+
+#### Handler
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L215" />
+
+```go
+func Handler[S, Req, Resp any](fn func(S, context.Context, *Req) (*Resp, error)) MethodHandler[S]
+```
+
+Handler adapts a method expression func(S, context.Context, \*Req) (\*Resp, error).
+
+#### NoReq
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L261" />
+
+```go
+func NoReq[S, Resp any](fn func(S, context.Context) (*Resp, error)) MethodHandler[S]
+```
+
+NoReq adapts a method expression func(S, context.Context) (\*Resp, error).
+
+#### NoResp
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L297" />
+
+```go
+func NoResp[S, Req any](fn func(S, context.Context, *Req) error) MethodHandler[S]
+```
+
+NoResp adapts a method expression func(S, context.Context, \*Req) error.
+
+#### Raw
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L365" />
+
+```go
+func Raw[S any](fn func(S, http.ResponseWriter, *http.Request)) MethodHandler[S]
+```
+
+Raw adapts a raw HTTP method expression func(S, http.ResponseWriter, \*http.Request).
+
+#### Void
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L336" />
+
+```go
+func Void[S any](fn func(S, context.Context) error) MethodHandler[S]
+```
+
+Void adapts a method expression func(S, context.Context) error.
+
+### Middleware
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L33" />
+
+```go
+type Middleware = func(http.Handler) http.Handler
+```
+
+Middleware wraps an [http.Handler](https://pkg.go.dev/net/http#Handler).
+
+#### MiddlewareFunc
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L136" />
+
+```go
+func MiddlewareFunc(fn func(w http.ResponseWriter, r *http.Request, next http.Handler) error) Middleware
+```
+
+MiddlewareFunc adapts an error-returning middleware function into a standard [Middleware](#middleware). If fn returns a non-nil error, it is encoded with [errs.HTTPError](/go/runtime/errs#httperror) using the same error-mapping rules as typed endpoints.
+
+### NoService
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L37" />
+
+```go
+type NoService struct{}
+```
+
+NoService is the receiver type for stateless APIs declared with [Stateless](#stateless) and [Func](#func) adapters.
+
+### Predicate
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L61" />
+
+```go
+type Predicate func(EndpointInfo) bool
+```
+
+Predicate selects which endpoints a middleware registered with [Server.UseFor](#serverusefor) applies to. Predicates are evaluated once per route when the server builds.
+
+#### And
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L100" />
+
+```go
+func And(preds ...Predicate) Predicate
+```
+
+And matches endpoints for which every predicate returns true.
+
+#### Exposed
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L64" />
+
+```go
+func Exposed() Predicate
+```
+
+Exposed matches endpoints exposed on at least one gateway.
+
+#### Gateway
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L69" />
+
+```go
+func Gateway(name string) Predicate
+```
+
+Gateway matches endpoints exposed on the named gateway.
+
+#### HasTag
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L74" />
+
+```go
+func HasTag(key string) Predicate
+```
+
+HasTag matches endpoints that carry a tag with the given key (any value).
+
+#### IsRaw
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L90" />
+
+```go
+func IsRaw() Predicate
+```
+
+IsRaw matches raw HTTP endpoints.
+
+#### IsStream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L95" />
+
+```go
+func IsStream() Predicate
+```
+
+IsStream matches streaming endpoints.
+
+#### Not
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L124" />
+
+```go
+func Not(p Predicate) Predicate
+```
+
+Not negates a predicate.
+
+#### Or
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L112" />
+
+```go
+func Or(preds ...Predicate) Predicate
+```
+
+Or matches endpoints for which at least one predicate returns true.
+
+#### Tag
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L82" />
+
+```go
+func Tag(key, value string) Predicate
+```
+
+Tag matches endpoints whose tag for key equals value.
+
+### Route
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L122" />
+
+```go
+type Route[S any] struct {
+	// Name overrides the endpoint's name (defaults to the Go method or function name).
+	Name string
+	// Doc overrides the endpoint's documentation comment in Encore metadata.
+	Doc string
+	// Methods sets the allowed HTTP methods when the route map key omits them.
+	// Specifying methods in both the map key and Methods is an error.
+	Methods []string
+	// Expose overrides inherited gateway exposure when non-nil (an empty
+	// non-nil slice []string{} marks the route internal-only).
+	Expose []string
+	// Tags merges onto inherited tags (route keys override group/service keys).
+	Tags Tags
+	// Sensitive limits request recording to method, route, status, and timing.
+	Sensitive bool
+	// BodyLimit overrides the inherited maximum request body size in bytes.
+	// Zero inherits; [NoBodyLimit] (-1) disables the limit.
+	BodyLimit int64
+	// Use lists middleware applied to this route after parent group middleware.
+	Use []Middleware
+	// Handle binds the endpoint's typed, raw, or streaming handler function.
+	Handle MethodHandler[S]
+}
+```
+
+Route declares one HTTP endpoint.
+
+### Routes
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L110" />
+
+```go
+type Routes[S any] map[string]Route[S]
+```
+
+Routes maps route patterns to route definitions for receiver type S.
+
+### Server
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/server.go#L36" />
+
+```go
+type Server struct {
+
+	// routesLoader overrides runtimeRoutes in tests when non-nil.
+
+}
+```
+
+Server serves the HTTP endpoints bound from an [api.Service](#service) or [api.Stateless](#stateless) tree. It implements [http.Handler](https://pkg.go.dev/net/http#Handler), so you can pass it directly to [sdk.encore.dev/v2.Run](/go/runtime/encore-dev#run), mount it inside an [http.ServeMux](https://pkg.go.dev/net/http#ServeMux), or test it standalone with [net/http/httptest.NewServer](https://pkg.go.dev/net/http/httptest#NewServer).
+
+Create a server with [Service.Bind](#servicebind) or [Stateless.Bind](#statelessbind), and register optional global or predicate-targeted middleware with [Server.Use](#serveruse) and [Server.UseFor](#serverusefor) before serving the first request.
+
+**Example (mount)**
+
+Mount the endpoints in a mux that serves other handlers too.
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"log/slog"
+	"net/http"
+
+	"framework.encore.dev/v2/api"
+	"framework.encore.dev/v2/errs"
+
+	encore "sdk.encore.dev/v2"
+)
+
+// Users is the users service.
+type Users struct {
+	users map[int64]*User
+}
+
+// API declares the HTTP endpoints of Users.
+var API = api.Service[*Users]{
+	Routes: api.Routes[*Users]{
+		"GET /users/{id}":           {Expose: []string{"api"}, Handle: api.Handler((*Users).Get)},
+		"POST /users":               {Expose: []string{"api"}, Handle: api.Handler((*Users).Create)},
+		"POST /webhooks/{provider}": {Expose: []string{"api"}, Handle: api.Raw((*Users).Webhook)},
+	},
+}
+
+// User is a user of the app.
+type User struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// GetParams are where Get's parameters travel: the path, a header and,
+// untagged, the query string of a GET.
+type GetParams struct {
+	ID     int64  `path:"id"`
+	Locale string `header:"Accept-Language"`
+
+	Fields []string
+}
+
+// UserResponse is a user, with a header beside it.
+type UserResponse struct {
+	User
+
+	Greeting string `header:"X-Greeting"`
+}
+
+// Get returns a user.
+func (s *Users) Get(ctx context.Context, p *GetParams) (*UserResponse, error) {
+	u, ok := s.users[p.ID]
+	if !ok {
+		return nil, &errs.Error{Code: errs.NotFound, Message: "no such user"}
+	}
+	greeting := "hello"
+	if p.Locale == "sv" {
+		greeting = "hej"
+	}
+	return &UserResponse{User: *u, Greeting: greeting}, nil
+}
+
+// CreateParams are the JSON body of a POST.
+type CreateParams struct {
+	Name string `json:"name"`
+}
+
+// Create adds a user.
+func (s *Users) Create(ctx context.Context, p *CreateParams) (*User, error) {
+	u := &User{ID: int64(len(s.users) + 1), Name: p.Name}
+	s.users[u.ID] = u
+	return u, nil
+}
+
+// Webhook takes the request itself.
+func (s *Users) Webhook(w http.ResponseWriter, r *http.Request) {
+	slog.InfoContext(r.Context(), "webhook", "provider", r.PathValue("provider"))
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func main() {
+	srv := API.Bind(&Users{users: map[int64]*User{}})
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.Handle("/", srv)
+	if err := encore.Run(mux); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+#### Server.EncorePrepare
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/server.go#L107" />
+
+```go
+func (s *Server) EncorePrepare()
+```
+
+EncorePrepare builds the server eagerly before listening, overlaying Encore runtime metadata and logging any startup warnings. Called automatically by [sdk.encore.dev/v2.Run](/go/runtime/encore-dev#run).
+
+#### Server.ServeHTTP
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/server.go#L112" />
+
+```go
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request)
+```
+
+ServeHTTP handles r by dispatching to the bound endpoint for its route.
+
+#### Server.Use
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/server.go#L68" />
+
+```go
+func (s *Server) Use(mw ...Middleware)
+```
+
+Use registers standard net/http middleware around all requests handled by s (including unmatched 404/405 responses), with the first middleware running outermost. Inside middleware, [EndpointFromContext](#endpointfromcontext) returns the matched endpoint (if any) and r.Pattern holds the matched ServeMux pattern.
+
+Use panics if called after the server has begun serving.
+
+**Example**
+
+Log every request, with its route and how long it took.
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"framework.encore.dev/v2/api"
+	"framework.encore.dev/v2/errs"
+
+	encore "sdk.encore.dev/v2"
+)
+
+// Users is the users service.
+type Users struct {
+	users map[int64]*User
+}
+
+// API declares the HTTP endpoints of Users.
+var API = api.Service[*Users]{
+	Routes: api.Routes[*Users]{
+		"GET /users/{id}":           {Expose: []string{"api"}, Handle: api.Handler((*Users).Get)},
+		"POST /users":               {Expose: []string{"api"}, Handle: api.Handler((*Users).Create)},
+		"POST /webhooks/{provider}": {Expose: []string{"api"}, Handle: api.Raw((*Users).Webhook)},
+	},
+}
+
+// User is a user of the app.
+type User struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// GetParams are where Get's parameters travel: the path, a header and,
+// untagged, the query string of a GET.
+type GetParams struct {
+	ID     int64  `path:"id"`
+	Locale string `header:"Accept-Language"`
+
+	Fields []string
+}
+
+// UserResponse is a user, with a header beside it.
+type UserResponse struct {
+	User
+
+	Greeting string `header:"X-Greeting"`
+}
+
+// Get returns a user.
+func (s *Users) Get(ctx context.Context, p *GetParams) (*UserResponse, error) {
+	u, ok := s.users[p.ID]
+	if !ok {
+		return nil, &errs.Error{Code: errs.NotFound, Message: "no such user"}
+	}
+	greeting := "hello"
+	if p.Locale == "sv" {
+		greeting = "hej"
+	}
+	return &UserResponse{User: *u, Greeting: greeting}, nil
+}
+
+// CreateParams are the JSON body of a POST.
+type CreateParams struct {
+	Name string `json:"name"`
+}
+
+// Create adds a user.
+func (s *Users) Create(ctx context.Context, p *CreateParams) (*User, error) {
+	u := &User{ID: int64(len(s.users) + 1), Name: p.Name}
+	s.users[u.ID] = u
+	return u, nil
+}
+
+// Webhook takes the request itself.
+func (s *Users) Webhook(w http.ResponseWriter, r *http.Request) {
+	slog.InfoContext(r.Context(), "webhook", "provider", r.PathValue("provider"))
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func main() {
+	srv := API.Bind(&Users{users: map[int64]*User{}})
+	srv.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			next.ServeHTTP(w, r)
+			slog.InfoContext(r.Context(), "request", "route", r.Pattern, "took", time.Since(start))
+		})
+	})
+	if err := encore.Run(srv); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+#### Server.UseFor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/server.go#L86" />
+
+```go
+func (s *Server) UseFor(pred Predicate, mw ...Middleware)
+```
+
+UseFor registers middleware applied only to endpoints matching pred. Predicates are evaluated once per endpoint when the server builds, against the endpoint's effective metadata (including domain/service tags and gateway expose rules when running under Encore).
+
+Targeted middleware runs after global [Server.Use](#serveruse) middleware and before tree middleware declared on [Service.Use](#service), [Group.Use](#group), and [Route.Use](#route).
+
+UseFor panics if pred is nil or if called after the server has begun serving.
+
+### Service
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L58" />
+
+```go
+type Service[S any] struct {
+	// Expose lists the gateway names that expose routes in this service by
+	// default. Child groups and routes inherit it unless they set a non-nil
+	// Expose slice (including []string{} to mark a subtree internal-only).
+	Expose []string
+	// Tags attaches key-value tags inherited by all routes in this service.
+	Tags Tags
+	// Sensitive marks all routes in this service as sensitive.
+	Sensitive bool
+	// BodyLimit sets the default maximum request body size in bytes for routes
+	// in this service. Zero uses [DefaultBodyLimit] (2 MiB); [NoBodyLimit] (-1)
+	// disables the limit.
+	BodyLimit int64
+	// Use lists middleware applied outermost-first to every route in this service.
+	Use []Middleware
+	// Routes maps route patterns (such as "GET /users/{id}" or "/users.Create")
+	// to route definitions.
+	Routes Routes[S]
+	// Groups maps URL path prefixes (such as "/admin") to nested route groups.
+	Groups Groups[S]
+}
+```
+
+Service declares the HTTP API of an Encore service whose handlers receive S (typically \*Service, Service, or a Handler interface).
+
+Declare one package-level var of type Service\[S] (or [Stateless](#stateless)) anywhere in the service's directory subtree, then bind an implementation in main and pass the resulting [\*Server](#server) to [sdk.encore.dev/v2.Run](/go/runtime/encore-dev#run):
+
+```go
+var API = api.Service[*Service]{
+	Routes: api.Routes[*Service]{
+		"GET /users/{id}": {Expose: []string{"api"}, Handle: api.Handler((*Service).Get)},
+	},
+}
+
+func main() {
+	svc := newService()
+	if err := encore.Run(API.Bind(svc)); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+#### Service.Bind
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L215" />
+
+```go
+func (s Service[S]) Bind(impl S) *Server
+```
+
+Bind validates every route, compiles request/response codecs, binds impl to all handlers in s, and returns a [\*Server](#server) ready to pass to [sdk.encore.dev/v2.Run](/go/runtime/encore-dev#run) or [net/http/httptest.NewServer](https://pkg.go.dev/net/http/httptest#NewServer).
+
+Bind panics on programming errors: a nil pointer or nil interface receiver, a route without Handle, invalid path or method configuration, or invalid request/response struct tags.
+
+Unlike legacy Encore, Bind works both under `encore run` and standalone outside Encore (such as under plain `go test` or `go run`).
+
+### Stateless
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L83" />
+
+```go
+type Stateless struct {
+	Expose    []string
+	Tags      Tags
+	Sensitive bool
+	BodyLimit int64
+	Use       []Middleware
+	Routes    Routes[NoService]
+	Groups    Groups[NoService]
+}
+```
+
+Stateless declares an HTTP API served by plain package-level functions (using [Func](#func), [FuncNoReq](#funcnoreq), [FuncNoResp](#funcnoresp), [FuncVoid](#funcvoid), [FuncRaw](#funcraw), and [FuncStreamIn](#funcstreamin)… adapters) without a receiver struct.
+
+#### Stateless.Bind
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L240" />
+
+```go
+func (s Stateless) Bind() *Server
+```
+
+Bind compiles and validates all stateless routes in s and returns a [\*Server](#server).
+
+### StatelessGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L107" />
+
+```go
+type StatelessGroup = Group[NoService]
+```
+
+StatelessGroup is a [Group](#group) for stateless function handlers.
+
+### StatelessGroups
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L119" />
+
+```go
+type StatelessGroups = Groups[NoService]
+```
+
+StatelessGroups is a [Groups](#groups) map for stateless function handlers.
+
+### StatelessRoutes
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L113" />
+
+```go
+type StatelessRoutes = Routes[NoService]
+```
+
+StatelessRoutes is a [Routes](#routes) map for stateless function handlers.
+
+### StreamIn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L35" />
+
+```go
+type StreamIn[In any] struct {
+	// contains filtered or unexported fields
+}
+```
+
+StreamIn is a stream of messages from a client, taken by a stream endpoint as its last parameter and bound with [HandleStreamIn](#handlestreamin), [HandleStreamInReq](#handlestreaminreq), [HandleStreamInResp](#handlestreaminresp), or [HandleStreamInReqResp](#handlestreaminreqresp):
+
+```go
+func (s *Service) Upload(ctx context.Context, p *UploadParams, stream *api.StreamIn[Chunk]) (*UploadResponse, error) {
+	for chunk, err := range stream.All() {
+		if err != nil {
+			return nil, err
+		}
+		// ...
+	}
+	return &UploadResponse{}, nil
+}
+```
+
+#### StreamIn.All
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L45" />
+
+```go
+func (s *StreamIn[In]) All() iter.Seq2[In, error]
+```
+
+All iterates over the messages the client sends, until the stream is closed. If the connection is lost, the last iteration yields its error.
+
+#### StreamIn.Recv
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L41" />
+
+```go
+func (s *StreamIn[In]) Recv() (In, error)
+```
+
+Recv returns the next message the client sends, waiting for it. It returns [io.EOF](https://pkg.go.dev/io#EOF) once the stream is closed, by the client or the service, and an error wrapping [ErrStreamClosed](#errstreamclosed) if the connection was lost. A message that is not the JSON of an In is logged and skipped.
+
+### StreamInOut
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L84" />
+
+```go
+type StreamInOut[In, Out any] struct {
+	// contains filtered or unexported fields
+}
+```
+
+StreamInOut is a stream of messages both from and to a client, taken by a stream endpoint as its last parameter and bound with [HandleStreamInOut](#handlestreaminout) or [HandleStreamInOutReq](#handlestreaminoutreq):
+
+```go
+func (s *Service) Chat(ctx context.Context, p *ChatParams, stream *api.StreamInOut[Post, Message]) error {
+	for post, err := range stream.All() {
+		if err != nil {
+			return err
+		}
+		if err := stream.Send(Message{Text: post.Text}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+```
+
+#### StreamInOut.All
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L90" />
+
+```go
+func (s *StreamInOut[In, Out]) All() iter.Seq2[In, error]
+```
+
+All iterates over the messages the client sends, as [StreamIn.All](#streaminall) does.
+
+#### StreamInOut.Close
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L96" />
+
+```go
+func (s *StreamInOut[In, Out]) Close() error
+```
+
+Close closes the stream, as [StreamOut.Close](#streamoutclose) does.
+
+#### StreamInOut.Recv
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L87" />
+
+```go
+func (s *StreamInOut[In, Out]) Recv() (In, error)
+```
+
+Recv returns the next message the client sends, as [StreamIn.Recv](#streaminrecv) does.
+
+#### StreamInOut.Send
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L93" />
+
+```go
+func (s *StreamInOut[In, Out]) Send(msg Out) error
+```
+
+Send sends the client a message, as [StreamOut.Send](#streamoutsend) does.
+
+### StreamOut
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L58" />
+
+```go
+type StreamOut[Out any] struct {
+	// contains filtered or unexported fields
+}
+```
+
+StreamOut is a stream of messages to a client, taken by a stream endpoint as its last parameter and bound with [HandleStreamOut](#handlestreamout) or [HandleStreamOutReq](#handlestreamoutreq):
+
+```go
+func (s *Service) Logs(ctx context.Context, p *LogsParams, stream *api.StreamOut[LogLine]) error {
+	for line := range s.tail(ctx, p.Rows) {
+		if err := stream.Send(line); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+```
+
+#### StreamOut.Close
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L67" />
+
+```go
+func (s *StreamOut[Out]) Close() error
+```
+
+Close closes the stream, as the endpoint returning does.
+
+#### StreamOut.Send
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L64" />
+
+```go
+func (s *StreamOut[Out]) Send(msg Out) error
+```
+
+Send sends the client a message, as JSON. It returns an error wrapping [ErrStreamClosed](#errstreamclosed) if the stream is closed. It may be called concurrently, and from outside the endpoint while it runs, as to broadcast a message to several streams.
+
+### Tags
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L30" />
+
+```go
+type Tags map[string]string
+```
+
+Tags are key-value metadata attached to a service, group, or route. Child tags override parent tags of the same key.

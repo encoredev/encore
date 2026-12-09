@@ -1,0 +1,313 @@
+---
+title: "encore.testing"
+toc: true
+---
+
+Isolated test infrastructure for Encore apps.
+
+Under `encore test`, or `pytest` directly, every test gets its own isolated
+instances of the app's databases, buckets, and Redis databases with no manual
+setup, released automatically when the test ends:
+
+```python
+async def test_creates_a_user():
+    await create_user("ada")  # uses the module-level db, isolated to this test
+    row = await db.query("SELECT count(*) AS n FROM users").one()
+    assert row["n"] == 1
+```
+
+Encore's pytest plugin (loaded automatically wherever the SDK is installed)
+starts and ends each test scope. When running `pytest` without
+`encore test`, it locates the Encore app containing the tests and starts the
+daemon using `encore` on `PATH` if it is not already running. Set
+`ENCORE_TEST=0` to disable this behavior, or `ENCORE_TEST=1` to enable it
+for a test runner other than pytest.
+
+Resource calls belong to the active test—including its fixtures, tasks, and
+threads. Using a resource outside a test (at import time or in a session- or
+module-scoped fixture) raises an error because no test would see the result.
+To share initial state across tests, use [`testing.Fixture`](/py/runtime/testing#fixture).
+
+Publishing
+    Messages published during a test are recorded rather than delivered. Read
+    them back with [`published()`](/py/runtime/testing#published) and invoke a subscription handler with
+    [`deliver()`](/py/runtime/testing#deliver). Subscriptions do not run automatically in service tests.
+
+Secrets and configs
+    Tests read values from `secrets.test.toml` and each config's `test`
+    overlay. Use [`set_secret()`](/py/runtime/testing#set_secret) and [`set_config()`](/py/runtime/testing#set_config) to override values for
+    the current test only.
+
+Fixtures
+    A [`testing.Fixture`](/py/runtime/testing#fixture) snapshots initial resource state built once per run
+    by your setup function and copied for each test that loads it:
+
+```python
+    async def seed() -> None:
+        await db.exec("INSERT INTO users (name) VALUES ('ada'), ('grace')")
+
+    SEEDED = testing.Fixture("users.seeded", setup=seed)
+
+    @pytest.mark.encore(fixture=SEEDED)
+    async def test_lists_users():
+        assert len(await list_users()) == 2
+
+Apply the ``encore`` marker to a test, class, or module
+(``pytestmark = pytest.mark.encore(fixture=SEEDED)``); the closest marker
+wins, and ``fixture=None`` disables inheritance. A test can also call
+``await SEEDED.load()`` directly before its first resource access.
+```
+
+Threads
+    Code running on any thread while a test is active belongs to that test
+    (pytest runs tests in a process one at a time). Use `with scope:` with
+    the scope returned by [`testing.current()`](/py/runtime/testing#current) to associate work running on
+    another thread with that test.
+
+System tests
+    Tests in a system test suite (a directory with an `encore.systest.json`)
+    run against the entire app rather than a single service: services start on
+    demand and handle published messages automatically. See [`testing.system`](/py/runtime/testing-system).
+
+## Classes
+
+### Fixture
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/__init__.py#L325" />
+
+```python
+class Fixture:
+    def __init__(
+        self,
+        name: str,
+        setup: Callable[[], Union[Awaitable[None], None]],
+        *,
+        parent: Optional[Fixture] = None,
+    ) -> None: ...
+```
+
+A saved snapshot of resource state for tests to start from.
+
+The setup function runs once per test run the first time any test loads the
+fixture, even across multiple tests and worker processes. State written to
+any database, bucket, or Redis database is saved, and each test loading the
+fixture gets an isolated copy. Resources untouched by setup start in their
+default state (or the parent fixture's state, if `parent` is set).
+
+Fixtures are cached across test runs while the app's source is unchanged,
+except fixtures that touch a Redis database, which live for the current
+test run only.
+
+Load a fixture with `@pytest.mark.encore(fixture=SEEDED)` or by calling
+`await SEEDED.load()` in a test before its first resource access.
+
+#### Fixture.__init__
+
+Declare a fixture at module scope.
+
+**Args**
+
+- `name` (`str`): Unique fixture name within the app. Two fixtures with the
+  same name refer to the same snapshot, built by whichever loads
+  first.
+- `setup` (`Callable[[], Union[Awaitable[None], None]]`): Sync or async callable that populates the app's resources
+  for the snapshot. Runs on its own event loop.
+- `parent` (`Optional[Fixture]`): Optional parent fixture to start from before running
+  `setup`.
+
+#### Fixture.name
+
+```python
+@property
+def name(self) -> str
+```
+
+The fixture's name.
+
+#### Fixture.parent
+
+```python
+@property
+def parent(self) -> Optional[Fixture]
+```
+
+The parent fixture this fixture builds on, if any.
+
+#### Fixture.load
+
+```python
+async def load(self) -> None
+```
+
+Load this fixture as the starting state for the current test.
+
+Builds the fixture first if no test in this run has built it yet. Must
+be called before the test accesses any resource.
+
+**Raises**
+
+- `RuntimeError`: If tests are not running, no test is active, the
+  fixture's setup failed, or the test has already used a
+  resource.
+
+### Scope
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/internal/testscope.py#L95" />
+
+```python
+class Scope:
+    def __init__(
+        self,
+        name: Optional[str] = None,
+        *,
+        native: Optional[_native.TestScope] = None,
+    ) -> None: ...
+```
+
+Isolated infrastructure, secret overrides, and config overrides for one test.
+
+Use `with scope:` to associate work (such as a background thread started
+by a test) with this test. Infrastructure is released when the scope ends.
+
+#### Scope.__init__
+
+Create a test scope whose native resources are initialized lazily on first use.
+
+**Args**
+
+- `name` (`Optional[str]`): Optional test name for diagnostics.
+- `native` (`Optional[_native.TestScope]`): Optional existing native `TestScope` handle.
+
+#### Scope.name
+
+```python
+@property
+def name(self) -> Optional[str]
+```
+
+The test's name (its pytest node ID under pytest).
+
+## Functions
+
+### current
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/__init__.py#L132" />
+
+```python
+def current() -> Scope
+```
+
+Return the active test scope.
+
+Use the returned scope as a context manager (`with scope:`) on a thread
+not started by the test to associate that thread's work with the test.
+
+**Raises**
+
+- `RuntimeError`: If tests are not running or no test is currently active.
+
+### deliver
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/__init__.py#L179" />
+
+```python
+async def deliver(subscription: Subscription[Any]) -> int
+```
+
+Run `subscription`'s handler on messages published to its topic in this test.
+
+Delivers each unhandled message one at a time in publication order within
+the current test. As in production, messages are filtered by the
+subscription's filter, retain the Request Context fields they were
+published with, and start with `delivery_attempt` set to 1. Messages the
+handler publishes back to the same topic are delivered in the same call.
+
+Delivery stops at the first unhandled exception and re-raises it. The
+failed message remains unhandled, so a subsequent [`deliver()`](/py/runtime/testing#deliver) call
+redelivers it with an incremented `delivery_attempt`. Retry policies,
+ack deadlines, and dead-letter queues do not apply.
+
+**Returns**
+
+- `int`: The number of messages handled successfully.
+
+**Raises**
+
+- `RuntimeError`: If tests are not running, no test is active, the current
+  test is a system test (where subscriptions run automatically), or
+  the handler exceeded `MAX_DELIVERIES` messages in a single call
+  (for example, by republishing to its own topic on every message).
+
+### published
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/__init__.py#L144" />
+
+```python
+def published(
+    topic: Union[Topic[_P], OrderedTopic[_P], Publisher[_P], OrderedPublisher[_P]],
+) -> list[Message[_P]]
+```
+
+Return messages published to `topic` during the current test, in order.
+
+Includes messages published directly by the test and by code it called.
+Each message is decoded using the topic's payload type, matching how a
+subscription decodes it.
+
+**Args**
+
+- `topic` (`Union[Topic[_P], OrderedTopic[_P], Publisher[_P], OrderedPublisher[_P]]`): The topic or publisher handle.
+
+**Raises**
+
+- `RuntimeError`: If tests are not running, no test is active, or the
+  current test is a system test (where messages are delivered to
+  services rather than recorded on the test).
+
+### set_config
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/__init__.py#L263" />
+
+```python
+@overload
+def set_config(config: Config[_T], value: _T) -> None
+
+@overload
+def set_config(config: Config[Any], value: dict[str, Any]) -> None
+```
+
+Override `config` for the current test only.
+
+Other tests do not see this override, and it is discarded when the test
+ends. Not supported in system tests, where services read their own config
+values; configure test values in the config's `test` overlay file instead.
+
+**Args**
+
+- `config` (`Config[Any]`): The config to override.
+- `value` (`Any`): An instance of the config's type, or its JSON dict
+  representation. Validated against the config's schema.
+
+**Raises**
+
+- `ValueError`: If `value` does not match the config's schema or contains
+  a `NaN` or infinite float.
+- `RuntimeError`: If tests are not running, no test is active, or the
+  current test is a system test.
+
+### set_secret
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/__init__.py#L232" />
+
+```python
+def set_secret(secret: Secret[Any], value: Union[str, bytes]) -> None
+```
+
+Override `secret` for the current test only.
+
+Other tests do not see this override, and it is discarded when the test
+ends. Not supported in system tests, where services read their own secret
+values; configure test values in `secrets.test.toml` instead.
+
+**Raises**
+
+- `RuntimeError`: If tests are not running, no test is active, or the
+  current test is a system test.
+
+## Modules
+
+- [`encore.testing.playwright`](/py/runtime/testing-playwright): Drive a system test's browser with Playwright.
+- [`encore.testing.system`](/py/runtime/testing-system): System tests: end-to-end tests running against the whole Encore app.

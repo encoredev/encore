@@ -1,0 +1,2320 @@
+---
+title: "@encore.dev/framework"
+toc: true
+---
+
+Encore's TypeScript API Framework: declare typed, raw and streaming
+endpoints with `api()`, served by the entry point that Encore generates for your service.
+
+```ts
+import { api, APIError, type Header } from "@encore.dev/framework";
+
+interface GetParams {
+  id: number;
+  locale?: Header<"Accept-Language">;
+}
+
+export const get = api(
+  { method: "GET", path: "/users/:id" },
+  async (p: GetParams): Promise<User> => {
+    const user = await find(p.id);
+    if (!user) throw APIError.notFound("no such user");
+    return user;
+  },
+);
+```
+
+## Enumerations
+
+<!-- symbol-start: ErrCode -->
+### ErrCode
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L5" />
+
+Error codes for [APIError](#apierror), mapping directly to HTTP status codes
+across Encore's frameworks.
+
+#### Enumeration Members
+
+##### Aborted
+
+`Aborted: "aborted"`
+
+The operation was aborted, typically due to a concurrency conflict (HTTP 409).
+
+##### AlreadyExists
+
+`AlreadyExists: "already_exists"`
+
+The entity the client tried to create already exists (HTTP 409).
+
+##### Canceled
+
+`Canceled: "canceled"`
+
+The operation was canceled, typically by the caller (HTTP 499).
+
+##### DataLoss
+
+`DataLoss: "data_loss"`
+
+Unrecoverable data loss or corruption occurred (HTTP 500).
+
+##### DeadlineExceeded
+
+`DeadlineExceeded: "deadline_exceeded"`
+
+The operation timed out before completing (HTTP 504).
+
+##### FailedPrecondition
+
+`FailedPrecondition: "failed_precondition"`
+
+The system is not in the required state for this operation; the client
+should not retry until the state changes (HTTP 400).
+
+##### Internal
+
+`Internal: "internal"`
+
+An internal system error occurred (HTTP 500).
+
+##### InvalidArgument
+
+`InvalidArgument: "invalid_argument"`
+
+The client provided an invalid argument, regardless of system state. Also
+returned automatically when request decoding or validation fails (HTTP 400).
+
+##### NotFound
+
+`NotFound: "not_found"`
+
+The requested entity was not found (HTTP 404).
+
+##### OK
+
+`OK: "ok"`
+
+The operation succeeded (HTTP 200).
+
+##### OutOfRange
+
+`OutOfRange: "out_of_range"`
+
+The operation was attempted past the valid range (HTTP 400).
+
+##### PermissionDenied
+
+`PermissionDenied: "permission_denied"`
+
+The caller does not have permission to perform this operation (HTTP 403).
+
+##### ResourceExhausted
+
+`ResourceExhausted: "resource_exhausted"`
+
+A resource such as a rate limit or quota has been exhausted (HTTP 429).
+
+##### Unauthenticated
+
+`Unauthenticated: "unauthenticated"`
+
+The request lacks valid authentication credentials (HTTP 401).
+
+##### Unavailable
+
+`Unavailable: "unavailable"`
+
+The service is currently unavailable (HTTP 503).
+
+##### Unimplemented
+
+`Unimplemented: "unimplemented"`
+
+The operation is not implemented or not supported (HTTP 501).
+
+##### Unknown
+
+`Unknown: "unknown"`
+
+An unknown error occurred (HTTP 500).
+
+<!-- symbol-end -->
+
+## Classes
+
+<!-- symbol-start: APIError -->
+### APIError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L88" />
+
+Error returned by an endpoint handler or middleware. Responds with the
+error code's HTTP status and a JSON body containing `code`, `message`,
+and `details`:
+
+```json
+{"code": "not_found", "message": "no such user", "details": null}
+```
+
+Any other error thrown by a handler is logged and returned to the client
+as an `internal` (HTTP 500) error without exposing its message.
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L94" />
+
+```ts
+new APIError(
+   code, 
+   msg, 
+   cause?, 
+   details?): APIError;
+```
+
+###### Parameters
+
+###### code
+
+[`ErrCode`](#errcode)
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### details?
+
+[`ErrDetails`](#errdetails)
+
+###### Returns
+
+[`APIError`](#apierror)
+
+###### Overrides
+
+`Error.constructor`
+
+#### Properties
+
+##### code
+
+`readonly code: ErrCode`
+
+The error code.
+
+##### details?
+
+`readonly optional details?: ErrDetails`
+
+Structured details sent to the client.
+
+#### Accessors
+
+##### status
+
+###### Get Signature
+
+`get status(): number`
+
+The HTTP status code for this error.
+
+###### Returns
+
+`number`
+
+#### Methods
+
+##### toJSON()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L122" />
+
+```ts
+toJSON(): {
+  code: ErrCode;
+  details: ErrDetails | null;
+  message: string;
+};
+```
+
+Serializes this error to the JSON payload sent to clients.
+
+###### Returns
+
+```ts
+{
+  code: ErrCode;
+  details: ErrDetails | null;
+  message: string;
+}
+```
+
+###### code
+
+`code: ErrCode`
+
+###### details
+
+`details: ErrDetails | null`
+
+###### message
+
+`message: string`
+
+##### withDetails()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L107" />
+
+`withDetails(details): APIError`
+
+Returns a copy of this error with structured `details` attached.
+
+###### Parameters
+
+###### details
+
+[`ErrDetails`](#errdetails)
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### aborted()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L167" />
+
+`static aborted(msg, cause?): APIError`
+
+Creates an error with code `Aborted`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### alreadyExists()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L151" />
+
+`static alreadyExists(msg, cause?): APIError`
+
+Creates an error with code `AlreadyExists`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### canceled()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L131" />
+
+`static canceled(msg, cause?): APIError`
+
+Creates an error with code `Canceled`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### dataLoss()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L187" />
+
+`static dataLoss(msg, cause?): APIError`
+
+Creates an error with code `DataLoss`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### deadlineExceeded()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L143" />
+
+`static deadlineExceeded(msg, cause?): APIError`
+
+Creates an error with code `DeadlineExceeded`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### failedPrecondition()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L163" />
+
+`static failedPrecondition(msg, cause?): APIError`
+
+Creates an error with code `FailedPrecondition`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### internal()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L179" />
+
+`static internal(msg, cause?): APIError`
+
+Creates an error with code `Internal`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### invalidArgument()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L139" />
+
+`static invalidArgument(msg, cause?): APIError`
+
+Creates an error with code `InvalidArgument`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### notFound()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L147" />
+
+`static notFound(msg, cause?): APIError`
+
+Creates an error with code `NotFound`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### outOfRange()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L171" />
+
+`static outOfRange(msg, cause?): APIError`
+
+Creates an error with code `OutOfRange`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### permissionDenied()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L155" />
+
+`static permissionDenied(msg, cause?): APIError`
+
+Creates an error with code `PermissionDenied`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### resourceExhausted()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L159" />
+
+`static resourceExhausted(msg, cause?): APIError`
+
+Creates an error with code `ResourceExhausted`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### unauthenticated()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L191" />
+
+`static unauthenticated(msg, cause?): APIError`
+
+Creates an error with code `Unauthenticated`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### unavailable()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L183" />
+
+`static unavailable(msg, cause?): APIError`
+
+Creates an error with code `Unavailable`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### unimplemented()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L175" />
+
+`static unimplemented(msg, cause?): APIError`
+
+Creates an error with code `Unimplemented`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+##### unknown()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L135" />
+
+`static unknown(msg, cause?): APIError`
+
+Creates an error with code `Unknown`.
+
+###### Parameters
+
+###### msg
+
+`string`
+
+###### cause?
+
+`Error`
+
+###### Returns
+
+[`APIError`](#apierror)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: HandlerResponse -->
+### HandlerResponse
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L119" />
+
+Response returned by `next()` or constructed directly by middleware.
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L126" />
+
+`new HandlerResponse(payload): HandlerResponse`
+
+###### Parameters
+
+###### payload
+
+`any`
+
+###### Returns
+
+[`HandlerResponse`](#handlerresponse)
+
+#### Properties
+
+##### payload
+
+`payload: any`
+
+The handler's return value, or `undefined` for raw endpoints.
+
+#### Accessors
+
+##### header
+
+###### Get Signature
+
+`get header(): ResponseHeader`
+
+Additional HTTP headers to send with the response. For raw endpoints,
+these are applied only if headers have not already been sent on
+`rawResponse`, and for stream endpoints only if the stream was never
+accepted.
+
+###### Returns
+
+[`ResponseHeader`](#responseheader)
+
+##### status
+
+###### Get Signature
+
+`get status(): number | undefined`
+
+HTTP status code for a typed endpoint's response (defaults to `200`).
+
+###### Returns
+
+`number` \| `undefined`
+
+###### Set Signature
+
+`set status(s): void`
+
+###### Parameters
+
+###### s
+
+`number` \| `undefined`
+
+###### Returns
+
+`void`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MiddlewareRequest -->
+### MiddlewareRequest
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L28" />
+
+Request object passed to middleware functions.
+
+#### Accessors
+
+##### data
+
+###### Get Signature
+
+`get data(): Record<string, any>`
+
+Mutable map for passing data to downstream middleware and handlers
+(accessible via `currentRequest()?.middlewareData`).
+
+###### Returns
+
+`Record`\<`string`, `any`\>
+
+##### rawRequest
+
+###### Get Signature
+
+`get rawRequest(): IncomingMessage | undefined`
+
+Node's `IncomingMessage` for raw endpoints; `undefined` for typed endpoints.
+
+###### Returns
+
+`IncomingMessage` \| `undefined`
+
+##### rawResponse
+
+###### Get Signature
+
+`get rawResponse(): ServerResponse<IncomingMessage> | undefined`
+
+Node's `ServerResponse` for raw endpoints; `undefined` for typed endpoints.
+
+###### Returns
+
+`ServerResponse`\<`IncomingMessage`\> \| `undefined`
+
+##### requestMeta
+
+###### Get Signature
+
+`get requestMeta(): APICallMeta`
+
+Metadata for the API call, including endpoint info, method, path, headers,
+and (for typed endpoints) the decoded payload.
+
+###### Returns
+
+[`APICallMeta`](#apicallmeta)
+
+##### stream
+
+###### Get Signature
+
+`get stream(): MiddlewareStream | undefined`
+
+The stream for stream endpoints; `undefined` for the others. The client's
+connection is accepted when the handler is called, or the stream is first
+used: an `APIError` thrown before then is answered as any request's is, and
+one thrown after closes the stream.
+
+###### Returns
+
+[`MiddlewareStream`](#middlewarestream) \| `undefined`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ResponseHeader -->
+### ResponseHeader
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L85" />
+
+Mutable response headers set by middleware.
+
+#### Constructors
+
+##### Constructor
+
+`new ResponseHeader(): ResponseHeader`
+
+###### Returns
+
+[`ResponseHeader`](#responseheader)
+
+#### Properties
+
+##### headers
+
+`headers: Record<string, string | string[]> = {}`
+
+#### Methods
+
+##### add()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L95" />
+
+`add(key, value): void`
+
+Appends a value to header `key` without overwriting existing values.
+
+###### Parameters
+
+###### key
+
+`string`
+
+###### value
+
+`string` \| `string`[]
+
+###### Returns
+
+`void`
+
+##### delete()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L106" />
+
+`delete(key): void`
+
+Removes header `key` (case-insensitive).
+
+###### Parameters
+
+###### key
+
+`string`
+
+###### Returns
+
+`void`
+
+##### set()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L89" />
+
+`set(key, value): void`
+
+Sets header `key`, replacing any previously set value (case-insensitive).
+
+###### Parameters
+
+###### key
+
+`string`
+
+###### value
+
+`string` \| `string`[]
+
+###### Returns
+
+`void`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Service -->
+### Service
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/service.ts#L21" />
+
+Configures runtime options (such as middleware) for a service declared in
+`encore.service.json`. Default-export an instance from the service's
+`index.ts`:
+
+`export default new Service({ middlewares: [log] })`
+
+The Encore v1 signature `new Service("users", { … })` is also accepted;
+the name must match the service name in `encore.service.json`.
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/service.ts#L27" />
+
+`new Service(options?): Service`
+
+###### Parameters
+
+###### options?
+
+[`ServiceOptions`](#serviceoptions)
+
+###### Returns
+
+[`Service`](#service)
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/service.ts#L28" />
+
+`new Service(name, options?): Service`
+
+###### Parameters
+
+###### name
+
+`string`
+
+###### options?
+
+[`ServiceOptions`](#serviceoptions)
+
+###### Returns
+
+[`Service`](#service)
+
+#### Properties
+
+##### cfg
+
+`readonly cfg: ServiceOptions`
+
+Service configuration options.
+
+##### name?
+
+`readonly optional name?: string`
+
+Optional service name passed to the constructor.
+
+<!-- symbol-end -->
+
+## Interfaces
+
+<!-- symbol-start: APICallMeta -->
+### APICallMeta
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/req_meta.ts#L26" />
+
+Metadata for the API call currently being handled.
+
+#### Properties
+
+##### api
+
+`api: APIDesc`
+
+The matched endpoint.
+
+##### headers
+
+`headers: Record<string, string | string[]>`
+
+Lowercased request headers; repeated headers are stored as string arrays.
+
+##### method
+
+`method: Method`
+
+HTTP request method.
+
+##### middlewareData?
+
+`optional middlewareData?: Record<string, any>`
+
+Data attached by middleware via `MiddlewareRequest.data`.
+
+##### parsedPayload?
+
+`optional parsedPayload?: Record<string, any>`
+
+Decoded request payload for typed endpoints.
+
+##### path
+
+`path: string`
+
+Request path without the query string (e.g. `/users/5`).
+
+##### pathAndQuery
+
+`pathAndQuery: string`
+
+Request path including the query string (e.g. `/users/5?fields=name`).
+
+##### pathParams
+
+`pathParams: Record<string, string>`
+
+Matched path parameters keyed by name (e.g. `{ id: "5" }`).
+
+##### trace?
+
+`optional trace?: TraceData`
+
+Trace context from the incoming request, if present.
+
+##### type
+
+`type: "api-call"`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: APIDesc -->
+### APIDesc
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/req_meta.ts#L6" />
+
+Describes the endpoint handling an API call.
+
+#### Properties
+
+##### endpoint
+
+`endpoint: string`
+
+Name of the endpoint.
+
+##### raw
+
+`raw: boolean`
+
+Whether this is a raw endpoint.
+
+##### service
+
+`service: string`
+
+Name of the service that owns the endpoint.
+
+##### tags
+
+`tags: Readonly<Record<string, string>>`
+
+Key/value tags effective on the endpoint (domain -> service -> endpoint).
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: APIOptions -->
+### APIOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/api.ts#L28" />
+
+Endpoint configuration options. Because Encore parses these statically from
+source code, values must be written as literals.
+
+#### Properties
+
+##### bodyLimit?
+
+`optional bodyLimit?: number | null`
+
+Maximum request body size in bytes (defaults to 2 MiB; set `null` for no
+limit). Oversized requests return `413` (`invalid_argument`). For raw
+endpoints, bytes are counted as they arrive and reading past the limit
+fails.
+
+##### expose?
+
+`optional expose?: boolean`
+
+Must not be set to `true` (`ENC0028`), because apps have no default
+gateway. To expose an endpoint externally, add a route under `api.expose`
+in the service's `encore.service.json` (for example,
+`{ "gateway": "api", "path": "/users/{id}" }`). Endpoints are internal by
+default.
+
+##### method?
+
+`optional method?: Method | Method[] | "*"`
+
+HTTP method(s) accepted by the endpoint: a single method, an array of
+methods, or `"*"` for all methods. Defaults to `POST` for endpoints with a
+request payload, `["GET", "POST"]` for endpoints without one, and `"*"`
+for raw endpoints.
+
+##### path?
+
+`optional path?: string`
+
+URL path for the endpoint using `/`-separated literal segments and
+parameters (`:id` or `{id}`). Defaults to `/<service>.<endpoint>`.
+
+##### sensitive?
+
+`optional sensitive?: boolean`
+
+When `true`, omits request and response payloads from traces.
+
+##### tags?
+
+`optional tags?: Record<string, string>`
+
+Key/value tags for policy evaluation and targeting middleware (ADR 0023).
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: CookieWithOptions -->
+### CookieWithOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L78" />
+
+A response cookie value along with `Set-Cookie` attributes.
+
+#### Type Parameters
+
+##### T
+
+`T` = `string`
+
+#### Properties
+
+##### domain?
+
+`optional domain?: string`
+
+##### expires?
+
+`optional expires?: Date`
+
+##### httpOnly?
+
+`optional httpOnly?: boolean`
+
+##### maxAge?
+
+`optional maxAge?: number`
+
+Lifetime in seconds; `0` or a negative value expires the cookie immediately.
+
+##### partitioned?
+
+`optional partitioned?: boolean`
+
+##### path?
+
+`optional path?: string`
+
+##### sameSite?
+
+`optional sameSite?: "Strict" | "Lax" | "None"`
+
+##### secure?
+
+`optional secure?: boolean`
+
+##### value
+
+`value: T`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Middleware() -->
+### Middleware()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L164" />
+
+A middleware function with its attached options.
+
+#### Extends
+
+- [`MiddlewareFn`](#middlewarefn)
+
+`Middleware(req, next): Promise<HandlerResponse>`
+
+A middleware function with its attached options.
+
+#### Parameters
+
+##### req
+
+[`MiddlewareRequest`](#middlewarerequest)
+
+##### next
+
+[`Next`](#next)
+
+#### Returns
+
+`Promise`\<[`HandlerResponse`](#handlerresponse)\>
+
+#### Properties
+
+##### options?
+
+`readonly optional options?: Readonly<MiddlewareOptions>`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MiddlewareOptions -->
+### MiddlewareOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L6" />
+
+Configures which endpoints a middleware applies to. All specified conditions must match.
+
+#### Properties
+
+##### target?
+
+```ts
+optional target?: {
+  expose?: boolean;
+  isRaw?: boolean;
+  isStream?: boolean;
+  tags?: Record<string, string | true>;
+};
+```
+
+###### expose?
+
+`optional expose?: boolean`
+
+Match only exposed endpoints (`true`) or only internal endpoints (`false`).
+
+###### isRaw?
+
+`optional isRaw?: boolean`
+
+Match only raw endpoints (`true`) or only the others (`false`).
+
+###### isStream?
+
+`optional isStream?: boolean`
+
+Match only stream endpoints (`true`) or only the others (`false`).
+
+###### tags?
+
+`optional tags?: Record<string, string | true>`
+
+Match endpoints whose effective tags satisfy every entry: a string matches
+`ep.tags[key] === value`; `true` matches any endpoint where `key` is set.
+Empty or omitted matches all endpoints.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ServiceOptions -->
+### ServiceOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/service.ts#L4" />
+
+Configuration for a service's runtime behavior (default-exported from `index.ts`).
+
+#### Properties
+
+##### middlewares?
+
+`optional middlewares?: Middleware[]`
+
+Middleware wrapping the service's endpoints, executed in order (first is outermost).
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: StreamIn -->
+### StreamIn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/stream.ts#L2" />
+
+The messages a stream's client sends.
+
+#### Extends
+
+- `AsyncIterable`\<`Request`\>
+
+#### Type Parameters
+
+##### Request
+
+`Request`
+
+#### Properties
+
+##### recv
+
+`recv: () => Promise<Request>`
+
+Resolves with the next message the client sends. Rejects once the stream
+is closed, by the client or the service. A message that does not match its
+type is logged and skipped.
+
+Iterating over the stream instead ends when it is closed:
+
+`for await (const msg of stream) { … }`
+
+###### Returns
+
+`Promise`\<`Request`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: StreamOut -->
+### StreamOut
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/stream.ts#L18" />
+
+The messages a stream's client is sent.
+
+#### Type Parameters
+
+##### Response
+
+`Response`
+
+#### Properties
+
+##### close
+
+`close: () => Promise<void>`
+
+Closes the stream, as the handler returning does.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+##### send
+
+`send: (msg) => Promise<void>`
+
+Sends the client a message, resolving once it is written to the
+connection. Rejects if the stream is closed. May be called from outside
+the handler while it runs, for example to broadcast to several streams.
+
+###### Parameters
+
+###### msg
+
+`Response`
+
+###### Returns
+
+`Promise`\<`void`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: TraceData -->
+### TraceData
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/req_meta.ts#L18" />
+
+Incoming trace context attached to the request.
+
+#### Properties
+
+##### spanId
+
+`spanId: string`
+
+Parent span ID (16 lowercase hex characters).
+
+##### traceId
+
+`traceId: string`
+
+Trace ID (32 lowercase hex characters).
+
+<!-- symbol-end -->
+
+## Type Aliases
+
+<!-- symbol-start: Cookie -->
+### Cookie
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L65" />
+
+```ts
+type Cookie<TypeOrName, Name> = [TypeOrName] extends [string] ? string : TypeOrName & {
+  ~encore.cookie?: [TypeOrName] extends [string] ? TypeOrName : Name;
+};
+```
+
+Marks a request or response field to be sent as an HTTP cookie, e.g.
+`Cookie<"session">` or `Cookie<number, "visits">`.
+
+In requests, this reads the cookie value. In responses, it sets a
+`Set-Cookie` header using either a plain value or
+`Cookie<CookieWithOptions, "name">` to configure cookie attributes.
+
+```ts
+interface LoginResponse {
+  session: Cookie<CookieWithOptions, "session">;
+}
+return { session: { value: token, httpOnly: true, secure: true, maxAge: 3600 } };
+```
+
+#### Type Declaration
+
+###### ~encore.cookie?
+
+`readonly optional ~encore.cookie?: [TypeOrName] extends [string] ? TypeOrName : Name`
+
+#### Type Parameters
+
+##### TypeOrName
+
+`TypeOrName` *extends* 
+  \| `string`
+  \| `number`
+  \| `boolean`
+  \| `Date`
+  \| [`CookieWithOptions`](#cookiewithoptions)\<`string` \| `number` \| `boolean` \| `Date`\> = `string`
+
+##### Name
+
+`Name` *extends* `string` = `""`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: EndsWith -->
+### EndsWith
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L155" />
+
+```ts
+type EndsWith<S> = {
+  ~encore.ends_with?: S;
+};
+```
+
+Validates that a string ends with `S`.
+
+#### Type Parameters
+
+##### S
+
+`S` *extends* `string`
+
+#### Properties
+
+##### ~encore.ends\_with?
+
+`readonly optional ~encore.ends_with?: S`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ErrDetails -->
+### ErrDetails
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L74" />
+
+`type ErrDetails = Record<string, any>`
+
+Structured error details attached to an [APIError](#apierror) and sent to the client.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: HandlerFn -->
+### HandlerFn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/api.ts#L84" />
+
+`type HandlerFn<Params, Response> = Params extends void ? () => Promise<Response> : (params) => Promise<Response>`
+
+Callable signature of a typed endpoint (always returns a Promise).
+
+#### Type Parameters
+
+##### Params
+
+`Params`
+
+##### Response
+
+`Response`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Header -->
+### Header
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L21" />
+
+```ts
+type Header<TypeOrName, Name> = [TypeOrName] extends [string] ? string : TypeOrName & {
+  ~encore.header?: [TypeOrName] extends [string] ? TypeOrName : Name;
+};
+```
+
+Marks a request or response field to be sent in an HTTP header.
+
+Use `Header<"Accept-Language">` for a string header, or
+`Header<number, "X-Count">` for another type. If no header name is given,
+the field name is used.
+
+```ts
+interface GetParams {
+  locale?: Header<"Accept-Language">;
+  count: Header<number, "X-Count">;
+}
+```
+
+#### Type Declaration
+
+###### ~encore.header?
+
+`readonly optional ~encore.header?: [TypeOrName] extends [string] ? TypeOrName : Name`
+
+#### Type Parameters
+
+##### TypeOrName
+
+`TypeOrName` *extends* `string` \| `number` \| `boolean` \| `Date` = `string`
+
+##### Name
+
+`Name` *extends* `string` = `""`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: HttpStatus -->
+### HttpStatus
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L97" />
+
+```ts
+type HttpStatus = number & {
+  ~encore.http_status?: true;
+};
+```
+
+Marks a response field as the HTTP status code (for example,
+`status: HttpStatus` set to `HttpStatus.Created` or any integer from 100
+to 599). The field is omitted from the response body. Responses without an
+`HttpStatus` field (or with value `0`) default to `200`.
+
+#### Type Declaration
+
+###### ~encore.http\_status?
+
+`readonly optional ~encore.http_status?: true`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: IsEmail -->
+### IsEmail
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L144" />
+
+```ts
+type IsEmail = {
+  ~encore.is_email?: true;
+};
+```
+
+Validates that a string is a valid email address.
+
+#### Properties
+
+##### ~encore.is\_email?
+
+`readonly optional ~encore.is_email?: true`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: IsURL -->
+### IsURL
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L147" />
+
+```ts
+type IsURL = {
+  ~encore.is_url?: true;
+};
+```
+
+Validates that a string is an absolute URL.
+
+#### Properties
+
+##### ~encore.is\_url?
+
+`readonly optional ~encore.is_url?: true`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MatchesRegexp -->
+### MatchesRegexp
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L160" />
+
+```ts
+type MatchesRegexp<S> = {
+  ~encore.matches_regexp?: S;
+};
+```
+
+Validates that a string matches the regular expression `S`.
+
+#### Type Parameters
+
+##### S
+
+`S` *extends* `string`
+
+#### Properties
+
+##### ~encore.matches\_regexp?
+
+`readonly optional ~encore.matches_regexp?: S`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Max -->
+### Max
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L135" />
+
+```ts
+type Max<N> = {
+  ~encore.max?: N;
+};
+```
+
+Validates that a number is at most `N`.
+
+#### Type Parameters
+
+##### N
+
+`N` *extends* `number`
+
+#### Properties
+
+##### ~encore.max?
+
+`readonly optional ~encore.max?: N`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MaxLen -->
+### MaxLen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L141" />
+
+```ts
+type MaxLen<N> = {
+  ~encore.max_len?: N;
+};
+```
+
+Validates that a string or array has length at most `N`.
+
+#### Type Parameters
+
+##### N
+
+`N` *extends* `number`
+
+#### Properties
+
+##### ~encore.max\_len?
+
+`readonly optional ~encore.max_len?: N`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Method -->
+### Method
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/api.ts#L13" />
+
+```ts
+type Method = 
+  | "GET"
+  | "POST"
+  | "PUT"
+  | "DELETE"
+  | "PATCH"
+  | "HEAD"
+  | "OPTIONS"
+  | "TRACE"
+  | "CONNECT";
+```
+
+HTTP methods supported by an endpoint.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MiddlewareFn -->
+### MiddlewareFn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L158" />
+
+`type MiddlewareFn = (req, next) => Promise<HandlerResponse>`
+
+Middleware function that wraps an endpoint handler.
+
+#### Parameters
+
+##### req
+
+[`MiddlewareRequest`](#middlewarerequest)
+
+##### next
+
+[`Next`](#next)
+
+#### Returns
+
+`Promise`\<[`HandlerResponse`](#handlerresponse)\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MiddlewareStream -->
+### MiddlewareStream
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L24" />
+
+```ts
+type MiddlewareStream = 
+  | StreamIn<any>
+  | StreamOut<any>
+| StreamInOut<any, any>;
+```
+
+A stream endpoint's stream, of whichever direction.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Min -->
+### Min
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L132" />
+
+```ts
+type Min<N> = {
+  ~encore.min?: N;
+};
+```
+
+Validates that a number is at least `N`.
+
+#### Type Parameters
+
+##### N
+
+`N` *extends* `number`
+
+#### Properties
+
+##### ~encore.min?
+
+`readonly optional ~encore.min?: N`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: MinLen -->
+### MinLen
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L138" />
+
+```ts
+type MinLen<N> = {
+  ~encore.min_len?: N;
+};
+```
+
+Validates that a string or array has length at least `N`.
+
+#### Type Parameters
+
+##### N
+
+`N` *extends* `number`
+
+#### Properties
+
+##### ~encore.min\_len?
+
+`readonly optional ~encore.min_len?: N`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Next -->
+### Next
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L155" />
+
+`type Next = (req) => Promise<HandlerResponse>`
+
+Invokes the next middleware in the chain, or the endpoint handler.
+
+#### Parameters
+
+##### req
+
+[`MiddlewareRequest`](#middlewarerequest)
+
+#### Returns
+
+`Promise`\<[`HandlerResponse`](#handlerresponse)\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Query -->
+### Query
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L35" />
+
+```ts
+type Query<TypeOrName, Name> = [TypeOrName] extends [string] ? string : TypeOrName & {
+  ~encore.query?: [TypeOrName] extends [string] ? TypeOrName : Name;
+};
+```
+
+Marks a request field to be read from the URL query string.
+
+`Query<number>` uses the field name, while `Query<string[], "tag">` reads
+repeated `tag` parameters. For `GET`, `HEAD`, and `DELETE` requests,
+unmarked fields are read from the query string automatically.
+
+#### Type Declaration
+
+###### ~encore.query?
+
+`readonly optional ~encore.query?: [TypeOrName] extends [string] ? TypeOrName : Name`
+
+#### Type Parameters
+
+##### TypeOrName
+
+`TypeOrName` *extends* `string` \| `string`[] \| `number` \| `number`[] \| `boolean` \| `boolean`[] \| `Date` \| `Date`[] = `string`
+
+##### Name
+
+`Name` *extends* `string` = `""`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: RawHandler -->
+### RawHandler
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/api.ts#L78" />
+
+`type RawHandler = (req, resp) => void | Promise<void>`
+
+Handler function for a raw endpoint, working directly with Node's
+`IncomingMessage` and `ServerResponse`.
+
+#### Parameters
+
+##### req
+
+`IncomingMessage`
+
+##### resp
+
+`ServerResponse`
+
+#### Returns
+
+`void` \| `Promise`\<`void`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: StartsWith -->
+### StartsWith
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L150" />
+
+```ts
+type StartsWith<S> = {
+  ~encore.starts_with?: S;
+};
+```
+
+Validates that a string starts with `S`.
+
+#### Type Parameters
+
+##### S
+
+`S` *extends* `string`
+
+#### Properties
+
+##### ~encore.starts\_with?
+
+`readonly optional ~encore.starts_with?: S`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: StreamInHandlerFn -->
+### StreamInHandlerFn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/stream.ts#L50" />
+
+`type StreamInHandlerFn<HandshakeData, Request, Response> = HandshakeData extends void ? (stream) => Promise<Response> : (data, stream) => Promise<Response>`
+
+Handler function for an `api.streamIn()` endpoint.
+
+#### Type Parameters
+
+##### HandshakeData
+
+`HandshakeData`
+
+##### Request
+
+`Request`
+
+##### Response
+
+`Response`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: StreamInOut -->
+### StreamInOut
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/stream.ts#L31" />
+
+`type StreamInOut<Request, Response> = StreamIn<Request> & StreamOut<Response>`
+
+A stream of messages both from and to its client.
+
+#### Type Parameters
+
+##### Request
+
+`Request`
+
+##### Response
+
+`Response`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: StreamInOutHandlerFn -->
+### StreamInOutHandlerFn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/stream.ts#L35" />
+
+`type StreamInOutHandlerFn<HandshakeData, Request, Response> = HandshakeData extends void ? (stream) => Promise<void> : (data, stream) => Promise<void>`
+
+Handler function for an `api.streamInOut()` endpoint.
+
+#### Type Parameters
+
+##### HandshakeData
+
+`HandshakeData`
+
+##### Request
+
+`Request`
+
+##### Response
+
+`Response`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: StreamOptions -->
+### StreamOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/api.ts#L72" />
+
+`type StreamOptions = Omit<APIOptions, "method" | "bodyLimit">`
+
+Stream endpoint configuration options. A client connects to a stream with a
+WebSocket handshake, a GET request without a body, so a stream takes neither
+`method` nor `bodyLimit`.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: StreamOutHandlerFn -->
+### StreamOutHandlerFn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/stream.ts#L44" />
+
+`type StreamOutHandlerFn<HandshakeData, Response> = HandshakeData extends void ? (stream) => Promise<void> : (data, stream) => Promise<void>`
+
+Handler function for an `api.streamOut()` endpoint.
+
+#### Type Parameters
+
+##### HandshakeData
+
+`HandshakeData`
+
+##### Response
+
+`Response`
+
+<!-- symbol-end -->
+
+## Variables
+
+<!-- symbol-start: HttpStatus -->
+### HttpStatus
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L97" />
+
+```ts
+HttpStatus: {
+  Accepted: 202;
+  BadRequest: 400;
+  Conflict: 409;
+  Created: 201;
+  Forbidden: 403;
+  Found: 302;
+  Gone: 410;
+  InternalServerError: 500;
+  MovedPermanently: 301;
+  NoContent: 204;
+  NotFound: 404;
+  NotImplemented: 501;
+  NotModified: 304;
+  OK: 200;
+  PermanentRedirect: 308;
+  SeeOther: 303;
+  ServiceUnavailable: 503;
+  TemporaryRedirect: 307;
+  TooManyRequests: 429;
+  Unauthorized: 401;
+  UnprocessableEntity: 422;
+};
+```
+
+Common HTTP status codes for use with [HttpStatus](#httpstatus-1) fields.
+
+#### Type Declaration
+
+##### Accepted
+
+`readonly Accepted: 202 = 202`
+
+##### BadRequest
+
+`readonly BadRequest: 400 = 400`
+
+##### Conflict
+
+`readonly Conflict: 409 = 409`
+
+##### Created
+
+`readonly Created: 201 = 201`
+
+##### Forbidden
+
+`readonly Forbidden: 403 = 403`
+
+##### Found
+
+`readonly Found: 302 = 302`
+
+##### Gone
+
+`readonly Gone: 410 = 410`
+
+##### InternalServerError
+
+`readonly InternalServerError: 500 = 500`
+
+##### MovedPermanently
+
+`readonly MovedPermanently: 301 = 301`
+
+##### NoContent
+
+`readonly NoContent: 204 = 204`
+
+##### NotFound
+
+`readonly NotFound: 404 = 404`
+
+##### NotImplemented
+
+`readonly NotImplemented: 501 = 501`
+
+##### NotModified
+
+`readonly NotModified: 304 = 304`
+
+##### OK
+
+`readonly OK: 200 = 200`
+
+##### PermanentRedirect
+
+`readonly PermanentRedirect: 308 = 308`
+
+##### SeeOther
+
+`readonly SeeOther: 303 = 303`
+
+##### ServiceUnavailable
+
+`readonly ServiceUnavailable: 503 = 503`
+
+##### TemporaryRedirect
+
+`readonly TemporaryRedirect: 307 = 307`
+
+##### TooManyRequests
+
+`readonly TooManyRequests: 429 = 429`
+
+##### Unauthorized
+
+`readonly Unauthorized: 401 = 401`
+
+##### UnprocessableEntity
+
+`readonly UnprocessableEntity: 422 = 422`
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: api() -->
+### api()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/api.ts#L146" />
+
+#### Call Signature
+
+`function api<Params, Response>(options, fn): HandlerFn<Params, Response>`
+
+Declares a typed API endpoint. Export the returned function from a module in
+your service; the export name becomes the endpoint name.
+
+```ts
+export const get = api(
+  { method: "GET", path: "/users/:id" },
+  async (p: { id: number }): Promise<User> => { … },
+);
+```
+
+The returned function can be called directly in tests. At runtime, Encore
+decodes and validates incoming requests before invoking the handler.
+
+##### Type Parameters
+
+###### Params
+
+`Params` *extends* `void` \| `object` = `void`
+
+###### Response
+
+`Response` *extends* `void` \| `object` = `void`
+
+##### Parameters
+
+###### options
+
+[`APIOptions`](#apioptions)
+
+###### fn
+
+(`params`) => `Promise`\<`Response`\>
+
+##### Returns
+
+[`HandlerFn`](#handlerfn)\<`Params`, `Response`\>
+
+#### Call Signature
+
+`function api<Params, Response>(options, fn): HandlerFn<Params, Response>`
+
+Declares a typed API endpoint. Export the returned function from a module in
+your service; the export name becomes the endpoint name.
+
+```ts
+export const get = api(
+  { method: "GET", path: "/users/:id" },
+  async (p: { id: number }): Promise<User> => { … },
+);
+```
+
+The returned function can be called directly in tests. At runtime, Encore
+decodes and validates incoming requests before invoking the handler.
+
+##### Type Parameters
+
+###### Params
+
+`Params` *extends* `void` \| `object` = `void`
+
+###### Response
+
+`Response` *extends* `void` \| `object` = `void`
+
+##### Parameters
+
+###### options
+
+[`APIOptions`](#apioptions)
+
+###### fn
+
+(`params`) => `Response`
+
+##### Returns
+
+[`HandlerFn`](#handlerfn)\<`Params`, `Response`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: currentRequest() -->
+### currentRequest()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/req_meta.ts#L62" />
+
+`function currentRequest(): APICallMeta | undefined`
+
+Returns metadata for the API call currently being handled within a
+`@encore.dev/framework` handler or middleware, or `undefined` outside of one.
+(Pub/Sub handlers receive their message directly, with Request Context fields
+available in the active context.)
+
+#### Returns
+
+[`APICallMeta`](#apicallmeta) \| `undefined`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: middleware() -->
+### middleware()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L184" />
+
+#### Call Signature
+
+`function middleware(fn): Middleware`
+
+Creates a middleware for use in a service's `middlewares` list. Middleware
+executes in order (the first listed is outermost) for endpoints matching
+`options.target`:
+
+```ts
+const served = middleware({ target: { isRaw: false } }, async (req, next) => {
+  const resp = await next(req);
+  resp.header.set("X-Served-By", "users");
+  return resp;
+});
+```
+
+A middleware can short-circuit without calling `next` by returning a
+`new HandlerResponse(payload)` or throwing an `APIError`.
+
+##### Parameters
+
+###### fn
+
+[`MiddlewareFn`](#middlewarefn)
+
+##### Returns
+
+[`Middleware`](#middleware)
+
+#### Call Signature
+
+`function middleware(options, fn): Middleware`
+
+Creates a middleware for use in a service's `middlewares` list. Middleware
+executes in order (the first listed is outermost) for endpoints matching
+`options.target`:
+
+```ts
+const served = middleware({ target: { isRaw: false } }, async (req, next) => {
+  const resp = await next(req);
+  resp.header.set("X-Served-By", "users");
+  return resp;
+});
+```
+
+A middleware can short-circuit without calling `next` by returning a
+`new HandlerResponse(payload)` or throwing an `APIError`.
+
+##### Parameters
+
+###### options
+
+[`MiddlewareOptions`](#middlewareoptions)
+
+###### fn
+
+[`MiddlewareFn`](#middlewarefn)
+
+##### Returns
+
+[`Middleware`](#middleware)
+
+
+<!-- symbol-end -->

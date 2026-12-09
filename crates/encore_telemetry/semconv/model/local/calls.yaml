@@ -1,0 +1,81 @@
+file_format: definition/2
+attributes:
+  - key: encore.call.client.kind
+    type:
+      members:
+        - id: dashboard
+          value: dashboard
+          stability: development
+          brief: The dev dashboard.
+        - id: mcp
+          value: mcp
+          stability: development
+          brief: An MCP client, through the daemon's MCP server.
+        - id: cli
+          value: cli
+          stability: development
+          brief: The encore CLI, or another client of the daemon's API.
+    stability: development
+    brief: What made a call the local daemon sent on a client's behalf.
+    note: >
+      Set on the span of a call the daemon makes for a client
+      (`Workspaces.Call`, `Workspaces.CallGrpc`, the MCP server's `call`
+      tool), which roots its trace.
+    examples: ["mcp"]
+  - key: encore.call.client.name
+    type: string
+    stability: development
+    brief: >
+      The name of the client a call the local daemon sent was made for: an
+      MCP client's own name, or the command that called.
+    note: Absent for the dashboard, and for a client that gave no name.
+    examples: ["claude-code", "encore migrate"]
+  - key: encore.callee
+    type: string
+    stability: development
+    brief: Declared name of the service a call between services is addressed to, on local propagation reports.
+    examples: ["orders"]
+  - key: encore.caller
+    type: string
+    stability: development
+    brief: The caller a call between services names in its metadata (`x-encore-meta-caller`).
+    examples: ["api:checkout.Pay"]
+  - key: encore.occurrences
+    type: int
+    stability: development
+    brief: How many times what an event reports happened since it was last reported, this time included.
+    examples: [1, 42]
+
+events:
+  - name: encore.propagation.broken
+    requirement_level: recommended
+    stability: development
+    brief: >
+      Calls from one caller to one service and path that did not carry their
+      request's context, reported by the local daemon once, then at most every
+      ten minutes with a count.
+    note: The record's trace id is the call's, when it carries a `traceparent`.
+    attributes:
+      - ref: encore.propagation
+        requirement_level: required
+      - ref: encore.callee
+        requirement_level: required
+      - ref: encore.caller
+        requirement_level:
+          conditionally_required: If the call names its caller.
+      - ref: http.request.method
+        requirement_level: required
+      - ref: url.path
+        requirement_level: required
+      - ref: encore.occurrences
+        requirement_level: required
+
+span_refinements:
+  - id: span.encore.local.call
+    ref: http.client
+    annotations:
+      encore.scope.name: encore.runtime
+    attributes:
+      - ref: encore.target.service.name
+      - ref: encore.call.client.kind
+      - ref: encore.call.client.name

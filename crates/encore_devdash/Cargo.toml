@@ -1,0 +1,32 @@
+[package]
+name = "encore-devdash"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8"
+# Reverse-proxying the dashboard frontend to a dev server (`ENCORE_DEVDASH_URL`).
+# The TLS stack is encore-platform's (`encore_platform::tls`): rustls, no system
+# OpenSSL.
+reqwest = { version = "0.13", default-features = false, features = [
+    "stream",
+    "http2",
+] }
+encore-platform = { path = "../encore_platform" }
+tokio = { version = "1.38", features = ["rt", "macros", "net", "sync", "time"] }
+tracing = "0.1"
+# Editor detection/launch error handling.
+anyhow = "1"
+# Unpacking the embedded frontend tarball and serving its files.
+flate2 = "1"
+tar = "0.4"
+mime_guess = "2"
+
+[build-dependencies]
+# Checking the tarball to embed is a dashboard build (build.rs).
+flate2 = "1"
+tar = "0.4"
+
+[dev-dependencies]
+# Sending requests through the router in tests (`ServiceExt::oneshot`).
+tower = { version = "0.5", features = ["util"] }

@@ -1,0 +1,17 @@
+[project]
+name = "multi-service-python"
+version = "0.1.0"
+description = "Python service in the Encore multi-language multi-service example"
+requires-python = ">=3.9"
+dependencies = [
+    "fastapi",
+    "encore-dev",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+# The Encore Python SDK is a local maturin project; build it (editable) from the
+# repo so `import encore` resolves and the native runtime is available.
+[tool.uv.sources]
+encore-dev = { path = "../../../../sdk/py/infra", editable = true }

@@ -1,0 +1,187 @@
+---
+title: "encore::storage::postgres::types"
+toc: true
+---
+
+Conversions between Rust and Postgres values via [`ToSql`](#tosql) (for query
+parameters) and [`FromSql`](#fromsql) (for result columns).
+
+These traits mirror [`tokio_postgres::types`](https://docs.rs/tokio-postgres/latest/tokio_postgres/types/index.html) so application code only needs
+to depend on `encore`. Blanket implementations cover every type supported by
+`tokio_postgres`. To support a custom type, implement [`ToSql`](#tosql) and
+[`FromSql`](#fromsql) from this module.
+
+## Re-exports
+
+- [`BytesMut`](https://docs.rs/bytes/1.12.1/bytes/bytes_mut/struct.BytesMut.html), from `bytes`
+- [`Field`](https://docs.rs/postgres-types/0.2.14/postgres_types/struct.Field.html), from `postgres_types`
+- [`Format`](https://docs.rs/postgres-types/0.2.14/postgres_types/enum.Format.html), from `postgres_types`
+- [`IsNull`](https://docs.rs/postgres-types/0.2.14/postgres_types/enum.IsNull.html), from `postgres_types`
+- [`Kind`](https://docs.rs/postgres-types/0.2.14/postgres_types/enum.Kind.html), from `postgres_types`
+- [`Oid`](https://docs.rs/postgres-protocol/0.6.12/postgres_protocol/type.Oid.html), from `postgres_protocol`
+- [`Type`](https://docs.rs/postgres-types/0.2.14/postgres_types/struct.Type.html), from `postgres_types`
+- [`WasNull`](https://docs.rs/postgres-types/0.2.14/postgres_types/struct.WasNull.html), from `postgres_types`
+- [`WrongType`](https://docs.rs/postgres-types/0.2.14/postgres_types/struct.WrongType.html), from `postgres_types`
+
+## Traits
+
+### ToSql
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/types.rs#L26" />
+
+```rust
+pub trait ToSql: fmt::Debug {
+    fn to_sql(
+        &self,
+        ty: &Type,
+        out: &mut BytesMut,
+    ) -> Result<IsNull, Box<dyn StdError + Sync + Send>>
+    where
+        Self: Sized;
+    fn accepts(ty: &Type) -> bool
+    where
+        Self: Sized;
+    fn to_sql_checked(
+        &self,
+        ty: &Type,
+        out: &mut BytesMut,
+    ) -> Result<IsNull, Box<dyn StdError + Sync + Send>>;
+    fn encode_format(&self, _ty: &Type) -> Format { ... }
+}
+```
+
+A Rust type that can be serialized as a Postgres query parameter.
+
+Automatically implemented for every type supported by `tokio_postgres`,
+including integers, floats, `bool`, `&str`, `String`, `&[u8]`, `Vec<u8>`,
+`Option<T>` (`NULL` for `None`), and slices or `Vec`s of those types.
+
+#### ToSql::to_sql
+
+```rust
+fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> Result<IsNull, Box<dyn StdError + Sync + Send>>
+where
+    Self: Sized;
+```
+
+Converts the value into the Postgres type `ty`, appending it to `out`.
+
+The caller has checked that [`ToSql::accepts`](#tosqlaccepts) `ty`.
+
+#### ToSql::accepts
+
+```rust
+fn accepts(ty: &Type) -> bool
+where
+    Self: Sized;
+```
+
+Whether the type can be converted to the Postgres type `ty`.
+
+#### ToSql::to_sql_checked
+
+```rust
+fn to_sql_checked(
+    &self,
+    ty: &Type,
+    out: &mut BytesMut,
+) -> Result<IsNull, Box<dyn StdError + Sync + Send>>;
+```
+
+[`ToSql::to_sql`](#tosqlto_sql), checking [`ToSql::accepts`](#tosqlaccepts) first. Implement it with
+`to_sql_checked!`.
+
+#### ToSql::encode_format
+
+```rust
+fn encode_format(&self, _ty: &Type) -> Format { ... }
+```
+
+The format the value is encoded in.
+
+### BorrowToSql
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/types.rs#L135" />
+
+```rust
+pub trait BorrowToSql: sealed::Sealed {
+    fn borrow_to_sql(&self) -> &dyn ToSql;
+}
+```
+
+A sealed trait for parameters accepted by `_raw` query methods: a [`ToSql`](#tosql)
+value, reference, or boxed trait object.
+
+#### BorrowToSql::borrow_to_sql
+
+```rust
+fn borrow_to_sql(&self) -> &dyn ToSql;
+```
+
+The parameter as a `ToSql` trait object.
+
+### FromSql
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/types.rs#L213" />
+
+```rust
+pub trait FromSql<'a>: Sized {
+    fn from_sql(ty: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn StdError + Sync + Send>>;
+    fn from_sql_null(ty: &Type) -> Result<Self, Box<dyn StdError + Sync + Send>> { ... }
+    fn from_sql_nullable(
+        ty: &Type,
+        raw: Option<&'a [u8]>,
+    ) -> Result<Self, Box<dyn StdError + Sync + Send>> { ... }
+    fn accepts(ty: &Type) -> bool;
+}
+```
+
+A Rust type that can be deserialized from a Postgres [`Row`](/rs/runtime/storage-postgres#row)
+column.
+
+Automatically implemented for every type supported by `tokio_postgres`, with
+`Option<T>` decoding `NULL` as `None`.
+
+#### FromSql::from_sql
+
+```rust
+fn from_sql(ty: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn StdError + Sync + Send>>;
+```
+
+Creates a value from the Postgres value `raw`, of type `ty`.
+
+The caller has checked that [`FromSql::accepts`](#fromsqlaccepts) `ty`.
+
+#### FromSql::from_sql_null
+
+```rust
+fn from_sql_null(ty: &Type) -> Result<Self, Box<dyn StdError + Sync + Send>> { ... }
+```
+
+Creates a value from `NULL`. Returns `WasNull` by default.
+
+#### FromSql::from_sql_nullable
+
+```rust
+fn from_sql_nullable(
+    ty: &Type,
+    raw: Option<&'a [u8]>,
+) -> Result<Self, Box<dyn StdError + Sync + Send>> { ... }
+```
+
+Dispatches to [`FromSql::from_sql`](#fromsqlfrom_sql) or [`FromSql::from_sql_null`](#fromsqlfrom_sql_null)
+depending on whether `raw` is `Some` or `None`.
+
+#### FromSql::accepts
+
+```rust
+fn accepts(ty: &Type) -> bool;
+```
+
+Whether the type can be created from the Postgres type `ty`.
+
+### FromSqlOwned
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/types.rs#L257" />
+
+```rust
+pub trait FromSqlOwned: for<'a> FromSql<'a> {}
+```
+
+A [`FromSql`](#fromsql) type that borrows nothing from the row it is read from.

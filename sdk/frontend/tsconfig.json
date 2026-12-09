@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "include": ["**/*.ts"],
+  "exclude": ["dist/**", "**/*.test.ts"],
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.AsyncIterable"],
+    "target": "ES2022",
+    "module": "ES2022",
+
+    "outDir": "./dist",
+    "rootDir": ".",
+
+    "composite": true,
+
+    "strict": true,
+
+    "moduleResolution": "bundler",
+    "allowSyntheticDefaultImports": true,
+    "isolatedModules": true,
+    "sourceMap": true,
+
+    "declaration": true,
+
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true
+  }
+}

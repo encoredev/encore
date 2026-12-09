@@ -1,0 +1,99 @@
+{
+  "resources": {
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/graphql",
+            "service": "catalog"
+          },
+          {
+            "path": "/llm",
+            "service": "llm"
+          },
+          {
+            "path": "/llm/{*rest}",
+            "service": "llm"
+          },
+          {
+            "path": "/orders",
+            "service": "orders"
+          },
+          {
+            "path": "/orders/{id}",
+            "service": "orders"
+          }
+        ]
+      }
+    },
+    "services": {
+      "catalog": {
+        "apiSpecs": [
+          {
+            "graphql": {
+              "name": "graphql",
+              "path": "/graphql"
+            }
+          }
+        ],
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {}
+        },
+        "name": "catalog"
+      },
+      "llm": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "llm",
+              "prefix": "/llm"
+            }
+          }
+        ],
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {}
+        },
+        "name": "llm"
+      },
+      "orders": {
+        "apiSpecs": [
+          {
+            "openapi": {}
+          }
+        ],
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {}
+        },
+        "name": "orders"
+      },
+      "payments": {
+        "apiSpecs": [
+          {
+            "grpc": {
+              "services": ["payments.v1.PaymentService"]
+            }
+          }
+        ],
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {}
+        },
+        "name": "payments"
+      }
+    },
+    "unownedEnvVars": [
+      {
+        "name": "ENCORE_LISTEN_ADDR",
+        "records": [
+          {}
+        ]
+      }
+    ]
+  }
+}

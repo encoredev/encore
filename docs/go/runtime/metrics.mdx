@@ -1,0 +1,710 @@
+---
+title: "sdk.encore.dev/v2/metrics"
+toc: true
+---
+
+Package metrics records application metrics—counters, up-down counters, gauges, and histograms.
+
+Declare metrics as package-level variables and record measurements wherever the events occur. The variable's doc comment becomes the metric's description:
+
+```go
+// Orders placed.
+var orders = metrics.NewCounter[uint64]("orders_placed")
+
+// How long an order takes to place.
+var latency = metrics.NewHistogram("order_latency", metrics.HistogramConfig{Unit: "s"})
+
+orders.Increment(ctx)
+latency.Record(ctx, time.Since(start).Seconds())
+```
+
+Every recording method accepts a context; measurements recorded inside a sampled trace span may be attached as exemplars.
+
+Each declared metric is backed by an OpenTelemetry Metrics instrument (go.opentelemetry.io/otel/metric) on the "encore.sdk" meter, created lazily on first write. Service-scoped metrics are automatically prefixed with the service name (for example, "orders\_placed" in service "shop" is exported as "shop.orders\_placed"). Encore metrics always record through Encore's meter provider regardless of the global OpenTelemetry provider. Instruments created directly through [MeterProvider](#meterprovider) (including observable instruments) are exported alongside Encore metrics.
+
+```go
+| Metric        | Description                   | Supported value types  |
+|---------------|-------------------------------|------------------------|
+| Counter       | Monotonically increasing sum  | uint64, float64        |
+| UpDownCounter | Sum that can increase/decrease| int64, float64         |
+| Gauge         | Point-in-time value           | int64, uint64, float64 |
+| Histogram     | Distribution of values        | float64                |
+```
+
+Metric config arguments are optional (pass at most one). By default, metrics have no unit, histograms use OpenTelemetry's default bucket boundaries, and scope defaults to [Service](#scope-1). Specify units using UCUM conventions ([https://ucum.org](https://ucum.org)), such as "s", "By", or "&#123;request&#125;". If a metric has no doc comment, the config's Description field is used instead.
+
+## Scope
+
+The Scope field controls which services may record to a metric:
+
+  - [Service](#scope-1) (default): owned by the declaring service, which is the only service that may record to it. Names are unique per service and exported as "&lt;service>.&lt;name>".
+  - [Shared](#scope-1): shared across multiple services under a single app-wide name. Each service that records to it is tracked as a user.
+  - [Global](#scope-1): app-wide metric that any code—including shared libraries outside services—may record to.
+
+Because Encore analyzes metric declarations statically, Scope must be a constant literal in the config struct rather than a variable:
+
+```go
+var revenue = metrics.NewCounter[float64]("revenue", metrics.CounterConfig{Scope: metrics.Shared})
+```
+
+Declare each shared or global metric once in the app. Other packages record to it by importing the declaring package, or—across language boundaries or when importing is impractical—by binding it by name with [NamedCounter](#namedcounter), [NamedCounterGroup](#namedcountergroup), etc., which inherit the declaration's unit, description, and buckets:
+
+```go
+var served = metrics.NamedCounterGroup[Served, uint64]("greetings.served")
+```
+
+To pass a metric to helper functions or libraries, pass its Ref. Encore attributes usage to the service that calls Ref:
+
+```go
+func count(ctx context.Context, c *metrics.Counter[uint64]) { c.Increment(ctx) }
+
+count(ctx, orders.Ref())
+```
+
+## Labels
+
+Metric groups ([NewCounterGroup](#newcountergroup), [NewGaugeGroup](#newgaugegroup), etc.) attach structured attributes defined by a struct type. Each field becomes a snake\_case label:
+
+```go
+type Outcome struct {
+	Method string
+	Status int
+}
+
+var requests = metrics.NewCounterGroup[Outcome, uint64]("requests_handled")
+
+requests.With(Outcome{Method: "GET", Status: 200}).Increment(ctx)
+```
+
+Label fields must be strings, booleans, or integers. Each unique label combination creates a separate time series, so keep cardinality low (do not use unbounded values such as user IDs). For arbitrary OpenTelemetry attributes, use the OpenTelemetry API with [MeterProvider](#meterprovider) directly.
+
+## Meter provider
+
+Metrics recorded through [MeterProvider](#meterprovider) flow into the Encore runtime's telemetry pipeline for aggregation and export. Encore does not overwrite the global OpenTelemetry meter provider automatically; pass [MeterProvider](#meterprovider) to libraries or register it globally:
+
+```go
+otel.SetMeterProvider(metrics.MeterProvider())
+```
+
+Observable instrument callbacks run once per collection cycle. Under `encore test`, metrics are recorded locally and not exported.
+
+## Types
+
+### Counter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L275" />
+
+```go
+type Counter[V CounterValue] struct {
+
+	// opts holds a group's label attributes.
+
+}
+```
+
+Counter tracks a monotonically increasing sum, such as requests handled or bytes sent.
+
+#### NamedCounter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L342" />
+
+```go
+func NamedCounter[V CounterValue](name string) *Counter[V]
+```
+
+NamedCounter binds an existing [Shared](#scope-1) or [Global](#scope-1) counter declared elsewhere (including in another service or language). It inherits the original declaration's unit and description. The name must be a string literal.
+
+#### NewCounter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L328" />
+
+```go
+func NewCounter[V CounterValue](name string, cfg ...CounterConfig) *Counter[V]
+```
+
+NewCounter declares a [Counter](#counter) with the given name and optional [CounterConfig](#counterconfig) (at most one). By default, the counter is scoped to the declaring service. Both name and config fields must be literals so Encore can read them statically.
+
+#### Counter.Add
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L289" />
+
+```go
+func (c *Counter[V]) Add(ctx context.Context, delta V)
+```
+
+Add adds delta to the counter. Negative values are ignored.
+
+#### Counter.Increment
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L282" />
+
+```go
+func (c *Counter[V]) Increment(ctx context.Context)
+```
+
+Increment adds 1 to the counter.
+
+#### Counter.Ref
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L286" />
+
+```go
+func (c *Counter[V]) Ref() *Counter[V]
+```
+
+Ref returns the counter for passing to helper functions or libraries. Encore attributes metric usage to the service that calls Ref.
+
+### CounterConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L41" />
+
+```go
+type CounterConfig struct {
+	// Unit is the UCUM unit exported with the metric (for example, "By" or
+	// "{request}"). See https://ucum.org.
+	Unit string
+	// Description describes what the counter measures, used when the variable
+	// has no doc comment.
+	Description string
+	// Scope controls which services may record to this counter: [Service]
+	// (default), [Shared], or [Global]. Must be written as a constant literal
+	// so Encore can read it statically.
+	Scope Scope
+
+	// Tags attaches key/value metadata for policy evaluation (for example,
+	// {"data": "pci"}). Up to 32 tags may be specified. Keys and values may
+	// contain lowercase letters, digits, "_", and "-" (up to 63 characters),
+	// and keys must start with a letter; keys starting with "encore" are
+	// reserved. Must be a map literal of string literals; tags are not visible
+	// at runtime.
+	Tags map[string]string
+}
+```
+
+CounterConfig configures a [Counter](#counter) or [CounterGroup](#countergroup).
+
+### CounterGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L303" />
+
+```go
+type CounterGroup[L Labels, V CounterValue] struct {
+	// contains filtered or unexported fields
+}
+```
+
+CounterGroup tracks a [Counter](#counter) partitioned by label struct L.
+
+#### NamedCounterGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L348" />
+
+```go
+func NamedCounterGroup[L Labels, V CounterValue](name string) *CounterGroup[L, V]
+```
+
+NamedCounterGroup binds an existing [Shared](#scope-1) or [Global](#scope-1) counter group declared elsewhere, with label type L. The name must be a string literal.
+
+#### NewCounterGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L334" />
+
+```go
+func NewCounterGroup[L Labels, V CounterValue](name string, cfg ...CounterConfig) *CounterGroup[L, V]
+```
+
+NewCounterGroup declares a [CounterGroup](#countergroup) with the given name, label type L, and optional [CounterConfig](#counterconfig).
+
+#### CounterGroup.Ref
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L318" />
+
+```go
+func (g *CounterGroup[L, V]) Ref() *CounterGroup[L, V]
+```
+
+Ref returns the counter group for passing to helper functions or libraries. Encore attributes metric usage to the service that calls Ref.
+
+#### CounterGroup.With
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L310" />
+
+```go
+func (g *CounterGroup[L, V]) With(labels L) *Counter[V]
+```
+
+With returns the [Counter](#counter) bound to the given label values.
+
+### CounterValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L18" />
+
+```go
+type CounterValue interface {
+	uint64 | float64
+}
+```
+
+CounterValue constrains the numeric value types supported by [Counter](#counter): uint64 for whole counts or float64 for fractional amounts.
+
+### Gauge
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L483" />
+
+```go
+type Gauge[V GaugeValue] struct {
+	// contains filtered or unexported fields
+}
+```
+
+Gauge records a point-in-time value, such as a temperature or pool size.
+
+#### NamedGauge
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L542" />
+
+```go
+func NamedGauge[V GaugeValue](name string) *Gauge[V]
+```
+
+NamedGauge binds an existing [Shared](#scope-1) or [Global](#scope-1) gauge declared elsewhere. The name must be a string literal.
+
+#### NewGauge
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L530" />
+
+```go
+func NewGauge[V GaugeValue](name string, cfg ...GaugeConfig) *Gauge[V]
+```
+
+NewGauge declares a [Gauge](#gauge) with the given name and optional [GaugeConfig](#gaugeconfig) (at most one). By default, the gauge is scoped to the declaring service.
+
+#### Gauge.Ref
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L504" />
+
+```go
+func (g *Gauge[V]) Ref() *Gauge[V]
+```
+
+Ref returns the gauge for passing to helper functions or libraries. Encore attributes metric usage to the service that calls Ref.
+
+#### Gauge.Set
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L489" />
+
+```go
+func (g *Gauge[V]) Set(ctx context.Context, v V)
+```
+
+Set records v as the gauge's current value.
+
+### GaugeConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L85" />
+
+```go
+type GaugeConfig struct {
+	// Unit is the UCUM unit exported with the metric (for example, "By" or
+	// "Cel").
+	Unit string
+	// Description describes what the gauge measures, used when the variable
+	// has no doc comment.
+	Description string
+	// Scope controls which services may record to this gauge: [Service]
+	// (default), [Shared], or [Global]. Must be written as a constant literal
+	// so Encore can read it statically.
+	Scope Scope
+
+	// Tags attaches key/value metadata for policy evaluation (for example,
+	// {"data": "pci"}). Up to 32 tags may be specified. Keys and values may
+	// contain lowercase letters, digits, "_", and "-" (up to 63 characters),
+	// and keys must start with a letter; keys starting with "encore" are
+	// reserved. Must be a map literal of string literals; tags are not visible
+	// at runtime.
+	Tags map[string]string
+}
+```
+
+GaugeConfig configures a [Gauge](#gauge) or [GaugeGroup](#gaugegroup).
+
+### GaugeGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L507" />
+
+```go
+type GaugeGroup[L Labels, V GaugeValue] struct {
+	// contains filtered or unexported fields
+}
+```
+
+GaugeGroup tracks a [Gauge](#gauge) partitioned by label struct L.
+
+#### NamedGaugeGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L548" />
+
+```go
+func NamedGaugeGroup[L Labels, V GaugeValue](name string) *GaugeGroup[L, V]
+```
+
+NamedGaugeGroup binds an existing [Shared](#scope-1) or [Global](#scope-1) gauge group declared elsewhere, with label type L. The name must be a string literal.
+
+#### NewGaugeGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L536" />
+
+```go
+func NewGaugeGroup[L Labels, V GaugeValue](name string, cfg ...GaugeConfig) *GaugeGroup[L, V]
+```
+
+NewGaugeGroup declares a [GaugeGroup](#gaugegroup) with the given name, label type L, and optional [GaugeConfig](#gaugeconfig).
+
+#### GaugeGroup.Ref
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L522" />
+
+```go
+func (g *GaugeGroup[L, V]) Ref() *GaugeGroup[L, V]
+```
+
+Ref returns the gauge group for passing to helper functions or libraries. Encore attributes metric usage to the service that calls Ref.
+
+#### GaugeGroup.With
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L514" />
+
+```go
+func (g *GaugeGroup[L, V]) With(labels L) *Gauge[V]
+```
+
+With returns the [Gauge](#gauge) bound to the given label values.
+
+### GaugeValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L29" />
+
+```go
+type GaugeValue interface {
+	int64 | uint64 | float64
+}
+```
+
+GaugeValue constrains the numeric value types supported by [Gauge](#gauge).
+
+### Histogram
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L572" />
+
+```go
+type Histogram struct {
+	// contains filtered or unexported fields
+}
+```
+
+Histogram records a distribution of values across buckets, such as request latency percentiles.
+
+#### NamedHistogram
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L622" />
+
+```go
+func NamedHistogram(name string) *Histogram
+```
+
+NamedHistogram binds an existing [Shared](#scope-1) or [Global](#scope-1) histogram declared elsewhere, inheriting its bucket boundaries. The name must be a string literal.
+
+#### NewHistogram
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L609" />
+
+```go
+func NewHistogram(name string, cfg ...HistogramConfig) *Histogram
+```
+
+NewHistogram declares a [Histogram](#histogram) with the given name and optional [HistogramConfig](#histogramconfig) (at most one). By default, the histogram is scoped to the declaring service and uses OpenTelemetry's default bucket boundaries.
+
+#### Histogram.Record
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L578" />
+
+```go
+func (h *Histogram) Record(ctx context.Context, v float64)
+```
+
+Record adds a measurement v to the histogram.
+
+#### Histogram.Ref
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L586" />
+
+```go
+func (h *Histogram) Ref() *Histogram
+```
+
+Ref returns the histogram for passing to helper functions or libraries. Encore attributes metric usage to the service that calls Ref.
+
+### HistogramConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L107" />
+
+```go
+type HistogramConfig struct {
+	// Unit is the UCUM unit exported with the metric (for example, "s" or "By").
+	Unit string
+	// Description describes what the histogram records, used when the variable
+	// has no doc comment.
+	Description string
+	// Buckets specifies explicit ascending upper bounds for histogram buckets.
+	// If nil, OpenTelemetry's default bucket boundaries are used.
+	Buckets []float64
+	// Scope controls which services may record to this histogram: [Service]
+	// (default), [Shared], or [Global]. Must be written as a constant literal
+	// so Encore can read it statically.
+	Scope Scope
+
+	// Tags attaches key/value metadata for policy evaluation (for example,
+	// {"data": "pci"}). Up to 32 tags may be specified. Keys and values may
+	// contain lowercase letters, digits, "_", and "-" (up to 63 characters),
+	// and keys must start with a letter; keys starting with "encore" are
+	// reserved. Must be a map literal of string literals; tags are not visible
+	// at runtime.
+	Tags map[string]string
+}
+```
+
+HistogramConfig configures a [Histogram](#histogram) or [HistogramGroup](#histogramgroup).
+
+### HistogramGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L589" />
+
+```go
+type HistogramGroup[L Labels] struct {
+	// contains filtered or unexported fields
+}
+```
+
+HistogramGroup tracks a [Histogram](#histogram) partitioned by label struct L.
+
+#### NamedHistogramGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L628" />
+
+```go
+func NamedHistogramGroup[L Labels](name string) *HistogramGroup[L]
+```
+
+NamedHistogramGroup binds an existing [Shared](#scope-1) or [Global](#scope-1) histogram group declared elsewhere, with label type L. The name must be a string literal.
+
+#### NewHistogramGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L615" />
+
+```go
+func NewHistogramGroup[L Labels](name string, cfg ...HistogramConfig) *HistogramGroup[L]
+```
+
+NewHistogramGroup declares a [HistogramGroup](#histogramgroup) with the given name, label type L, and optional [HistogramConfig](#histogramconfig).
+
+#### HistogramGroup.Ref
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L604" />
+
+```go
+func (g *HistogramGroup[L]) Ref() *HistogramGroup[L]
+```
+
+Ref returns the histogram group for passing to helper functions or libraries. Encore attributes metric usage to the service that calls Ref.
+
+#### HistogramGroup.With
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L596" />
+
+```go
+func (g *HistogramGroup[L]) With(labels L) *Histogram
+```
+
+With returns the [Histogram](#histogram) bound to the given label values.
+
+### Labels
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L36" />
+
+```go
+type Labels interface {
+	comparable
+}
+```
+
+Labels constrains the label struct type for metric groups. Each field must be a string, bool, or integer, and is exported as a snake\_case attribute name (for example, UserTier becomes "user\_tier").
+
+### Provider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/provider.go#L33" />
+
+```go
+type Provider struct {
+	embedded.MeterProvider
+
+	// meterKey -> *meter
+
+}
+```
+
+Provider implements [metric.MeterProvider](https://pkg.go.dev/go.opentelemetry.io/otel/metric#MeterProvider) on top of the Encore runtime's telemetry pipeline, which aggregates and exports measurements. Each measurement carries its attributes and, when recorded inside a sampled span, its span context for exemplars.
+
+#### MeterProvider
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/provider.go#L21" />
+
+```go
+func MeterProvider() *Provider
+```
+
+MeterProvider returns Encore's OpenTelemetry MeterProvider, which records metrics into the Encore runtime (initialized lazily on first instrument). Pass it to instrumentation libraries or register it globally with otel.SetMeterProvider so OpenTelemetry API instruments are exported alongside Encore metrics.
+
+#### Provider.Meter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/provider.go#L57" />
+
+```go
+func (p *Provider) Meter(name string, opts ...metric.MeterOption) metric.Meter
+```
+
+Meter returns a [metric.Meter](https://pkg.go.dev/go.opentelemetry.io/otel/metric#Meter) for the given instrumentation scope and options, reusing the same instance for identical scopes.
+
+### Scope
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L154" />
+
+```go
+type Scope int
+```
+
+Scope specifies which services are allowed to record to a metric.
+
+```go
+const (
+	// Service scopes a metric to the declaring service, which is the only
+	// service that may record to it. Its name is unique within the service and
+	// exported as "<service>.<name>". This is the default (zero) value.
+	Service Scope = iota
+	// Shared makes a metric shared across services under a single app-wide
+	// name. Each service that records to it is tracked as a user.
+	Shared
+	// Global makes a metric available app-wide so any code—including libraries
+	// outside services—may record to it.
+	Global
+)
+```
+
+### UpDownCounter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L379" />
+
+```go
+type UpDownCounter[V UpDownCounterValue] struct {
+	// contains filtered or unexported fields
+}
+```
+
+UpDownCounter tracks a sum that can both increase and decrease, such as queued jobs or open connections.
+
+#### NamedUpDownCounter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L442" />
+
+```go
+func NamedUpDownCounter[V UpDownCounterValue](name string) *UpDownCounter[V]
+```
+
+NamedUpDownCounter binds an existing [Shared](#scope-1) or [Global](#scope-1) up-down counter declared elsewhere. The name must be a string literal.
+
+#### NewUpDownCounter
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L430" />
+
+```go
+func NewUpDownCounter[V UpDownCounterValue](name string, cfg ...UpDownCounterConfig) *UpDownCounter[V]
+```
+
+NewUpDownCounter declares an [UpDownCounter](#updowncounter) with the given name and optional [UpDownCounterConfig](#updowncounterconfig) (at most one). By default, the counter is scoped to the declaring service.
+
+#### UpDownCounter.Add
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L395" />
+
+```go
+func (c *UpDownCounter[V]) Add(ctx context.Context, delta V)
+```
+
+Add adds delta (which may be negative) to the counter.
+
+#### UpDownCounter.Decrement
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L388" />
+
+```go
+func (c *UpDownCounter[V]) Decrement(ctx context.Context)
+```
+
+Decrement subtracts 1 from the counter.
+
+#### UpDownCounter.Increment
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L385" />
+
+```go
+func (c *UpDownCounter[V]) Increment(ctx context.Context)
+```
+
+Increment adds 1 to the counter.
+
+#### UpDownCounter.Ref
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L392" />
+
+```go
+func (c *UpDownCounter[V]) Ref() *UpDownCounter[V]
+```
+
+Ref returns the counter for passing to helper functions or libraries. Encore attributes metric usage to the service that calls Ref.
+
+### UpDownCounterConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L63" />
+
+```go
+type UpDownCounterConfig struct {
+	// Unit is the UCUM unit exported with the metric (for example, "By" or
+	// "{request}").
+	Unit string
+	// Description describes what the counter measures, used when the variable
+	// has no doc comment.
+	Description string
+	// Scope controls which services may record to this counter: [Service]
+	// (default), [Shared], or [Global]. Must be written as a constant literal
+	// so Encore can read it statically.
+	Scope Scope
+
+	// Tags attaches key/value metadata for policy evaluation (for example,
+	// {"data": "pci"}). Up to 32 tags may be specified. Keys and values may
+	// contain lowercase letters, digits, "_", and "-" (up to 63 characters),
+	// and keys must start with a letter; keys starting with "encore" are
+	// reserved. Must be a map literal of string literals; tags are not visible
+	// at runtime.
+	Tags map[string]string
+}
+```
+
+UpDownCounterConfig configures an [UpDownCounter](#updowncounter) or [UpDownCounterGroup](#updowncountergroup).
+
+### UpDownCounterGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L406" />
+
+```go
+type UpDownCounterGroup[L Labels, V UpDownCounterValue] struct {
+	// contains filtered or unexported fields
+}
+```
+
+UpDownCounterGroup tracks an [UpDownCounter](#updowncounter) partitioned by label struct L.
+
+#### NamedUpDownCounterGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L449" />
+
+```go
+func NamedUpDownCounterGroup[L Labels, V UpDownCounterValue](name string) *UpDownCounterGroup[L, V]
+```
+
+NamedUpDownCounterGroup binds an existing [Shared](#scope-1) or [Global](#scope-1) up-down counter group declared elsewhere, with label type L. The name must be a string literal.
+
+#### NewUpDownCounterGroup
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L436" />
+
+```go
+func NewUpDownCounterGroup[L Labels, V UpDownCounterValue](name string, cfg ...UpDownCounterConfig) *UpDownCounterGroup[L, V]
+```
+
+NewUpDownCounterGroup declares an [UpDownCounterGroup](#updowncountergroup) with the given name, label type L, and optional [UpDownCounterConfig](#updowncounterconfig).
+
+#### UpDownCounterGroup.Ref
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L421" />
+
+```go
+func (g *UpDownCounterGroup[L, V]) Ref() *UpDownCounterGroup[L, V]
+```
+
+Ref returns the counter group for passing to helper functions or libraries. Encore attributes metric usage to the service that calls Ref.
+
+#### UpDownCounterGroup.With
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L413" />
+
+```go
+func (g *UpDownCounterGroup[L, V]) With(labels L) *UpDownCounter[V]
+```
+
+With returns the [UpDownCounter](#updowncounter) bound to the given label values.
+
+### UpDownCounterValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/metrics/metrics.go#L24" />
+
+```go
+type UpDownCounterValue interface {
+	int64 | float64
+}
+```
+
+UpDownCounterValue constrains the numeric value types supported by [UpDownCounter](#updowncounter): int64 for whole counts or float64 for fractional amounts.

@@ -1,0 +1,362 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+
+// PostgresDatabases is an app's local Postgres databases: its SQL databases,
+// as against the Redis databases it may also declare. Whatever a request
+// needs to do what it is asked — the cluster, the database, its migrations —
+// is started or made first; the workspace need not be open.
+service PostgresDatabases {
+  // List lists the Postgres databases the app declares.
+  rpc List(ListPostgresDatabasesRequest) returns (ListPostgresDatabasesResponse);
+
+  // Connect returns a connection string for a database.
+  rpc Connect(ConnectPostgresDatabaseRequest) returns (ConnectPostgresDatabaseResponse);
+
+  // Proxy listens on a local port through which every database of the app
+  // can be reached, for as long as the client reads the stream. What it
+  // listens on is said in the stream's output.
+  rpc Proxy(ProxyPostgresDatabasesRequest) returns (stream CommandEvent);
+
+  // Query runs SQL against a database and returns the result as text, ready
+  // to print.
+  rpc Query(QueryPostgresDatabaseRequest) returns (QueryPostgresDatabaseResponse);
+
+  // Execute runs one SQL statement, with parameters, and returns its result
+  // as data: each column with its type, each value as Postgres writes it in
+  // text. For a client that shows or edits rows rather than printing them —
+  // the dashboard's database explorer, which generates its own SQL.
+  rpc Execute(ExecutePostgresStatementRequest) returns (ExecutePostgresStatementResponse);
+
+  // Transaction runs several statements in one transaction, in order. It
+  // commits if every statement succeeds, and changes nothing if one fails.
+  rpc Transaction(PostgresTransactionRequest) returns (PostgresTransactionResponse);
+
+  // Migrations reports each database's migrations and which are applied. It
+  // starts nothing unless asked to: a cluster that is not running is reported
+  // as having nothing applied.
+  rpc Migrations(PostgresMigrationsRequest) returns (PostgresMigrationsResponse);
+
+  // Migrate moves a database's schema to another version.
+  rpc Migrate(MigratePostgresDatabaseRequest) returns (MigratePostgresDatabaseResponse);
+
+  // Reset drops databases and creates them again, migrated.
+  rpc Reset(ResetPostgresDatabasesRequest) returns (ResetPostgresDatabasesResponse);
+
+  // Upgrade moves the app's cluster, when an earlier build of Postgres made
+  // it, onto the build this version of Encore uses: its databases and roles
+  // are dumped with the earlier build and restored into a cluster the new
+  // build makes, which then takes its place. Until then such a cluster runs
+  // on the build it was made with. The workspace's session is stopped first.
+  // Only the native driver's clusters are upgraded.
+  rpc Upgrade(UpgradePostgresClusterRequest) returns (UpgradePostgresClusterResponse);
+}
+
+message ListPostgresDatabasesRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message ListPostgresDatabasesResponse {
+  // The Encore names of the app's databases, sorted.
+  repeated string databases = 1;
+  // Where each database is served from, in the same order. Empty when the
+  // app's Postgres settings can't be read.
+  repeated PostgresDatabaseServer servers = 2;
+}
+
+// PostgresDatabaseServer is where one database is served from: the app's
+// local cluster, which runs natively or in Docker, or a Postgres server
+// elsewhere.
+message PostgresDatabaseServer {
+  // The Encore name of the database.
+  string database = 1;
+  // The database's name on the server, which need not be its Encore name.
+  string server_database = 2;
+  oneof server {
+    PostgresDockerServer docker = 3;
+    PostgresExternalServer external = 4;
+    PostgresNativeServer native = 5;
+  }
+}
+
+// PostgresDockerServer is the app's local cluster, in a Docker container.
+message PostgresDockerServer {
+  // The container's name.
+  string container = 1;
+  // The image the container runs.
+  string image = 2;
+}
+
+// PostgresNativeServer is the app's local cluster, run as a process of the
+// Postgres Encore bundles.
+message PostgresNativeServer {
+  // The cluster's data directory, whether or not it has been made yet.
+  string data_dir = 1;
+  // The directory of the Unix socket the server listens on. Empty where it
+  // listens on TCP instead (Windows).
+  string socket_dir = 2;
+  // The Postgres build the server runs, as `<PostgreSQL version>-<commit>`.
+  // Empty when there is no build to run.
+  string version = 3;
+}
+
+// PostgresExternalServer is a Postgres server the daemon doesn't run.
+message PostgresExternalServer {
+  // `host`, `host:port`, or a unix socket directory.
+  string host = 1;
+  // Whether this database alone is pointed at the server, by
+  // `[resources.postgres]` in the app's settings, rather than every database, by
+  // the Postgres driver the settings choose.
+  bool remapped = 2;
+}
+
+message ConnectPostgresDatabaseRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the database.
+  string database = 2;
+  // Connect to the database's shadow instead: an empty database beside it,
+  // made when first asked for, that Encore never migrates, for a tool that
+  // migrates a database of its own to work out a migration, as Prisma
+  // Migrate's `migrate dev` does.
+  bool shadow = 3;
+  // Connect to the database in this environment on Encore Cloud instead, by
+  // its name or id, rather than to the local one. The app must be linked, and
+  // this machine logged in to an account that may connect as `role`. Not with
+  // `shadow`, or with a namespace in `workspace`.
+  string env = 4;
+  // Whom to connect to an Encore Cloud database as. Only with `env`: a local
+  // database is always reached as its superuser.
+  PostgresCloudRole role = 5;
+}
+
+message ConnectPostgresDatabaseResponse {
+  // A libpq connection URI that reaches the database through the daemon.
+  //
+  // With `env`, it holds a password made for it, and reaches the database for
+  // as long as connections keep using it: the daemon stops listening once
+  // nothing has been connected through it for ten minutes.
+  string dsn = 1;
+}
+
+// PostgresCloudRole is whom Encore Cloud connects to a database as.
+enum PostgresCloudRole {
+  // Reads only.
+  POSTGRES_CLOUD_ROLE_UNSPECIFIED = 0;
+  // Reads and writes rows.
+  POSTGRES_CLOUD_ROLE_WRITE = 1;
+  // Changes the schema too.
+  POSTGRES_CLOUD_ROLE_ADMIN = 2;
+  // The database server's superuser.
+  POSTGRES_CLOUD_ROLE_SUPERUSER = 3;
+}
+
+message ProxyPostgresDatabasesRequest {
+  WorkspaceRef workspace = 1;
+  // The local TCP port to listen on. 0 lets the OS pick one.
+  int32 port = 2;
+  // Proxy to the databases of this environment on Encore Cloud instead, by
+  // its name or id, as `ConnectPostgresDatabaseRequest.env` does. A
+  // connection names the database by its Encore name, and needs no password.
+  string env = 3;
+  // Whom to connect to an Encore Cloud database as. Only with `env`.
+  PostgresCloudRole role = 4;
+}
+
+message QueryPostgresDatabaseRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the database.
+  string database = 2;
+  // The SQL to run.
+  string query = 3;
+  // Have the query's session refuse writes, so that a query meant only to
+  // read cannot change anything by mistake.
+  bool read_only = 4;
+}
+
+message QueryPostgresDatabaseResponse {
+  // The result, formatted and ready to print.
+  string output = 1;
+}
+
+// PostgresStatement is one SQL statement and its positional parameters ($1, $2,
+// ...).
+message PostgresStatement {
+  string sql = 1;
+  // Sent in Postgres's text format: Postgres parses each as the type it
+  // infers for the parameter.
+  repeated PostgresValue params = 2;
+}
+
+// PostgresValue is a value in Postgres's text format: what `psql` shows, and what
+// Postgres parses input from. Unset is SQL NULL.
+message PostgresValue {
+  optional string text = 1;
+}
+
+// PostgresColumn is a column of a result.
+message PostgresColumn {
+  string name = 1;
+  // The column's type, by the OID Postgres knows it by (23 is int4, 16 bool).
+  // What a client converts the column's values by.
+  uint32 type_oid = 2;
+  // The type's name, as the catalog has it ("int4", "text", "_int4" for an
+  // array of int4, or a type the app declared, such as an enum).
+  string type_name = 3;
+  // The table the column is from, by OID, and its number in the table, when
+  // it is a table's column rather than an expression's. 0 otherwise. What a
+  // client that edits a row writes it back by.
+  uint32 table_oid = 4;
+  int32 column_id = 5;
+}
+
+// PostgresRow is a row of a result: one value per column, in column order.
+message PostgresRow {
+  repeated PostgresValue values = 1;
+}
+
+// PostgresResult is the result of one statement. A statement that returns no rows
+// (an INSERT without RETURNING) has no columns and no rows.
+message PostgresResult {
+  repeated PostgresColumn columns = 1;
+  repeated PostgresRow rows = 2;
+  // How many rows the statement touched, as its command tag says.
+  optional uint64 rows_affected = 3;
+}
+
+message ExecutePostgresStatementRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the database.
+  string database = 2;
+  PostgresStatement statement = 3;
+  // Have the statement's session refuse writes.
+  bool read_only = 4;
+}
+
+message ExecutePostgresStatementResponse {
+  PostgresResult result = 1;
+}
+
+message PostgresTransactionRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the database.
+  string database = 2;
+  // Run in order, in one transaction.
+  repeated PostgresStatement statements = 3;
+  // Make it a read-only transaction.
+  bool read_only = 4;
+}
+
+message PostgresTransactionResponse {
+  // One per statement, in order.
+  repeated PostgresResult results = 1;
+}
+
+message PostgresMigrationsRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the database. Empty reports every database.
+  string database = 2;
+  // Start the cluster first if it is not running, so that what is applied is
+  // read rather than not known. For a client that is asked a question; one
+  // that is only showing a list can leave the cluster be.
+  bool start = 3;
+  // Include each migration's SQL, read from its files. For a client that
+  // shows a migration; a migration can be large, so one that only lists them
+  // leaves it out.
+  bool sql = 4;
+}
+
+message PostgresMigrationsResponse {
+  repeated PostgresDatabaseMigrations databases = 1;
+}
+
+// PostgresDatabaseMigrations is where one database's schema is.
+message PostgresDatabaseMigrations {
+  // The Encore name of the database.
+  string database = 1;
+  // The current schema version; unset when no migration is applied.
+  optional uint64 version = 2;
+  // Whether a migration failed part-way and left the database dirty.
+  bool dirty = 3;
+  // The database's migrations, newest first.
+  repeated PostgresMigration migrations = 4;
+  // Whether the database has been created. Unset when that is not known:
+  // the cluster is not running, or the database is bound to a server of the
+  // developer's own, which the run doesn't migrate. A database that is not created yet
+  // has nothing applied, as does one whose migrations have not run.
+  optional bool exists = 5;
+}
+
+// PostgresMigration is one migration of a database: its up file, and the down
+// file that reverts it, if it has one.
+message PostgresMigration {
+  uint64 number = 1;
+  // The up file's name.
+  string filename = 2;
+  string description = 3;
+  bool applied = 4;
+  // The down file's name; empty when the migration has none, and so can't be
+  // rolled back.
+  string down_filename = 5;
+  // The up file's SQL, when asked for. Unset if the file could not be read.
+  optional string sql = 6;
+  // The down file's SQL, when asked for and there is one.
+  optional string down_sql = 7;
+}
+
+message MigratePostgresDatabaseRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore name of the database.
+  string database = 2;
+  Operation operation = 3;
+  // For UP and DOWN the number of steps (unset or 0 means "all"); for TO the
+  // target version; for SET the version to force.
+  optional int64 count = 4;
+
+  enum Operation {
+    OPERATION_UNSPECIFIED = 0;
+    OPERATION_UP = 1;
+    OPERATION_DOWN = 2;
+    OPERATION_TO = 3;
+    OPERATION_SET = 4;
+  }
+}
+
+message MigratePostgresDatabaseResponse {
+  // The resulting schema version; unset when no migration is applied.
+  optional uint64 version = 1;
+  // Whether the database is left dirty.
+  bool dirty = 2;
+}
+
+message ResetPostgresDatabasesRequest {
+  WorkspaceRef workspace = 1;
+  // The Encore names of the databases to reset. Must be empty when `all` is
+  // set.
+  repeated string databases = 2;
+  // Reset every database the app declares. Explicit rather than implied by an
+  // empty `databases`, so that a client that sends neither is answered with
+  // an error instead of dropping everything.
+  bool all = 3;
+}
+
+message ResetPostgresDatabasesResponse {
+  // The Encore names of the databases that were reset, sorted.
+  repeated string databases = 1;
+}
+
+message UpgradePostgresClusterRequest {
+  WorkspaceRef workspace = 1;
+}
+
+message UpgradePostgresClusterResponse {
+  // Whether there was anything to upgrade.
+  bool upgraded = 1;
+  // The build it ran on, when it was upgraded.
+  string from = 2;
+  // The build it runs on now.
+  string to = 3;
+  // Whether the workspace's session was stopped to upgrade it.
+  bool stopped_session = 4;
+}

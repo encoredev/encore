@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.5,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "encore-runtime"
+version = "0.1.0"
+description = "Native Python runtime distributed with the Encore CLI"
+requires-python = ">=3.9"
+license = { text = "MPL-2.0" }
+
+[tool.maturin]
+module-name = "_encore_runtime"
+features = ["pyo3/extension-module"]

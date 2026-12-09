@@ -1,0 +1,328 @@
+syntax = "proto3";
+package encore.runtime.v1;
+
+import "encore/runtime/v1/infra.proto";
+import "google/protobuf/duration.proto";
+import "encore/runtime/v1/runtime.proto";
+import "encore/runtime/v1/redaction.proto";
+
+option go_package = "encr.dev/proto/encore/runtime/v1;runtimev1";
+
+// ContainerSpec describes what a container image runs and how to start each
+// process in it.
+//
+// It is written by `encore build` and baked into the image, where the
+// supervisor reads it at container start. It describes only the image itself,
+// its services' own endpoints included: no gateway route tables, no secrets
+// and nothing environment-specific, so it is byte-reproducible for a given app
+// revision. Everything about the environment the image runs in arrives
+// separately, in RuntimeConfig.
+//
+// An app may be packaged as several images, each with its own ContainerSpec.
+//
+// ContainerSpec is never a field of RuntimeConfig. The two share a package so
+// they share types, but they are separate artifacts with separate producers.
+message ContainerSpec {
+  // The schema version. A supervisor refuses a version it does not understand
+  // rather than guessing at it.
+  uint32 version = 1;
+
+  // Every process this image runs. The supervisor starts all of them, except
+  // the services and gateway programs whose services the runtime config's
+  // Deployment.hosted_services leaves out, so an empty hosted_services runs
+  // neither, and the workers its Deployment.hosted_workers leaves out. An
+  // image with no processes is the stock gateway image: the
+  // supervisor serves the container's edge, and runs nothing.
+  repeated Process processes = 2;
+
+  // Starting points for address assignment.
+  ListenDefaults listen = 3;
+
+  // The metrics the app declares, with their units, descriptions and
+  // buckets. The supervisor hands them to every service.
+  repeated Metric metrics = 4;
+
+  // The configs the app declares, each with its schema and no value: the
+  // values are the runtime config's. The supervisor gives each value the
+  // schema declared here, and refuses to start on a value for a config that
+  // is not declared.
+  repeated AppConfig app_configs = 5;
+
+  // Every gateway the app declares with code, by name, whether this image
+  // runs its program or not: each is a service hosting a gateway (parser ADR
+  // 0008), whose program runs its Middleware. The supervisor serves the
+  // other gateways itself, and never one of these: hosted by a container
+  // that does not run its program, its requests are answered 503, rather
+  // than reaching services past its Middleware.
+  repeated string gateways_with_code = 6;
+
+  // The Request Context fields the app declares. The supervisor hands them
+  // to every service.
+  repeated ReqctxField reqctx_fields = 7;
+
+  // The CORS policy each gateway the app declares is served with, by the
+  // gateway's name, as the app declares it: its encore.gateway.json (or its
+  // service's gateway section), without what applies to local runs alone,
+  // and with the headers of the endpoints exposed on it. A gateway the
+  // runtime config gives no CORS policy is served with this one; one it
+  // gives a policy is served with that, with the headers and frontends
+  // declared here added. One whose CORS the app turns off is served with it
+  // off, whatever the runtime config says.
+  map<string, DeclaredGatewayCors> gateway_cors = 8;
+
+  // The subscriptions the app assigns to Workers (parser ADR 0014), each with
+  // the Worker that consumes it. The assignment is the code's, so the image
+  // carries it: the supervisor names the Worker in the subscription's runtime
+  // config in every process's slice, whatever the runtime config says. A
+  // subscription not listed is consumed by its service's main process.
+  repeated WorkerSubscription worker_subscriptions = 9;
+
+  // The Pub/Sub topics the app declares with payload redaction rules, or
+  // ordered. The supervisor applies them to matching topics in the runtime
+  // config.
+  repeated Topic topics = 10;
+
+  // The path-handling policy each gateway the app declares is served with, by
+  // the gateway's name, as declared in its encore.gateway.json (or its
+  // service's gateway section). A gateway the runtime config gives no paths
+  // policy is served with this one.
+  map<string, Gateway.Paths> gateway_paths = 11;
+
+  // The CSRF check each gateway the app declares is served with, by the
+  // gateway's name, as declared in its encore.gateway.json (or its service's
+  // gateway section). A gateway the runtime config gives no CSRF check is
+  // served with this one.
+  map<string, Gateway.Csrf> gateway_csrf = 12;
+}
+
+// A Pub/Sub topic as the app declares it, without broker settings.
+message Topic {
+  // The Encore name of the topic, not its broker name.
+  string name = 1;
+
+  // The rules for redacting the message body on sampled publish spans.
+  // Unset: the body is not captured.
+  RedactionRules payload_redaction = 2;
+
+  // Whether the topic is ordered: its every message has an ordering key,
+  // as the SDK publishes it. An infra config cannot say so, so the
+  // supervisor marks the topic ordered in the runtime config.
+  bool ordered = 3;
+}
+
+// The CORS policy a gateway is declared with.
+message DeclaredGatewayCors {
+  // The policy, its credentialed origins those the app lists.
+  Gateway.CORS cors = 1;
+  // The frontends whose every origin is allowed with credentials, by name:
+  // those listing the gateway in their `gateways`, unless its CORS is off
+  // (parser ADR 0020). Their origins are the environment's: the supervisor
+  // adds those the runtime config gives each, `resources.frontends`, to the
+  // credentialed origins of the gateway's policy.
+  repeated string allow_frontends = 2;
+}
+
+// A subscription a Worker consumes.
+message WorkerSubscription {
+  // The encore names of the topic and the subscription.
+  string topic = 1;
+  string subscription = 2;
+  // The service owning the subscription, and its Worker that consumes it.
+  string service = 3;
+  string worker = 4;
+}
+
+// A ClickHouse database a service's code uses, and the highest access level
+// it uses it at.
+message ClickHouseDatabaseUse {
+  // The database's encore name.
+  string database = 1;
+  Access access = 2;
+
+  enum Access {
+    // Taken as write: a use that records no level is a writer's.
+    ACCESS_UNSPECIFIED = 0;
+    ACCESS_READ = 1;
+    ACCESS_WRITE = 2;
+    ACCESS_ADMIN = 3;
+  }
+}
+
+// Process is one process the supervisor starts and supervises.
+message Process {
+  // The unique id of the process within the image. For a service process or
+  // a gateway program it is the encore name of the service it serves.
+  string id = 1;
+
+  // The command to run, as absolute argv.
+  repeated string command = 2;
+
+  // Environment variables set at build time. Never secrets.
+  map<string, string> env = 3;
+
+  // The working directory, if not the image's.
+  optional string working_dir = 4;
+
+  // How to restart the process when it exits. Unset means the default policy.
+  optional RestartPolicy restart = 5;
+
+  // How to tell when the process is ready. Unset means the default for its
+  // role.
+  optional ReadinessProbe readiness = 6;
+
+  // Ids of processes this one starts after, in addition to the ordering its
+  // role implies.
+  repeated string after = 7;
+
+  // What the process is, which decides the configuration the supervisor hands
+  // it and where it sits in the start order.
+  Role role = 8;
+
+  // For a service process, the routes of every endpoint the service declares,
+  // exposed on a gateway or not. The supervisor's edge routes calls by them.
+  repeated HostedService.Route routes = 9;
+
+  // The service the process is of: for a worker, the service whose Worker it
+  // runs. Its id names it otherwise.
+  string service = 10;
+
+  // For a worker, the Worker's name within its service.
+  string worker = 11;
+
+  // For a service's process, a gateway program or a worker: the frontends
+  // and the gateways whose URL its service's code looks up, by name, as the
+  // app's metadata records the service's usage of them. The supervisor gives
+  // the process only these of the runtime config's frontends and gateways,
+  // and the frontend and the gateway its service hosts: a service is told
+  // of what its own source names, so another's coming, going or moving
+  // changes nothing it is given.
+  repeated string frontends = 12;
+  repeated string gateways = 13;
+
+  // For the same processes: the ClickHouse databases its service's code
+  // uses, and how, as the app's metadata records the service's usage of
+  // them. The supervisor gives the process only these of the runtime
+  // config's ClickHouse databases, each with the users of the access levels
+  // up to the one it uses, and only those users and their client
+  // certificates: a service never holds another's ClickHouse credentials.
+  repeated ClickHouseDatabaseUse clickhouse_databases = 14;
+
+  enum Role {
+    // A process Encore knows nothing about, such as an app-declared sidecar.
+    // It is started, watched and restarted, but handed no Encore
+    // configuration.
+    ROLE_UNSPECIFIED = 0;
+
+    // Serves one Encore service.
+    ROLE_SERVICE = 1;
+
+    // A gateway process. No longer run: the supervisor serves the
+    // container's edge itself (build ADR 0007), and passes over a process
+    // with this role.
+    ROLE_GATEWAY = 2;
+
+    // The infrastructure proxy. Present if the image runs a service and the
+    // app has SQL databases.
+    ROLE_INFRA_PROXY = 3;
+
+    // A gateway program: the process of a service hosting a gateway (parser
+    // ADR 0008), serving that gateway with its Middleware. Its id is the
+    // service's name, which is the gateway's. It runs when the runtime
+    // config hosts its service, as a service does, and serves the gateway
+    // behind the supervisor, or on the external port when the container
+    // hosts no other gateway.
+    ROLE_GATEWAY_PROGRAM = 4;
+
+    // A Worker: a long-running process of a service that serves no requests
+    // (parser ADR 0014). Its id is "<service>.<worker>", and `service` and
+    // `worker` name it. It is handed its service's configuration, but no
+    // address and no readiness probe: it is ready once started. It runs when
+    // the runtime config's Deployment.hosted_workers lists it.
+    ROLE_WORKER = 5;
+  }
+}
+
+// RestartPolicy describes when and how quickly a process is restarted.
+message RestartPolicy {
+  // When to restart. Unspecified means POLICY_ALWAYS.
+  Policy policy = 1;
+
+  // The delay before the first restart. Unset means 200ms.
+  google.protobuf.Duration initial_delay = 2;
+
+  // The ceiling the delay backs off to. Unset means 30s.
+  google.protobuf.Duration max_delay = 3;
+
+  // How many restarts are allowed within `window` before the supervisor gives
+  // up and exits, leaving the orchestrator to reschedule the container.
+  //
+  // Unset means 5. It is optional precisely so that unset is distinguishable
+  // from 0, which means unlimited: without it, "restart forever" would be the
+  // default by accident.
+  optional uint32 max_restarts = 4;
+
+  // The window max_restarts counts restarts in. Unset means 5 minutes.
+  google.protobuf.Duration window = 5;
+
+  enum Policy {
+    POLICY_UNSPECIFIED = 0;
+    POLICY_NEVER = 1;
+    POLICY_ON_FAILURE = 2;
+    POLICY_ALWAYS = 3;
+  }
+}
+
+// ReadinessProbe describes how the supervisor tells a process is ready.
+//
+// Unset probe means the default for the process's role: a TCP connect to its
+// assigned address for Encore roles, and no probe for ROLE_UNSPECIFIED, since
+// a sidecar may listen on nothing, nor for ROLE_WORKER, which listens on
+// nothing either.
+message ReadinessProbe {
+  oneof probe {
+    // Ready once a TCP connection to the process's address succeeds.
+    TcpProbe tcp = 1;
+
+    // Ready once a GET to the path returns a 2xx status.
+    HttpProbe http = 2;
+  }
+
+  // How long the process may take to become ready before the start is
+  // considered failed. Unset means 60s.
+  google.protobuf.Duration timeout = 3;
+
+  message TcpProbe {}
+
+  message HttpProbe {
+    // The path to GET, e.g. "/healthz".
+    string path = 1;
+  }
+}
+
+// ListenDefaults are the addresses the supervisor starts assigning from.
+//
+// Every address except the external port is loopback-only and never visible
+// outside the container. The supervisor probes from each default, takes the
+// first free port, and hands the address it got to the processes that need
+// it. Port 0 is an ephemeral port, which the OS picks.
+//
+// Addresses are "host:port".
+message ListenDefaults {
+  // The port the container is reached on, on all interfaces: the
+  // supervisor's, or a lone gateway program's. The PORT environment variable
+  // takes precedence. Unset means 8080.
+  uint32 external_port = 1;
+
+  // Where services reach the supervisor's egress endpoint. Unset means
+  // "127.0.0.1:0": an ephemeral port, as for the infrastructure proxy.
+  string egress = 2;
+
+  // Where services reach the infrastructure proxy. Unset means
+  // "127.0.0.1:0": an ephemeral port, so containers sharing a loopback
+  // interface, as a Cloud Run instance's do, do not pick the same one.
+  string sql = 3;
+
+  // The first port tried for service processes. Unset means each gets an
+  // ephemeral port, as the infrastructure proxy does.
+  uint32 service_port_base = 4;
+}

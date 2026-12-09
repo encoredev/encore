@@ -1,0 +1,42 @@
+{
+  "name": "@encore.dev/frontend",
+  "description": "Encore's frontend SDK: the client runtime and streaming primitives for generated Gateway Clients",
+  "version": "0.0.0-devel",
+  "license": "MPL-2.0",
+  "bugs": {
+    "url": "https://github.com/encoredev/encore/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/encoredev/encore",
+    "directory": "sdk/frontend"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "bun test"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/mod.d.ts",
+      "bun": "./mod.ts",
+      "default": "./dist/mod.js"
+    }
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "files": [
+    "dist",
+    "*.ts",
+    "!*.test.ts",
+    "!dist/tsconfig.tsbuildinfo",
+    "README.md",
+    "LICENSE"
+  ],
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "typescript": "^5.5.0"
+  }
+}

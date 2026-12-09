@@ -1,0 +1,100 @@
+file_format: definition/2
+attributes:
+  - key: encore.stream
+    type: string
+    stability: development
+    brief: Output stream (`stdout` or `stderr`).
+  - key: encore.build
+    type: boolean
+    stability: development
+    brief: Set to true on build output.
+  - key: encore.notice
+    type: boolean
+    stability: development
+    brief: Set to true on notices from the local runner.
+
+events:
+  - name: encore.output
+    stability: development
+    requirement_level: recommended
+    brief: Unstructured output from a unit or the local runner.
+    attributes:
+      - ref: encore.stream
+        requirement_level: required
+      - ref: encore.build
+      - ref: encore.notice
+  - name: encore.run.start
+    stability: development
+    requirement_level: recommended
+    brief: A local run started.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.run.exit
+    stability: development
+    requirement_level: recommended
+    brief: A local run exited.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.gateways
+    stability: development
+    requirement_level: recommended
+    brief: Gateway addresses for a local run.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.unit.state
+    stability: development
+    requirement_level: recommended
+    brief: A local run unit changed state.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.infra.state
+    stability: development
+    requirement_level: recommended
+    brief: Local infrastructure changed state.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.database.state
+    stability: development
+    requirement_level: recommended
+    brief: A local database changed state.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.clickhouse.state
+    stability: development
+    requirement_level: recommended
+    brief: A local ClickHouse database changed state.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.request.start
+    stability: development
+    requirement_level: recommended
+    brief: The local run proxy received a request.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.request.end
+    stability: development
+    requirement_level: recommended
+    brief: The local run proxy finished a request.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.diagnostic
+    stability: development
+    requirement_level: recommended
+    brief: A local diagnostic.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.reload
+    stability: development
+    requirement_level: recommended
+    brief: A local reload update.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.problem
+    stability: development
+    requirement_level: recommended
+    brief: A problem in the local run.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.problem.resolved
+    stability: development
+    requirement_level: recommended
+    brief: A local problem was resolved.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.stale
+    stability: development
+    requirement_level: recommended
+    brief: Part of the local run became stale.
+    note: The body contains the encoded daemon RunMessage.
+  - name: encore.policy
+    stability: development
+    requirement_level: recommended
+    brief: The result of checking the app's policies.
+    note: The body contains the encoded daemon RunMessage.

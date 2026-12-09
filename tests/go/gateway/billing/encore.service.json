@@ -1,0 +1,7 @@
+{
+  "name": "billing",
+  "lang": "go",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/charge", "name": "charge" }]
+  }
+}

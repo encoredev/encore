@@ -3,90 +3,155 @@
 We're so excited that you are interested in contributing to Encore!
 All contributions are welcome, and there are several valuable ways to contribute.
 
-Below is a technical walkthrough of developing the `encore` command for contributing code
-to the Encore project. Head over to the community section for [more ways to contribute](https://encore.dev/docs/ts/community/contribute)!
+Below is a technical walkthrough of building, testing and changing the code in
+this repository. Head over to the community section for
+[more ways to contribute](https://encore.dev/docs/community/contribute)!
 
-## GitHub Codespaces / VS Code Remote Containers
-The easiest way to get started with developing Encore is using
-GitHub Codespaces. Simply open this repository in a new Codespace
-and your development environment will be set up with everything preconfigured for building the `encore` CLI and running applications with it.
+This guide gets you from a fresh clone to a pull request. For the details of
+each component — toolchain paths, image binaries, the TypeScript packages,
+fixture apps — see [DEVELOPING.md](./DEVELOPING.md).
 
-This also works just as well with [Visual Studio Code's Remote Development](https://code.visualstudio.com/docs/remote/remote-overview).
+## Prerequisites
 
+- **Rust** (stable, via [rustup](https://rustup.rs)) with `rustfmt` and `clippy`.
+- **protoc** — Rust crates generate code from `proto/` in their build scripts.
+- **Node.js ≥ 18** and **[bun](https://bun.sh)** — for the TypeScript SDK packages and their tests.
+- **Go** — for the Go SDK (`sdk/go`) and the CUE evaluator (`cmd/cueeval-encore`).
+- **[uv](https://docs.astral.sh/uv/)** — for the Python SDK (`sdk/py`).
+- **Docker or Podman** — for apps with SQL databases, and for building images.
 
-## Building the encore command from source
-To build from the source simply run `go build ./cli/cmd/encore` and `go install ./cli/cmd/git-remote-encore`.
+Not every change needs all of them. A change to a single Rust crate needs only
+Rust and protoc.
 
-Running an Encore application requires both the Encore runtime (the `encore.dev` package) as well as a custom-built
-[Go runtime](https://github.com/encoredev/go) to implement Encore's request semantics and automated instrumentation.
+## Repository layout
 
-As a result, the Encore Daemon must know where these two things exist on the filesystem to compile the Encore application properly.
+| Path | What it is |
+|---|---|
+| `crates/encore_cli` | The `encore` CLI and the daemon it talks to. |
+| `crates/encore_parser` | Parses an application into app metadata, with the language frontends in `encore_gotypes` and `encore_tstypes`. |
+| `crates/encore_sdk_core` | The shared runtime underneath every language SDK. |
+| `crates/encore_gateway` | The gateway in front of services' APIs. |
+| `crates/encore_supervisor`, `encore_infra_proxy` | Binaries that run inside the images `encore build` produces. |
+| `crates/encore_git_remote` | `git-remote-encore`, the git helper behind `git push encore`. |
+| `crates/…` | The rest of the CLI, daemon and runtime, one crate per concern. |
+| `sdk/` | The language SDKs: `ts` (TypeScript), `go`, `py`, `rs`, plus `frontend` (browser-side support for generated gateway clients). |
+| `xtask/` | Build tasks that are more than a `cargo build`: native runtimes, image binaries, packaging, releases. |
+| `proto/` | Protocol Buffer definitions shared across the CLI, daemon and runtimes. |
+| `tests/` | End-to-end fixture apps, one per language and framework. |
 
-This must be done in one of two ways: embedding the installation path at compile time (similar to `GOROOT`)
-or by setting an environment variable at runtime.
+[CONTEXT-MAP.md](./CONTEXT-MAP.md) describes the main domains and how they
+relate. Read the `CONTEXT.md` for the area you are changing before you change
+it: it defines the terms the code uses.
 
-The environment variables are:
-- `ENCORE_RUNTIMES_PATH` – the path to the `encore.dev` runtime implementation.
-- `ENCORE_GOROOT` – the path to encore-go on disk
+## Building
 
-**ENCORE_RUNTIMES_PATH**
+Build the CLI:
 
-This must be set to the location of the `encore.dev` runtime package.
-It's located in this Git repository in the `runtimes` directory:
-
-```bash
-export ENCORE_RUNTIMES_PATH=/path/to/encore/runtimes
+```sh
+cargo build -p encore-cli          # → target/debug/encore
 ```
 
-**ENCORE_GOROOT**
+The CLI starts a background daemon on first use, and that daemon keeps running
+the binary it started from. After a rebuild, the next command restarts it on
+the new binary, unless it is running something (an app, tests, a migration): a
+restart would stop it, so the CLI says so and leaves it, and you restart it
+yourself when it suits:
 
-The `ENCORE_GOROOT` must be set to the path to the [Encore Go runtime](https://github.com/encoredev/go).
-Unless you want to make changes to the Go runtime it's easiest to point this to an existing Encore installation.
-
-To do that, run `encore daemon env` and grab the value of `ENCORE_GOROOT`. For example (yours is probably different):
-
-```bash
-export ENCORE_GOROOT=/opt/homebrew/Cellar/encore/0.16.2/libexec/encore-go
+```sh
+target/debug/encore daemon
 ```
 
-### Running applications when building from source
-Once you've built your own `encore` binary and set the environment variables above, you're ready to go!
+Then run one of the fixture apps with your build. This one uses a database,
+so it needs Docker or Podman:
 
-Start the daemon with the built binary: `./encore daemon -f`
+```sh
+cargo xtask build-ts-runtime
+cd tests/ts/express-hello-world
+bun install
+../../../target/debug/encore run
+```
 
-Note that when you run commands like `encore run` must use the same `encore` binary the daemon is running.
+Some components are built through `cargo xtask` instead of a plain
+`cargo build`:
 
+```sh
+cargo xtask build-ts-runtime       # TypeScript native runtime + @encore.dev/sdk and encore.dev dists
+cargo xtask build-go-runtime       # encore-sdk-core library + header for sdk/go
+cargo xtask build-py-runtime       # Python native extension
+cargo xtask build-image-bins       # supervisor, gateway and infra proxy for images
+```
 
-### Testing the Daemon run logic
-The codegen tests in the `internal/clientgen/client_test.go` file uses many auto generated files from the
-`e2e-tests/testdata` directory. To generate the client files and other test files, run `go test -golden-update` from
-the `e2e-tests` directory. This will generate client files for all the supported client generation languages.
+Run `cargo xtask --help` for the full list. Don't use a plain `npm run build`
+in the TypeScript SDK packages: it produces a dist without the native
+bindings. Always rebuild through `cargo xtask build-ts-runtime`.
 
-Running `go test ./internal/clientgen` will now work and use the most recent client generated files. If
-you change the client or content of the `testdata` folder, you may need to regenerate the client files again.
+Building Go apps needs Go on `PATH` and the path to the Go SDK. Put the SDK
+path in a `.env.local` at the repository root, as described in
+[DEVELOPING.md](./DEVELOPING.md#api-framework-toolchain-paths).
 
-## Architecture
+## Testing
 
-The code base is divided into several parts:
+The workspace is large, so test the crates you touched:
 
-### cli
-The `encore` command line interface. The encore background daemon
-is located at `cli/daemon` and is responsible for managing processes,
-setting up databases and talking with the Encore servers for operations like
-fetching production logs.
+```sh
+cargo test -p encore-cli -p encore-parser
+```
 
-### parser
-The Encore Parser statically analyzes Encore apps to build up a model
-of the application dubbed the Encore Syntax Tree (EST) that lives in
-`parser/est`.
+CI runs the whole workspace with [nextest](https://nexte.st):
 
-For speed the parser does not perform traditional type-checking; it does
-limited type-checking for enforcing Encore-specific rules but otherwise
-relies on the underlying Go compiler to perform type-checking as part of
-building the application.
+```sh
+cargo nextest run
+```
 
-### compiler
-The Encore Compiler rewrites the source code based on the parsed
-Encore Syntax Tree to create a fully functioning application.
-It rewrites API calls & API handlers, injects instrumentation
-and secret values, and more.
+Snapshot tests use [insta](https://insta.rs). When a snapshot changes, check
+the diff is what you meant, then accept it from the crate's directory with
+`cargo insta accept`.
+
+The SDKs have their own suites:
+
+```sh
+cd sdk/ts/infra && bun test                 # needs a current `cargo xtask build-ts-runtime`
+cd sdk/go && go test ./...
+cd sdk/py/infra && uv run pytest
+```
+
+Each fixture app under `tests/` has a `check.txt` that `encore check` runs
+against a fresh instance of the app:
+
+```sh
+cd tests/rs/axum-hello-world
+../../../target/debug/encore check < check.txt
+```
+
+## Before you open a pull request
+
+Run the checks CI runs on the Rust code:
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo nextest run
+```
+
+If you changed the Python SDK, also run these from `sdk/py/infra`:
+
+```sh
+uv run ruff check .
+uv run ruff format --check .
+uv run ty check
+```
+
+Then:
+
+- **Keep pull requests focused.** One change per pull request is easier to
+  review than several, and easier to revert.
+- **Write commit messages in the imperative mood** ("Add bucket listing",
+  not "Added bucket listing"), with a body explaining *why* when the subject
+  doesn't.
+- **Add tests** for new behavior and for bugs you fix.
+- **Record design decisions.** If your change settles a question someone would
+  otherwise ask again, add an ADR to the `docs/adr/` directory of the area
+  you changed (for example `crates/encore_parser/docs/adr/`). If it introduces
+  or changes a domain term, update that area's `CONTEXT.md`.
+- **Don't commit generated or local files**: `encore_gen/`, `.env.local`,
+  build output under `target/` or an SDK's `dist/`.

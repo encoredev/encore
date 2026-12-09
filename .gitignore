@@ -12,6 +12,7 @@
 
 # Build artifact that must be placed alongside go files for Windows
 *.syso
+*.pyc
 
 # JetBrains
 .idea
@@ -26,3 +27,21 @@ runtimes/supervisor-encore
 runtimes/supervisor-encore-linux-amd64
 
 encore-runtime.node-linux-amd64
+
+# User secrets for `encore run`, and for `encore test`. Plaintext by design,
+# and per-developer — never committed.
+secrets.user.toml
+secrets.test.user.toml
+
+# Where a development checkout points at the toolchain, runtimes and SDK it
+# built itself (ENCORE_GOROOT and friends). Absolute paths, so per-developer.
+.env.local
+
+# buf generate output (buf.gen.yaml) — vendored into the dashboard frontend, not consumed here
+/proto/gen/
+
+# Staged Python native runtime.
+/runtimes/python/
+
+# Staged TypeScript native runtime.
+/runtimes/js/

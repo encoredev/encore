@@ -1,0 +1,8 @@
+{
+  "name": "axum-hello-world",
+  "lang": "rust",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "axum_hello_world" }],
+    "expose": [{ "gateway": "api", "path": "/{*rest}" }]
+  }
+}

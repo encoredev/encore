@@ -1,0 +1,29 @@
+=== [1/7] curl /users/me -s -w \n%{http_code}\n --no-fail ===
+{"code":"unauthenticated","details":null,"message":"missing or unknown bearer token"}
+401
+--- exit: 0 ---
+=== [2/7] curl /users/me -f -s -H Authorization: Bearer alice-token ===
+{"billing":"charged alice on the pro plan","billing_status":200,"user":{"id":"alice","plan":"pro"}}
+--- exit: 0 ---
+=== [3/7] curl /users/broken -f -s -H Authorization: Bearer alice-token ===
+{"billing":"no user in the request context\n","billing_status":401}
+--- exit: 0 ---
+=== [4/7] curl /users/me -f -s -o /dev/null -H Authorization: Bearer bob-token ===
+--- exit: 0 ---
+=== [5/7] curl /users/me -f -s -o /dev/null -H Authorization: Bearer bob-token ===
+--- exit: 0 ---
+=== [6/7] curl /users/me -f -s -o /dev/null -H Authorization: Bearer bob-token ===
+--- exit: 0 ---
+=== [7/7] curl /users/me -s -i -H Authorization: Bearer bob-token --no-fail ===
+HTTP/1.1 429 Too Many Requests
+Retry-After: 60
+Content-Type: application/json
+Content-Length: 74
+x-encore-trace-id: [redacted]
+vary: origin, access-control-request-method, access-control-request-headers
+access-control-expose-headers: *,x-request-id,x-correlation-id,x-encore-trace-id
+Date: [redacted]
+Connection: keep-alive
+
+{"code":"resource_exhausted","details":null,"message":"too many requests"}
+--- exit: 0 ---

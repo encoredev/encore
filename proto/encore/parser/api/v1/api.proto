@@ -1,0 +1,267 @@
+syntax = "proto3";
+
+package encore.parser.api.v1;
+
+import "encore/parser/schema/v2/schema.proto";
+import "encore/parser/source/v1/source.proto";
+import "google/protobuf/descriptor.proto";
+
+option go_package = "encr.dev/proto/encore/parser/api/v1";
+
+// GraphQLSchema is a GraphQL schema (SDL type-system document), stored verbatim.
+message GraphQLSchema {
+  string schema = 1;
+  source.v1.PathRef file = 2;
+}
+
+// OpenAPISpec is an OpenAPI 3.x document, normalized to canonical JSON text.
+message OpenAPISpec {
+  string spec = 1;
+  source.v1.PathRef file = 2;
+}
+
+// ProtoDescriptors is one service api entry's compiled protobuf file set.
+// Sets are deliberately never merged across entries: two services may vendor
+// files with the same import path but different contents.
+message ProtoDescriptors {
+  google.protobuf.FileDescriptorSet files = 1;
+  // The proto root directory the files were compiled from.
+  source.v1.PathRef root_dir = 2;
+}
+
+// TypeSet is the lossless, per-repo store of type and API definitions:
+// native type definitions, compiled protobuf descriptors, GraphQL schemas,
+// and OpenAPI documents. The source of truth for client generation.
+message TypeSet {
+  repeated schema.v2.TypeDef type_defs = 1;
+  repeated ProtoDescriptors protos = 2;
+  repeated GraphQLSchema graphql = 3;
+  repeated OpenAPISpec openapi = 4;
+}
+
+// ApiSpec is a service's declaration of one API it exposes, in the order the
+// service's config declares them (the position is the declaration's identity).
+// The spec *content* lives in the repo's TypeSet (referenced by index); the
+// declaration-level config (mount path, exposure) lives here.
+message ApiSpec {
+  oneof spec {
+    OpenAPIApi openapi = 1;
+    GraphQLApi graphql = 2;
+    GrpcApi grpc = 3;
+    HTTPApi http = 4;
+    EncoreApi encore = 5;
+  }
+}
+
+message OpenAPIApi {
+  // Index into TypeSet.openapi of the service's repo.
+  uint32 index = 1;
+}
+
+message GraphQLApi {
+  // Index into TypeSet.graphql of the service's repo.
+  uint32 index = 1;
+  // The mount path of the GraphQL endpoint (e.g. "/graphql").
+  string path = 2;
+  // The endpoint name (a valid identifier; defaults to "graphql").
+  string name = 3;
+  // Whether the endpoint is a Sensitive Endpoint, as its entry marks it.
+  bool sensitive = 4;
+}
+
+// EncoreApi is the declaration that a service's endpoints are written in code,
+// using Encore's API framework for the service's language, rather than described
+// by a spec document.
+//
+// Its content is the endpoints themselves, as the framework's analysis finds
+// them in the code. Their schemas reference the repo's TypeSet.type_defs.
+message EncoreApi {
+  repeated Endpoint endpoints = 1;
+}
+
+// EncoreAuthHandler is an auth handler written with Encore's API framework: an
+// endpoint of a service that a gateway calls to authenticate a request.
+message EncoreAuthHandler {
+  // The service that defines the handler.
+  string service = 1;
+  // The handler's name.
+  string name = 2;
+  source.v1.SpanRef defined_at = 3;
+  // The request parameters the handler reads, by where they are in the
+  // request.
+  optional schema.v2.Struct header = 4;
+  optional schema.v2.Struct query = 5;
+  optional schema.v2.Struct cookie = 6;
+  // The data the handler returns about the authenticated user, which
+  // endpoints read. Absent when the handler returns none.
+  optional schema.v2.Schema auth_data = 7;
+}
+
+message GrpcApi {
+  // Index into TypeSet.protos of the service's repo.
+  uint32 index = 1;
+  // The fully-qualified names of the gRPC services this service exposes.
+  // Always populated (resolved from config, or defaulted to the gRPC services
+  // defined in the entry's own proto root).
+  repeated string services = 2;
+}
+
+// HTTPApi is a passthrough declaration: the service serves everything at or
+// below `prefix` itself. There is no document behind it and so nothing in the
+// TypeSet — the declaration is the whole of it.
+message HTTPApi {
+  // The mount prefix, always starting with "/" (e.g. "/llm").
+  string prefix = 1;
+  // The HTTP methods forwarded, uppercase and sorted. All of them when the
+  // entry does not narrow it.
+  repeated string methods = 2;
+  // The endpoint name (a valid identifier; defaults to the prefix's last
+  // segment).
+  string name = 3;
+  // Whether the passthrough is a Sensitive Endpoint, as its entry marks it.
+  bool sensitive = 4;
+}
+
+message Endpoint {
+  string name = 1;
+  optional EndpointDef def = 2;
+
+  oneof encoding {
+    TypedHTTPEncoding typed_http = 3;
+    RawHTTPEncoding raw_http = 4;
+    GRPCEncoding grpc = 5;
+    GraphQLEncoding graphql = 6;
+    HTTPPassthroughEncoding http_passthrough = 8;
+  }
+}
+
+message EndpointDef {
+  source.v1.SpanRef defined_at = 1;
+  optional string doc = 2;
+  bool sensitive = 3;
+  repeated string tags = 4;
+  bool allow_unauthenticated = 5;
+  repeated schema.v2.ScrubPath scrub_request = 7;
+  repeated schema.v2.ScrubPath scrub_response = 8;
+
+  // The maximum size of the request body in bytes.
+  // If not set, no limits are applied.
+  optional uint64 body_limit = 9;
+
+  // Handler
+  // oneof handler {
+  optional StaticAssets static_assets = 10;
+  // }
+
+  // For an endpoint written with Encore's API framework, the code that serves
+  // it, as the framework for its service's language names it. In Go, the
+  // method: "<import path>.<Type>.<Method>", the package named as reflect
+  // names it ("main" for a command's). Empty otherwise.
+  string handler = 11;
+
+  // Key-value classification tags declared on an API framework endpoint
+  // (ADR 0023), merged from its enclosing groups. Policies and runtime
+  // middleware read these (separate from OpenAPI's string-list `tags`).
+  map<string, string> kv_tags = 12;
+}
+
+message TypedHTTPEncoding {
+  Path path = 1;
+  repeated HTTPRequestEncoding request = 2;
+  optional HTTPResponseEncoding response = 7;
+}
+
+message HTTPRequestEncoding {
+  repeated string methods = 1;
+  optional schema.v2.Struct header = 2;
+  optional schema.v2.Struct query = 3;
+  optional schema.v2.Struct cookie = 4;
+  optional HTTPBody request = 5;
+}
+
+message HTTPResponseEncoding {
+  optional schema.v2.Struct header = 1;
+  optional schema.v2.Struct cookie = 2;
+  optional HTTPStatus http_status = 3;
+  optional HTTPBody response = 4;
+}
+
+message HTTPBody {
+  oneof body {
+    schema.v2.Schema json = 1;
+    string proto_path = 2;
+    Bytes bytes = 3;
+    schema.v2.Schema stream = 4;
+  }
+
+  message Bytes {
+    // If the content type is known statically, it can be specified here.
+    // Otherwise it is determined dynamically at runtime based on the Content-Type header.
+    optional string content_type = 1;
+  }
+}
+
+message RawHTTPEncoding {
+  repeated string http_methods = 1;
+  Path path = 2;
+}
+
+message GRPCEncoding {
+  string path = 1;
+  string request_type = 2;
+  string response_type = 3;
+  bool stream_in = 4;
+  bool stream_out = 5;
+}
+
+message GraphQLEncoding {
+  Path path = 1;
+}
+
+// HTTPPassthroughEncoding is a subtree of paths a service serves directly:
+// everything at or below `prefix` is forwarded to it untouched. Unlike the
+// other encodings this describes no single route and no schema — the service
+// owns whatever it chooses to serve under the prefix, which is the point of a
+// passthrough.
+message HTTPPassthroughEncoding {
+  // The mount prefix, always starting with "/" (e.g. "/llm").
+  string prefix = 1;
+  // The HTTP methods forwarded, uppercase and sorted. Defaults to all of them
+  // when the entry does not narrow it.
+  repeated string methods = 2;
+}
+
+message Path {
+  repeated PathSegment segments = 1;
+}
+
+message PathSegment {
+  SegmentType type = 1;
+  string value = 2;
+
+  // For PARAM segments: the schema of the parameter value.
+  optional schema.v2.Schema value_schema = 3;
+
+  enum SegmentType {
+    LITERAL = 0;
+    PARAM = 1;
+    WILDCARD = 2;
+    FALLBACK = 3;
+  }
+}
+
+message StaticAssets {
+  string dir_rel_path = 1;
+  optional string not_found_rel_path = 2;
+  optional uint32 not_found_status = 3;
+  map<string, HeaderValues> headers = 4;
+
+  message HeaderValues {
+    repeated string values = 1;
+  }
+}
+
+message HTTPStatus {
+  // The field name containing the status code.
+  string name = 1;
+}

@@ -1,0 +1,48 @@
+[package]
+name = "encore-sdk-ts"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_sdk_ts"
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "2.12.2", default-features = false, features = [
+    "napi8",
+    "tokio_rt",
+    "serde-json",
+    "anyhow",
+    "async",
+] }
+napi-derive = "2.12.2"
+encore-sdk-core = { path = "../../crates/encore_sdk_core" }
+tokio = { version = "1.35.1", features = ["io-util", "rt", "sync", "macros"] }
+log = "0.4.20"
+serde_json = { version = "1.0.111", features = [] }
+anyhow = "1.0.76"
+futures = "0.3.30"
+mappable-rc = "0.1.1"
+chrono = "0.4.38"
+malachite = "0.6.1"
+# The gateway variant: the Gateway Core, and the host of a gateway program's
+# Middleware, which `@encore.dev/sdk/gateway` drives. Not on Windows, which
+# the Gateway Core is not built for.
+encore-sdk-core-gateway = { path = "../../crates/encore_sdk_core_gateway", optional = true }
+encore-gateway = { path = "../../crates/encore_gateway", optional = true }
+bytes = { version = "1", optional = true }
+
+[features]
+# Builds the runtime's gateway variant, `encore-runtime-gateway.node`, which a
+# gateway program loads (the generated `napi.cjs`): the plain runtime and the
+# Gateway Core.
+gateway = ["dep:encore-sdk-core-gateway", "dep:encore-gateway", "dep:bytes"]
+
+[dev-dependencies]
+# The unit tests run as a plain program, outside Node, which alone provides
+# napi's C API: napi then looks its functions up when Node loads the module,
+# not at link time, so the test binary links (and runs) without them.
+napi = { version = "2.12.2", default-features = false, features = ["dyn-symbols"] }
+
+[build-dependencies]
+napi-build = "2.0.1"

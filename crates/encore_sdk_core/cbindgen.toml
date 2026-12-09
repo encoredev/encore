@@ -1,0 +1,46 @@
+# cbindgen configuration for the Encore SDK core C ABI.
+#
+# Consumed by build.rs (only when the `ffi` feature is enabled) to regenerate
+# include/encore_sdk_core.h from the `extern "C"` surface in src/ffi.
+
+language = "C"
+pragma_once = true
+include_guard = "ENCORE_SDK_CORE_H"
+autogen_warning = """
+/*
+ * GENERATED FILE — DO NOT EDIT BY HAND.
+ *
+ * Regenerated from crates/encore_sdk_core/src/ffi by:
+ *     cargo build -p encore-sdk-core --features ffi
+ *
+ * See crates/encore_sdk_core/FFI.md for the integration guide.
+ */
+"""
+documentation = true
+documentation_style = "doxy"
+style = "both"
+cpp_compat = true
+no_includes = true
+sys_includes = ["stdint.h", "stdbool.h", "stddef.h"]
+usize_is_size_t = true
+
+[parse]
+# Only parse this crate; the FFI types are all defined locally.
+parse_deps = false
+
+[export]
+item_types = [
+    "constants",
+    "enums",
+    "structs",
+    "unions",
+    "typedefs",
+    "opaque",
+    "functions",
+]
+
+[fn]
+sort_by = "None"
+
+[const]
+allow_static_const = true

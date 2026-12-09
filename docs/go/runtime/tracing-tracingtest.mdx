@@ -1,0 +1,168 @@
+---
+title: "sdk.encore.dev/v2/tracing/tracingtest"
+toc: true
+---
+
+Package tracingtest provides an in-memory span recorder for testing traced code without the Encore runtime.
+
+## Types
+
+### Event
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L56" />
+
+```go
+type Event struct {
+	Name          string
+	TimeUnixNanos uint64
+	Attrs         []attribute.KeyValue
+}
+```
+
+Event represents a recorded span event.
+
+### Link
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L63" />
+
+```go
+type Link struct {
+	TraceID    trace.TraceID
+	SpanID     trace.SpanID
+	Tracestate string
+	Attrs      []attribute.KeyValue
+}
+```
+
+Link represents a recorded span link.
+
+### Recorder
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L86" />
+
+```go
+type Recorder struct {
+	// contains filtered or unexported fields
+}
+```
+
+Recorder captures started and ended spans in memory, assigning random IDs and propagating parent trace IDs and flags. Root spans are sampled by default unless configured via [Recorder.SetRootFlags](#recordersetrootflags).
+
+#### Install
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L177" />
+
+```go
+func Install(t testing.TB) *Recorder
+```
+
+Install creates a new [Recorder](#recorder), installs it as both Encore's tracer provider and the global OpenTelemetry TracerProvider (with [tracing.Propagator](/go/runtime/tracing#propagator)), and restores the previous providers when t finishes.
+
+#### Recorder.Dropped
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L134" />
+
+```go
+func (r *Recorder) Dropped() uint64
+```
+
+#### Recorder.Find
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L159" />
+
+```go
+func (r *Recorder) Find(t testing.TB, name string) Span
+```
+
+Find returns the first completed span named name, failing t if none exists.
+
+#### Recorder.SetRootFlags
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L138" />
+
+```go
+func (r *Recorder) SetRootFlags(f trace.TraceFlags)
+```
+
+SetRootFlags overrides the trace flags (head-sampling decision) assigned to new root spans started on r.
+
+#### Recorder.SpanEnd
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L123" />
+
+```go
+func (r *Recorder) SpanEnd(packed []byte) error
+```
+
+#### Recorder.SpanStart
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L95" />
+
+```go
+func (r *Recorder) SpanStart(name string, kind uint8, parent []byte, tracestate string, startUnixNanos uint64, packed []byte) (sdkcore.SpanStart, error)
+```
+
+#### Recorder.Spans
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L152" />
+
+```go
+func (r *Recorder) Spans() []Span
+```
+
+Spans returns a copy of all completed spans recorded so far, in end order.
+
+#### Recorder.Started
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L145" />
+
+```go
+func (r *Recorder) Started() []Started
+```
+
+Started returns a copy of all span starts recorded so far.
+
+### Span
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L24" />
+
+```go
+type Span struct {
+	// ScopeName and ScopeVersion identify the instrumentation scope;
+	// ScopeVersion is empty when unset.
+	ScopeName      string
+	ScopeVersion   string
+	Name           string
+	Kind           trace.SpanKind
+	TraceID        trace.TraceID
+	SpanID         trace.SpanID
+	ParentSpanID   trace.SpanID
+	Tracestate     string
+	StatusCode     codes.Code
+	StatusMessage  string
+	Attrs          []attribute.KeyValue
+	Events         []Event
+	Links          []Link
+	StartUnixNanos uint64
+	// EndUnixNanos is zero when the runtime's clock was used.
+	EndUnixNanos uint64
+}
+```
+
+Span represents a completed span recorded by a [Recorder](#recorder).
+
+#### Span.Attr
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L46" />
+
+```go
+func (s Span) Attr(key attribute.Key) (attribute.Value, bool)
+```
+
+Attr returns the value of attribute key and reports whether it was set.
+
+### Started
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/tracingtest/tracingtest.go#L71" />
+
+```go
+type Started struct {
+	ScopeName    string
+	ScopeVersion string
+	Name         string
+	Kind         uint8
+	Parent       []byte
+	Tracestate   string
+	// Attrs and Links are the attributes and links supplied at span start.
+	Attrs []attribute.KeyValue
+	Links []Link
+}
+```
+
+Started records the initial metadata sent when a span started.

@@ -1,0 +1,921 @@
+---
+title: "@encore.dev/sdk/clients"
+toc: true
+---
+
+Calling other services within your Encore application.
+
+[serviceClient](#serviceclient-1) creates a client for a target service whose `fetch` method
+accepts service-relative paths:
+
+```ts
+import {serviceClient} from '@encore.dev/sdk/clients';
+
+const billing = serviceClient('billing');
+
+export async function invoices(): Promise<Invoice[]> {
+  const res = await billing.fetch('/invoices?limit=10');
+  if (!res.ok) throw new Error(`billing: ${res.status}`);
+  return res.json();
+}
+```
+
+Calls made with [serviceClient](#serviceclient-1) or this module's [fetch](#fetch-2) automatically
+propagate the active trace context and Request Context
+(`@encore.dev/sdk/reqctx`) to other services in the app. Requests to external
+URLs never receive Request Context headers so internal context is not leaked
+to third parties. Pass [fetch](#fetch-2) to any HTTP library or generated client
+that accepts a custom fetch implementation.
+
+## Generated clients
+
+When a service lists another service in `encore.service.json` under
+`clients`, Encore generates typed clients under `encore_gen/clients` (one
+module per service and API). Each endpoint is exported as a plain function,
+so no manual client setup is needed:
+
+```ts
+import {catalog} from "./encore_gen/clients/index.js";
+
+const product = await catalog.openapi.getProduct("xyz");
+const users = await catalog.openapi.listUsers({limit: 10});
+const stuff = await catalog.grpc.stuffService.doStuff({});
+```
+
+Importing the top-level index is lightweight — gRPC clients lazily load
+connect-es on their first call. You can also deep-import a single API:
+`import * as openapi from "./encore_gen/clients/catalog/openapi.js"`.
+
+gRPC clients use protobuf-es messages generated in `encore_gen/protos` (one
+module per `.proto` file, shared across all clients of the service). Calls
+accept either a message instance or a plain init object (like protobuf-es's
+`create`) and return a message:
+
+```ts
+import {create} from "@bufbuild/protobuf";
+import {anyPack} from "@bufbuild/protobuf/wkt";
+import {NoteSchema} from "./encore_gen/protos/catalog/v1/catalog_pb.js";
+
+const note = anyPack(NoteSchema, create(NoteSchema, {text: "hi"}));
+const stuff = await catalog.grpc.stuffService.doStuff({id: "x", note});
+```
+
+## Error handling
+
+Failed generated calls throw a [CallError](#callerror) regardless of protocol. Its
+`code` reflects the callee's response and is not automatically forwarded to
+your own callers — an uncaught `CallError` in an `@encore.dev/framework`
+handler becomes an internal error just like any non-`APIError` exception.
+Convert it explicitly when appropriate, or use [unlessNotFound](#unlessnotfound) to turn
+`not_found` errors into `undefined`:
+
+```ts
+import {APIError} from "@encore.dev/framework";
+import {CallError, unlessNotFound} from "@encore.dev/sdk/clients";
+
+try {
+  await catalog.openapi.deleteProduct("xyz");
+} catch (err) {
+  if (err instanceof CallError && err.code === "not_found") {
+    throw APIError.notFound("no such product");
+  }
+  throw err; // internal
+}
+
+const product = await unlessNotFound(catalog.openapi.getProduct("xyz"));
+```
+
+## Options and transport
+
+Every generated call accepts [CallOptions](#calloptions) (per-call `timeout` in
+milliseconds, extra `headers`, and an `AbortSignal`), which override client
+defaults. Construct a module's `Client` with [ClientOptions](#clientoptions) to share
+settings across calls:
+
+```ts
+const fresh = await catalog.openapi.getProduct("xyz", {timeout: 2_000});
+const slow = new catalog.openapi.Client({timeout: 10_000});
+const mocked = new catalog.openapi.Client({baseUrl: mockServer.url});
+```
+
+HTTP generated clients use this module's [fetch](#fetch-2), propagating traces
+and Request Context automatically. gRPC clients speak gRPC over HTTP/2
+(h2c for `http://`, TLS for `https://`), sharing one connection per base URL
+and propagating traces and Request Context the same way; gRPC status details
+are exposed on [CallError.grpcDetails](#grpcdetails). Client instances hold only
+configuration, so creating one is cheap and requires no cleanup.
+
+Manual and generated HTTP calls (including OpenAPI and GraphQL), and
+generated gRPC calls, record one caller-side OpenTelemetry CLIENT span
+under `encore.sdk` when the initial origin is discovered by Encore, the
+active parent is valid and sampled, and no `traceparent` was supplied.
+The call sends the child span's `traceparent` and preserves `tracestate`.
+The discovered origin gates instrumentation and propagation. SDK client
+spans do not identify the destination Encore service.
+Request Context fields are sent but not recorded on the SDK span.
+HTTP spans end at response headers. Unary gRPC spans end when the call
+settles. `encore.grpc.status_code` records a known wire status; OK is
+recorded only from response trailers. For gRPC streams, the SDK ends
+the span when it reads the end of the response or encounters an error. A remote reset can leave the span open while the
+reader is paused; local cancellation or a deadline can end it without
+another read.
+
+## Streams
+
+A generated client of an `@encore.dev/framework` service has a function per
+stream endpoint, which connects to it: a [StreamInOut](#streaminout), [StreamIn](#streamin)
+or [StreamOut](#streamout), by the direction its messages go for the client. Under
+Node they need the `ws` package. A `timeout` limits connecting alone; abort
+the `signal` or close the stream to end it. A stream that fails throws a
+[CallError](#callerror).
+
+```ts
+const chat = await rooms.api.chat("lobby", {name: "ada"});
+await chat.send({text: "hi"});
+for await (const msg of chat) console.log(msg.text);
+```
+
+## Static dependencies and testing
+
+Calling [serviceClient](#serviceclient-1) (or `service` of `@encore.dev/sdk/env`, which
+describes a service and its base URL) registers a static dependency from
+the calling service to the target service. Therefore, the service name must
+be a string literal, the function must be called directly (not aliased or
+passed around), and the call must occur inside a service.
+
+Under `encore test` (unit tests), no other services are running; service
+calls receive `501 Not Implemented` identifying the target service and path
+so you can mock them. In system tests (`system` from
+`@encore.dev/sdk/testing`), calls reach real services, which start on demand.
+
+## Classes
+
+<!-- symbol-start: CallError -->
+### CallError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L85" />
+
+A call to another service that failed: an error answer, or none at all.
+
+`err instanceof CallError` knows one from any copy of this package, as a
+monorepo with two versions of it installed has, not only from its own.
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L118" />
+
+```ts
+new CallError(
+   code, 
+   message, 
+   options?): CallError;
+```
+
+The service's answer with `code` and `message`, and the HTTP status
+Encore answers `code` with unless `options` says another: as a mock of
+a call throws one.
+
+###### Parameters
+
+###### code
+
+[`ErrCode`](#errcode)
+
+###### message
+
+`string`
+
+###### options?
+
+###### cause?
+
+`unknown`
+
+###### graphqlErrors?
+
+[`GraphQLError`](#graphqlerror)[]
+
+###### grpcDetails?
+
+[`GrpcDetail`](#grpcdetail)[]
+
+###### status?
+
+`number`
+
+###### Returns
+
+[`CallError`](#callerror)
+
+###### Overrides
+
+`Error.constructor`
+
+#### Properties
+
+##### code
+
+`readonly code: ErrCode`
+
+The failure's code: the one the service answered with, in Encore's
+error body or as its gRPC status; `unavailable` when no answer came;
+`deadline_exceeded` when the call took longer than its timeout;
+`canceled` when its signal aborted it; else the one the answer's HTTP
+status means, as `not_found` for 404.
+
+##### graphqlErrors
+
+`readonly graphqlErrors: GraphQLError[]`
+
+A GraphQL answer's errors, as it sent them. Empty for any other
+failure. Its code is the first error's `extensions.code` when that is
+one of Encore's codes, and `unknown` otherwise.
+
+##### grpcDetails
+
+`readonly grpcDetails: GrpcDetail[]`
+
+A gRPC error answer's status details, as it sent them, decoded. Empty
+for any other failure.
+
+##### status
+
+`readonly status: number`
+
+The HTTP status of the service's answer: the answer's own, when it was
+an error status, else (a gRPC or GraphQL error) the one Encore answers
+[code](#code) with. 0 when the call got no answer, or failed before it
+was sent.
+
+#### Methods
+
+##### \[hasInstance\]()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L148" />
+
+`static hasInstance: value is CallError`
+
+Whether `value` is a CallError: one of this copy of the package, or of
+another, known by its name and code.
+
+###### Parameters
+
+###### value
+
+`unknown`
+
+###### Returns
+
+`value is CallError`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ResponseInfo -->
+### ResponseInfo
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L211" />
+
+Response metadata captured from a service call when passed via
+[CallOptions.responseInfo](#responseinfo-1).
+
+For unary HTTP, GraphQL, and gRPC calls, `status` and `headers` are populated
+before the call resolves or rejects (including on error responses); `trailers`
+is populated for gRPC calls and remains empty for HTTP and GraphQL calls.
+For streaming calls, `status` and `headers` are populated once response
+headers arrive, and `trailers` is populated once a gRPC stream ends.
+`status` is `0` when no response was received.
+
+A `ResponseInfo` instance is mutated in place for a single call and must not
+be shared concurrently across in-flight calls; allocate a fresh instance per
+concurrent call.
+
+#### Constructors
+
+##### Constructor
+
+`new ResponseInfo(): ResponseInfo`
+
+###### Returns
+
+[`ResponseInfo`](#responseinfo)
+
+#### Properties
+
+##### headers
+
+`headers: Headers`
+
+Response headers (initial metadata for gRPC calls, or error metadata on a non-wire proxy error).
+
+##### status
+
+`status: number = 0`
+
+HTTP status code of the response, or `0` if no response was received.
+
+##### trailers
+
+`trailers: Headers`
+
+Response trailers (trailing metadata for gRPC calls; empty for HTTP and GraphQL calls).
+
+<!-- symbol-end -->
+
+## Interfaces
+
+<!-- symbol-start: CallOptions -->
+### CallOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L270" />
+
+The settings of one call, which go over its client's.
+
+#### Properties
+
+##### headers?
+
+`optional headers?: Record<string, string>`
+
+Headers sent with the call, over its client's.
+
+##### responseInfo?
+
+`optional responseInfo?: ResponseInfo`
+
+Captures the response's HTTP status code, headers, and trailers.
+
+##### signal?
+
+`optional signal?: AbortSignal`
+
+Aborts the call: it then fails with `canceled`.
+
+##### timeout?
+
+`optional timeout?: number | null`
+
+A limit on the call, in milliseconds, in place of its client's: `null`
+lifts the client's, leaving the call no limit but its signal.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ClientOptions -->
+### ClientOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L283" />
+
+The settings of a client, for every call made with it.
+
+#### Properties
+
+##### baseUrl?
+
+`optional baseUrl?: string`
+
+In place of the base URL Encore gives the service, as a mock server's.
+A client with one never looks the service up. Its calls carry the
+Request Context only to the origin the app's services are reached at,
+where Encore serves nothing else: a mock server's carry none.
+
+##### fetch?
+
+`optional fetch?: typeof fetch`
+
+Sends the calls in place of the global `fetch`, as an instrumented or
+retrying one: it is wrapped as `@encore.dev/sdk/clients`' `wrapFetch`
+wraps it, so the calls still carry their context. A gRPC client's calls
+are not sent with it, nor with any fetch: they speak HTTP/2 of their
+own, which fetch cannot. Point `baseUrl` at a mock gRPC server instead.
+
+##### headers?
+
+`optional headers?: Record<string, string>`
+
+Sent with every call, under the call's own.
+
+##### timeout?
+
+`optional timeout?: number`
+
+A limit on each call, in milliseconds, unless the call sets its own.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: GraphQLError -->
+### GraphQLError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L61" />
+
+One error of a GraphQL answer, as the service sent it.
+
+#### Properties
+
+##### extensions?
+
+`optional extensions?: Record<string, unknown>`
+
+##### locations?
+
+```ts
+optional locations?: {
+  column: number;
+  line: number;
+}[];
+```
+
+###### column
+
+`column: number`
+
+###### line
+
+`line: number`
+
+##### message
+
+`message: string`
+
+##### path?
+
+`optional path?: (string | number)[]`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: GrpcDetail -->
+### GrpcDetail
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L75" />
+
+A detail of a gRPC error answer's status: a protobuf-es message, of the
+type its `$typeName` names, which `isMessage` of the generated schema
+tells: `if (isMessage(d, ReasonSchema)) use(d.why)`. One of a type the
+client's generated files lack is the `google.protobuf.Any` it came in,
+with its `typeUrl` and `value`.
+
+#### Properties
+
+##### $typeName
+
+`readonly $typeName: string`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: ServiceClient -->
+### ServiceClient
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/clients/mod.ts#L173" />
+
+HTTP client scoped to a single Encore service.
+
+#### Properties
+
+##### baseUrl
+
+`readonly baseUrl: string`
+
+Base URL of the target service without a trailing slash (the same as
+`service(name).url` of `@encore.dev/sdk/env`).
+
+#### Methods
+
+##### fetch()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/clients/mod.ts#L184" />
+
+`fetch(path, init?): Promise<Response>`
+
+Calls the service using this module's [fetch](#fetch-2). Relative `path` values
+are joined to `baseUrl` with a single `/` (so `'/invoices'` and
+`'invoices'` are equivalent); absolute URLs are used as-is.
+
+###### Parameters
+
+###### path
+
+`string`
+
+###### init?
+
+`RequestInit`
+
+###### Returns
+
+`Promise`\<`Response`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: StreamIn -->
+### StreamIn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L43" />
+
+A stream of messages from a service: of an `api.streamOut` endpoint.
+
+#### Extends
+
+- `AsyncIterable`\<`Message`\>
+
+#### Extended by
+
+- [`StreamInOut`](#streaminout)
+
+#### Type Parameters
+
+##### Message
+
+`Message`
+
+#### Methods
+
+##### close()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L51" />
+
+`close(): Promise<void>`
+
+Closes the stream. Breaking out of a loop over it does too.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+##### recv()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L49" />
+
+`recv(): Promise<Message>`
+
+Resolves with the next message the service sends. Rejects with a
+[CallError](#callerror) once the stream has ended. Iterating over the stream
+instead ends with it, and throws only if it failed.
+
+###### Returns
+
+`Promise`\<`Message`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: StreamInOut -->
+### StreamInOut
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L56" />
+
+A stream of messages both to and from a service: of an `api.streamInOut`
+endpoint.
+
+#### Extends
+
+- [`StreamIn`](#streamin)\<`Response`\>
+
+#### Type Parameters
+
+##### Request
+
+`Request`
+
+##### Response
+
+`Response`
+
+#### Methods
+
+##### close()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L51" />
+
+`close(): Promise<void>`
+
+Closes the stream. Breaking out of a loop over it does too.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+###### Inherited from
+
+[`StreamIn`](#streamin).[`close`](#close)
+
+##### recv()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L49" />
+
+`recv(): Promise<Response>`
+
+Resolves with the next message the service sends. Rejects with a
+[CallError](#callerror) once the stream has ended. Iterating over the stream
+instead ends with it, and throws only if it failed.
+
+###### Returns
+
+`Promise`\<`Response`\>
+
+###### Inherited from
+
+[`StreamIn`](#streamin).[`recv`](#recv)
+
+##### send()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L59" />
+
+`send(msg): Promise<void>`
+
+Sends the service a message. Rejects with a [CallError](#callerror) if the
+stream has ended, saying why.
+
+###### Parameters
+
+###### msg
+
+`Request`
+
+###### Returns
+
+`Promise`\<`void`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: StreamOut -->
+### StreamOut
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L63" />
+
+A stream of messages to a service: of an `api.streamIn` endpoint.
+
+#### Type Parameters
+
+##### Request
+
+`Request`
+
+##### Response
+
+`Response` = `void`
+
+#### Methods
+
+##### close()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L73" />
+
+`close(): Promise<void>`
+
+Closes the stream, giving up its response.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+##### response()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L71" />
+
+`response(): Promise<Response>`
+
+Resolves with what the endpoint returns, once it has, and rejects with the
+error it failed with. The service learns that there are no more messages
+from one: a WebSocket cannot be closed one way.
+
+###### Returns
+
+`Promise`\<`Response`\>
+
+##### send()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L65" />
+
+`send(msg): Promise<void>`
+
+Sends the service a message, as [StreamInOut.send](#send) does.
+
+###### Parameters
+
+###### msg
+
+`Request`
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<!-- symbol-end -->
+
+## Type Aliases
+
+<!-- symbol-start: ErrCode -->
+### ErrCode
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L12" />
+
+```ts
+type ErrCode = 
+  | "canceled"
+  | "unknown"
+  | "invalid_argument"
+  | "deadline_exceeded"
+  | "not_found"
+  | "already_exists"
+  | "permission_denied"
+  | "resource_exhausted"
+  | "failed_precondition"
+  | "aborted"
+  | "out_of_range"
+  | "unimplemented"
+  | "internal"
+  | "unavailable"
+  | "data_loss"
+  | "unauthenticated";
+```
+
+The code of a failed call: what went wrong, as Encore's errors say.
+
+<!-- symbol-end -->
+
+## Variables
+
+<!-- symbol-start: fetch -->
+### fetch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/fetch.ts#L61" />
+
+`const fetch: typeof globalThis.fetch`
+
+The global `fetch`, carrying the trace and Request Context of the active
+context to the app's services.
+
+A request for one of the app's services gets the active context's Request
+Context fields, in place of any its headers carried. Unless it already
+carries a `traceparent`, it gets the active trace context, using a child
+CLIENT span if the active span is valid and sampled. A request to anything
+else goes without Request Context headers, even those copied from a
+request the service received.
+
+A request is for the app's services when its URL is at the origin of a
+service URL that `service` of `@encore.dev/sdk/env` (or `serviceClient` of
+`@encore.dev/sdk/clients`) returned in this process, as every service URL
+is made from one.
+
+In a system test (`system` of `@encore.dev/sdk/testing`) a request also
+carries the test it is made for: the test's id, as a Request Context
+field, and the test's span where the context has none.
+
+A request made in a context with a trace or Request Context follows its
+redirects here, rather than in the global `fetch`, so that each is sent
+what its own URL is due: a redirect away from the app's services carries
+no Request Context, nor the trace set for them, and one to them carries
+the context's. It follows them by fetch's own rules for each status, and
+its response's `url` and `redirected` say where it ended. A `Request`'s
+body is streamed, not read first, so a 307 or 308 that would send it again
+fails, as fetch's does for a streamed body.
+
+#### Example
+
+```ts
+import {fetch} from "@encore.dev/sdk/clients";
+import {service} from "@encore.dev/sdk/env";
+const res = await fetch(`${service("orders").url}/orders/1`);
+```
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: httpStatus() -->
+### httpStatus()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L51" />
+
+`function httpStatus(code): number`
+
+The HTTP status Encore answers `code` with: 404 for `not_found`.
+
+#### Parameters
+
+##### code
+
+[`ErrCode`](#errcode)
+
+#### Returns
+
+`number`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: isErrCode() -->
+### isErrCode()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L56" />
+
+`function isErrCode(code): code is ErrCode`
+
+Whether `code` is one of the codes.
+
+#### Parameters
+
+##### code
+
+`unknown`
+
+#### Returns
+
+`code is ErrCode`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: serviceClient() -->
+### serviceClient()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/clients/mod.ts#L202" />
+
+`function serviceClient(service): ServiceClient`
+
+Returns a [ServiceClient](#serviceclient) for `service` whose `fetch` accepts
+service-relative paths and propagates the active trace and Request Context.
+
+Registers a static dependency on `service`, so the name must be a string
+literal and the function must be called directly inside a service. Throws
+if `service` is unknown to this process.
+
+#### Parameters
+
+##### service
+
+`string`
+
+#### Returns
+
+[`ServiceClient`](#serviceclient)
+
+#### Example
+
+```ts
+import {serviceClient} from "@encore.dev/sdk/clients";
+const orders = serviceClient("orders");
+const res = await orders.fetch("/orders/1");
+```
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: unlessNotFound() -->
+### unlessNotFound()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L314" />
+
+`function unlessNotFound<T>(call): Promise<T | undefined>`
+
+What `call` resolves to, or `undefined` when it fails with a
+[CallError](#callerror) whose code is `not_found`: for a call for something that
+may not be there. Any other failure is thrown as it is.
+
+`const product = await unlessNotFound(catalog.openapi.getProduct("xyz"))`
+
+#### Type Parameters
+
+##### T
+
+`T`
+
+#### Parameters
+
+##### call
+
+`Promise`\<`T`\>
+
+#### Returns
+
+`Promise`\<`T` \| `undefined`\>
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: wrapFetch() -->
+### wrapFetch()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/fetch.ts#L73" />
+
+`function wrapFetch(base?): typeof fetch`
+
+`base`, sending the trace and Request Context of the active context to the
+app's services as [fetch](#fetch-2) does: for a `fetch` of the app's own, as an
+instrumented or retrying one. Without `base`, the global `fetch`, looked up
+at each call.
+
+#### Parameters
+
+##### base?
+
+*typeof* `fetch`
+
+#### Returns
+
+*typeof* `fetch`
+
+#### Example
+
+```ts
+import {wrapFetch} from "@encore.dev/sdk/clients";
+const tracedFetch = wrapFetch(instrumentedFetch);
+```
+
+
+<!-- symbol-end -->

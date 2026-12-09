@@ -1,0 +1,11 @@
+{
+  "name": "users",
+  "lang": "python",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/users", "name": "users" }],
+    "expose": [
+      { "gateway": "edge", "path": "/users" },
+      { "gateway": "edge", "path": "/users/{*rest}" }
+    ]
+  }
+}

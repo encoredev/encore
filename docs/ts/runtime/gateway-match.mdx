@@ -1,0 +1,543 @@
+---
+title: "@encore.dev/sdk/gateway: match"
+toc: true
+---
+
+Matchers that select which requests trigger a middleware.
+
+Encore evaluates every [Matcher](#matcher) natively before a request reaches
+JavaScript, so unmatched requests incur no JS overhead. Matchers inspect the
+original client request — header edits by earlier middleware do not affect
+which later middleware run — and a middleware does not need to read a field
+in order to match on it.
+
+Combine matchers with `.and()`, `.or()`, and `.not()`, or with [allOf](#allof),
+[anyOf](#anyof), and [not](#not-1):
+
+```typescript
+import { match } from "@encore.dev/sdk/gateway";
+
+const admin = match.pathPrefix("/admin").and(match.method("OPTIONS").not());
+const bearer = match.header("authorization", match.prefix("Bearer "));
+const either = match.service("billing", "orders").or(match.route("GET", "/users/{id}"));
+```
+
+## Classes
+
+<!-- symbol-start: Cond -->
+### Cond
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L68" />
+
+A value condition for [header](#header), [query](#query), or [cookie](#cookie).
+When a field appears multiple times, any condition other than [absent](#absent)
+matches if at least one value satisfies it. Construct conditions using the
+functions in this module.
+
+#### Methods
+
+##### toJSON()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L78" />
+
+`toJSON(): Expr`
+
+Serializes the condition to the gateway core's JSON format.
+
+###### Returns
+
+`Expr`
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: Matcher -->
+### Matcher
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L32" />
+
+A predicate over incoming requests (by service, route, method, path,
+headers, query parameters, or cookies). Construct matchers using the
+functions in this module.
+
+#### Methods
+
+##### and()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L42" />
+
+`and(other): Matcher`
+
+Matches requests that satisfy both this matcher and `other`.
+
+###### Parameters
+
+###### other
+
+[`Matcher`](#matcher)
+
+###### Returns
+
+[`Matcher`](#matcher)
+
+##### not()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L52" />
+
+`not(): Matcher`
+
+Matches requests that do not satisfy this matcher.
+
+###### Returns
+
+[`Matcher`](#matcher)
+
+##### or()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L47" />
+
+`or(other): Matcher`
+
+Matches requests that satisfy either this matcher or `other`.
+
+###### Parameters
+
+###### other
+
+[`Matcher`](#matcher)
+
+###### Returns
+
+[`Matcher`](#matcher)
+
+##### toJSON()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L57" />
+
+`toJSON(): Expr`
+
+Serializes the matcher to the gateway core's JSON format.
+
+###### Returns
+
+`Expr`
+
+<!-- symbol-end -->
+
+## Functions
+
+<!-- symbol-start: absent() -->
+### absent()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L226" />
+
+`function absent(): Cond`
+
+Matches when the field is absent.
+
+#### Returns
+
+[`Cond`](#cond)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: allOf() -->
+### allOf()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L114" />
+
+`function allOf(...ms): Matcher`
+
+Matches requests that satisfy every matcher in `ms` (matches all requests when empty).
+
+#### Parameters
+
+##### ms
+
+...[`Matcher`](#matcher)[]
+
+#### Returns
+
+[`Matcher`](#matcher)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: anyOf() -->
+### anyOf()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L119" />
+
+`function anyOf(...ms): Matcher`
+
+Matches requests that satisfy at least one matcher in `ms` (matches no requests when empty).
+
+#### Parameters
+
+##### ms
+
+...[`Matcher`](#matcher)[]
+
+#### Returns
+
+[`Matcher`](#matcher)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: cookie() -->
+### cookie()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L216" />
+
+`function cookie(name, cond?): Matcher`
+
+Matches requests whose cookie `name` satisfies `cond`, or is present when
+`cond` is omitted. Cookie names are case-sensitive; values are compared as
+sent.
+
+#### Parameters
+
+##### name
+
+`string`
+
+##### cond?
+
+[`Cond`](#cond)
+
+#### Returns
+
+[`Matcher`](#matcher)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: equals() -->
+### equals()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L231" />
+
+`function equals(value): Cond`
+
+Matches when the field equals `value`.
+
+#### Parameters
+
+##### value
+
+`string`
+
+#### Returns
+
+[`Cond`](#cond)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: header() -->
+### header()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L198" />
+
+`function header(name, cond?): Matcher`
+
+Matches requests whose header `name` satisfies `cond`, or is present when
+`cond` is omitted. Header names are case-insensitive; values are compared as
+sent.
+
+#### Parameters
+
+##### name
+
+`string`
+
+##### cond?
+
+[`Cond`](#cond)
+
+#### Returns
+
+[`Matcher`](#matcher)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: method() -->
+### method()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L151" />
+
+`function method(...methods): Matcher`
+
+Matches requests using any of the given HTTP `methods` (e.g. `"POST"`).
+`"GET"` matches `HEAD` requests too, since services answer `HEAD` with the
+`GET` handler; the middleware still sees `HEAD` as the request's method.
+
+#### Parameters
+
+##### methods
+
+...`string`[]
+
+#### Returns
+
+[`Matcher`](#matcher)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: not() -->
+### not()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L124" />
+
+`function not(m): Matcher`
+
+Matches requests that do not satisfy `m` (equivalent to `m.not()`).
+
+#### Parameters
+
+##### m
+
+[`Matcher`](#matcher)
+
+#### Returns
+
+[`Matcher`](#matcher)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: oneOf() -->
+### oneOf()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L241" />
+
+`function oneOf(...values): Cond`
+
+Matches when the field equals one of `values`.
+
+#### Parameters
+
+##### values
+
+...`string`[]
+
+#### Returns
+
+[`Cond`](#cond)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: path() -->
+### path()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L160" />
+
+`function path(path): Matcher`
+
+Matches requests whose path equals `path`. Paths are matched as the router
+matches them, each segment percent-decoded (`/a%3Ab` is `/a:b`), so write
+`path` decoded too. Trailing slashes are ignored, matching router behavior.
+
+#### Parameters
+
+##### path
+
+`string`
+
+#### Returns
+
+[`Matcher`](#matcher)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: pathGlob() -->
+### pathGlob()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L181" />
+
+`function pathGlob(glob): Matcher`
+
+Matches requests whose path matches `glob`, where `*` matches a single path
+segment and `**` matches zero or more segments (e.g. `/users/*` matches
+`/users/1`, and `/users/**` matches `/users` and `/users/1/posts/2`). Like
+[path](#path), it matches the path with each segment percent-decoded, so
+write `glob` decoded too.
+
+#### Parameters
+
+##### glob
+
+`string`
+
+#### Returns
+
+[`Matcher`](#matcher)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: pathPrefix() -->
+### pathPrefix()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L170" />
+
+`function pathPrefix(prefix): Matcher`
+
+Matches requests whose path starts with `prefix` on whole-segment boundaries
+(for example, `/admin` matches `/admin` and `/admin/users`, but not
+`/administrators`). Like [path](#path), it matches the path with each segment
+percent-decoded, so write `prefix` decoded too.
+
+#### Parameters
+
+##### prefix
+
+`string`
+
+#### Returns
+
+[`Matcher`](#matcher)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: prefix() -->
+### prefix()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L236" />
+
+`function prefix(prefix): Cond`
+
+Matches when the field starts with `prefix` (e.g. `"Bearer "`).
+
+#### Parameters
+
+##### prefix
+
+`string`
+
+#### Returns
+
+[`Cond`](#cond)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: present() -->
+### present()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L221" />
+
+`function present(): Cond`
+
+Matches when the field is present.
+
+#### Returns
+
+[`Cond`](#cond)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: query() -->
+### query()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L207" />
+
+`function query(name, cond?): Matcher`
+
+Matches requests whose query parameter `name` satisfies `cond`, or is
+present when `cond` is omitted. Parameter names are case-sensitive; values
+are percent-decoded before comparison.
+
+#### Parameters
+
+##### name
+
+`string`
+
+##### cond?
+
+[`Cond`](#cond)
+
+#### Returns
+
+[`Matcher`](#matcher)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: regex() -->
+### regex()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L250" />
+
+`function regex(pattern): Cond`
+
+Matches when `pattern` matches the field's entire value. Uses RE2 syntax
+(not JavaScript RegExp syntax) because Encore evaluates it natively. An
+invalid pattern causes `serve` to reject.
+
+#### Parameters
+
+##### pattern
+
+`string`
+
+#### Returns
+
+[`Cond`](#cond)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: route() -->
+### route()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L140" />
+
+`function route(method, template): Matcher`
+
+Matches requests routed to the route matching `template` (e.g.
+`/users/{id}`) and `method` (or any HTTP method if `method` is `undefined`).
+Path parameter names are ignored, matching router behavior (`/users/{userId}`
+matches the same route). A `method` of `"GET"` matches `HEAD` requests too,
+as for `method()`.
+
+#### Parameters
+
+##### method
+
+`string` \| `undefined`
+
+##### template
+
+`string`
+
+#### Returns
+
+[`Matcher`](#matcher)
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: service() -->
+### service()
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L129" />
+
+`function service(...services): Matcher`
+
+Matches requests routed to any of the given `services`.
+
+#### Parameters
+
+##### services
+
+...`string`[]
+
+#### Returns
+
+[`Matcher`](#matcher)
+
+
+<!-- symbol-end -->

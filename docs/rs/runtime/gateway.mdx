@@ -1,0 +1,1327 @@
+---
+title: "encore::gateway"
+toc: true
+---
+
+Available with the crate's `gateway` feature.
+
+Custom gateway middleware for authenticating, authorizing, rate-limiting,
+logging, or metering public requests before they reach a service and after
+responses return. Requires the `gateway` Cargo feature.
+
+A programmable gateway is hosted by a service with a `"gateway"` section in
+its `encore.service.json`. That section accepts the same configuration as
+`encore.gateway.json` except `name` — the gateway takes the service's name:
+
+```json
+{
+  "name": "edge",
+  "lang": "rust",
+  "gateway": {}
+}
+```
+
+The service's binary runs only the gateway and its middleware. Like any
+Encore service, it can declare its own secrets, caches, databases, topics,
+and configs, and call other services.
+
+Middleware implements the [`Middleware`](#middleware) trait directly in-process with no
+serialization or IPC boundary:
+
+```rust
+use encore::gateway::{self, async_trait, Decision, Hooks, HookError, RequestExt, RequestView};
+use encore::ErrCode;
+
+struct Auth;
+
+#[async_trait]
+impl gateway::Middleware for Auth {
+    async fn on_request(&self, req: &RequestView) -> Result<Decision, HookError> {
+        let Some(user) = verify(req.header("authorization")).await else {
+            return Ok(gateway::reject(ErrCode::Unauthenticated, "invalid token"));
+        };
+        Ok(gateway::proceed().set_header("x-user-id", user.id).into())
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), gateway::Error> {
+    gateway::serve([gateway::register("auth", Hooks::REQUEST, Auth)
+        .matching(gateway::matcher::path_prefix("/api"))])
+    .await
+}
+```
+
+## Hooks
+
+Middleware is invoked only for the hooks enabled when calling [`register`](#register):
+
+- `on_request`: runs before forwarding the request. Lets the request
+  continue (optionally modified via [`Decision::Continue`](#decisioncontinue)) or responds
+  immediately ([`reject`](#reject), [`respond`](#respond)).
+- `on_request_body` and `on_response_body`: called with each body chunk for
+  observation.
+- `on_response`: runs before writing the response to the client, allowing
+  header edits.
+- `on_complete`: runs off the request path once the request finishes; ideal
+  for logging, metrics, or billing.
+
+The body hooks and `on_complete` are synchronous and must not block — they
+run inline on the gateway, and `on_complete` executes serially. Offload slow
+work to a spawned task or channel. `on_finish` runs last for each request
+and is where you should clean up per-request data stored in [`State`](#state).
+
+Middleware only runs on requests matched by [`Registration::matching`](#registrationmatching). The
+gateway evaluates matchers up front so unmatched requests incur no overhead.
+Hooks can inspect request headers, query parameters, and cookies via
+[`RequestExt::cookie`](#requestextcookie).
+
+Middleware only sees public requests routed by the gateway. Service-to-service
+calls, Pub/Sub pushes, and unexposed paths are handled directly by Encore.
+CORS preflight requests are also handled by the gateway unless CORS is
+disabled (`"cors": false`), in which case preflights route like normal
+requests.
+
+## Handling requests and errors
+
+`on_request` returns `Ok(Decision)` to either forward or answer a request.
+Returning `Err`, panicking, or timing out fails the hook; the middleware's
+[`OnError`](#onerror) policy then determines the outcome ([`OnError::FailClosed`](#onerrorfailclosed)
+rejects the request, while [`OnError::FailOpen`](#onerrorfailopen) forwards it).
+
+## Request Context
+
+`on_request` can attach [`reqctx`](/rs/runtime/reqctx) fields to forwarded
+requests with [`ContinueExt::set_field`](#continueextset_field). Downstream middleware, the target
+service, and any services it calls with the request context can read those
+fields using `CURRENT_USER.get()`. External clients cannot spoof Request
+Context fields.
+
+```rust
+static CURRENT_USER: reqctx::Field<User> = reqctx::Field::new("user");
+
+#[async_trait]
+impl gateway::Middleware for Auth {
+    async fn on_request(&self, req: &RequestView) -> Result<Decision, HookError> {
+        let Some(user) = verify(req.header("authorization")).await else {
+            return Ok(gateway::reject(ErrCode::Unauthenticated, "invalid token"));
+        };
+        Ok(gateway::proceed().set_field(&CURRENT_USER, &user)?.into())
+    }
+}
+```
+
+Every hook runs within the request's context, so
+[`Field::get`](/rs/runtime/reqctx#fieldget) returns fields set by earlier
+middleware. In `on_response` and the body hooks, this also includes fields
+set by this middleware's own `on_request`; in `on_complete`, it reflects the
+final forwarded context.
+
+## Tracing
+
+While a hook runs, the request's trace and Request Context are active as
+`opentelemetry::Context::current`.
+Spans started in the hook join the request trace and inherit fields marked
+with [`trace`](/rs/runtime/reqctx#fieldtrace), infrastructure operations are
+traced automatically, and outbound service calls propagate the Request
+Context.
+
+## Modules
+
+- [`encore::gateway::matcher`](/rs/runtime/gateway-match): Request matchers that control which requests trigger a middleware.
+
+## Re-exports
+
+- [`async_trait`](https://docs.rs/async-trait/0.1.92/async_trait/attr.async_trait.html)
+
+## Structs
+
+### Completed
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L255" />
+
+```rust
+pub struct Completed {
+    pub request: RequestView,
+    pub status: u16,
+    pub rejected_by: Option<String>,
+    pub error: Option<String>,
+    pub received: std::time::SystemTime,
+    pub duration: std::time::Duration,
+    pub upstream_duration: Option<std::time::Duration>,
+    pub request_body_size: u64,
+    pub response_body_size: u64,
+}
+```
+
+A request once it is done, as a `complete` hook is shown it.
+
+Implements `Clone`, `Debug`, `PartialEq`.
+
+#### Completed.request
+
+The request, as the Middleware's reads show it, with the headers as
+they were forwarded.
+
+#### Completed.status
+
+The status written to the client; 0 when none was.
+
+#### Completed.rejected_by
+
+The Middleware that answered the request itself, or `"gateway"` when
+the gateway did.
+
+#### Completed.error
+
+Why the request failed, when it did.
+
+#### Completed.duration
+
+From its arrival until it was done.
+
+#### Completed.upstream_duration
+
+How long the service took, when the request reached one.
+
+### Continue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L96" />
+
+```rust
+pub struct Continue {
+    pub header_edits: Vec<HeaderEdit>,
+    pub context: Vec<(String, Option<String>)>,
+    pub attributes: Vec<(String, AttributeValue)>,
+    pub skip: super::interest::Hooks,
+}
+```
+
+A request let through, and what to do to it.
+
+Implements `Clone`, `Debug`, `Default`, `From<Continue>`, `PartialEq`.
+
+#### Continue.header_edits
+
+Edits to the request's headers, applied in order before the next
+Middleware sees it.
+
+#### Continue.context
+
+Request Context fields to set (`Some`, encoded) or unset (`None`).
+
+#### Continue.attributes
+
+Attributes for the request's edge span.
+
+#### Continue.skip
+
+The Middleware's later hooks it does not need for this request.
+
+### FieldMatch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L246" />
+
+```rust
+pub struct FieldMatch {
+    pub name: String,
+    pub cond: Cond,
+}
+```
+
+A condition on a header, query parameter or cookie, by name.
+
+Header names are case-insensitive; query parameter and cookie names are
+not.
+
+Implements `Clone`, `Debug`, `Deserialize<'de>`, `Eq`, `PartialEq`, `Serialize`.
+
+### HookError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/mod.rs#L78" />
+
+```rust
+pub struct HookError { /* private fields */ }
+```
+
+Why a hook failed, which its Middleware's [`OnError`](#onerror) handles: as an
+error; as the Middleware being overloaded — unable to take the hook now,
+as its in-flight limit makes it; or as the hook having timed out where
+the binding runs it. A fail-closed Middleware answers the last two with
+503 rather than 500. A `String` converts to an error.
+
+Implements `Clone`, `Debug`, `Display`, `Eq`, `From<&str>`, `From<String>`, `PartialEq`.
+
+#### HookError::failed
+
+```rust
+pub fn failed(message: impl Into<String>) -> Self
+```
+
+The hook failed.
+
+#### HookError::overloaded
+
+```rust
+pub fn overloaded(message: impl Into<String>) -> Self
+```
+
+The hook could not be taken now: the Middleware is behind.
+
+#### HookError::timed_out
+
+```rust
+pub fn timed_out(message: impl Into<String>) -> Self
+```
+
+The hook ran out of time where the binding runs it: as if the
+Middleware's timeout had passed here, which a binding that times its
+hooks by the same deadline reports a moment before.
+
+#### HookError::is_overloaded
+
+```rust
+pub fn is_overloaded(&self) -> bool
+```
+
+Whether it is [`Self::overloaded`](#hookerroroverloaded).
+
+#### HookError::is_timed_out
+
+```rust
+pub fn is_timed_out(&self) -> bool
+```
+
+Whether it is [`Self::timed_out`](#hookerrortimed_out).
+
+#### HookError::message
+
+```rust
+pub fn message(&self) -> &str
+```
+
+What went wrong.
+
+### Hooks
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L60" />
+
+```rust
+pub struct Hooks(/* private field */);
+```
+
+A set of [`Hook`](#hook)s.
+
+In JSON, a list of hook names: `["request", "complete"]`.
+
+Implements `BitOrAssign`, `BitOr`, `Clone`, `Copy`, `Debug`, `Default`, `Deserialize<'de>`, `Eq`, `From<Hook>`, `FromIterator<Hook>`, `Hash`, `PartialEq`, `Serialize`.
+
+#### Hooks::NONE
+
+```rust
+pub const NONE: Hooks = _;
+```
+
+#### Hooks::REQUEST
+
+```rust
+pub const REQUEST: Hooks = _;
+```
+
+#### Hooks::REQUEST_BODY
+
+```rust
+pub const REQUEST_BODY: Hooks = _;
+```
+
+#### Hooks::RESPONSE
+
+```rust
+pub const RESPONSE: Hooks = _;
+```
+
+#### Hooks::RESPONSE_BODY
+
+```rust
+pub const RESPONSE_BODY: Hooks = _;
+```
+
+#### Hooks::COMPLETE
+
+```rust
+pub const COMPLETE: Hooks = _;
+```
+
+#### Hooks::ALL
+
+```rust
+pub const ALL: Hooks = _;
+```
+
+#### Hooks::contains
+
+```rust
+pub const fn contains(self, other: Hooks) -> bool
+```
+
+Whether every hook in `other` is in `self`.
+
+#### Hooks::is_empty
+
+```rust
+pub const fn is_empty(self) -> bool
+```
+
+#### Hooks::union
+
+```rust
+pub const fn union(self, other: Hooks) -> Hooks
+```
+
+#### Hooks::difference
+
+```rust
+pub const fn difference(self, other: Hooks) -> Hooks
+```
+
+The hooks in `self` that are not in `other`.
+
+#### Hooks::iter
+
+```rust
+pub fn iter(self) -> impl Iterator<Item = Hook>
+```
+
+### Rejection
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L177" />
+
+```rust
+pub struct Rejection {
+    pub status: u16,
+    pub code: Option<String>,
+    pub message: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<bytes::Bytes>,
+}
+```
+
+A request a Middleware answers itself.
+
+Implements `Clone`, `Debug`, `Eq`, `PartialEq`.
+
+#### Rejection.code
+
+One of Encore's error codes (`"unauthenticated"`). With one, the body
+is an Encore error, `{"code", "message", "details": null}`, as a
+service writes it, so the caller's client reads it as one; `body` must
+then be none.
+
+#### Rejection.body
+
+The body, when there is no `code`.
+
+#### Rejection::error
+
+```rust
+pub fn error(status: u16, code: impl Into<String>, message: impl Into<String>) -> Self
+```
+
+An Encore error, answered with `status`.
+
+#### Rejection::response
+
+```rust
+pub fn response(&self) -> pingora::Result<(ResponseHeader, Bytes)>
+```
+
+The response to write, header and body. CORS is the caller's to
+apply, as on any response the gateway writes itself.
+
+### RequestId
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L19" />
+
+```rust
+pub struct RequestId(pub u64);
+```
+
+A request, as the Middleware called for it know it: unique within the
+process, so a binding serving several gateways may key its per-request
+state by it alone.
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `Hash`, `Ord`, `PartialEq`, `PartialOrd`.
+
+### RequestView
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L30" />
+
+```rust
+pub struct RequestView {
+    pub id: RequestId,
+    pub gateway: String,
+    pub service: String,
+    pub route: String,
+    pub method: String,
+    pub path: String,
+    pub host: Option<String>,
+    pub client_ip: Option<std::net::IpAddr>,
+    pub params: Vec<(String, String)>,
+    pub headers: Vec<(String, String)>,
+    pub query: Vec<(String, String)>,
+    pub cookies: Vec<(String, String)>,
+    pub trace: Option<TraceContext>,
+    pub context: Vec<(String, String)>,
+    pub hooks: super::interest::Hooks,
+}
+```
+
+A request, as a Middleware is shown it.
+
+Implements `Clone`, `Debug`, `PartialEq`.
+
+#### RequestView.gateway
+
+The gateway serving it.
+
+#### RequestView.service
+
+The service it is routed to.
+
+#### RequestView.route
+
+The template of the route it matched, as the route spells it.
+
+#### RequestView.path
+
+As it arrived: not percent-decoded.
+
+#### RequestView.params
+
+The route's path parameters, by the names the route gives them, not
+percent-decoded.
+
+#### RequestView.headers
+
+The declared headers it carries, names lowercase, a header sent more
+than once once per value. As earlier Middleware left them; never
+`x-encore-*`, which a client may not set and the gateway strips.
+
+#### RequestView.query
+
+The declared query parameters, percent-decoded.
+
+#### RequestView.cookies
+
+The declared cookies.
+
+#### RequestView.trace
+
+The trace of the request's edge span.
+
+#### RequestView.context
+
+The Request Context fields earlier Middleware set, by name, each
+encoded as on the wire: base64url of its JSON.
+
+#### RequestView.hooks
+
+The hooks it will still be called at for this request.
+
+### ResponseView
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L65" />
+
+```rust
+pub struct ResponseView {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+}
+```
+
+A response, as a Middleware's `response` hook is shown it.
+
+Implements `Clone`, `Debug`, `Eq`, `PartialEq`.
+
+#### ResponseView.headers
+
+The declared response headers, as later Middleware left them.
+
+### RouteMatch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L212" />
+
+```rust
+pub struct RouteMatch {
+    pub method: Option<String>,
+    pub template: String,
+}
+```
+
+A route of the gateway, by template, and optionally one of its methods.
+
+Implements `Clone`, `Debug`, `Deserialize<'de>`, `Eq`, `PartialEq`, `Serialize`.
+
+### Error
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L150" />
+
+```rust
+pub struct Error(/* private field */);
+```
+
+Error returned when the gateway cannot be served (for example, the process
+was not launched as a gateway program, a middleware registration is invalid,
+or the gateway is already running).
+
+Implements `Clone`, `Debug`, `Display`, `Error`.
+
+### Registration
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L162" />
+
+```rust
+pub struct Registration { /* private fields */ }
+```
+
+A registered middleware with its name, enabled hooks, matcher, and error
+policy, passed to [`serve`](#serve).
+
+#### Registration::matching
+
+```rust
+pub fn matching(self, m: Match) -> Self
+```
+
+Restricts this middleware to requests matching `m`. By default, the
+middleware runs on every request. See [`matcher`](/rs/runtime/gateway-match).
+
+#### Registration::timeout
+
+```rust
+pub fn timeout(self, timeout: Duration) -> Self
+```
+
+Sets the timeout for `on_request` and `on_response` hooks (defaults to
+5 seconds).
+
+If a hook times out, the gateway applies the middleware's [`OnError`](#onerror)
+policy (returning 503 when failing closed).
+
+#### Registration::on_error
+
+```rust
+pub fn on_error(self, on_error: OnError) -> Self
+```
+
+Sets the behavior when `on_request` fails, panics, or times out.
+Defaults to [`OnError::FailClosed`](#onerrorfailclosed).
+
+### State
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L629" />
+
+```rust
+pub struct State<T> { /* private fields */ }
+```
+
+Per-request state shared across hooks of a middleware (for example, storing
+the authenticated user in `on_request` for billing in `on_complete`).
+
+Remove each request's entry in `on_finish` to avoid leaking memory.
+
+Implements `Default`.
+
+#### State::new
+
+```rust
+pub fn new() -> Self
+```
+
+#### State::insert
+
+```rust
+pub fn insert(&self, req: RequestId, value: T)
+```
+
+Stores `value` for `req`, replacing any existing value.
+
+#### State::with
+
+```rust
+pub fn with<R>(&self, req: RequestId, f: impl FnOnce(Option<&mut T>) -> R) -> R
+```
+
+Passes a mutable reference to the value stored for `req` (if any) to `f`.
+
+#### State::remove
+
+```rust
+pub fn remove(&self, req: RequestId) -> Option<T>
+```
+
+Removes and returns the value stored for `req`.
+
+#### State::get
+
+```rust
+impl<T: Clone> State<T> {
+    pub fn get(&self, req: RequestId) -> Option<T>;
+}
+```
+
+Returns a clone of the value stored for `req`.
+
+## Enums
+
+### AttributeValue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L138" />
+
+```rust
+pub enum AttributeValue {
+    String(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+}
+```
+
+The value of a span attribute.
+
+Implements `Clone`, `Debug`, `From<&str>`, `From<String>`, `From<bool>`, `From<f64>`, `From<i64>`, `PartialEq`.
+
+### Cond
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L265" />
+
+```rust
+pub enum Cond {
+    Present,
+    Absent,
+    Equals(String),
+    Prefix(String),
+    OneOf(Vec<String>),
+    Regex(String),
+}
+```
+
+What a header, query parameter or cookie must be.
+
+A field may appear more than once; every condition but `absent` holds
+when any of its values satisfies it. Query values are percent-decoded
+before they are compared; header and cookie values are compared as sent.
+
+- `{"present": true}`, `{"absent": true}`
+- `{"equals": "v"}`
+- `{"prefix": "Bearer "}`
+- `{"oneOf": ["a", "b"]}`
+- `{"regex": "v[0-9]+"}`: RE2 syntax, matching the *whole* value. It is
+  compiled at registration, which fails on an invalid one.
+
+Implements `Clone`, `Debug`, `Deserialize<'de>`, `Eq`, `PartialEq`, `Serialize`.
+
+### Decision
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L73" />
+
+```rust
+pub enum Decision {
+    Continue(Continue),
+    Respond(Rejection),
+}
+```
+
+What a `request` hook decides.
+
+Implements `Clone`, `Debug`, `From<Continue>`, `PartialEq`.
+
+#### Decision::Continue
+
+Forward the request, as edited.
+
+#### Decision::Respond
+
+Answer it instead: no later Middleware is called, and the request is
+not forwarded.
+
+#### Decision::proceed
+
+```rust
+pub fn proceed() -> Self
+```
+
+Forward the request as it is.
+
+### HeaderEdit
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L110" />
+
+```rust
+pub enum HeaderEdit {
+    Set { name: String, value: String },
+    Add { name: String, value: String },
+    Remove { name: String },
+}
+```
+
+An edit to a request's or response's headers.
+
+Implements `Clone`, `Debug`, `Eq`, `PartialEq`.
+
+#### HeaderEdit::Set
+
+Replaces every value of the header with this one.
+
+#### HeaderEdit::Add
+
+Adds a value, keeping those it has.
+
+#### HeaderEdit::name
+
+```rust
+pub fn name(&self) -> &str
+```
+
+### Hook
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L21" />
+
+```rust
+pub enum Hook {
+    Request,
+    RequestBody,
+    Response,
+    ResponseBody,
+    Complete,
+}
+```
+
+One of the points in a request's life a Middleware can be called at.
+
+Implements `Clone`, `Copy`, `Debug`, `Deserialize<'de>`, `Eq`, `From<Hook>`, `FromIterator<Hook>`, `Hash`, `PartialEq`, `Serialize`.
+
+#### Hook::Request
+
+Before the request is forwarded; may answer it instead.
+
+#### Hook::RequestBody
+
+Each chunk of the request body, observed.
+
+#### Hook::Response
+
+The response's header, before it is written to the client; may edit
+its headers.
+
+#### Hook::ResponseBody
+
+Each chunk of the response body, observed.
+
+#### Hook::Complete
+
+Once the request is done, off the request path.
+
+#### Hook::ALL
+
+```rust
+pub const ALL: [Hook; 5] = _;
+```
+
+#### Hook::name
+
+```rust
+pub fn name(self) -> &'static str
+```
+
+The hook's name, as the JSON spells it.
+
+### Match
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L196" />
+
+```rust
+pub enum Match {
+    All(Vec<Match>),
+    AnyOf(Vec<Match>),
+    Not(Box<Match>),
+    Service(Vec<String>),
+    Route(RouteMatch),
+    Method(Vec<String>),
+    Path(PathMatch),
+    Header(FieldMatch),
+    Query(FieldMatch),
+    Cookie(FieldMatch),
+}
+```
+
+A boolean expression over a routed request.
+
+In JSON, an object with one key naming the variant:
+
+- `{"all": [m, …]}`: every one matches; an empty list matches everything.
+- `{"anyOf": [m, …]}`: at least one matches; an empty list matches nothing.
+- `{"not": m}`
+- `{"service": ["users", …]}`: the request is for one of the services.
+- `{"route": {"method": "GET", "template": "/users/{id}"}}`: the request
+  matched the route with this template, answering this method when one is
+  given. Parameter names do not matter, as they do not to the router:
+  `/users/{userId}` names the same path.
+- `{"method": ["GET", …]}`
+- `{"path": p}`: see [`PathMatch`](#pathmatch).
+- `{"header": {"name": "authorization", "cond": c}}`, likewise `query`
+  and `cookie`: see [`Cond`](#cond).
+
+A method of `GET`, in `route` or `method`, also matches `HEAD` on a route
+that answers `GET`, where services answer `HEAD` with the `GET` handler.
+The Middleware still sees the method as sent.
+
+Implements `Clone`, `Debug`, `Deserialize<'de>`, `PartialEq`, `Serialize`.
+
+### OnError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/mod.rs#L207" />
+
+```rust
+pub enum OnError {
+    FailClosed,
+    FailOpen,
+}
+```
+
+What a Middleware's `request` hook failing does to the request.
+
+Implements `Clone`, `Copy`, `Debug`, `Default`, `Deserialize<'de>`, `Eq`, `PartialEq`, `Serialize`.
+
+#### OnError::FailClosed
+
+Refuse it: 503 for a timeout or an overload, 500 otherwise. What an
+authenticating Middleware needs, so its failure lets no one in.
+
+#### OnError::FailOpen
+
+Let it through, as if the hook had, untouched.
+
+### PathMatch
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L234" />
+
+```rust
+pub enum PathMatch {
+    Exact(String),
+    Prefix(String),
+    Glob(String),
+}
+```
+
+A condition on a request's path, with its segments percent-decoded, as
+the router matches it and services read it: `/a%3Ab` is `/a:b`. Write
+the pattern decoded too. An encoded slash never reaches it: the gateway
+refuses or normalizes it first according to its `paths` policy (ADR 0009).
+
+A trailing slash is ignored on both sides, as the router ignores it: a
+request for `/admin/` reaches the route `/admin` does, so a match for one
+must not miss the other.
+
+- `{"exact": "/healthz"}`
+- `{"prefix": "/admin"}`, by segment: `/admin` and `/admin/users`, not
+  `/administrators`.
+- `{"glob": "/users/*/posts/**"}`: `*` is one segment, `**` any number of
+  them, none included. A wildcard is a whole segment.
+
+Implements `Clone`, `Debug`, `Deserialize<'de>`, `Eq`, `PartialEq`, `Serialize`.
+
+## Traits
+
+### Middleware
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/mod.rs#L160" />
+
+```rust
+pub trait Middleware: Send + Sync + 'static {
+    fn on_request<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        req: &'life1 RequestView,
+    ) -> ::core::pin::Pin<Box<dyn ::core::future::Future<Output = Result<Decision, HookError>> + ::core::marker::Send + 'async_trait>>
+    where
+        Self: 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    { ... }
+    fn on_response<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        req: RequestId,
+        resp: &'life1 ResponseView,
+    ) -> ::core::pin::Pin<Box<dyn ::core::future::Future<Output = Result<Vec<HeaderEdit>, HookError>> + ::core::marker::Send + 'async_trait>>
+    where
+        Self: 'async_trait,
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    { ... }
+    fn on_request_body(&self, req: RequestId, chunk: &Bytes, end: bool) { ... }
+    fn on_response_body(&self, req: RequestId, chunk: &Bytes, end: bool) { ... }
+    fn on_complete(&self, done: &Completed) { ... }
+    fn on_finish(&self, req: RequestId) { ... }
+}
+```
+
+Application code a gateway runs on the requests it matches.
+
+Only the hooks in its `Interest::hooks` are ever called; the others may
+be left to their defaults. Per-request state is the implementation's to
+keep, keyed by [`RequestId`](#requestid): [`Self::on_finish`](#middlewareon_finish) says when to drop it.
+
+#### Middleware::on_request
+
+```rust
+fn on_request<'life0, 'life1, 'async_trait>(
+    &'life0 self,
+    req: &'life1 RequestView,
+) -> ::core::pin::Pin<Box<dyn ::core::future::Future<Output = Result<Decision, HookError>> + ::core::marker::Send + 'async_trait>>
+where
+    Self: 'async_trait,
+    'life0: 'async_trait,
+    'life1: 'async_trait,
+{ ... }
+```
+
+Before the request is forwarded: let it through, edited, or answer it.
+
+An `Err` is a failure, handled by the Middleware's [`OnError`](#onerror); it is
+never how a request is refused, which is [`Decision::Respond`](#decisionrespond).
+
+#### Middleware::on_response
+
+```rust
+fn on_response<'life0, 'life1, 'async_trait>(
+    &'life0 self,
+    req: RequestId,
+    resp: &'life1 ResponseView,
+) -> ::core::pin::Pin<Box<dyn ::core::future::Future<Output = Result<Vec<HeaderEdit>, HookError>> + ::core::marker::Send + 'async_trait>>
+where
+    Self: 'async_trait,
+    'life0: 'async_trait,
+    'life1: 'async_trait,
+{ ... }
+```
+
+The response's header, before it is written: edits to its headers.
+An `Err` drops them, and is logged.
+
+#### Middleware::on_request_body
+
+```rust
+fn on_request_body(&self, req: RequestId, chunk: &Bytes, end: bool) { ... }
+```
+
+A chunk of the request body; `end` with the last. Called on the
+request path, so it must not block: a binding enqueues it.
+
+#### Middleware::on_response_body
+
+```rust
+fn on_response_body(&self, req: RequestId, chunk: &Bytes, end: bool) { ... }
+```
+
+A chunk of the response body, as [`Self::on_request_body`](#middlewareon_request_body).
+
+#### Middleware::on_complete
+
+```rust
+fn on_complete(&self, done: &Completed) { ... }
+```
+
+The request is done. Called from the `CompleteQueue`'s worker, off
+the request path, but one call at a time: it must not block either.
+
+#### Middleware::on_finish
+
+```rust
+fn on_finish(&self, req: RequestId) { ... }
+```
+
+Called last for a request, once, if any other hook was called for it.
+
+### ContinueExt
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L420" />
+
+```rust
+pub trait ContinueExt: Sized {
+    fn set_header(self, name: impl Into<String>, value: impl Into<String>) -> Self;
+    fn add_header(self, name: impl Into<String>, value: impl Into<String>) -> Self;
+    fn del_header(self, name: impl Into<String>) -> Self;
+    fn attribute(self, key: impl Into<String>, value: impl Into<AttributeValue>) -> Self;
+    fn skip(self, hooks: Hooks) -> Self;
+    fn set_field<T: Serialize + DeserializeOwned>(
+        self,
+        field: &Field<T>,
+        value: &T,
+    ) -> Result<Self, HookError>;
+    fn unset_field<T>(self, field: &Field<T>) -> Self;
+}
+```
+
+Builder methods chained onto [`proceed`](#proceed) to modify a forwarded request.
+
+#### ContinueExt::set_header
+
+```rust
+fn set_header(self, name: impl Into<String>, value: impl Into<String>) -> Self;
+```
+
+Sets request header `name` to `value` (replacing any existing values) for
+downstream middleware and the target service.
+
+Attempting to modify protected Encore headers (`x-encore-*`, trace
+context), framing headers, or CORS headers fails the hook.
+
+#### ContinueExt::add_header
+
+```rust
+fn add_header(self, name: impl Into<String>, value: impl Into<String>) -> Self;
+```
+
+Appends `value` to request header `name`, preserving any existing values.
+
+#### ContinueExt::del_header
+
+```rust
+fn del_header(self, name: impl Into<String>) -> Self;
+```
+
+Removes request header `name`.
+
+#### ContinueExt::attribute
+
+```rust
+fn attribute(self, key: impl Into<String>, value: impl Into<AttributeValue>) -> Self;
+```
+
+Attaches an attribute to the gateway's request span (for example, a user
+or tenant ID for searching traces). Never include secrets.
+
+#### ContinueExt::skip
+
+```rust
+fn skip(self, hooks: Hooks) -> Self;
+```
+
+Skips the specified later `hooks` of this middleware for the current
+request (for example, skipping `on_response` when no session exists).
+
+#### ContinueExt::set_field
+
+```rust
+fn set_field<T: Serialize + DeserializeOwned>(
+    self,
+    field: &Field<T>,
+    value: &T,
+) -> Result<Self, HookError>;
+```
+
+Sets a Request Context `field` to `value` for the forwarded request.
+
+Downstream middleware, the target service, and any services called with
+the request context can read the value via [`Field::get`](/rs/runtime/reqctx#fieldget).
+
+The field takes effect once `on_request` returns. Outbound calls made
+inside `on_request` itself still see the incoming context unless wrapped
+in [`Field::scope`](/rs/runtime/reqctx#fieldscope).
+
+##### Errors
+
+Returns a [`HookError`](#hookerror) if `value` fails to serialize, exceeds the
+per-field encoded size limit (4 KiB, or 1 KiB for fields declared with
+[`Field::pubsub`](/rs/runtime/reqctx#fieldpubsub)), or causes the total encoded Request Context to exceed
+8 KiB.
+
+#### ContinueExt::unset_field
+
+```rust
+fn unset_field<T>(self, field: &Field<T>) -> Self;
+```
+
+Clears a Request Context `field` for the forwarded request (such as one
+set by earlier middleware).
+
+### RequestExt
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L541" />
+
+```rust
+pub trait RequestExt {
+    fn header(&self, name: &str) -> Option<&str>;
+    fn header_values(&self, name: &str) -> Vec<&str>;
+    fn query(&self, name: &str) -> Option<&str>;
+    fn query_values(&self, name: &str) -> Vec<&str>;
+    fn cookie(&self, name: &str) -> Option<&str>;
+    fn path_param(&self, name: &str) -> Option<&str>;
+}
+```
+
+Extension methods for inspecting an incoming request in middleware hooks.
+
+#### RequestExt::header
+
+```rust
+fn header(&self, name: &str) -> Option<&str>;
+```
+
+Returns the first value of header `name` (case-insensitive), including
+edits made by earlier middleware.
+
+#### RequestExt::header_values
+
+```rust
+fn header_values(&self, name: &str) -> Vec<&str>;
+```
+
+Returns all values of header `name` (case-insensitive) in order.
+
+#### RequestExt::query
+
+```rust
+fn query(&self, name: &str) -> Option<&str>;
+```
+
+Returns the first percent-decoded value of query parameter `name`.
+
+#### RequestExt::query_values
+
+```rust
+fn query_values(&self, name: &str) -> Vec<&str>;
+```
+
+Returns all percent-decoded values of query parameter `name` in order.
+
+#### RequestExt::cookie
+
+```rust
+fn cookie(&self, name: &str) -> Option<&str>;
+```
+
+Returns the value of cookie `name`, parsed from `Cookie` headers as left
+by earlier middleware.
+
+#### RequestExt::path_param
+
+```rust
+fn path_param(&self, name: &str) -> Option<&str>;
+```
+
+Returns route path parameter `name` (not percent-decoded).
+
+### ResponseExt
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L597" />
+
+```rust
+pub trait ResponseExt {
+    fn header(&self, name: &str) -> Option<&str>;
+    fn header_values(&self, name: &str) -> Vec<&str>;
+}
+```
+
+Extension methods for inspecting a response in `on_response`.
+
+#### ResponseExt::header
+
+```rust
+fn header(&self, name: &str) -> Option<&str>;
+```
+
+Returns the first value of header `name` (case-insensitive), including
+edits made by downstream middleware.
+
+#### ResponseExt::header_values
+
+```rust
+fn header_values(&self, name: &str) -> Vec<&str>;
+```
+
+Returns all values of header `name` (case-insensitive) in order.
+
+## Functions
+
+### cookies
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/predicate.rs#L612" />
+
+```rust
+pub fn cookies(value: &str) -> impl Iterator<Item = (&str, &str)>
+```
+
+The cookies of one `Cookie` header's value, as `parse_cookies` takes
+them: for a binding that reads cookies from the headers it was shown.
+
+### register
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L177" />
+
+```rust
+pub fn register(name: impl Into<String>, hooks: Hooks, handler: impl Middleware) -> Registration
+```
+
+Registers `handler` under `name` for the specified `hooks` (for example,
+`Hooks::REQUEST | Hooks::COMPLETE`).
+
+The handler is only invoked for the hooks listed here. `name` must be
+kebab-case and unique within the gateway; it identifies the middleware in
+logs, traces, and [`Completed::rejected_by`](#completedrejected_by).
+
+### proceed
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L376" />
+
+```rust
+pub fn proceed() -> Continue
+```
+
+Starts a [`Continue`](#continue) decision that lets the request proceed.
+
+Chain [`ContinueExt`](#continueext) methods to modify headers, attributes, or Request
+Context fields, then convert into a [`Decision`](#decision) with `.into()`.
+
+### reject
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L386" />
+
+```rust
+pub fn reject(code: crate::ErrCode, message: impl Into<String>) -> Decision
+```
+
+Rejects the request with an Encore error using `code` and `message`.
+
+The HTTP status code is derived from `code` (for example, 401 for
+`ErrCode::Unauthenticated`, 403 for `ErrCode::PermissionDenied`, and 429
+for `ErrCode::ResourceExhausted`), and Encore clients decode the response
+as a structured error.
+
+### respond
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L398" />
+
+```rust
+pub fn respond<K, V>(
+    status: u16,
+    headers: impl IntoIterator<Item = (K, V)>,
+    body: impl Into<bytes::Bytes>,
+) -> Decision
+where
+    K: Into<String>,
+    V: Into<String>,
+```
+
+Responds directly to the client with the given `status`, `headers`, and
+`body` (for example, a login redirect:
+`respond(302, [("location", "/login")], "")`).
+
+### serve
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L836" />
+
+```rust
+pub async fn serve(middleware: impl IntoIterator<Item = Registration>) -> Result<(), Error>
+```
+
+Serves the gateway hosted by this service with `middleware` applied in order,
+running until Encore initiates graceful shutdown.
+
+Call this at the end of `main` instead of starting an HTTP server. When
+shutdown begins (on the first `SIGTERM`), the gateway stops accepting new
+requests, finishes in-flight requests, and runs remaining `on_complete`
+hooks before closing infrastructure clients; a second `SIGTERM` aborts
+draining. Returns once the gateway has stopped.
+
+#### Errors
+
+Returns an error if:
+- the process was not launched as an Encore gateway program (e.g. via
+  `encore run`),
+- a middleware registration is invalid (such as a non-kebab-case or
+  duplicate name, no hooks enabled, or an invalid regex),
+- the gateway is already being served in this process, or
+- serving fails after startup.
+
+If `serve` fails before the gateway starts, it may be called again.
+
+## Constants
+
+### REJECTED_BY_GATEWAY
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L276" />
+
+```rust
+pub const REJECTED_BY_GATEWAY: &str = "gateway";
+```
+
+What [`Completed::rejected_by`](#completedrejected_by) names when the gateway answered.

@@ -1,0 +1,367 @@
+---
+title: "encore.storage.redis.list"
+toc: true
+---
+
+Redis list commands.
+
+Keys are strings without Encore prefixes. Values accept bytes, str, int, float,
+or
+RedisValue implementations; value reads default to bytes. Use command[T](...) to
+decode values as T. Custom encoding and decoding errors propagate to the caller.
+Repeated arguments are variadic. Individual commands document their reply
+shapes and any option-dependent behavior.
+
+## Classes
+
+### Interface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/list.py#L447" />
+
+```python
+class Interface(ReadOnlyInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Read and write commands.
+
+#### Interface.linsert
+
+```python
+async def linsert(self, key: str, position: str, pivot: Value, value: Value) -> int
+```
+
+Insert an element before or after the first matching pivot.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `position` (`str`): BEFORE or AFTER, case-insensitively, relative to the first
+  pivot.
+- `pivot` (`Value`): The existing element to encode and insert beside.
+- `value` (`Value`): The value to encode and store.
+
+**Returns**
+
+- `int`: The resulting length, zero if the key is missing, or -1 if the pivot
+  is missing.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.blpop
+
+```python
+@property
+def blpop(self) -> _BlpopCommand[bytes]
+```
+
+The callable BLPOP command (blocking pop from the head).
+
+Use `blpop[T](...)` to select the decoded value type.
+
+#### Interface.brpop
+
+```python
+@property
+def brpop(self) -> _BrpopCommand[bytes]
+```
+
+The callable BRPOP command (blocking pop from the tail).
+
+#### Interface.blmove
+
+```python
+@property
+def blmove(self) -> _BlmoveCommand[bytes]
+```
+
+The callable BLMOVE command (blocking `LMOVE`).
+
+#### Interface.blmpop
+
+```python
+@property
+def blmpop(self) -> _BlmpopCommand[bytes]
+```
+
+The callable BLMPOP command (blocking pop of multiple elements).
+
+#### Interface.lmove
+
+```python
+@property
+def lmove(self) -> _LmoveCommand[bytes]
+```
+
+The callable LMOVE command.
+
+Use lmove[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### Interface.lpop
+
+```python
+@property
+def lpop(self) -> _LpopCommand[bytes]
+```
+
+The callable LPOP command.
+
+Use lpop[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### Interface.lpush
+
+```python
+async def lpush(self, key: str, value: Value, *values: Value) -> int
+```
+
+Push values onto the head of a list, creating it if needed.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `value` (`Value`): The first value to encode and push.
+- `*values` (`Value`): Additional values to encode, in order.
+
+**Returns**
+
+- `int`: The resulting list length. Values are pushed in input order, so the
+  last supplied value becomes the head.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.lpushx
+
+```python
+async def lpushx(self, key: str, value: Value, *values: Value) -> int
+```
+
+Push values onto the head of an existing list.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `value` (`Value`): The first value to encode and push.
+- `*values` (`Value`): Additional values to encode, in order.
+
+**Returns**
+
+- `int`: The resulting length, or zero if the key is missing. The last
+  supplied value becomes the head.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.lrem
+
+```python
+async def lrem(self, key: str, count: int, value: Value) -> int
+```
+
+Remove matching values from a list.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `count` (`int`): Remove up to count matches from the head if positive,
+  abs(count) from the tail if negative, or all matches if zero.
+- `value` (`Value`): The value to encode and remove.
+
+**Returns**
+
+- `int`: The number of elements removed.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.lset
+
+```python
+async def lset(self, key: str, index: int, value: Value) -> None
+```
+
+Replace the element at a list index.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `index` (`int`): The zero-based index; negative values count from the end.
+- `value` (`Value`): The value to encode and store.
+
+**Raises**
+
+- `EncoreError`: The key is missing, the index is out of range, or Redis
+  rejects the command or the request fails.
+
+#### Interface.ltrim
+
+```python
+async def ltrim(self, key: str, start: int, stop: int) -> None
+```
+
+Keep only an inclusive range of list elements.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `start` (`int`): The inclusive starting index; negative values count from the
+  end.
+- `stop` (`int`): The inclusive ending index; negative values count from the
+  end.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.rpop
+
+```python
+@property
+def rpop(self) -> _RpopCommand[bytes]
+```
+
+The callable RPOP command.
+
+Use rpop[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### Interface.rpush
+
+```python
+async def rpush(self, key: str, value: Value, *values: Value) -> int
+```
+
+Push values onto the tail of a list, creating it if needed.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `value` (`Value`): The first value to encode and push.
+- `*values` (`Value`): Additional values to encode, in order.
+
+**Returns**
+
+- `int`: The resulting list length. Values retain their input order.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.rpushx
+
+```python
+async def rpushx(self, key: str, value: Value, *values: Value) -> int
+```
+
+Push values onto the tail of an existing list.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `value` (`Value`): The first value to encode and push.
+- `*values` (`Value`): Additional values to encode, in order.
+
+**Returns**
+
+- `int`: The resulting length, or zero if the key is missing. Values retain
+  their input order.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+### ReadOnlyInterface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/list.py#L374" />
+
+```python
+class ReadOnlyInterface(CommandInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Commands available through a read-only database handle.
+
+#### ReadOnlyInterface.lindex
+
+```python
+@property
+def lindex(self) -> _LindexCommand[bytes]
+```
+
+The callable LINDEX command.
+
+Use lindex[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.llen
+
+```python
+async def llen(self, key: str) -> int
+```
+
+Return the number of elements in a list.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `int`: The list length, or zero if the key does not exist.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.lpos
+
+```python
+async def lpos(
+    self,
+    key: str,
+    element: Value,
+    *,
+    rank: int | None = None,
+    count: int | None = None,
+    maxlen: int | None = None,
+) -> int | list[int] | None
+```
+
+Find the positions of matching elements in a list.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `element` (`Value`): The element to encode and find.
+- `rank` (`int | None`): Which match to start with, starting at one. Negative ranks
+  search from the tail; zero is invalid.
+- `count` (`int | None`): The maximum number of positions to return; zero returns all
+  matches. None returns a single position.
+- `maxlen` (`int | None`): The maximum number of elements to inspect; zero means
+  unlimited.
+
+**Returns**
+
+- `int | list[int] | None`: Without count, the matching index or None. With count, a list of
+  indices, empty if nothing matches.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.lrange
+
+```python
+@property
+def lrange(self) -> _LrangeCommand[bytes]
+```
+
+The callable LRANGE command.
+
+Use lrange[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.

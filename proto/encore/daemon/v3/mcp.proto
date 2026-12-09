@@ -1,0 +1,107 @@
+syntax = "proto3";
+
+package encore.daemon.v3;
+
+import "encore/daemon/v3/common.proto";
+
+// McpClients are the MCP clients that have used the daemon's MCP endpoints:
+// agents' hosts, such as Claude Code or Cursor. Each is known by what it calls
+// itself, which is not checked: the endpoints take no credential, as the API
+// takes none. This is a record of who has been here, not of who may come.
+service McpClients {
+  // List lists the clients, the most recently seen first.
+  rpc List(ListMcpClientsRequest) returns (ListMcpClientsResponse);
+  // ListToolCalls lists the tools the clients called about one workspace, the
+  // most recent first. Only the latest 200 of a workspace are kept.
+  rpc ListToolCalls(ListMcpToolCallsRequest) returns (ListMcpToolCallsResponse);
+  // RecordPlatformToolCall records a call `encore mcp` made of an Encore
+  // Platform tool, which the daemon's MCP endpoint does not see. It is about
+  // the app its `app_slug` names, and is recorded for every workspace of the
+  // app on this machine linked to it. A call about no such app is not
+  // recorded.
+  rpc RecordPlatformToolCall(RecordPlatformToolCallRequest) returns (RecordPlatformToolCallResponse);
+}
+
+message ListMcpClientsRequest {
+  // Only the clients of this workspace. Unset: of every workspace.
+  WorkspaceRef workspace = 1;
+}
+
+message ListMcpClientsResponse {
+  repeated McpClient clients = 1;
+}
+
+// McpClient is one client, as it has used one workspace.
+message McpClient {
+  // What it calls itself ("claude-code"), and its version, as last seen.
+  string name = 1;
+  string version = 2;
+  // The workspace it used, as Workspace.ref names it: "<app-id>#<name>", or
+  // "<app-id>" for the `default` workspace.
+  string workspace = 3;
+  uint64 first_seen_unix_ms = 4;
+  // To the minute.
+  uint64 last_seen_unix_ms = 5;
+}
+
+message ListMcpToolCallsRequest {
+  WorkspaceRef workspace = 1;
+  // At most this many. Unset: 50.
+  uint32 limit = 2;
+}
+
+message ListMcpToolCallsResponse {
+  repeated McpToolCall calls = 1;
+}
+
+// McpToolCall is one call of a tool about a workspace: one whose `app`
+// argument is in it.
+message McpToolCall {
+  // Increases with each call, so a client can tell the new ones.
+  uint64 id = 1;
+  // What the client that called it calls itself ("claude-code"); empty when
+  // it didn't say.
+  string client = 2;
+  // The tool's name ("call", "postgres_query").
+  string tool = 3;
+  // What it was called with, as a JSON object: without `app`, which every
+  // tool takes (`app_slug`, a Platform tool's), and without what a tool
+  // writes (a secret's value, an object's contents). Strings are cut short.
+  string arguments = 4;
+  uint64 started_unix_ms = 5;
+  uint64 duration_ms = 6;
+  // Whether the tool answered with an error: for a Platform tool, also when
+  // it needed the developer's consent (`login_required`) or was refused
+  // (`permission_denied`).
+  bool failed = 7;
+  // Whether it is an Encore Platform tool, which `encore mcp` called about
+  // the workspace's linked app rather than about the workspace: `tool` is the
+  // Platform's name of it ("rollout_list"), without the `cloud_` prefix an
+  // agent may know it by, and the call is recorded for every workspace of
+  // the app.
+  bool platform = 8;
+}
+
+message RecordPlatformToolCallRequest {
+  // What the client that called it calls itself ("claude-code"); empty when
+  // it didn't say.
+  string client = 1;
+  // The tool's name, as the Platform names it ("rollout_list").
+  string tool = 2;
+  // The app it is about: its Encore Cloud id ("shop-a4b2"), the call's
+  // `app_slug` argument.
+  string app_slug = 3;
+  // What it was called with, as a JSON object. It is kept shortened, as a
+  // local tool's arguments are (see McpToolCall.arguments).
+  string arguments = 4;
+  uint64 started_unix_ms = 5;
+  uint64 duration_ms = 6;
+  // Whether it answered with an error.
+  bool failed = 7;
+}
+
+message RecordPlatformToolCallResponse {
+  // How many workspaces it was recorded for: none when no app on this
+  // machine is linked to `app_slug`.
+  uint32 workspaces = 1;
+}

@@ -1,0 +1,470 @@
+---
+title: "encore.storage.redis.sorted_set"
+toc: true
+---
+
+Redis sorted set commands.
+
+Keys are strings without Encore prefixes. Values accept bytes, str, int, float,
+or
+RedisValue implementations; value reads default to bytes. Use command[T](...) to
+decode values as T. Custom encoding and decoding errors propagate to the caller.
+Repeated arguments are variadic. Individual commands document their reply
+shapes and any option-dependent behavior.
+
+## Classes
+
+### Interface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/sorted_set.py#L631" />
+
+```python
+class Interface(ReadOnlyInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Read and write commands.
+
+#### Interface.bzpopmin
+
+```python
+@property
+def bzpopmin(self) -> _BzpopminCommand[bytes]
+```
+
+The callable BZPOPMIN command (blocking pop of the lowest-scored member).
+
+Use `bzpopmin[T](...)` to select the decoded member type.
+
+#### Interface.bzpopmax
+
+```python
+@property
+def bzpopmax(self) -> _BzpopmaxCommand[bytes]
+```
+
+The callable BZPOPMAX command (blocking pop of the highest-scored member).
+
+#### Interface.bzmpop
+
+```python
+@property
+def bzmpop(self) -> _BzmpopCommand[bytes]
+```
+
+The callable BZMPOP command (blocking pop of multiple members).
+
+#### Interface.zadd
+
+```python
+async def zadd(
+    self,
+    key: str,
+    item: tuple[float, Value],
+    *items: tuple[float, Value],
+    nx: bool = False,
+    xx: bool = False,
+    gt: bool = False,
+    lt: bool = False,
+    ch: bool = False,
+) -> int
+```
+
+Add members or update their scores in a sorted set.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `item` (`tuple[float, Value]`): The first (score, member) pair.
+- `*items` (`tuple[float, Value]`): Additional tuples of the same shape, in order.
+- `nx` (`bool`): Only add new entries; mutually exclusive with xx.
+- `xx` (`bool`): Only update existing entries; mutually exclusive with nx.
+- `gt` (`bool`): Only update existing scores when the new score is greater;
+  incompatible with lt and nx. New members are still added unless
+  xx=True.
+- `lt` (`bool`): Only update existing scores when the new score is smaller;
+  incompatible with gt and nx. New members are still added unless
+  xx=True.
+- `ch` (`bool`): Whether to count changed existing members as well as new
+  members.
+
+**Returns**
+
+- `int`: The number of new members, or the number of added and changed
+  members when ch=True.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.zincrby
+
+```python
+async def zincrby(self, key: str, amount: float, member: Value) -> float
+```
+
+Increment a member's score, starting from zero if missing.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `amount` (`float`): The amount to add; negative values subtract.
+- `member` (`Value`): The member to encode.
+
+**Returns**
+
+- `float`: The resulting score as a float.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.zinterstore
+
+```python
+async def zinterstore(
+    self,
+    destination: str,
+    key: str,
+    *keys: str,
+    weights: Sequence[float] | None = None,
+    aggregate: str | None = None,
+) -> int
+```
+
+Store the weighted intersection of sorted sets.
+
+**Args**
+
+- `destination` (`str`): The destination key, without an Encore key prefix.
+- `key` (`str`): The first database key, without an Encore prefix.
+- `*keys` (`str`): Additional database keys, without Encore prefixes.
+- `weights` (`Sequence[float] | None`): One score multiplier per source key, or None to use one for
+  each.
+- `aggregate` (`str | None`): The case-insensitive score aggregation: SUM, MIN, or MAX.
+  Defaults to SUM.
+
+**Returns**
+
+- `int`: The number of members stored, replacing the destination's previous
+  value.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.zpopmax
+
+```python
+@property
+def zpopmax(self) -> _ZpopmaxCommand[bytes]
+```
+
+The callable ZPOPMAX command.
+
+Use zpopmax[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### Interface.zpopmin
+
+```python
+@property
+def zpopmin(self) -> _ZpopminCommand[bytes]
+```
+
+The callable ZPOPMIN command.
+
+Use zpopmin[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### Interface.zrem
+
+```python
+async def zrem(self, key: str, member: Value, *members: Value) -> int
+```
+
+Remove members from a sorted set.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `member` (`Value`): The first member to encode.
+- `*members` (`Value`): Additional members to encode, in order.
+
+**Returns**
+
+- `int`: The number of members removed; absent members are ignored.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.zremrangebyrank
+
+```python
+async def zremrangebyrank(self, key: str, start: int, stop: int) -> int
+```
+
+Remove members within an inclusive rank range.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `start` (`int`): The inclusive starting index; negative values count from the
+  end.
+- `stop` (`int`): The inclusive ending index; negative values count from the
+  end.
+
+**Returns**
+
+- `int`: The number of members removed.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.zremrangebyscore
+
+```python
+async def zremrangebyscore(self, key: str, minimum: str, maximum: str) -> int
+```
+
+Remove members within a score range.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `minimum` (`str`): The lower score bound as a string; prefix with "(" to
+  exclude it. Use "-inf" for no lower bound.
+- `maximum` (`str`): The upper score bound as a string; prefix with "(" to
+  exclude it. Use "+inf" for no upper bound.
+
+**Returns**
+
+- `int`: The number of members removed.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### Interface.zunionstore
+
+```python
+async def zunionstore(
+    self,
+    destination: str,
+    key: str,
+    *keys: str,
+    weights: Sequence[float] | None = None,
+    aggregate: str | None = None,
+) -> int
+```
+
+Store the weighted union of sorted sets.
+
+**Args**
+
+- `destination` (`str`): The destination key, without an Encore key prefix.
+- `key` (`str`): The first database key, without an Encore prefix.
+- `*keys` (`str`): Additional database keys, without Encore prefixes.
+- `weights` (`Sequence[float] | None`): One score multiplier per source key, or None to use one for
+  each.
+- `aggregate` (`str | None`): The case-insensitive score aggregation: SUM, MIN, or MAX.
+  Defaults to SUM.
+
+**Returns**
+
+- `int`: The number of members stored, replacing the destination's previous
+  value.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+### ReadOnlyInterface
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/sorted_set.py#L488" />
+
+```python
+class ReadOnlyInterface(CommandInterface):
+    def __init__(self, get_handle: Callable[[], _native.RedisDatabase]) -> None: ...
+```
+
+Commands available through a read-only database handle.
+
+#### ReadOnlyInterface.zscan_iter
+
+```python
+@property
+def zscan_iter(self) -> ScanIter[bytes]
+```
+
+Iterate over `(member, score)` pairs in a sorted set using `ZSCAN`.
+
+Call as `zscan_iter(key, *, pattern=None, count=None)`, or
+`zscan_iter[T](...)` to decode members as `T`.
+
+#### ReadOnlyInterface.zcard
+
+```python
+async def zcard(self, key: str) -> int
+```
+
+Return the number of members in a sorted set.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+
+**Returns**
+
+- `int`: The set size, or zero if the key does not exist.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.zcount
+
+```python
+async def zcount(self, key: str, minimum: str, maximum: str) -> int
+```
+
+Count members within a score range.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `minimum` (`str`): The lower score bound as a string; prefix with "(" to
+  exclude it. Use "-inf" for no lower bound.
+- `maximum` (`str`): The upper score bound as a string; prefix with "(" to
+  exclude it. Use "+inf" for no upper bound.
+
+**Returns**
+
+- `int`: The number of members whose scores fall within the bounds.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.zrandmember
+
+```python
+@property
+def zrandmember(self) -> _ZrandmemberCommand[bytes]
+```
+
+The callable ZRANDMEMBER command.
+
+Use zrandmember[T](...) to select the decoded value type. Plain calls
+keep stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.zrange
+
+```python
+@property
+def zrange(self) -> _ZrangeCommand[bytes]
+```
+
+The callable ZRANGE command.
+
+Use zrange[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.zrangebyscore
+
+```python
+@property
+def zrangebyscore(self) -> _ZrangebyscoreCommand[bytes]
+```
+
+The callable ZRANGEBYSCORE command.
+
+Use zrangebyscore[T](...) to select the decoded value type. Plain calls
+keep stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.zrank
+
+```python
+async def zrank(self, key: str, member: Value) -> Optional[int]
+```
+
+Return a member's rank in ascending score order.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `member` (`Value`): The member to encode.
+
+**Returns**
+
+- `Optional[int]`: The zero-based rank, or None if the key or member is missing.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.zrevrange
+
+```python
+@property
+def zrevrange(self) -> _ZrevrangeCommand[bytes]
+```
+
+The callable ZREVRANGE command.
+
+Use zrevrange[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.zrevrank
+
+```python
+async def zrevrank(self, key: str, member: Value) -> Optional[int]
+```
+
+Return a member's rank in descending score order.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `member` (`Value`): The member to encode.
+
+**Returns**
+
+- `Optional[int]`: The zero-based rank, or None if the key or member is missing.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.
+
+#### ReadOnlyInterface.zscan
+
+```python
+@property
+def zscan(self) -> _ZscanCommand[bytes]
+```
+
+The callable ZSCAN command.
+
+Use zscan[T](...) to select the decoded value type. Plain calls keep
+stored values as bytes; keys and command metadata are unchanged.
+
+#### ReadOnlyInterface.zscore
+
+```python
+async def zscore(self, key: str, member: Value) -> Optional[float]
+```
+
+Return a sorted-set member's score.
+
+**Args**
+
+- `key` (`str`): The database key, without an Encore key prefix.
+- `member` (`Value`): The member to encode.
+
+**Returns**
+
+- `Optional[float]`: The score as a float, or None if the key or member is missing.
+
+**Raises**
+
+- `EncoreError`: Redis rejects the command or the request fails.

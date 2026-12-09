@@ -1,0 +1,265 @@
+syntax = "proto3";
+
+package encore.parser.schema.v2;
+
+option go_package = "encr.dev/proto/encore/parser/schema/v2";
+
+// Schema represents a type definition.
+message Schema {
+  oneof schema {
+    // Primitive types.
+    String string = 1;
+    Bool bool = 2;
+    Int int = 3;
+    Float float = 4;
+    Bytes bytes = 5;
+    Any any = 6;
+    Null null = 7;
+    Decimal decimal = 8;
+
+    // Composite types.
+    Struct struct = 9; // Struct with named fields.
+    Array array = 10; // Ordered list of elements.
+    Map map = 11; // Key-value map.
+
+    // Combinator.
+    AnyOf any_of = 12; // At least one sub-schema must match.
+
+    // Reference to a named TypeDef.
+    Ref ref = 13;
+
+    // Literal constant value.
+    Literal literal = 14;
+
+    // Reference to a type parameter on the containing TypeDef.
+    // The value is the index into the TypeDef's type_params list.
+    uint32 type_param_ref = 15;
+  }
+
+  // Description of this schema.
+  string description = 20;
+
+  // If true, null is also a valid value in addition to the base schema.
+  bool nullable = 21;
+
+  // Value constraints beyond the type itself (e.g. Encore.ts's
+  // `encore.dev/validate` markers), enforced by the runtime when
+  // decoding requests. Unset means no constraints.
+  optional ValidationExpr validation = 22;
+
+  // Redact this value from captured payloads.
+  bool sensitive = 23;
+}
+
+// ValidationExpr is a boolean combination of validation rules.
+message ValidationExpr {
+  oneof expr {
+    ValidationRule rule = 1;
+    And and = 2;
+    Or or = 3;
+  }
+
+  message And {
+    repeated ValidationExpr exprs = 1;
+  }
+
+  message Or {
+    repeated ValidationExpr exprs = 1;
+  }
+}
+
+// ValidationRule is a single value constraint.
+message ValidationRule {
+  oneof rule {
+    // For strings: length bounds (in characters).
+    // For arrays: element-count bounds.
+    uint64 min_len = 1;
+    uint64 max_len = 2;
+    // For numbers: value bounds.
+    double min_val = 3;
+    double max_val = 4;
+    // For strings.
+    string starts_with = 5;
+    string ends_with = 6;
+    string matches_regexp = 7;
+    Is is = 8;
+  }
+
+  enum Is {
+    UNKNOWN = 0;
+    EMAIL = 1;
+    URL = 2;
+  }
+}
+
+// --- Primitive types ---
+
+message String {
+  Format format = 1;
+
+  enum Format {
+    PLAIN = 0;
+    UUID = 1;
+    DATE_TIME = 2;
+    USER_ID = 3;
+  }
+}
+
+message Bool {}
+
+message Int {
+  IntWidth width = 1;
+  bool unsigned = 2;
+  // Whether the number travels inside a JSON string ("123"), as a Go field
+  // tagged `json:",string"` does. In JSON Schema: a string whose pattern is
+  // JSON's integer grammar.
+  bool stringified = 3;
+
+  enum IntWidth {
+    WIDTH_64 = 0;
+    WIDTH_32 = 1;
+    WIDTH_16 = 2;
+    WIDTH_8 = 3;
+  }
+}
+
+message Float {
+  FloatWidth width = 1;
+  // As Int.stringified: a string whose pattern is JSON's number grammar.
+  bool stringified = 2;
+
+  enum FloatWidth {
+    WIDTH_64 = 0;
+    WIDTH_32 = 1;
+  }
+}
+
+// Binary data as base64 text (RFC 4648, section 4). In JSON Schema: a string
+// with `contentEncoding: base64`.
+message Bytes {
+  // The exact number of bytes, when fixed (a Go [N]byte). In JSON Schema:
+  // minLength and maxLength of its base64 text, 4 * ceil(length / 3).
+  optional uint64 length = 1;
+}
+
+message Any {}
+
+message Null {}
+
+message Decimal {}
+
+// --- Named type definitions ---
+
+// TypeDef is a named type definition.
+message TypeDef {
+  // Unique identifier within the service scope.
+  uint32 id = 1;
+
+  // Type name (e.g. "User", "CreateRequest").
+  string name = 2;
+
+  // The type definition.
+  Schema schema = 3;
+
+  // Generic type parameters. Empty for non-generic types.
+  repeated TypeParam type_params = 4;
+
+  // Documentation.
+  string doc = 5;
+}
+
+// TypeParam represents a generic type parameter on a TypeDef.
+message TypeParam {
+  string name = 1; // e.g. "T", "K", "V"
+}
+
+// Ref references a named TypeDef by ID, with optional type arguments for generics.
+message Ref {
+  // The TypeDef.id being referenced.
+  uint32 type_id = 1;
+
+  // Type arguments for generic instantiation.
+  // Count must match the referenced TypeDef's type_params.
+  repeated Schema type_args = 2;
+}
+
+// --- Composite types ---
+
+// Struct is a struct with named fields.
+message Struct {
+  repeated Field fields = 1;
+
+  // Whether fields beyond those listed are permitted.
+  bool additional_properties = 2;
+
+  // The schema of every member beyond those listed, when they are permitted
+  // and described: a Go struct's embedded fallback (`map[string]T`, or
+  // `jsontext.Value` for any value). In JSON Schema: additionalProperties.
+  optional Schema additional = 3;
+}
+
+// Field represents a field within a Struct.
+message Field {
+  // The wire name.
+  string name = 1;
+
+  // The field's type.
+  Schema schema = 2;
+
+  // Whether this field is optional. If false, it is required.
+  bool optional = 3;
+
+  // The source field name, when it differs from the wire name.
+  optional string src_name = 4;
+}
+
+// Array is an ordered list of elements.
+message Array {
+  Schema items = 1;
+  // The exact number of elements, when fixed (a Go array). In JSON Schema:
+  // minItems and maxItems.
+  optional uint64 length = 2;
+}
+
+// Map is a key-value map.
+message Map {
+  Schema key = 1;
+  Schema value = 2;
+}
+
+// AnyOf: at least one of the sub-schemas must match.
+message AnyOf {
+  repeated Schema schemas = 1;
+}
+
+// Literal represents a constant value.
+message Literal {
+  oneof value {
+    string str = 1;
+    bool boolean = 2;
+    int64 int = 3;
+    double float = 4;
+  }
+}
+
+// ScrubPath is a path into a payload data structure identifying a value to
+// scrub (e.g. redact from traces), as a sequence of field/map-key steps.
+message ScrubPath {
+  repeated ScrubEntry entries = 1;
+
+  message ScrubEntry {
+    oneof kind {
+      ObjectField object_field = 1;
+      MapKey map_key = 2;
+      MapValue map_value = 3;
+    }
+  }
+
+  message ObjectField {
+    string field_name = 1;
+    bool case_sensitive = 2;
+  }
+
+  message MapKey {}
+  message MapValue {}
+}

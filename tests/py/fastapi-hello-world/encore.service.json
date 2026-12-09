@@ -1,0 +1,8 @@
+{
+  "name": "fastapi-hello-world",
+  "lang": "python",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "fastapi_hello_world" }],
+    "expose": [{ "gateway": "api", "path": "/{*rest}" }]
+  }
+}

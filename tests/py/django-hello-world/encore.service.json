@@ -1,0 +1,8 @@
+{
+  "name": "django-hello-world",
+  "lang": "python",
+  "api": {
+    "specs": [{ "type": "http", "prefix": "/", "name": "django_hello_world" }],
+    "expose": [{ "gateway": "api", "path": "/{*rest}" }]
+  }
+}

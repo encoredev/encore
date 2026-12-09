@@ -1,0 +1,6 @@
+# The fixture's check spec: `encore check < check.txt` from this directory.
+
+curl / -f -s
+curl /objects/x.txt -f -s -X PUT -H 'Content-Type: text/plain' --data-binary hello
+curl /objects/x.txt -f -s
+curl '/objects/?prefix=x' -f -s

@@ -1,0 +1,127 @@
+[package]
+name = "encore-gateway"
+version = "0.1.0"
+description = "The Encore Gateway Core: the gateway of an Encore application as a library, with routing, CORS, edge spans and Middleware"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+[lib]
+name = "encore_gateway"
+path = "src/lib.rs"
+
+# A container's edge as a process of its own (see `container`). Images do not
+# carry it: their supervisor links the library (build ADR 0007).
+[[bin]]
+name = "encore-gateway"
+path = "src/main.rs"
+
+[dependencies]
+encore-os = { path = "../encore_os", version = "0.1.0" }
+# The process-wide rustls provider, `aws-lc-rs`, installed at the start of
+# `main`: it has the post-quantum key exchange `ring` lacks. Pingora's TLS is
+# rustls too, built on the process default. See DEVELOPING.md.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+anyhow = "1"
+async-trait = "0.1"
+bytes = "1"
+# The runtime config protos (`pb::gateway::Cors`) the gateway is configured
+# from. The daemon builds runtime configs with these same types, so a gateway
+# config passes straight through with no mapping. And the container gateway
+# reads its slice from the environment.
+encore-runtimecfg = { path = "../encore_runtimecfg", version = "0.1.0" }
+# Pub/Sub pushes for its services: verified, and delivered to their
+# processes over their push sockets, as the supervisor takes them in a
+# container without a gateway.
+encore-pubsub-push = { path = "../encore_pubsub_push", version = "0.1.0" }
+# For SERVICE_HEADER: the gateway resolves the target service and names it for
+# the proxy, so the two must agree on the header. Sharing the constant is what
+# keeps that contract from drifting.
+encore-runtime-proxy = { path = "../encore_runtime_proxy", version = "0.1.0" }
+# Signing and verifying calls between containers, on pingora's request headers:
+# the protocol, and the code, the services sign with.
+encore-reqauth = { path = "../encore_reqauth", version = "0.1.0", features = ["pingora"] }
+# The auth methods calls are signed and verified with, read from the runtime
+# config as the signing service reads them for gateway programs (ADR 0002),
+# so the two cannot drift. And the signing service's client, which signs and
+# verifies on a gateway program's behalf, on pingora's request headers.
+encore-call-signing = { path = "../encore_call_signing", version = "0.1.0", features = ["pingora"] }
+# Edge spans: the telemetry pipeline the SDKs record with, exporting to the
+# environment's traces destinations. And the console writer: the binary's logs,
+# and pingora's (`log`, through `tracing-log`), in the Encore log format.
+encore-telemetry = { path = "../encore_telemetry", version = "0.1.0", features = ["pipeline", "console-tracing", "redaction"] }
+http = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+# Using workspace version to make sure it's consistent with encore_parser
+# With rustls, not OpenSSL: the images carry no OpenSSL, and a gateway program
+# linking the SDK core, already on rustls, gains no second TLS stack (ADR 0001).
+pingora = { version = "0.9", features = ["proxy", "rustls"] }
+# Middleware matches on header, query and cookie values with RE2 syntax,
+# linear in the value, so a pattern a gateway program declares cannot make a
+# request slow. Already built for pingora and encore-lib.
+regex = "1"
+serde_json = "1.0"
+# The headers a WebSocket's subprotocol carries.
+base64 = "0.22"
+# Decompressing recorded bodies, gzip and deflate, to redact them.
+flate2 = "1"
+form_urlencoded = "1"
+thiserror = "1.0"
+tokio = { version = "1.38", features = [
+    "macros",
+    "net",
+    "rt-multi-thread",
+    "signal",
+    "sync",
+    "time",
+] }
+# Counting the requests in flight, so stopping can wait for them.
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = [
+    "env-filter",
+    "registry",
+    "std",
+    "tracing-log",
+] }
+
+# The binary's allocator in images, which run a static musl build: musl's own
+# malloc is slow when many threads allocate, as every proxy worker does. It is
+# compiled from source into the binary, so images need nothing extra. Only
+# for musl, so the CLI, which links the library for `encore run`, stays on its
+# platform's allocator.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
+# `prctl`, to keep other processes from reading the binary's environment,
+# which holds the signing keys.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# A gateway program, and a client of the front, speaking HTTP/2: pingora's
+# own HTTP/2 implementation, in the tree already.
+h2 = "0.4"
+# Pub/Sub pushes: a fake process's push socket in a temporary directory, and
+# Google's keys, generated at run time.
+encore-pubsub-push = { path = "../encore_pubsub_push", features = ["testing"] }
+prost-types = "0.14"
+# Protobuf messages, binary and proto JSON, to redact: compiled from source,
+# encoded, and decoded back.
+prost = "0.14"
+prost-reflect = { version = "0.16", features = ["serde"] }
+protox = "0.9"
+# Dating the platform's signed requests.
+httpdate = "1.0.3"
+tonic = "0.14"
+tempfile = "3"
+tracing-subscriber = { version = "0.3", features = ["fmt"] }
+tokio = { version = "1.38", features = [
+    "io-util",
+    "macros",
+    "net",
+    "rt",
+    "rt-multi-thread",
+    "sync",
+    "time",
+] }

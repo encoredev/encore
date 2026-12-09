@@ -1,0 +1,145 @@
+---
+title: "encore::storage::redis::pubsub"
+toc: true
+---
+
+Publishing to channels, and subscribing to them.
+
+This is Redis's own channel messaging, where a message reaches whoever is
+subscribed at that moment and nobody else. For messages that are kept until
+they are handled, use [`crate::pubsub`](/rs/runtime/pubsub).
+
+## Structs
+
+### Commands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1438" />
+
+```rust
+pub struct Commands<'a> { /* private fields */ }
+```
+
+The group's commands, run as they are called.
+
+Implements `Clone`, `Copy`.
+
+#### Commands::publish
+
+```rust
+pub async fn publish(
+    &self,
+    channel: impl ToRedisArgs,
+    message: impl ToRedisArgs,
+) -> Result<u64, Error>
+```
+
+Publishes a message to a channel, returning how many subscribers
+received it.
+
+#### Commands::subscribe
+
+```rust
+pub async fn subscribe(&self, channels: impl ToRedisArgs) -> Result<Subscription, Error>
+```
+
+Subscribes to one or more channels, on a connection of its own.
+
+#### Commands::psubscribe
+
+```rust
+pub async fn psubscribe(&self, patterns: impl ToRedisArgs) -> Result<Subscription, Error>
+```
+
+Subscribes to the channels matching one or more glob-style
+patterns, on a connection of its own.
+
+### ReadCommands
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1444" />
+
+```rust
+pub struct ReadCommands<'a> { /* private fields */ }
+```
+
+The group's commands that only read: subscribing.
+
+Implements `Clone`, `Copy`.
+
+#### ReadCommands::subscribe
+
+```rust
+pub async fn subscribe(&self, channels: impl ToRedisArgs) -> Result<Subscription, Error>
+```
+
+See [`Commands::subscribe`](#commandssubscribe).
+
+#### ReadCommands::psubscribe
+
+```rust
+pub async fn psubscribe(&self, patterns: impl ToRedisArgs) -> Result<Subscription, Error>
+```
+
+See [`Commands::psubscribe`](#commandspsubscribe).
+
+### Queue
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1449" />
+
+```rust
+pub struct Queue<'a> { /* private fields */ }
+```
+
+The group's commands, queued on a pipeline or a transaction.
+
+#### Queue::publish
+
+```rust
+pub fn publish(&mut self, channel: impl ToRedisArgs, message: impl ToRedisArgs) -> &mut Self
+```
+
+See [`Commands::publish`](#commandspublish).
+
+### Subscription
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1526" />
+
+```rust
+pub struct Subscription { /* private fields */ }
+```
+
+An open subscription. Dropping it closes its connection, which
+unsubscribes.
+
+#### Subscription::next
+
+```rust
+pub async fn next(&mut self) -> Option<Message>
+```
+
+The next message, or `None` once the connection has closed.
+
+### Message
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1543" />
+
+```rust
+pub struct Message {
+    pub channel: String,
+    pub payload: Vec<u8>,
+}
+```
+
+A message received on a [`Subscription`](#subscription).
+
+Implements `Clone`, `Debug`, `Eq`, `PartialEq`.
+
+#### Message.channel
+
+The channel it was published to.
+
+#### Message.payload
+
+What was published, as it was sent.
+
+#### Message::payload
+
+```rust
+pub fn payload<T: FromRedisValue>(&self) -> Result<T, Error>
+```
+
+The payload, converted.

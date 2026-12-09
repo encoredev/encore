@@ -1,0 +1,14 @@
+[package]
+name = "encore-api-annotations"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "encore_api_annotations"
+
+# Read by the parser and by client generation alike, so it depends on
+# neither.
+[dependencies]
+serde_json = "1"
+thiserror = "1.0"
+

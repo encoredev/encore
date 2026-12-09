@@ -1,0 +1,6 @@
+name: encore
+description: Encore semantic conventions for cloud telemetry. Stable OpenTelemetry conventions are referenced as-is; `encore.*` covers what is Encore-specific or not yet stable upstream.
+schema_url: https://encore.dev/schemas/0.1.0
+dependencies:
+  - schema_url: https://opentelemetry.io/schemas/1.44.0
+    registry_path: https://github.com/open-telemetry/semantic-conventions.git@v1.44.0[model]

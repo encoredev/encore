@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package encore.runtime.push.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "encr.dev/proto/encore/runtime/push/v1;pushv1";
+
+// PubSubPush is what an Encore process serves on its push socket
+// (HostedService.push_socket in its runtime config), for its container's
+// gateway, or its supervisor in a container without a gateway, to hand it
+// the Pub/Sub push messages of the subscriptions it hosts.
+//
+// Whichever takes a push request from the provider verifies it; the process
+// receives only the message, over a socket in a directory only the
+// container's user can reach. Nothing else is meant to call it.
+service PubSubPush {
+  // Deliver runs a message through its subscription's handler.
+  //
+  // OK means the handler succeeded, and the message is acknowledged. Any
+  // other status means it is not, and the provider redelivers it:
+  //
+  // - UNAVAILABLE: the process cannot take the message yet, as its handler is
+  //   not registered, or no longer, as it is shutting down.
+  // - NOT_FOUND: the process hosts no push subscription with that rid.
+  // - ABORTED: the handler failed.
+  // - INVALID_ARGUMENT: the delivery is malformed.
+  rpc Deliver(DeliverRequest) returns (DeliverResponse);
+}
+
+message DeliverRequest {
+  // The rid of the push subscription the message is for
+  // (PubSubSubscription.rid).
+  string subscription_rid = 1;
+
+  // The provider's id of the message.
+  string message_id = 2;
+
+  // The message's body, as published.
+  bytes data = 3;
+
+  // The message's attributes, as published.
+  map<string, string> attributes = 4;
+
+  // When the provider accepted the message.
+  google.protobuf.Timestamp publish_time = 5;
+
+  // Which delivery of the message this is, from 1. Zero when the provider
+  // does not count them, which is read as 1.
+  uint32 delivery_attempt = 6;
+
+  // The key an ordered topic's message was published with: empty for an
+  // unordered topic's.
+  string ordering_key = 7;
+}
+
+message DeliverResponse {}

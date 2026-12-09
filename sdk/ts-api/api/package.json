@@ -1,0 +1,76 @@
+{
+  "name": "@encore.dev/framework",
+  "description": "Encore's TypeScript API Framework",
+  "version": "0.0.0-devel",
+  "license": "MPL-2.0",
+  "bugs": {
+    "url": "https://github.com/encoredev/encore/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/encoredev/encore",
+    "directory": "sdk/ts-api/api"
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings=0",
+    "test": "bun test",
+    "lint:fix": "eslint . --fix --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "type": "module",
+  "sideEffects": false,
+  "types": "./dist/mod.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/mod.d.ts",
+      "bun": "./mod.ts",
+      "default": "./dist/mod.js"
+    },
+    "./internal": {
+      "types": "./dist/internal/mod.d.ts",
+      "bun": "./internal/mod.ts",
+      "default": "./dist/internal/mod.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "internal": [
+        "./dist/internal/mod.d.ts"
+      ]
+    }
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "files": [
+    "dist/",
+    "*.ts",
+    "**/*.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "devDependencies": {
+    "@encore.dev/sdk": "file:../../ts/infra",
+    "@eslint/js": "10.0.1",
+    "@opentelemetry/api": "^1.9.0",
+    "@types/bun": "^1.4.3",
+    "@types/node": "^20.11.19",
+    "@types/ws": "^8.18.1",
+    "eslint": "10.13.0",
+    "eslint-config-prettier": "10.1.8",
+    "prettier": "3.9.10",
+    "tsc-esm-fix": "^2.20.26",
+    "typescript": "^5.3.3",
+    "typescript-eslint": "8.72.0"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
+  "peerDependencies": {
+    "@encore.dev/sdk": "*",
+    "@opentelemetry/api": "^1.9.0"
+  }
+}

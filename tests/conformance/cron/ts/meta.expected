@@ -1,0 +1,104 @@
+{
+  "resources": {
+    "cronJobs": {
+      "failing": {
+        "def": {
+          "doc": "Fails each run.",
+          "schedule": "every:60",
+          "targetPath": "/jobs/fail",
+          "targetService": "jobs",
+          "title": "Always fails"
+        },
+        "name": "failing"
+      },
+      "nightly": {
+        "def": {
+          "doc": "Does nothing, at 03:00 each day.",
+          "schedule": "schedule:0 3 * * *",
+          "targetPath": "/jobs/nightly",
+          "targetService": "jobs",
+          "title": "Nightly"
+        },
+        "name": "nightly"
+      },
+      "record-run": {
+        "def": {
+          "doc": "Records each run.",
+          "schedule": "every:60",
+          "targetPath": "/jobs/record",
+          "targetService": "jobs",
+          "title": "Record a run"
+        },
+        "name": "record-run"
+      }
+    },
+    "gateways": {
+      "api": {
+        "cors": {},
+        "name": "api",
+        "routes": [
+          {
+            "path": "/{*rest}",
+            "service": "jobs"
+          }
+        ]
+      }
+    },
+    "services": {
+      "jobs": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "jobs",
+              "prefix": "/"
+            }
+          }
+        ],
+        "def": {
+          "language": "TYPESCRIPT",
+          "resourceUsage": {
+            "envVars": [
+              {
+                "name": "ENCORE_LISTEN_ADDR",
+                "records": [
+                  {}
+                ]
+              }
+            ],
+            "sqlDatabases": [
+              {
+                "database": "jobs",
+                "records": [
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  },
+                  {
+                    "operations": ["READ_ACCESS", "WRITE_ACCESS"]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "name": "jobs"
+      }
+    },
+    "sqlDatabases": {
+      "jobs": {
+        "def": {
+          "migrations": [
+            {
+              "description": "create_tables",
+              "file": {},
+              "isUp": true,
+              "number": "1"
+            }
+          ],
+          "migrationsDir": {}
+        },
+        "name": "jobs"
+      }
+    }
+  }
+}

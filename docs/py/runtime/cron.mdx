@@ -1,0 +1,188 @@
+---
+title: "encore.cron"
+toc: true
+---
+
+Cron jobs.
+
+Typical usage example:
+
+```python
+from encore import cron
+
+CLEANUP = cron.Job("cleanup", path="/internal/cleanup", title="Nightly cleanup", every="24h")
+```
+
+A cron job is a parse-time declaration: Encore discovers it and, when the job
+is due, sends a `POST` request to `path` on the declaring service. There is
+no runtime client. A [`Job`](/py/runtime/cron#job) exposes its declared properties as read-only
+attributes so you can register your HTTP route from `job.path` and keep the
+route in sync with Encore's schedule.
+
+Each request includes an idempotency key in [`IDEMPOTENCY_KEY_HEADER`](/py/runtime/cron#idempotency_key_header) — a
+unique execution ID that stays the same across retries of the same run. Jobs
+that must not execute twice can deduplicate using this key:
+
+```python
+@app.post(CLEANUP.path)
+async def cleanup(request: Request) -> None:
+    key = request.headers.get(cron.IDEMPOTENCY_KEY_HEADER)
+    ...
+```
+
+[`TRIGGER_HEADER`](/py/runtime/cron#trigger_header) indicates why the job was triggered (`scheduled` or
+`manual`). Both headers are set exclusively by Encore; gateways strip them
+from external client requests.
+
+Locally, a job only runs on schedule if declared with `run_in={"local": True}`
+while an Encore session is running, though developers can override this locally
+in either direction. Run `encore cron trigger <name>` to trigger a job
+immediately with both headers set.
+
+## Classes
+
+### Job
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/cron/__init__.py#L62" />
+
+```python
+class Job:
+    def __init__(
+        self,
+        name: str,
+        *,
+        path: str,
+        title: str | None = None,
+        every: str | None = None,
+        schedule: str | None = None,
+        tags: Mapping[str, str] | None = None,
+        run_in: RunIn | None = None,
+    ) -> None: ...
+```
+
+A scheduled HTTP request declared at module scope.
+
+#### Job.__init__
+
+Declare a cron job with either an interval or a cron schedule.
+
+**Args**
+
+- `name` (`str`): The cron job's resource name.
+- `path` (`str`): The service endpoint path to invoke via `POST` (must start
+  with `/`).
+- `title` (`str | None`): Optional human-readable title.
+- `every` (`str | None`): Fixed interval between runs (for example, `"24h"`).
+  Mutually exclusive with `schedule`.
+- `schedule` (`str | None`): Cron expression defining the schedule. Mutually exclusive
+  with `every`.
+- `tags` (`Mapping[str, str] | None`): Optional key-value metadata for Encore policies (for example,
+  `{"data": "pci"}`). Up to 32 entries. Keys and values must
+  be at most 63 characters of lowercase letters, digits, `_`,
+  and `-`; keys must start with a letter and may not start
+  with `encore`. Must be a dict of string literals (read by
+  Encore's static analyzer and ignored at runtime).
+- `run_in` (`RunIn | None`): Environments where the job runs on schedule (for example,
+  `{"local": True}`). Must be written as a dict literal so
+  Encore's static analyzer can read it.
+
+**Raises**
+
+- `ValueError`: If both or neither of `every` and `schedule` are
+  set, or if `path` does not start with `/`.
+
+#### Job.name
+
+```python
+@property
+def name(self) -> str
+```
+
+The cron job's resource name.
+
+#### Job.path
+
+```python
+@property
+def path(self) -> str
+```
+
+The service path Encore calls with `POST` when the job is due.
+
+#### Job.title
+
+```python
+@property
+def title(self) -> str | None
+```
+
+The human-readable title, if specified.
+
+#### Job.every
+
+```python
+@property
+def every(self) -> str | None
+```
+
+The interval between runs (for example, `"24h"`), if specified.
+
+#### Job.schedule
+
+```python
+@property
+def schedule(self) -> str | None
+```
+
+The cron expression, if specified.
+
+#### Job.run_in
+
+```python
+@property
+def run_in(self) -> RunIn
+```
+
+The declared schedule environments (overridable locally by developers).
+
+### RunIn
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/cron/__init__.py#L48" />
+
+```python
+class RunIn(TypedDict)
+```
+
+Environments in which a cron job runs on schedule.
+
+Cron jobs always run on schedule in deployed environments; locally, they
+only run on schedule when `local` is `True`. Pass this as a dict
+literal on [`Job`](/py/runtime/cron#job) (`run_in={"local": True}`) so Encore's static
+analyzer can read it.
+
+#### RunIn.local
+
+```python
+local: bool
+```
+
+Whether to run on schedule during local development sessions. Defaults
+to `False`; developers can override this locally in either direction.
+
+## Attributes
+
+### IDEMPOTENCY_KEY_HEADER
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/cron/__init__.py#L41" />
+
+```python
+IDEMPOTENCY_KEY_HEADER = "x-encore-cron-execution"
+```
+
+Header carrying the execution's idempotency key (preserved across retries).
+
+### TRIGGER_HEADER
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/cron/__init__.py#L44" />
+
+```python
+TRIGGER_HEADER = "x-encore-cron-trigger"
+```
+
+Header indicating why the job ran: `"scheduled"` or `"manual"`.

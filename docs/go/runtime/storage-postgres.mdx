@@ -1,0 +1,602 @@
+---
+title: "sdk.encore.dev/v2/storage/postgres"
+toc: true
+---
+
+Package postgres provides Encore services with direct access to their PostgreSQL databases.
+
+For documentation on using databases in Encore, see [https://encore.dev/docs/develop/databases](https://encore.dev/docs/develop/databases).
+
+## Privileges
+
+Queries called directly on a [Database](#database) run with read-write privileges. Because each operation is visible at the call site, Encore's static analysis grants each service only the access it uses.
+
+For the same reason, a \*Database cannot be passed around as a value. To pass a database to other code, create a [DatabaseRef](#databaseref) with the required privileges using [Database.Read](#databaseread), [Database.ReadPrimary](#databasereadprimary), [Database.Write](#databasewrite), or [Database.Admin](#databaseadmin):
+
+```go
+var DB = postgres.Named("hello")
+
+// Library code accepts a Queryable handle.
+func count(ctx context.Context, db postgres.Queryable) (n int64, err error) {
+	err = db.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&n)
+	return n, err
+}
+
+func users(ctx context.Context) (int64, error) {
+	return count(ctx, DB.Read())
+}
+```
+
+## Variables
+
+### ErrNoRows
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L47" />
+
+```go
+var ErrNoRows = sql.ErrNoRows
+```
+
+ErrNoRows is returned by Scan when QueryRow returns no rows. Test for it with errors.Is.
+
+## Functions
+
+### ErrCode
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/errors.go#L15" />
+
+```go
+func ErrCode(err error) sqlerr.Code
+```
+
+ErrCode returns the error code for err: the Code of an [\*Error](#error), or [sqlerr.ConnectionFailure](/go/runtime/storage-postgres-sqlerr#code) if the database could not be reached. If err is nil or neither of these, ErrCode returns [sqlerr.Other](/go/runtime/storage-postgres-sqlerr#code).
+
+## Types
+
+### Database
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L22" />
+
+```go
+type Database struct {
+
+	// nil until first use
+
+}
+```
+
+Database represents a PostgreSQL database declared with [NewDatabase](#newdatabase) or referenced with [Named](#named).
+
+Queries run on the Encore runtime's connection pool, which records tracing spans. Declaring a database does not open a connection; the pool connects on first use.
+
+#### Named
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/pkgfn.go#L40" />
+
+```go
+func Named(name string) *Database
+```
+
+Named returns a handle to the database with the given name.
+
+The name must be a string literal constant for static analysis.
+
+#### NewDatabase
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/pkgfn.go#L14" />
+
+```go
+func NewDatabase(name string, config DatabaseConfig) *Database
+```
+
+NewDatabase declares a new PostgreSQL database.
+
+Encore uses static analysis to identify databases and their configuration, so all arguments passed to this function must be constant literals.
+
+NewDatabase may only be called in a package-level variable declaration; calling it elsewhere results in a compile error.
+
+The database name must be unique within the Encore application and use kebab-case (lowercase alphanumeric characters separated by hyphens). Do not rename a database after deployment, as doing so creates a new database.
+
+#### Database.Admin
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L10" />
+
+```go
+func (db *Database) Admin() DatabaseRef
+```
+
+Admin returns a handle to the database with admin-level privileges.
+
+#### Database.Begin
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L137" />
+
+```go
+func (db *Database) Begin(ctx context.Context) (*Tx, error)
+```
+
+Begin starts a new database transaction on its own connection.
+
+See (\*database/sql.DB).Begin() for additional documentation.
+
+#### Database.BeginTx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L145" />
+
+```go
+func (db *Database) BeginTx(ctx context.Context, opts TxOptions) (*Tx, error)
+```
+
+BeginTx starts a new database transaction on its own connection with the specified options (such as isolation level and read-only mode).
+
+See (\*database/sql.DB).BeginTx() for additional documentation.
+
+#### Database.ConnectionString
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L88" />
+
+```go
+func (db *Database) ConnectionString() (string, error)
+```
+
+ConnectionString returns a connection string for connecting to this database with an external driver or custom connection pool. It connects with read-write privileges through the runtime's local proxy; use [DatabaseRef.ConnectionString](#databaserefconnectionstring) on a read handle for a read-only connection.
+
+Because ConnectionString takes no context, in tests it resolves to the active test's database instance when called from the test goroutine or a goroutine started by the test (see encoretest).
+
+Queries made through this connection string are not traced.
+
+#### Database.Exec
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L114" />
+
+```go
+func (db *Database) Exec(ctx context.Context, query string, args ...any) (ExecResult, error)
+```
+
+Exec executes a query without returning any rows. The args are for any placeholder parameters in the query.
+
+See (\*database/sql.DB).ExecContext() for additional documentation.
+
+#### Database.Query
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L122" />
+
+```go
+func (db *Database) Query(ctx context.Context, query string, args ...any) (*Rows, error)
+```
+
+Query executes a query that returns rows, typically a SELECT. The args are for any placeholder parameters in the query.
+
+See (\*database/sql.DB).QueryContext() for additional documentation.
+
+#### Database.QueryRow
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L129" />
+
+```go
+func (db *Database) QueryRow(ctx context.Context, query string, args ...any) *Row
+```
+
+QueryRow executes a query that is expected to return at most one row.
+
+See (\*database/sql.DB).QueryRowContext() for additional documentation.
+
+#### Database.Read
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L22" />
+
+```go
+func (db *Database) Read() DatabaseRef
+```
+
+Read returns a handle to the database with read-only privileges, which may connect to a read replica. To always read from the primary server, use [Database.ReadPrimary](#databasereadprimary).
+
+#### Database.ReadPrimary
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L28" />
+
+```go
+func (db *Database) ReadPrimary() DatabaseRef
+```
+
+ReadPrimary returns a handle to the database with read-only privileges that always connects to the primary server, even when read replicas are available.
+
+#### Database.Write
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L15" />
+
+```go
+func (db *Database) Write() DatabaseRef
+```
+
+Write returns a handle to the database with read-write privileges.
+
+### DatabaseConfig
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/pkgfn.go#L19" />
+
+```go
+type DatabaseConfig struct {
+	// Migrations is the directory containing migration files for this database.
+	//
+	// The path must be a slash-separated relative path rooted within the package
+	// directory (it cannot contain "../"), such as "migrations" or "db/migrations".
+	//
+	// Migrations are an ordered sequence of SQL files named <number>_<description>.up.sql.
+	Migrations string
+
+	// Tags classify the database for policies using key-value pairs such as
+	// {"data": "pci"}. Keys and values may contain lowercase letters, digits, "_",
+	// and "-", up to 63 characters, and keys must start with a letter. Keys
+	// starting with "encore" are reserved for Encore. A database may have at most
+	// 32 tags. Encore reads tags from source code, so the map must be a literal of
+	// string literals; tags are not visible to the running application.
+	Tags map[string]string
+}
+```
+
+DatabaseConfig specifies configuration for declaring a new database.
+
+### DatabaseRef
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L63" />
+
+```go
+type DatabaseRef struct {
+	// contains filtered or unexported fields
+}
+```
+
+DatabaseRef is a scoped handle to a [Database](#database) created by [Database.Admin](#databaseadmin), [Database.Write](#databasewrite), [Database.Read](#databaseread), or [Database.ReadPrimary](#databasereadprimary). Unlike \*Database, a DatabaseRef can be passed freely to other code.
+
+Its methods mirror those on [Database](#database). On a read-only handle, queries run on read-only connections where writes fail with read\_only\_sql\_transaction (SQLSTATE 25006), and started transactions are always read-only. When no dedicated read-only pool is configured, read handles share the primary pool with default\_transaction\_read\_only enabled per checkout, which guards against accidental writes rather than untrusted SQL (a session can run SET default\_transaction\_read\_only = off). When a read-only pool is configured, its database role enforces read-only access.
+
+#### DatabaseRef.Begin
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L98" />
+
+```go
+func (r DatabaseRef) Begin(ctx context.Context) (*Tx, error)
+```
+
+Begin starts a new transaction. See [Database.Begin](#databasebegin). Transactions started on a read handle are always read-only.
+
+#### DatabaseRef.BeginTx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L104" />
+
+```go
+func (r DatabaseRef) BeginTx(ctx context.Context, opts TxOptions) (*Tx, error)
+```
+
+BeginTx starts a new transaction with the given options. See [Database.BeginTx](#databasebegintx). Transactions started on a read handle are always read-only regardless of opts.
+
+#### DatabaseRef.ConnectionString
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L115" />
+
+```go
+func (r DatabaseRef) ConnectionString() (string, error)
+```
+
+ConnectionString returns a connection string for this handle's access level. See [Database.ConnectionString](#databaseconnectionstring). Write and admin handles connect read-write. Read handles connect through the read-only pool (using a read replica for [Database.Read](#databaseread)) when available, or to the primary with default\_transaction\_read\_only enabled.
+
+Queries made through this connection string are not traced.
+
+#### DatabaseRef.Exec
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L81" />
+
+```go
+func (r DatabaseRef) Exec(ctx context.Context, query string, args ...any) (ExecResult, error)
+```
+
+Exec executes a query without returning any rows. See [Database.Exec](#databaseexec).
+
+#### DatabaseRef.Query
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L86" />
+
+```go
+func (r DatabaseRef) Query(ctx context.Context, query string, args ...any) (*Rows, error)
+```
+
+Query executes a query that returns rows. See [Database.Query](#databasequery).
+
+#### DatabaseRef.QueryRow
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L91" />
+
+```go
+func (r DatabaseRef) QueryRow(ctx context.Context, query string, args ...any) *Row
+```
+
+QueryRow executes a query expected to return at most one row. See [Database.QueryRow](#databasequeryrow).
+
+### Error
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/errors.go#L36" />
+
+```go
+type Error struct {
+	// Code defines the general class of the error.
+	// See [sqlerr.Code] for possible values.
+	Code sqlerr.Code
+
+	// Severity is the severity of the error.
+	Severity sqlerr.Severity
+
+	// DatabaseCode is the underlying database server's SQLSTATE error code.
+	DatabaseCode string
+
+	// Message is the primary human-readable error message (typically one line).
+	// Always present.
+	Message string
+
+	// Detail is an optional secondary message with additional facts about the
+	// problem, such as the conflicting key for a unique violation.
+	Detail string
+
+	// Hint is an optional suggestion for resolving the problem.
+	Hint string
+
+	// SchemaName is the name of the schema containing the database object
+	// associated with the error, if any.
+	SchemaName string
+
+	// TableName is the name of the table associated with the error, if any.
+	// See SchemaName for the table's schema.
+	TableName string
+
+	// ColumnName is the name of the column associated with the error, if any.
+	// See SchemaName and TableName to identify the table.
+	ColumnName string
+
+	// DataTypeName is the name of the data type associated with the error, if any.
+	// See SchemaName for the data type's schema.
+	DataTypeName string
+
+	// ConstraintName is the name of the constraint associated with the error, if any.
+	// Indexes are treated as constraints even if not created with constraint syntax.
+	ConstraintName string
+}
+```
+
+Error represents an error reported by the database server. Not all errors returned by this package are of this type; it is only returned for server-reported errors. Connection errors are not \*Error values, though [ErrCode](#errcode) reports [sqlerr.ConnectionFailure](/go/runtime/storage-postgres-sqlerr#code) for them.
+
+Fields such as SchemaName, TableName, ColumnName, DataTypeName, and ConstraintName are populated only for certain error types; see [https://www.postgresql.org/docs/current/errcodes-appendix.html](https://www.postgresql.org/docs/current/errcodes-appendix.html). Do not assume the presence of one field guarantees the presence of another.
+
+#### Error.Error
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/errors.go#L79" />
+
+```go
+func (pe *Error) Error() string
+```
+
+#### Error.SQLState
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/errors.go#L86" />
+
+```go
+func (pe *Error) SQLState() string
+```
+
+SQLState returns the error's SQLSTATE code (its DatabaseCode). Encore's API framework maps this code to an API error code (for example, already\_exists for a unique violation).
+
+### ExecResult
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L50" />
+
+```go
+type ExecResult interface {
+	// RowsAffected returns the number of rows affected. For commands that do not
+	// affect rows (such as "CREATE TABLE"), it returns 0.
+	RowsAffected() int64
+}
+```
+
+ExecResult is the result of an Exec query.
+
+### IsolationLevel
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L150" />
+
+```go
+type IsolationLevel int
+```
+
+IsolationLevel specifies the isolation level for a database transaction.
+
+```go
+const (
+	// DefaultIsolation uses the database's default isolation level
+	// (typically READ COMMITTED).
+	DefaultIsolation IsolationLevel = iota
+	ReadCommitted
+	RepeatableRead
+	Serializable
+)
+```
+
+### Queryable
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L125" />
+
+```go
+type Queryable interface {
+	Exec(ctx context.Context, query string, args ...any) (ExecResult, error)
+	Query(ctx context.Context, query string, args ...any) (*Rows, error)
+	QueryRow(ctx context.Context, query string, args ...any) *Row
+}
+```
+
+Queryable is implemented by [DatabaseRef](#databaseref) and [\*Tx](#tx), allowing shared library code to run queries against either a database handle or a transaction.
+
+Although [\*Database](#database) implements these methods, Encore rejects passing a \*Database to helper functions; pass a [DatabaseRef](#databaseref) with the required privileges instead.
+
+### Row
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L413" />
+
+```go
+type Row struct {
+	// contains filtered or unexported fields
+}
+```
+
+Row is the result of calling QueryRow to select a single row.
+
+See \*database/sql.Row for additional documentation.
+
+#### Row.Err
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L438" />
+
+```go
+func (r *Row) Err() error
+```
+
+Err returns any error encountered while running the query. Scan also returns this error.
+
+#### Row.Scan
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L422" />
+
+```go
+func (r *Row) Scan(dest ...any) error
+```
+
+Scan copies the columns from the matched row into the values pointed at by dest. If the query returned no rows, Scan returns [ErrNoRows](#errnorows).
+
+See (\*database/sql.Row).Scan() for additional documentation.
+
+### Rows
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L263" />
+
+```go
+type Rows struct {
+
+	// the rest of the current batch
+	// the rows left in it
+	// whether it is the last
+	// the current row's, nil for NULL
+
+	// What Scan decodes with, kept from one row to the next: as pgx does,
+	// a column's plan is made once, and again only for a destination of
+	// another type.
+
+	// row is the slice values reuses.
+
+}
+```
+
+Rows is the result of a query. Its cursor starts before the first row of the result set. Use Next to advance from row to row.
+
+Rows holds a connection until it is exhausted or closed. It is not safe for concurrent use.
+
+See \*database/sql.Rows for additional documentation.
+
+#### Rows.Close
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L287" />
+
+```go
+func (r *Rows) Close()
+```
+
+Close closes the Rows, preventing further enumeration.
+
+See (\*database/sql.Rows).Close() for additional documentation.
+
+#### Rows.Err
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L305" />
+
+```go
+func (r *Rows) Err() error
+```
+
+Err returns the error, if any, encountered during iteration. Err may be called after an explicit or implicit Close.
+
+See (\*database/sql.Rows).Err() for additional documentation.
+
+#### Rows.Next
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L322" />
+
+```go
+func (r *Rows) Next() bool
+```
+
+Next prepares the next result row for reading with the Scan method. It returns true on success, or false if there is no next result row or an error occurred while preparing it. Consult Err to distinguish between the two cases.
+
+Every call to Scan, including the first, must be preceded by a call to Next.
+
+See (\*database/sql.Rows).Next() for additional documentation.
+
+#### Rows.Scan
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L372" />
+
+```go
+func (r *Rows) Scan(dest ...any) error
+```
+
+Scan copies the columns in the current row into the values pointed at by dest. The number of values in dest must match the number of columns in Rows. A nil dest skips its column.
+
+See (\*database/sql.Rows).Scan() for additional documentation.
+
+### Tx
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L187" />
+
+```go
+type Tx struct {
+
+	// nil once ended
+
+}
+```
+
+Tx is a handle to a database transaction.
+
+See \*database/sql.Tx for additional documentation.
+
+#### Tx.Commit
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L208" />
+
+```go
+func (tx *Tx) Commit() error
+```
+
+Commit commits the transaction.
+
+See (\*database/sql.Tx).Commit() for additional documentation.
+
+#### Tx.Exec
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L236" />
+
+```go
+func (tx *Tx) Exec(ctx context.Context, query string, args ...any) (ExecResult, error)
+```
+
+Exec executes a query in the transaction without returning any rows.
+
+See (\*database/sql.Tx).ExecContext() for additional documentation.
+
+#### Tx.Query
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L243" />
+
+```go
+func (tx *Tx) Query(ctx context.Context, query string, args ...any) (*Rows, error)
+```
+
+Query executes a query in the transaction that returns rows.
+
+See (\*database/sql.Tx).QueryContext() for additional documentation.
+
+#### Tx.QueryRow
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L251" />
+
+```go
+func (tx *Tx) QueryRow(ctx context.Context, query string, args ...any) *Row
+```
+
+QueryRow executes a query in the transaction that is expected to return at most one row.
+
+See (\*database/sql.Tx).QueryRowContext() for additional documentation.
+
+#### Tx.Rollback
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L222" />
+
+```go
+func (tx *Tx) Rollback() error
+```
+
+Rollback aborts the transaction.
+
+See (\*database/sql.Tx).Rollback() for additional documentation.
+
+### TxOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L163" />
+
+```go
+type TxOptions struct {
+	// Isolation is the transaction's isolation level.
+	Isolation IsolationLevel
+	// ReadOnly marks the transaction READ ONLY so any write statement fails with
+	// read_only_sql_transaction (SQLSTATE 25006). Transactions started from a
+	// read handle are always read-only regardless of this field.
+	ReadOnly bool
+	// Deferrable marks the transaction DEFERRABLE. Only applies to serializable,
+	// read-only transactions, causing them to wait until they can run without
+	// serialization failures.
+	Deferrable bool
+}
+```
+
+TxOptions configures a database transaction. The zero value uses the database's defaults, matching [Database.Begin](#databasebegin).

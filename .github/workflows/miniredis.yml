@@ -1,0 +1,61 @@
+name: miniredis
+
+# encore-miniredis compared with a real Redis, byte for byte. Only when
+# miniredis or this workflow changes: no other code reaches it. Cargo.lock is
+# left out on purpose, as it is the whole workspace's and changes often.
+on:
+  push:
+    branches:
+      - v2
+    paths:
+      - "crates/encore_miniredis/**"
+      - ".github/workflows/miniredis.yml"
+  pull_request:
+    paths:
+      - "crates/encore_miniredis/**"
+      - ".github/workflows/miniredis.yml"
+
+jobs:
+  real_redis:
+    name: "miniredis against Redis"
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: crates/encore_miniredis/tests/integration
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: miniredis
+      - uses: actions/setup-go@v4
+        with:
+          go-version-file: "crates/encore_miniredis/tests/integration/go.mod"
+          # No dependencies to cache.
+          cache: false
+      # The Redis build, keyed by get_redis.sh, which pins its version.
+      - id: redis
+        uses: actions/cache@v4
+        with:
+          path: |
+            crates/encore_miniredis/tests/integration/redis_src/redis-server
+            crates/encore_miniredis/tests/integration/redis_src/redis-cli
+          key: miniredis-redis-${{ hashFiles('crates/encore_miniredis/tests/integration/get_redis.sh') }}
+      - name: Build Redis
+        if: steps.redis.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev
+          MAKEFLAGS=-j"$(nproc)" ./get_redis.sh
+      # make sees get_redis.sh as newer than the restored redis-server.
+      - name: Run tests
+        run: |
+          touch redis_src/redis-server
+          make test
+        env:
+          CARGO_TERM_COLOR: always

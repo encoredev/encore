@@ -1,0 +1,958 @@
+---
+title: "encore::testing::system"
+toc: true
+---
+
+End-to-end system tests that run against the full application.
+
+While unit tests run inside a single service in isolation (service-to-service
+calls are not served and Pub/Sub subscriptions do not run), tests in a
+system test suite—a crate whose directory contains `encore.systest.json`—run
+against the whole app in a dedicated test session. Services start on demand
+just like `encore run`, using test secrets, test configs, and isolated test
+data.
+
+```rust
+use encore::testing::system;
+
+static BILLING: Database = Database::named("billing");
+
+#[encore::test]
+async fn placing_an_order_charges_the_card() -> Result<(), Box<dyn std::error::Error>> {
+    let order = orders::place(&PlaceParams { sku: "tee".into(), qty: 2 }).await?;
+    // The order's event has been handled by billing's subscription.
+    system::settled().await?;
+
+    let row = BILLING
+        .query_one("SELECT amount FROM charges WHERE order_id = $1", &[&order.id])
+        .await?;
+    assert_eq!(row.get::<_, i64>(0), 4000);
+    Ok(())
+}
+```
+
+A system test can call any service and access any resource declared by the
+app (either via `::named(...)` or through a service's own declaration).
+
+Each test gets isolated data across every Postgres database, ClickHouse
+database, Redis database, and object bucket (with migrations applied). All
+services handling requests for that test operate on the test's isolated
+data, so tests can run in parallel without interfering with one another.
+
+System tests can also load a [`Fixture`](/rs/runtime/testing#fixture). When the fixture's
+setup runs against the app and settles, the resulting state across all
+databases, buckets, and Redis instances is snapshotted and copied for each
+test that loads it.
+
+Background work that is not triggered by a test request (such as a worker
+loop or polling job) runs against the session's shared data. To test such
+background work, set `"data": "shared"` in `encore.systest.json`; tests in
+that suite share data with background workers and with each other.
+
+Published Pub/Sub messages are delivered automatically to subscriptions in
+their declaring services. Call [`settled`](#settled) to wait for delivery rather than
+calling [`deliver`](/rs/runtime/testing#deliver).
+
+Each test has an ID that propagates automatically across all outgoing
+requests and messages so Encore can attribute work and route data correctly.
+Making a service call or publishing a message from an unassociated thread
+panics.
+
+To test frontends in a real browser, call [`browser`](#browser-1) to launch a managed
+headless Chromium instance connected to the test session with automatic
+recording and telemetry.
+
+Run system tests with `encore test`, or with `cargo test` inside the suite's
+directory.
+
+## Structs
+
+### Deliveries
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L366" />
+
+```rust
+pub struct Deliveries<'a>(/* private field */);
+```
+
+The deliveries of a [`Telemetry`](#telemetry), from [`Telemetry::deliveries`](#telemetrydeliveries).
+
+Implements `Clone`, `Iterator`.
+
+#### Deliveries::topic
+
+```rust
+pub fn topic(self, name: impl Into<String>) -> Self
+```
+
+Only those of messages published to the topic `name`.
+
+#### Deliveries::subscription
+
+```rust
+pub fn subscription(self, name: impl Into<String>) -> Self
+```
+
+Only those to the subscription `name`.
+
+### Event
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L180" />
+
+```rust
+pub struct Event {
+    pub name: String,
+    pub time_unix_nanos: u64,
+    pub attributes: std::collections::BTreeMap<String, serde_json::Value>,
+}
+```
+
+An event of a span.
+
+Implements `Clone`, `Debug`, `Serialize`.
+
+### Link
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L188" />
+
+```rust
+pub struct Link {
+    pub trace_id: String,
+    pub span_id: String,
+}
+```
+
+A link to another span.
+
+Implements `Clone`, `Debug`, `Serialize`.
+
+### Log
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L378" />
+
+```rust
+pub struct Log {
+    pub time_unix_nanos: u64,
+    pub level: String,
+    pub body: String,
+    pub service: String,
+    pub trace_id: String,
+    pub span_id: String,
+    pub event_name: String,
+    pub attributes: std::collections::BTreeMap<String, serde_json::Value>,
+}
+```
+
+A line a service logged, or something Encore captured of a request.
+
+Implements `Clone`, `Debug`, `Serialize`.
+
+#### Log.level
+
+`error`, `warn`, `info`, `debug` or `trace`; empty when unknown.
+
+#### Log.event_name
+
+The name of the event it is, for one that is no line.
+
+### LostContext
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L54" />
+
+```rust
+pub struct LostContext {
+    pub caller: Option<String>,
+    pub service: String,
+    pub method: String,
+    pub path: String,
+    pub verdict: String,
+    pub of_test: bool,
+}
+```
+
+An inter-service call that dropped its incoming request context (and
+therefore its test ID). See [`Telemetry::lost_context`](#telemetrylost_context).
+
+Implements `Clone`, `Debug`, `Eq`, `PartialEq`, `Serialize`.
+
+#### LostContext.caller
+
+The service that made the call, when it is known: the one whose span
+the call is under.
+
+#### LostContext.service
+
+The service called.
+
+#### LostContext.verdict
+
+How it was lost: `context_dropped` for a call in its request's trace
+without its Request Context, `detached` for one in a trace of its
+own, `untraced` for one with no trace.
+
+#### LostContext.of_test
+
+Whether the call is known to be the test's: one in its trace. Not
+one that is only known to have been made while the test ran.
+
+#### LostContext::explain
+
+```rust
+pub fn explain(&self) -> String
+```
+
+What it is, and what it means for the test.
+
+### Publishes
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L358" />
+
+```rust
+pub struct Publishes<'a>(/* private field */);
+```
+
+The publishes of a [`Telemetry`](#telemetry), from [`Telemetry::publishes`](#telemetrypublishes).
+
+Implements `Clone`, `Iterator`.
+
+#### Publishes::topic
+
+```rust
+pub fn topic(self, name: impl Into<String>) -> Self
+```
+
+Only those to the topic `name`.
+
+### Queries
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L350" />
+
+```rust
+pub struct Queries<'a>(/* private field */);
+```
+
+The queries of a [`Telemetry`](#telemetry), from [`Telemetry::queries`](#telemetryqueries).
+
+Implements `Clone`, `Iterator`.
+
+#### Queries::database
+
+```rust
+pub fn database(self, name: impl Into<String>) -> Self
+```
+
+Only those run on the database `name`.
+
+### Requests
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L336" />
+
+```rust
+pub struct Requests<'a>(/* private field */);
+```
+
+The requests of a [`Telemetry`](#telemetry), from [`Telemetry::requests`](#telemetryrequests).
+
+Implements `Clone`, `Iterator`.
+
+#### Requests::service
+
+```rust
+pub fn service(self, name: impl Into<String>) -> Self
+```
+
+Only those handed to the service `name`, or taken by the gateway
+`name`.
+
+#### Requests::endpoint
+
+```rust
+pub fn endpoint(self, name: impl Into<String>) -> Self
+```
+
+Only those that matched the endpoint `name`.
+
+#### Requests::caller
+
+```rust
+pub fn caller(self, name: impl Into<String>) -> Self
+```
+
+Only those made by the service `name`, or by the test itself for
+`test`.
+
+### Span
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L130" />
+
+```rust
+pub struct Span {
+    pub trace_id: String,
+    pub span_id: String,
+    pub parent_span_id: Option<String>,
+    pub name: String,
+    pub kind: Kind,
+    pub service: String,
+    pub scope: String,
+    pub start_unix_nanos: u64,
+    pub end_unix_nanos: u64,
+    pub status: Status,
+    pub status_message: String,
+    pub attributes: std::collections::BTreeMap<String, serde_json::Value>,
+    pub events: Vec<Event>,
+    pub links: Vec<Link>,
+    pub what: What,
+}
+```
+
+One span.
+
+Implements `Clone`, `Debug`, `Serialize`.
+
+#### Span.service
+
+The service that recorded it (`service.name`): the app's name for
+the test's own spans.
+
+#### Span.scope
+
+The instrumentation scope that recorded it.
+
+#### Span.links
+
+The spans it is linked to: a delivery's, to the publish of its
+message.
+
+#### Span.what
+
+What the span is of.
+
+#### Span::duration_nanos
+
+```rust
+pub fn duration_nanos(&self) -> u64
+```
+
+How long it took.
+
+### Telemetry
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L30" />
+
+```rust
+pub struct Telemetry {
+    pub test_id: String,
+    pub spans: Vec<Span>,
+    pub logs: Vec<Log>,
+    pub strays: Vec<Span>,
+    pub recording: String,
+}
+```
+
+Spans and logs recorded by the test session for a single system test.
+
+Implements `Clone`, `Debug`, `Serialize`.
+
+#### Telemetry.test_id
+
+Unique identifier for the test.
+
+#### Telemetry.spans
+
+All spans triggered by the test, ordered by start time, including the
+test's trace and any Pub/Sub message delivery traces.
+
+#### Telemetry.logs
+
+Log lines and captured request events from those traces, ordered by
+timestamp.
+
+#### Telemetry.strays
+
+Inter-service requests observed while the test ran that carried neither
+a test ID nor a parent trace. When a service drops request context on an
+outgoing call, downstream work loses test attribution and runs against
+shared data. Stray spans may belong to this test or to a concurrent test.
+
+#### Telemetry.recording
+
+Path to the HTML browser replay recording written when the test ends, or
+empty if recording is disabled.
+
+#### Telemetry::decode
+
+```rust
+pub fn decode(
+    test_id: &str,
+    spans: &[u8],
+    logs: &[u8],
+    own: Option<OwnSpan<'_>>,
+) -> anyhow::Result<Telemetry>
+```
+
+Reads what the session answered a telemetry request with: `spans`,
+an encoded `ExportTraceServiceRequest`, and `logs`, an encoded
+`ExportLogsServiceRequest`. `own` is the test's span, added where
+the session does not have it.
+
+#### Telemetry::requests
+
+```rust
+pub fn requests(&self) -> Requests<'_>
+```
+
+The requests services were handed, and gateways took, in order.
+Narrowed by [`Requests::service`](#requestsservice), [`Requests::endpoint`](#requestsendpoint) and
+[`Requests::caller`](#requestscaller):
+
+```rust
+assert_eq!(recorded.requests().service("catalog").caller("test").count(), 1);
+```
+
+#### Telemetry::queries
+
+```rust
+pub fn queries(&self) -> Queries<'_>
+```
+
+The queries run on the app's databases, in order. Narrowed by
+[`Queries::database`](#queriesdatabase).
+
+#### Telemetry::publishes
+
+```rust
+pub fn publishes(&self) -> Publishes<'_>
+```
+
+The messages published, in order. Narrowed by [`Publishes::topic`](#publishestopic).
+
+#### Telemetry::deliveries
+
+```rust
+pub fn deliveries(&self) -> Deliveries<'_>
+```
+
+The deliveries of messages to subscriptions, an attempt each, in
+order. Narrowed by [`Deliveries::topic`](#deliveriestopic) and
+[`Deliveries::subscription`](#deliveriessubscription).
+
+#### Telemetry::errors
+
+```rust
+pub fn errors(&self) -> Vec<String>
+```
+
+What went wrong in what the test caused, a line each: requests
+answered with a server error, spans that failed, deliveries the
+handler did not handle, calls between services that lost their
+request's context, and lines logged as errors.
+
+#### Telemetry::lost_context
+
+```rust
+pub fn lost_context(&self) -> Vec<LostContext>
+```
+
+The calls between services that lost their request's context, and
+with it the test: those in the test's own traces
+([`of_test`](#lostcontextof_test)), which a service made for the
+test, then those that are only known to have been made while it ran
+([`strays`](#telemetrystrays)), each kind of call once.
+
+What a service does for a call that carries no test it does on the
+data the services share: a test that finds its own data without
+what it expected finds why here.
+
+#### Telemetry::with_strays
+
+```rust
+pub fn with_strays(self, strays: &[u8]) -> Self
+```
+
+With the spans of the calls that carried no test while the test ran,
+as the session answers them: an encoded OTLP
+`ExportTraceServiceRequest`. What cannot be read is none.
+
+#### Telemetry::with_recording
+
+```rust
+pub fn with_recording(self, recording: String) -> Self
+```
+
+With where the recording of the test's browser will be, as the
+session answers it: empty for a test with none.
+
+#### Telemetry::render
+
+```rust
+pub fn render(&self) -> String
+```
+
+What the test caused, as a tree: each request and what the service
+did for it, then each delivery, with statuses and how long each
+took. Under it, the calls between services that lost the test
+([`lost_context`](#telemetrylost_context)). What a failed test prints.
+
+#### Telemetry::shape
+
+```rust
+pub fn shape(&self) -> String
+```
+
+[`render`](#telemetryrender) without what differs between runs — ids,
+times, how long anything took, cold starts — for a snapshot of which
+services a flow touches, and in what order. Spans beside each other
+that overlap in time are listed by name, so concurrent calls give
+one shape.
+
+#### Telemetry::to_json
+
+```rust
+pub fn to_json(&self) -> String
+```
+
+The telemetry as JSON, for an SDK to hand a test in its own types:
+the spans and lines, with [`render`](#telemetryrender),
+[`shape`](#telemetryshape) and [`errors`](#telemetryerrors) worked out.
+
+### SettleOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L128" />
+
+```rust
+pub struct SettleOptions { /* private fields */ }
+```
+
+The options of [`settled_with`](#settled_with).
+
+Implements `Clone`, `Debug`, `Default`.
+
+#### SettleOptions::new
+
+```rust
+pub fn new() -> Self
+```
+
+The options [`settled`](#settled) waits with.
+
+#### SettleOptions::timeout
+
+```rust
+pub fn timeout(self, timeout: Duration) -> Self
+```
+
+Waits for at most `timeout`, rather than 30 seconds.
+
+### TelemetryOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L252" />
+
+```rust
+pub struct TelemetryOptions { /* private fields */ }
+```
+
+The options of [`telemetry_with`](#telemetry_with).
+
+Implements `Clone`, `Debug`, `Default`.
+
+#### TelemetryOptions::new
+
+```rust
+pub fn new() -> Self
+```
+
+The options [`telemetry`](#telemetry-1) reads with: once the app has settled,
+waiting for at most 30 seconds.
+
+#### TelemetryOptions::settle
+
+```rust
+pub fn settle(self, settle: bool) -> Self
+```
+
+Whether to wait for the app to [settle](#settled) first, which is when
+all of what the test caused is recorded. `false` reads what has been
+recorded by now. `true` by default.
+
+#### TelemetryOptions::timeout
+
+```rust
+pub fn timeout(self, timeout: Duration) -> Self
+```
+
+Waits for the app to settle for at most `timeout`, rather than 30
+seconds.
+
+### BrowserOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L302" />
+
+```rust
+pub struct BrowserOptions { /* private fields */ }
+```
+
+Options for launching a test browser with [`browser_with`](#browser_with).
+
+Implements `Clone`, `Debug`, `Default`.
+
+#### BrowserOptions::new
+
+```rust
+pub fn new() -> Self
+```
+
+#### BrowserOptions::record
+
+```rust
+pub fn record(self, record: Record) -> Self
+```
+
+When what the browser recorded is kept. Without it, what
+`ENCORE_TEST_RECORD` says (`failed`, `all` or `off`), else
+[`Record::Failed`](#recordfailed).
+
+#### BrowserOptions::args
+
+```rust
+pub fn args<I, A>(self, args: I) -> Self
+where
+    I: IntoIterator<Item = A>,
+    A: Into<String>,
+```
+
+More command-line arguments for the browser, after Encore's own.
+
+#### BrowserOptions::window
+
+```rust
+pub fn window(self, width: u32, height: u32) -> Self
+```
+
+The size of the browser's window, in CSS pixels: 1280×800 without it.
+
+### Browser
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L341" />
+
+```rust
+pub struct Browser { /* private fields */ }
+```
+
+The current test's browser: see [`browser`](#browser-1). Cheap to clone, and every
+clone is the same browser.
+
+Implements `Clone`, `Debug`.
+
+#### Browser::ws_endpoint
+
+```rust
+pub fn ws_endpoint(&self) -> &str
+```
+
+Returns the Chrome DevTools Protocol WebSocket endpoint
+(for example, `ws://127.0.0.1:53211/devtools/browser/…`).
+
+#### Browser::recording
+
+```rust
+pub fn recording(&self) -> Option<&Path>
+```
+
+Returns the path where the HTML replay recording will be written when
+the test ends, or `None` if recording is disabled.
+
+#### Browser::url
+
+```rust
+pub fn url(&self, name: &str) -> Result<String, Error>
+```
+
+Returns the URL for navigating to the named gateway or frontend inside
+the browser. Requests to this URL are routed to the test session.
+
+#### Browser::step
+
+```rust
+pub fn step<F: Future>(
+    &self,
+    name: impl Into<String>,
+    statement: F,
+) -> impl Future<Output = F::Output>
+```
+
+Runs `statement` as a named step in the test recording and
+[`telemetry`](#telemetry-1), tagged with the caller's source location.
+
+Browser actions (clicks, keystrokes, navigations) and the backend
+requests they trigger while `statement` runs are grouped under this
+step. If `statement` panics or is dropped before completing, the step is
+recorded as failed. Step-reporting failures never fail the test.
+
+```rust
+browser.step("pay", page.find_element("button#pay").await?.click()).await?;
+```
+
+#### Browser::try_step
+
+```rust
+pub fn try_step<T, E: Display, F: Future<Output = Result<T, E>>>(
+    &self,
+    name: impl Into<String>,
+    statement: F,
+) -> impl Future<Output = Result<T, E>>
+```
+
+Like [`step`](#browserstep) for fallible futures, recording any `Err`
+result as the step's error.
+
+## Enums
+
+### Kind
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L161" />
+
+```rust
+pub enum Kind {
+    Internal,
+    Server,
+    Client,
+    Producer,
+    Consumer,
+}
+```
+
+A span's kind.
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`, `Serialize`.
+
+### Status
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L172" />
+
+```rust
+pub enum Status {
+    Unset,
+    Ok,
+    Error,
+}
+```
+
+A span's status.
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`, `Serialize`.
+
+### What
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L196" />
+
+```rust
+pub enum What {
+    Test { name: String },
+    Request { service: String, method: String, path: String, route: Option<String>, endpoint: Option<String>, status: u16, caller: Option<String>, cold_start_nanos: Option<u64>, propagation: Option<String> },
+    Query { database: String, summary: String, statement: String },
+    Publish { topic: String, message_id: String },
+    Delivery { topic: String, subscription: String, message_id: String, attempt: u32, handled: bool },
+    Hop,
+    Other,
+}
+```
+
+Classification of a recorded [`Span`](#span) for test assertions.
+
+Implements `Clone`, `Debug`, `PartialEq`, `Serialize`.
+
+#### What::Test
+
+The root span representing the test itself.
+
+#### What::Request
+
+An HTTP request received by a service or gateway, recorded by the proxy
+or gateway regardless of service instrumentation.
+
+#### What::Query
+
+A database query executed by a service or by the test.
+
+#### What::Publish
+
+A Pub/Sub message published to a topic.
+
+#### What::Delivery
+
+A single Pub/Sub delivery attempt to a subscription.
+
+#### What::Hop
+
+Internal proxy or gateway forwarding/startup work associated with a
+request.
+
+#### What::Other
+
+Any other span (custom application spans, cache commands, connections).
+
+### Record
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L291" />
+
+```rust
+pub enum Record {
+    Failed,
+    All,
+    Off,
+}
+```
+
+Controls when [`browser`](#browser-1) recordings are saved.
+
+Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`.
+
+#### Record::Failed
+
+For a test that failed, or whose runner does not say how it ended.
+
+#### Record::All
+
+For every test.
+
+#### Record::Off
+
+Never: nothing is recorded.
+
+## Functions
+
+### settled
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L112" />
+
+```rust
+pub async fn settled() -> Result<(), crate::error::Error>
+```
+
+Waits up to 30 seconds for all asynchronous work triggered by the current
+test to finish (no in-flight service or gateway requests, and no queued,
+active, or retrying Pub/Sub deliveries). See [`settled_with`](#settled_with) to customize
+the timeout.
+
+Only work carrying the current test's ID is tracked, so parallel tests do
+not wait on each other and unrelated background work is ignored. If a
+service drops request context propagation, that downstream work loses the
+test ID, runs against shared data, and is not awaited (inspect
+[`telemetry`](#telemetry-1) to find lost context).
+
+In suites configured with `"data": "shared"`, `settled` waits for all
+in-flight work across the entire app. Detached tasks spawned by a service
+after responding to a request are not tracked.
+
+```rust
+orders::place(&params).await?;   // publishes `order-placed`
+system::settled().await?;        // billing has handled it
+```
+
+### settled_with
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L122" />
+
+```rust
+pub async fn settled_with(options: SettleOptions) -> Result<(), crate::error::Error>
+```
+
+Like [`settled`](#settled), with custom [`SettleOptions`](#settleoptions). If the app does not settle
+in time, the returned error lists what work is still in progress.
+
+```rust
+system::settled_with(SettleOptions::new().timeout(Duration::from_secs(5))).await?;
+```
+
+### url
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L175" />
+
+```rust
+pub fn url(name: &str) -> Result<String, crate::error::Error>
+```
+
+Returns the URL of the named gateway or frontend in the current test
+session, for use with custom clients (such as a WebSocket client).
+Frontends start on demand on the first connection.
+
+SDK and generated clients propagate test context automatically; for custom
+clients, attach the headers returned by [`headers`](#headers).
+
+### headers
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L200" />
+
+```rust
+pub fn headers() -> Result<Vec<(String, String)>, crate::error::Error>
+```
+
+Returns HTTP headers that associate a custom client's request with the
+current test (carrying the test ID in Request Context and the active trace
+context).
+
+```rust
+let mut request = http::Request::get(format!("{}/health", system::url("api")?));
+for (name, value) in system::headers()? {
+    request = request.header(name, value);
+}
+```
+
+### telemetry
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L226" />
+
+```rust
+pub async fn telemetry() -> Result<Telemetry, crate::error::Error>
+```
+
+Waits for the app to settle and returns the [`Telemetry`](#telemetry) recorded for the
+current test, including all service spans, inter-service requests, Pub/Sub
+deliveries, queries, and log lines.
+
+Inspect spans via `Span::what` and the helper filters on [`Telemetry`](#telemetry):
+
+```rust
+let recorded = system::telemetry().await?;
+assert_eq!(recorded.requests().service("catalog").count(), 1);
+assert!(recorded.deliveries().all(|d| matches!(d.what, What::Delivery { handled: true, .. })));
+assert_eq!(recorded.errors(), Vec::<String>::new());
+```
+
+[`Telemetry::render`](#telemetryrender) formats the same trace tree printed on test failure,
+and [`Telemetry::shape`](#telemetryshape) strips run-specific values for snapshot testing.
+
+### telemetry_with
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L236" />
+
+```rust
+pub async fn telemetry_with(options: TelemetryOptions) -> Result<Telemetry, crate::error::Error>
+```
+
+Like [`telemetry`](#telemetry-1), with custom [`TelemetryOptions`](#telemetryoptions) (for example, to
+inspect telemetry immediately without waiting for the app to settle).
+
+```rust
+let now = system::telemetry_with(TelemetryOptions::new().settle(false)).await?;
+```
+
+### browser
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L379" />
+
+```rust
+pub async fn browser() -> Result<Browser, crate::error::Error>
+```
+
+Returns a managed headless Chromium [`Browser`](#browser) for the current test,
+launching it on first call and closing it when the test ends.
+
+The browser integrates directly with the test session:
+
+- Pages reach gateways and frontends at their normal `encore run` addresses
+  (such as `http://localhost:4000`), automatically routed to the test
+  session.
+- Every request from the browser carries the test's ID, so backend work
+  runs against the test's isolated data and is awaited by [`settled`](#settled).
+- Browser actions, page requests, console errors, uncaught exceptions, and
+  failed requests appear in [`telemetry`](#telemetry-1) alongside the backend spans they
+  triggered.
+- Page activity is recorded; on failure, an HTML replay file is saved
+  ([`Browser::recording`](#browserrecording)).
+
+Enable the `chromiumoxide` feature to use `testing::chromiumoxide::connect`,
+or connect any other Chrome DevTools Protocol client to
+[`Browser::ws_endpoint`](#browserws_endpoint). Encore downloads the `browser/chromium` component
+automatically on first use.
+
+```rust
+let browser = system::browser().await?;
+let (chromium, handler) = chromiumoxide::Browser::connect(browser.ws_endpoint()).await?;
+let page = chromium.new_page(browser.url("web")?).await?;
+```
+
+### browser_with
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L385" />
+
+```rust
+pub async fn browser_with(options: BrowserOptions) -> Result<Browser, crate::error::Error>
+```
+
+Like [`browser`](#browser-1), with custom [`BrowserOptions`](#browseroptions). Options only take effect
+on the first call in a test; subsequent calls return the same browser.

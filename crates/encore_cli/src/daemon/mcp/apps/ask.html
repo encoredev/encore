@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Value</title>
+<!-- encore:shared -->
+<style>
+  .reason {
+    margin: 0 0 12px; padding: 10px 12px;
+    border: 1px solid var(--border-default); border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--bg-neutral) 40%, transparent);
+    white-space: pre-wrap;
+  }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0 0 12px; }
+  dt { color: var(--text-subdued); font-size: var(--text-xs); padding-top: 1px; }
+  dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .doc { margin: 0 0 10px; white-space: pre-wrap; }
+  /* Not a <form>: hosts sandbox a view without allow-forms, and a form's
+     submission is blocked before it is even announced. */
+  .form { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+  .form input, .form select, .form textarea { flex: 1; min-width: 200px; font-family: var(--font-mono); }
+  textarea { min-height: 90px; resize: vertical; }
+  .outcome { margin-top: 10px; font-size: var(--text-xs); white-space: pre-wrap; }
+  footer { margin-top: 12px; font-size: var(--text-xs); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title">Value</h1>
+    <span id="summary" class="muted"></span>
+  </header>
+  <div id="status" class="message">Waiting for what to ask…</div>
+  <div id="ask" class="hidden"></div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let asked = null; // What the tool asks for: its structuredContent.
+  let done = false; // Whether the value was set, or the developer declined.
+
+  function say(text, error) {
+    $("status").textContent = text;
+    $("status").classList.toggle("error", Boolean(error));
+    $("status").classList.remove("hidden");
+    $("ask").classList.add("hidden");
+  }
+
+  // How a value is entered, from the schema of its place.
+  function kind(schema) {
+    if (!schema) return "json";
+    if (Array.isArray(schema.enum)) return "enum";
+    switch (schema.type) {
+      case "boolean": return "boolean";
+      case "integer": return "integer";
+      case "number": return "number";
+      case "string": return "string";
+      default: return "json";
+    }
+  }
+
+  // What the schema allows, in a few words.
+  function shape(schema) {
+    if (!schema) return "any JSON value";
+    const bounds = (lo, hi) =>
+      lo !== undefined && hi !== undefined ? `, ${lo} to ${hi}`
+      : lo !== undefined ? `, at least ${lo}`
+      : hi !== undefined ? `, at most ${hi}` : "";
+    switch (kind(schema)) {
+      case "enum": return `one of ${schema.enum.map((v) => JSON.stringify(v)).join(", ")}`;
+      case "boolean": return "true or false";
+      case "integer": return `an integer${bounds(schema.minimum, schema.maximum)}`;
+      case "number": return `a number${bounds(schema.minimum, schema.maximum)}`;
+      case "string":
+        if (schema["x-encore-format"] === "duration") return "a duration, such as 30s, 250ms or 1h30m";
+        return `text${bounds(schema.minLength, schema.maxLength)}${schema.minLength !== undefined || schema.maxLength !== undefined ? " characters" : ""}`
+          + (schema.pattern ? `, matching ${schema.pattern}` : "");
+      default:
+        if (schema.type === "array") return "a list, as JSON";
+        if (schema.type === "object") return "an object, as JSON";
+        return "a JSON value";
+    }
+  }
+
+  function layerText(layer) {
+    if (layer === "base") return "base: committed, what every environment starts from";
+    if (layer === "user") return "user: your own encore run only, not committed";
+    if (layer.startsWith("@")) return `the ${layer.slice(1)} environment's overlay`;
+    return `the ${layer} environment type's overlay`;
+  }
+
+  function render(result) {
+    const data = result.structuredContent;
+    if (result.isError || !data) {
+      say(app.textOf(result) || "Nothing to ask.", result.isError);
+      return;
+    }
+    asked = data;
+    done = false;
+    draw();
+  }
+
+  function draw(outcome) {
+    const a = asked;
+    const config = a.view === "config";
+    const k = config ? kind(a.schema) : "string";
+    $("title").textContent = config ? `${a.key} · ${a.path}` : a.name;
+    $("summary").textContent = config ? "config value" : "environment variable";
+
+    const rows = config
+      ? [
+          ["Goes in", `${esc(layerText(a.layer))}${a.file ? ` · <code>${esc(a.file)}</code>` : ""}`],
+          ["Takes", esc(shape(a.schema))],
+          ["Now", a.now === null
+            ? `<span class="muted">not set${a.from ? "" : ": its default in code applies"}</span>`
+            : `<code>${esc(JSON.stringify(a.now))}</code>${a.from ? ` <span class="muted">from ${esc(a.from)}</span>` : ""}`],
+        ]
+      : [
+          ["Goes in", `<code>${esc(a.file)}</code> <span class="muted">· ${a.local ? "your own, usually not committed" : "committed, shared with the team"}</span>`],
+          ["Given to", esc(a.service ? `service ${a.service}` : "every service")],
+          ["Now", a.here ? "set in this file; saving replaces it"
+            : a.elsewhere ? "set by another .env file; this one takes precedence where it applies"
+            : '<span class="muted">not set</span>'],
+        ];
+
+    const input = (() => {
+      const id = 'id="value" spellcheck="false" autocomplete="off"';
+      if (k === "boolean") {
+        return `<select ${id}>${[true, false].map((v) => `<option${a.now === v ? " selected" : ""}>${v}</option>`).join("")}</select>`;
+      }
+      if (k === "enum") {
+        return `<select ${id}>${a.schema.enum.map((v, i) => `<option value="${i}"${JSON.stringify(a.now) === JSON.stringify(v) ? " selected" : ""}>${esc(typeof v === "string" ? v : JSON.stringify(v))}</option>`).join("")}</select>`;
+      }
+      const now = !config || a.now === null ? "" : typeof a.now === "string" ? a.now : JSON.stringify(a.now, null, k === "json" ? 2 : 0);
+      if (k === "json") return `<textarea ${id} placeholder="JSON">${esc(now)}</textarea>`;
+      const placeholder = config ? shape(a.schema) : `Value of ${a.name}`;
+      return `<input ${id} type="text" value="${esc(now)}" placeholder="${esc(placeholder)}"${k === "integer" || k === "number" ? ' inputmode="decimal"' : ""}>`;
+    })();
+
+    $("ask").innerHTML = `
+      ${a.reason ? `<p class="reason">${esc(a.reason)}</p>` : ""}
+      ${config && a.schema && a.schema.description ? `<p class="doc muted">${esc(a.schema.description)}</p>` : ""}
+      <dl>${rows.map(([t, d]) => `<dt>${t}</dt><dd>${d}</dd>`).join("")}</dl>
+      ${done ? "" : `
+      <div class="form">
+        ${input}
+        <button class="primary" type="button" id="save">Save</button>
+        <button type="button" id="decline">Not now</button>
+      </div>`}
+      ${outcome ? `<div class="outcome ${outcome.ok ? "success" : outcome.warn ? "warning" : "danger"}">${esc(outcome.text)}</div>` : ""}
+      <footer class="muted">${config
+        ? "Saved with config_set: checked against the config's type first, and refused if it does not fit. A running encore run picks it up without restarting."
+        : "The value goes straight into the file from this form; the agent is told it was set, not what it is."}</footer>`;
+    $("status").classList.add("hidden");
+    $("ask").classList.remove("hidden");
+    if (done) return;
+
+    $("save").addEventListener("click", save);
+    $("decline").addEventListener("click", decline);
+    const field = $("value");
+    if (field.tagName === "INPUT") {
+      field.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+    }
+    field.focus();
+  }
+
+  // The value entered, as config_set takes it; or why it is not one.
+  function entered() {
+    const field = $("value");
+    if (asked.view !== "config") return { value: field.value };
+    const k = kind(asked.schema);
+    const text = field.value;
+    switch (k) {
+      case "boolean": return { value: text === "true" };
+      case "enum": return { value: asked.schema.enum[Number(text)] };
+      case "string": return { value: text };
+      case "integer":
+      case "number": {
+        const n = Number(text.trim());
+        if (text.trim() === "" || !Number.isFinite(n)) return { error: "Enter a number." };
+        if (k === "integer" && !Number.isInteger(n)) return { error: "Enter a whole number." };
+        return { value: n };
+      }
+      default:
+        try { return { value: JSON.parse(text) }; }
+        catch (err) { return { error: `That is not JSON: ${err.message}` }; }
+    }
+  }
+
+  function busy(on) {
+    for (const control of $("ask").querySelectorAll(".form input, .form select, .form textarea, .form button")) control.disabled = on;
+  }
+
+  // Tells the agent, as a message of the developer's where the host takes
+  // one, so that it goes on; else as context for its next turn.
+  function tell(text) {
+    const sent = app.offers("message") ? app.message(text) : app.tellModel(text);
+    return sent.catch(() => (app.offers("updateModelContext") ? app.tellModel(text) : undefined)).catch(() => {});
+  }
+
+  async function save() {
+    const got = entered();
+    if (got.error) { draw({ ok: false, text: got.error }); return; }
+    const a = asked;
+    const config = a.view === "config";
+    const tool = config ? "config_set" : "env_set";
+    const args = config
+      ? { app: a.app, name: a.config, layer: a.layer, path: a.path, value: got.value }
+      : { app: a.app, name: a.name, file: a.local ? ".env.local" : ".env", value: got.value };
+    if (!config && a.service) args.service = a.service;
+    busy(true);
+    try {
+      const result = await app.callTool(tool, args);
+      if (result.isError) {
+        busy(false);
+        draw({ ok: false, text: app.textOf(result) });
+        return;
+      }
+      done = true;
+      const said = app.textOf(result);
+      // Written, but the config's files are not all valid now (config_set
+      // says so after what it did): the value may not fit the rest of it.
+      const problems = config && said.includes("still have problems");
+      if (config) {
+        a.now = got.value;
+        a.from = null;
+      } else {
+        a.here = true;
+      }
+      draw({ ok: !problems, warn: problems, text: said });
+      tell(config
+        ? `I set \`${a.path}\` of the config ${a.key} to ${JSON.stringify(got.value)}, in its ${a.layer} layer, in the form.${problems ? ` config_set said:\n${said}` : ""}`
+        : `I set ${a.name} in ${a.file}, in the form. (Its value isn't shared here.)`);
+    } catch (err) {
+      busy(false);
+      draw({ ok: false, text: `Could not save it: ${err.message}` });
+    }
+  }
+
+  function decline() {
+    const a = asked;
+    done = true;
+    draw({ ok: false, text: "Not set." });
+    tell(a.view === "config"
+      ? `I'd rather not set \`${a.path}\` of the config ${a.key} now.`
+      : `I'd rather not set ${a.name} now.`);
+  }
+
+  app.on("ui/notifications/tool-result", render);
+  app.on("ui/notifications/tool-cancelled", ({ reason }) => say(`Cancelled${reason ? `: ${reason}` : "."}`));
+  app.start("encore-ask").catch((err) => say(`Could not connect to the host: ${err.message}`, true));
+</script>
+</body>
+</html>

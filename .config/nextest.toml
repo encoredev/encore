@@ -1,0 +1,17 @@
+[profile.default]
+# The imported rust-postgres fork (crates/encore-postgres) has integration
+# tests that need their own PostgreSQL fixture on port 5433 (see
+# crates/encore-postgres/ENCORE.md), which nothing starts. `--workspace` runs
+# pick those packages up, so leave the database-backed tests out by default.
+# The fork's in-process tests (protocol, types, rustls, tokio-postgres unit
+# tests) still run. Run the rest against the fixture with
+# `cargo nextest run -p <package> --ignore-default-filter`.
+default-filter = """
+not (
+    package(postgres)
+    | package(postgres-derive-test)
+    | package(postgres-openssl)
+    | package(encore-postgres-native-tls)
+    | (package(encore-tokio-postgres) & kind(test))
+)
+"""

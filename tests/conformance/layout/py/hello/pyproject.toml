@@ -1,0 +1,17 @@
+[project]
+name = "hello"
+version = "0.1.0"
+description = "The hello service of the layout app: greets in the words of the app's shared package"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi",
+    "encore-dev",
+    "words",
+]
+
+# Use the local pure Python SDK with the separately built native runtime.
+# words is the app's own package, beside the services, in a directory whose
+# name has a space.
+[tool.uv.sources]
+encore-dev = { path = "../../../../../sdk/py/infra", editable = true }
+words = { path = "../shared lib", editable = true }

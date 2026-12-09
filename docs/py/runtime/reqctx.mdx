@@ -1,0 +1,210 @@
+---
+title: "encore.reqctx"
+toc: true
+---
+
+Request Context: typed fields that travel with a request across services.
+
+Declare a field once at module scope with its name and value type. Encore's
+static analyzer reads declarations, so the name must be a string literal:
+
+```python
+from dataclasses import dataclass
+from encore import reqctx
+
+@dataclass
+class User:
+    id: str
+    email: str
+
+current_user = reqctx.Field[User]("user")
+```
+
+Gateway middleware sets fields on incoming requests with
+`req.set(current_user, user)`, and services read them while handling a
+request:
+
+```python
+async def orders():
+    user = current_user.get()
+    if user is None:
+        raise HTTPException(401)
+    ...
+```
+
+A service can set or clear a field for outbound calls made within a block:
+
+```python
+with current_user.set(User(id="u1", email="u1@example.com")):
+    await billing.get("/invoices")
+```
+
+Another service (in any language) can reference a field by name and value type:
+`current_user = reqctx.Field[User].named("user")`.
+
+**Trust**
+
+External clients cannot forge fields: Encore strips Request Context headers
+at every entry point and signs them between containers. Services can trust
+the values they read to the same extent they trust other services in the
+app.
+
+**Receiving fields**
+
+Fields travel alongside trace context. [`encore.run`](/py/runtime/encore-dev#run) and Encore's
+ASGI/WSGI middleware ([`encore.server.asgi`](/py/runtime/server-asgi), [`encore.server.wsgi`](/py/runtime/server-wsgi))
+extract them. [`encore.start()`](/py/runtime/encore-dev#start) and [`encore.run`](/py/runtime/encore-dev#run) also add an
+extract-only propagator to OpenTelemetry's global propagator, unless
+called with `tracing=False`, so a server instrumented through
+OpenTelemetry receives them too.
+
+**Sending fields**
+
+Fields are only forwarded to services inside your Encore app, via the HTTP
+client adapters in [`encore.clients`](/py/runtime/clients). They are never sent to external
+hosts.
+
+**Limits**
+
+Each field travels in its own header as unpadded base64url-encoded JSON.
+Keep values small: a single field may encode to at most 4 KiB (1 KiB when
+`pubsub=True`), and all fields on a request may total at most 8 KiB.
+Setting a larger value raises `ValueError` immediately at the call site.
+
+## Classes
+
+### Field
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/reqctx/__init__.py#L98" />
+
+```python
+class Field(Generic[_T]):
+    def __init__(
+        self,
+        name: str,
+        *,
+        pubsub: bool = False,
+        trace: bool = False,
+        tags: Optional[Mapping[str, str]] = None,
+    ) -> None: ...
+```
+
+A Request Context field holding a value of type `T`.
+
+Declare at module scope: `user = Field[User]("user")`. The type argument
+defines the schema that all references to the field are validated against.
+Supported types match Encore config types: dataclasses, `TypedDict`,
+`Enum`, `Literal`, `Optional`, `list[...]`, `dict[str, ...]`,
+JSON scalars, and `datetime.timedelta`.
+
+#### Field.__init__
+
+Declare a Request Context field.
+
+**Args**
+
+- `name` (`str`): Unique kebab-case field name across the app (lowercase
+  letters, digits, and hyphens; starting with a letter and ending
+  with a letter or digit). Must be a string literal so Encore's
+  static analyzer can validate it.
+- `pubsub` (`bool`): Whether to also propagate this field on Pub/Sub messages
+  published while it is set, making it available to receiving
+  handlers. Limits the encoded value to 1 KiB (GCP Pub/Sub's
+  attribute limit).
+- `trace` (`bool`): Whether to record the JSON-encoded value on request spans as
+  `encore.ctx.<name>`. Useful for identifiers such as tenant
+  IDs; never enable for secrets.
+- `tags` (`Optional[Mapping[str, str]]`): Optional key-value metadata for Encore policies (for example,
+  `{"data": "pci"}`). Up to 32 entries. Keys and values must
+  be at most 63 characters of lowercase letters, digits, `_`,
+  and `-`; keys must start with a letter and may not start
+  with `encore`. Must be a dict of string literals (read by
+  Encore's static analyzer and ignored at runtime).
+
+#### Field.named
+
+```python
+@classmethod
+def named(cls, name: str) -> Field[Any]
+```
+
+Reference a field declared elsewhere in the app (in any language).
+
+Provide the value type so Encore can check it against the declaration:
+`Field[User].named("user")`. The field inherits `pubsub` and
+`trace` settings from its declaration.
+
+#### Field.name
+
+```python
+@property
+def name(self) -> str
+```
+
+The name the field was declared with.
+
+#### Field.get
+
+```python
+def get(self, context: Optional[context_api.Context] = None) -> Optional[_T]
+```
+
+Return the field's value in `context` (or the current context), or `None` if unset.
+
+Decodes a fresh value on each call so callers may safely mutate it. If
+the stored value cannot be decoded as `T` (for example, due to a type
+mismatch between services), logs a warning once and returns `None`.
+
+#### Field.context
+
+```python
+def context(
+    self,
+    value: _T,
+    context: Optional[context_api.Context] = None,
+) -> context_api.Context
+```
+
+Return a copy of `context` (or the current context) with this field set to `value`.
+
+Use this when passing OpenTelemetry contexts explicitly; use `set`
+to attach the updated context to the current execution scope.
+
+**Raises**
+
+- `TypeError`: If `value` is not a supported field type.
+- `ValueError`: If `value` exceeds the size limit or contains `NaN`
+  or infinite floats (which are not valid JSON).
+
+#### Field.set
+
+```python
+def set(self, value: _T) -> Generator[None, None, None]
+```
+
+Set this field to `value` for the duration of the `with` block and its outbound calls.
+
+**Raises**
+
+- `TypeError`: If `value` is not a supported field type.
+- `ValueError`: If the encoded value exceeds 4 KiB (1 KiB when
+  `pubsub=True`), causes total request fields to exceed 8 KiB,
+  or contains `NaN` or infinite floats.
+
+#### Field.unset
+
+```python
+def unset(self) -> Generator[None, None, None]
+```
+
+Clear this field for the duration of the `with` block and its outbound calls.
+
+## Exceptions
+
+### FieldValueError
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/reqctx/_json.py#L19" />
+
+```python
+class FieldValueError(ValueError)
+```
+
+Raised when a Request Context field value does not match its expected type.

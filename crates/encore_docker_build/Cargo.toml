@@ -1,0 +1,36 @@
+[package]
+name = "encore-docker-build"
+version = "0.1.0"
+edition = "2024"
+
+# Daemonless assembly of container (OCI) images for `encore build docker`/`oci`:
+# fetch a base image's manifest/config, build deterministic layer tarballs on
+# top, and deliver the result to an OCI layout on disk, the local Docker daemon
+# (`docker load`), or a registry (mount-or-copy only the missing base blobs).
+# Isolated in its own crate so the registry/OCI dependency tree does not bloat
+# every `encore_cli` rebuild, and so the assembly is testable without a daemon.
+
+[dependencies]
+# Deterministic tar layer construction + gzip + content digests.
+tar = "0.4"
+flate2 = "1"
+sha2 = "0.10"
+hex = "0.4"
+thiserror = "1.0"
+tracing = "0.1"
+# Daemonless registry client (pull base, push layers/manifest) + OCI spec types
+# for the on-disk image layout. rustls, no OpenSSL — builds on macOS out of the
+# box. `test-registry` (a default feature) only gates dev-deps, so drop defaults.
+oci-client = { version = "0.17", default-features = false, features = ["rustls-tls"] }
+oci-spec = { version = "0.10", default-features = false, features = ["image"] }
+docker_credential = "1.4"
+tokio = { version = "1", features = ["fs", "io-util", "process", "rt", "macros"] }
+futures-util = "0.3"
+bytes = "1"
+serde = "1"
+serde_json = "1"
+# Staging the OCI layout for the `docker load` sink.
+tempfile = "3"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }

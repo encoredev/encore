@@ -1,0 +1,17 @@
+[package]
+name = "encore-smoke-tests"
+version = "0.0.0"
+description = "Smoke tests that run a built encore against the fixture apps"
+edition = "2024"
+publish = false
+
+[dependencies]
+dunce = "1.0.5"
+encore-os = { path = "../../crates/encore_os" }
+expect-test = "1.5"
+regex = "1.13"
+serde_json = "1"
+socket2 = "0.6"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metrics</title>
+<!-- encore:shared -->
+<style>
+  :root { --line: var(--blue); }
+
+  /* Six columns in a narrow frame: tighter cells, and the services wrap. */
+  #metrics th, #metrics td, #exemplar th, #exemplar td { padding-left: 8px; padding-right: 8px; }
+  td.name, td.services { white-space: normal; overflow-wrap: anywhere; }
+  td.name .muted { font-size: var(--text-xs); }
+  .attrs { font-family: var(--font-mono); font-size: var(--text-xs); }
+
+  svg { display: block; overflow: visible; }
+  svg .line { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+  svg .area { fill: var(--line); opacity: 0.08; }
+  svg .grid { stroke: var(--border-default); stroke-width: 1; }
+  svg .dot { fill: var(--line); }
+  svg text { fill: var(--text-subdued); font-size: 10px; font-family: var(--font-mono); }
+
+  /* Not a .panel: a chart's labels may reach past its edge. */
+  .series {
+    margin-bottom: 10px; padding: 0 12px 10px;
+    border: 1px solid var(--border-default); border-radius: var(--radius-lg);
+  }
+  .series h2 {
+    font-size: var(--text-xs); font-weight: 500; margin: 0 -12px 8px; padding: 8px 12px; word-break: break-word;
+    font-family: var(--font-mono);
+    background: color-mix(in srgb, var(--bg-neutral) 30%, transparent); border-bottom: 1px solid var(--border-default);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+  .series > span { display: block; padding-top: 10px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-bottom: 6px; font-size: var(--text-xs); color: var(--text-subdued); }
+  .stats b { font-weight: 500; font-family: var(--font-mono); color: var(--text-default); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <button id="back" class="hidden" title="Back to the list of metrics">← Metrics</button>
+    <h1 id="title">Metrics</h1>
+    <span id="total" class="muted"></span>
+    <button id="fullscreen" class="hidden">Full screen</button>
+  </header>
+  <div id="status" class="message">Waiting for the metrics…</div>
+  <div id="metrics" class="panel hidden"></div>
+  <div id="metric" class="hidden"></div>
+  <section id="exemplar" class="series hidden"></section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let args = {}; // The arguments of the call shown: its app and window.
+  let list = null; // The listing last shown, to go back to.
+  let picked = null; // The name of the metric picked from the list.
+
+  const compact = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4, notation: "compact" });
+  function num(n) {
+    return n === null || n === undefined ? "—" : compact.format(n);
+  }
+
+  // An OTel unit as it reads: `{request}` is requests, `1` is none.
+  function unit(u) {
+    if (!u || u === "1") return "";
+    return u.replace(/^\{(.*)\}$/, "$1");
+  }
+
+  function time(unixMs) {
+    return new Date(unixMs).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+
+  // Runs `act` when `el` is clicked, or Enter or Space is pressed on it.
+  function activate(el, act) {
+    el.addEventListener("click", act);
+    el.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      act();
+    });
+  }
+
+  function show(which) {
+    for (const id of ["status", "metrics", "metric", "exemplar"]) $(id).classList.toggle("hidden", !which.includes(id));
+  }
+
+  function say(text, error) {
+    $("status").textContent = text;
+    $("status").classList.toggle("error", Boolean(error));
+    show(["status"]);
+  }
+
+  // What a trend is of, by what its stats say: a histogram's measurements
+  // per second, a counter's increase per second, or a gauge's value.
+  function trendUnit(stats, u) {
+    if (stats.distribution) return "/s";
+    if (stats.last !== undefined) return unit(u);
+    return `${unit(u)}/s`;
+  }
+
+  // The one number that says most of a metric.
+  function keyStat(m) {
+    const s = m.stats || {};
+    const u = unit(m.unit);
+    if (s.distribution && s.distribution.p50 !== undefined) return `p50 ${num(s.distribution.p50)} ${u}`;
+    if (s.rate !== undefined) return `${num(s.rate)} ${u}/s`;
+    if (s.last !== undefined) return `${num(s.last)} ${u}`;
+    return "—";
+  }
+
+  // `trend` over a `width` × `height` box: a point for each value, null
+  // where one is missing, and the range they span.
+  function scaled(trend, width, height) {
+    const values = trend.filter((v) => v !== null);
+    const lo = Math.min(0, ...values);
+    let hi = Math.max(...values, lo);
+    if (hi === lo) hi = lo + 1;
+    const x = (i) => (trend.length > 1 ? (i / (trend.length - 1)) * width : width / 2);
+    const y = (v) => height - ((v - lo) / (hi - lo)) * height;
+    return { points: trend.map((v, i) => (v === null ? null : [x(i), y(v)])), lo, hi };
+  }
+
+  // The runs of `points` between missing ones.
+  function runs(points) {
+    const out = [[]];
+    for (const p of points) {
+      if (p) out[out.length - 1].push(p);
+      else if (out[out.length - 1].length) out.push([]);
+    }
+    return out.filter((run) => run.length);
+  }
+
+  const xy = (p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+  // A run of one point is a dot: a round cap on no length.
+  const line = (points) => runs(points).map((run) => `M${run.map(xy).join("L")}${run.length === 1 ? "l0.01,0" : ""}`).join("");
+
+  function sparkline(trend) {
+    if (!trend || !trend.some((v) => v !== null)) return '<span class="muted">—</span>';
+    const { points } = scaled(trend, 80, 18);
+    return `<svg width="80" height="18" viewBox="0 0 80 18"><path class="line" d="${line(points)}"/></svg>`;
+  }
+
+  // A series' trend as a line chart: time from `start` in steps of
+  // `stepMs` across, its value in `yUnit` up.
+  function chart(trend, start, stepMs, yUnit) {
+    if (!trend.some((v) => v !== null)) return '<p class="muted">No points in the window.</p>';
+    const [w, h, left, bottom] = [560, 110, 46, 16];
+    const base = h - bottom;
+    const { points, lo, hi } = scaled(trend, w - left, base);
+    const at = points.map((p) => p && [p[0] + left, p[1]]);
+    const area = runs(at).map((run) => `M${run[0][0].toFixed(1)},${base}L${run.map(xy).join("L")}L${run[run.length - 1][0].toFixed(1)},${base}Z`).join("");
+    const t0 = Date.parse(start);
+    const dots = at.map((p, i) => p
+      ? `<circle class="dot" r="2" cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}"><title>${esc(time(t0 + i * stepMs))} · ${esc(num(trend[i]))} ${esc(yUnit)}</title></circle>`
+      : "").join("");
+    return `
+      <svg width="100%" viewBox="0 0 ${w} ${h}">
+        <line class="grid" x1="${left}" y1="0" x2="${w}" y2="0"/>
+        <line class="grid" x1="${left}" y1="${base}" x2="${w}" y2="${base}"/>
+        <text x="${left - 4}" y="8" text-anchor="end">${esc(num(hi))}</text>
+        <text x="${left - 4}" y="${base / 2 + 3}" text-anchor="end">${esc(yUnit)}</text>
+        <text x="${left - 4}" y="${base}" text-anchor="end">${esc(num(lo))}</text>
+        <text x="${left}" y="${h - 3}">${esc(time(t0))}</text>
+        <text x="${w}" y="${h - 3}" text-anchor="end">${esc(time(t0 + (trend.length - 1) * stepMs))}</text>
+        <path class="area" d="${area}"/>
+        <path class="line" d="${line(at)}"/>
+        ${dots}
+      </svg>`;
+  }
+
+  // A tool's answer: the list of metrics, one metric's series, or why
+  // there is neither.
+  function render(result) {
+    const data = result.structuredContent;
+    if (result.isError || !data) {
+      say(app.textOf(result) || "Nothing to show.", result.isError);
+      return;
+    }
+    if (Array.isArray(data.metrics)) renderList(data);
+    else if (Array.isArray(data.series)) renderMetric(data);
+  }
+
+  // The attributes a metric's series are told apart by: each key's values
+  // with their series counts, and how many are left out.
+  function attributes(attrs) {
+    const keys = Object.entries(attrs || {}).map(([key, { distinct, values }]) => {
+      const shown = values.map((v) => `${v.value} ×${v.series}`).join(", ");
+      const omitted = distinct - values.length;
+      return `${key}: ${shown}${omitted > 0 ? ` +${omitted}` : ""}`;
+    });
+    return keys.length ? `<div class="attrs muted">${esc(keys.join(" · "))}</div>` : "";
+  }
+
+  function renderList(data) {
+    list = data;
+    picked = null;
+    $("title").textContent = "Metrics";
+    $("total").textContent = `since ${time(Date.parse(data.start))}`;
+    $("back").classList.add("hidden");
+    if (!data.metrics.length) {
+      say("The app has no metrics in the window.");
+      return;
+    }
+    const rows = data.metrics.map((m, i) => `
+      <tr data-i="${i}" tabindex="0" title="${esc(m.description || "")}">
+        <td class="name">${esc(m.name).replace(/\./g, ".<wbr>")}${m.built_in ? ' <span class="muted">built-in</span>' : ""}${attributes(m.attributes)}</td>
+        <td class="muted services">${esc((m.services || []).join(", "))}</td>
+        <td class="muted">${esc(m.kind)}</td>
+        <td class="muted">${esc(unit(m.unit))}</td>
+        <td class="num">${esc(keyStat(m))}</td>
+        <td>${sparkline(m.trend)}</td>
+      </tr>`).join("");
+    $("metrics").innerHTML = `
+      <table>
+        <thead><tr><th>Metric</th><th>Services</th><th>Kind</th><th>Unit</th><th class="num">Window</th><th>Trend</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      ${data.truncated ? '<p class="muted">Only the first metrics are shown.</p>' : ""}`;
+    for (const tr of $("metrics").querySelectorAll("tbody tr")) {
+      activate(tr, () => openMetric(data.metrics[Number(tr.dataset.i)]));
+    }
+    show(["metrics"]);
+  }
+
+  // A listed metric's series: of its one service when only one records it,
+  // as a row is listed for each service recording a metric of its own.
+  async function openMetric(metric) {
+    const name = metric.name;
+    say(`Loading ${name}…`);
+    const call = { app: args.app, name };
+    if (args.since) call.since = args.since;
+    const services = metric.services || [];
+    if (services.length === 1) call.attributes = { "service.name": services[0] };
+    try {
+      const result = await app.callTool("metrics_get", call);
+      picked = name;
+      render(result);
+    } catch (err) {
+      say(`Could not load the metric: ${err.message}`, true);
+    }
+  }
+
+  function renderMetric(data) {
+    $("title").textContent = picked || args.name || "Metric";
+    $("total").textContent = `${data.series.length} series · since ${time(Date.parse(data.start))}`;
+    $("back").classList.toggle("hidden", !list);
+    if (!data.series.length) {
+      say("It has no series in the window.");
+      return;
+    }
+    const cards = data.series.map((s) => {
+      const label = Object.entries(s.attributes).map(([k, v]) => `${k}=${v}`).join(" ") || "all";
+      const u = unit(s.unit);
+      const st = s.stats;
+      const stats = [
+        ["rate", st.rate, st.distribution ? "/s" : `${u}/s`], ["increase", st.increase, u], ["last", st.last, u],
+        ["min", st.min, u], ["max", st.max, u],
+      ].filter(([, v]) => v !== undefined).map(([k, v, w]) => `<span>${k} <b>${esc(num(v))}</b> ${esc(w)}</span>`);
+      const d = st.distribution;
+      if (d) {
+        stats.push(`<span>count <b>${esc(num(d.count))}</b></span>`);
+        for (const k of ["p50", "p95", "p99", "max"]) {
+          if (d[k] !== undefined) stats.push(`<span>${k} <b>${esc(num(d[k]))}</b> ${esc(u)}</span>`);
+        }
+      }
+      if (st.exemplar_trace_id) {
+        stats.push(`<span>exemplar <a href="#" data-trace="${esc(st.exemplar_trace_id)}" title="The trace of the largest measurement sampled">${esc(st.exemplar_trace_id.slice(0, 8))}</a></span>`);
+      }
+      return `
+        <div class="series">
+          <h2>${esc(label)}</h2>
+          <div class="stats">${stats.join("")}</div>
+          ${chart(s.trend, data.start, data.step_ms, trendUnit(st, s.unit))}
+        </div>`;
+    }).join("");
+    $("metric").innerHTML = cards + (data.truncated ? '<p class="muted">Only the most active series are shown.</p>' : "");
+    for (const a of $("metric").querySelectorAll("a[data-trace]")) {
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        openTrace(a.dataset.trace);
+      });
+    }
+    show(["metric"]);
+  }
+
+  // An exemplar's trace, under the charts: its spans and their timing.
+  async function openTrace(traceId) {
+    const box = $("exemplar");
+    box.innerHTML = '<span class="muted">Loading the trace…</span>';
+    box.classList.remove("hidden");
+    try {
+      const result = await app.callTool("traces_get", { app: args.app, trace_id: traceId });
+      const trace = result.structuredContent;
+      if (result.isError || !trace) {
+        box.innerHTML = `<span class="danger">${esc(app.textOf(result) || "No such trace.")}</span>`;
+        return;
+      }
+      const spans = [];
+      const walk = (s, depth) => {
+        spans.push({ ...s, depth });
+        for (const child of s.children || []) walk(child, depth + 1);
+      };
+      for (const root of trace.spans) walk(root, 0);
+      const rows = spans.map((s) => `
+        <tr>
+          <td class="name" style="padding-left:${8 + s.depth * 14}px">${s.status === "error" ? '<span class="danger">●</span> ' : ""}${esc(s.name)}</td>
+          <td class="num">+${esc(num(s.start_ms))} ms</td>
+          <td class="num">${esc(num(s.duration_ms))} ms</td>
+        </tr>`).join("");
+      box.innerHTML = `
+        <h2>Trace ${esc(trace.trace_id)} · ${esc(num(trace.duration_ms))} ms</h2>
+        <table><thead><tr><th>Span</th><th class="num">At</th><th class="num">Took</th></tr></thead><tbody>${rows}</tbody></table>`;
+    } catch (err) {
+      box.innerHTML = `<span class="danger">Could not load the trace: ${esc(err.message)}</span>`;
+    }
+  }
+
+  $("back").addEventListener("click", () => list && renderList(list));
+  $("fullscreen").addEventListener("click", async () => {
+    const full = app.hostContext.displayMode === "fullscreen";
+    try {
+      const { mode } = await app.setDisplayMode(full ? "inline" : "fullscreen");
+      app.hostContext.displayMode = mode;
+      $("fullscreen").textContent = mode === "fullscreen" ? "Exit full screen" : "Full screen";
+    } catch {}
+  });
+
+  app.on("ui/notifications/tool-input", ({ arguments: input }) => {
+    args = input || {};
+    say(args.name ? `Loading ${args.name}…` : "Loading the metrics…");
+  });
+  app.on("ui/notifications/tool-result", render);
+  app.on("ui/notifications/tool-cancelled", ({ reason }) => say(`Cancelled${reason ? `: ${reason}` : "."}`));
+
+  app.start("encore-metrics").then(() => {
+    $("fullscreen").classList.toggle("hidden", !app.canFullscreen());
+  }).catch((err) => say(`Could not connect to the host: ${err.message}`, true));
+</script>
+</body>
+</html>

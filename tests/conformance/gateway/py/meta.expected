@@ -1,0 +1,46 @@
+{
+  "resources": {
+    "gateways": {
+      "edge": {
+        "cors": {},
+        "name": "edge",
+        "routes": [
+          {
+            "path": "/users",
+            "service": "users"
+          },
+          {
+            "path": "/users/{*rest}",
+            "service": "users"
+          }
+        ],
+        "service": "edge"
+      }
+    },
+    "services": {
+      "edge": {
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {}
+        },
+        "name": "edge"
+      },
+      "users": {
+        "apiSpecs": [
+          {
+            "http": {
+              "methods": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"],
+              "name": "users",
+              "prefix": "/users"
+            }
+          }
+        ],
+        "def": {
+          "language": "PYTHON",
+          "resourceUsage": {}
+        },
+        "name": "users"
+      }
+    }
+  }
+}
