@@ -6,7 +6,7 @@ name: miniredis
 on:
   push:
     branches:
-      - v2
+      - main
     paths:
       - "crates/encore_miniredis/**"
       - ".github/workflows/miniredis.yml"

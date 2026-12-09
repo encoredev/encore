@@ -15,7 +15,7 @@
 //! Which SDK that is depends on the build ([`SdkTarget::current`]): a release
 //! uses its own version from the registries, a build in a checkout uses the
 //! checkout's sources, and any other build (such as the platform's builds of
-//! `v2`, whose versions are never published) uses the packages bundled with it.
+//! `main`, whose versions are never published) uses the packages bundled with it.
 //!
 //! A Go service's module is kept in step the same way, in its `go.mod`
 //! ([`go`]): a release's older SDK is moved to this release's, with `go mod
