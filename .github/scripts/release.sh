@@ -95,10 +95,7 @@ case "${1:-}" in
     [[ "v$version" == "$RELEASE_VERSION" ]] || fail "Release version mismatch: requested '$RELEASE_VERSION', but encore-cli Cargo version '$cargo_version', channel '$RELEASE_CHANNEL', and build ID '${BUILD_ID:-}' require 'v$version'. Update the version input, or update crates/encore_cli/Cargo.toml and Cargo.lock, commit, push, and dispatch with the new source_sha."
     sha=$(git rev-parse HEAD)
     [[ "$sha" == "$RELEASE_SHA" ]] || fail "Source commit mismatch: checked out '$sha', but source_sha is '$RELEASE_SHA'. Pass the full commit SHA and ensure checkout uses that same commit."
-    {
-      echo "COMMIT_SHA=$sha"
-      echo "EXPECTED_VERSION=$version+$sha"
-    } >> "$GITHUB_ENV"
+    echo "EXPECTED_VERSION=$version" >> "$GITHUB_ENV"
     ;;
   *) fail "usage: release.sh {tag|nightly|prepare-build}" ;;
 esac
