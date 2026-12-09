@@ -58,52 +58,30 @@ pub static RELEASE_CHANNEL: LazyLock<ReleaseChannel> = LazyLock::new(|| {
 /// The CLI version, inputs embedded at compile time and assembled at runtime.
 ///
 /// - Stable release example: 2.0.0
-/// - Prerelease example: 2.0.0-beta.45+abc123
+/// - Prerelease example: 2.0.0-beta.45
 /// - Local build example: 2.0.0-dev
 pub static VERSION: LazyLock<String> = LazyLock::new(|| {
     format_version(
         env!("CARGO_PKG_VERSION"),
         *RELEASE_CHANNEL,
         option_env!("BUILD_ID"),
-        option_env!("COMMIT_SHA"),
     )
 });
 
-/// The tag this CLI was released under: [`VERSION`] with a `v` and without the
-/// commit, as in `v2.0.0-beta.45`. Release artifacts are stored under it.
-pub static RELEASE_TAG: LazyLock<String> = LazyLock::new(|| {
-    let version = format_version(
-        env!("CARGO_PKG_VERSION"),
-        *RELEASE_CHANNEL,
-        option_env!("BUILD_ID"),
-        None,
-    );
-    format!("v{version}")
-});
+/// The tag this CLI was released under: [`VERSION`] with a `v`, as in
+/// `v2.0.0-beta.45`. Release artifacts are stored under it.
+pub static RELEASE_TAG: LazyLock<String> = LazyLock::new(|| format!("v{}", *VERSION));
 
-fn format_version(
-    base: &str,
-    channel: ReleaseChannel,
-    build_id: Option<&str>,
-    commit_sha: Option<&str>,
-) -> String {
+fn format_version(base: &str, channel: ReleaseChannel, build_id: Option<&str>) -> String {
     let build_suffix = build_id
         .filter(|id| !id.is_empty())
         .map(|id| format!(".{id}"))
         .unwrap_or_default();
 
-    let prerelease = match channel {
-        ReleaseChannel::Stable => String::new(),
-        channel => {
-            format!("-{channel}{build_suffix}")
-        }
-    };
-    let metadata = commit_sha
-        .filter(|sha| !sha.is_empty())
-        .map(|sha| format!("+{sha}"))
-        .unwrap_or_default();
-
-    format!("{base}{prerelease}{metadata}")
+    match channel {
+        ReleaseChannel::Stable => base.to_string(),
+        channel => format!("{base}-{channel}{build_suffix}"),
+    }
 }
 
 #[cfg(test)]
@@ -111,30 +89,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_id_is_prerelease_and_sha_is_metadata() {
+    fn build_id_is_prerelease() {
         assert_eq!(
-            format_version(
-                "2.0.0",
-                "alpha".parse().unwrap(),
-                Some("42"),
-                Some("abc123")
-            ),
-            "2.0.0-alpha.42+abc123"
+            format_version("2.0.0", "alpha".parse().unwrap(), Some("42")),
+            "2.0.0-alpha.42"
         );
         assert_eq!(
-            format_version("2.0.0", ReleaseChannel::Beta, Some("42"), Some("abc123")),
-            "2.0.0-beta.42+abc123"
+            format_version("2.0.0", ReleaseChannel::Beta, Some("42")),
+            "2.0.0-beta.42"
         );
         assert_eq!(
-            format_version("2.0.0", ReleaseChannel::Nightly, Some("20260908.1"), None),
+            format_version("2.0.0", ReleaseChannel::Nightly, Some("20260908.1")),
             "2.0.0-nightly.20260908.1"
         );
         assert_eq!(
-            format_version("2.0.0", ReleaseChannel::Stable, Some("42"), Some("abc123")),
-            "2.0.0+abc123"
+            format_version("2.0.0", ReleaseChannel::Stable, Some("42")),
+            "2.0.0"
         );
         assert_eq!(
-            format_version("0.1.0", ReleaseChannel::Dev, None, Some("")),
+            format_version("0.1.0", ReleaseChannel::Dev, Some("")),
             "0.1.0-dev"
         );
     }
