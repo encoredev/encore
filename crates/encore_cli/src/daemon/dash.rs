@@ -1,6 +1,7 @@
 //! The daemon's dev dashboard: the listener its frontend is served on, beside
 //! the daemon's API.
 
+use std::io;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -122,25 +123,60 @@ pub(crate) fn dash_listen_addr() -> anyhow::Result<SocketAddr> {
     }
 }
 
+/// How long a listener's address has to stay taken before an Encore v1 daemon
+/// is stopped for it: longer than a predecessor daemon takes to release it.
+const V1_DAEMON_GRACE: Duration = Duration::from_secs(1);
+
 /// Binds one of the dashboard's listeners, retrying with backoff (50ms up to
 /// 500ms, giving up after ~5s) while the address is briefly unavailable — e.g. a
 /// predecessor daemon still releasing the port. `component` names it in logs.
+///
+/// An address that stays taken may be an Encore v1 daemon's: one an Encore v1
+/// installed before this one left running serves its dashboard on the same
+/// port, and would keep it for as long as it runs. That daemon is stopped (see
+/// [`crate::v1::stop_daemon`]), and binding retries for another ~5s.
 async fn bind_listener(component: &str, addr: SocketAddr) -> anyhow::Result<TcpListener> {
+    bind_listener_stopping(component, addr, crate::v1::stop_daemon).await
+}
+
+/// [`bind_listener`], stopping the Encore v1 daemon with `stop_v1_daemon`,
+/// which returns whether there was one.
+async fn bind_listener_stopping<F, Fut>(
+    component: &str,
+    addr: SocketAddr,
+    stop_v1_daemon: F,
+) -> anyhow::Result<TcpListener>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = bool>,
+{
     let mut delay = Duration::from_millis(50);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let start = tokio::time::Instant::now();
+    let mut deadline = start + Duration::from_secs(5);
+    let mut stop_v1_daemon = Some(stop_v1_daemon);
     loop {
-        match TcpListener::bind(addr).await {
+        let err = match TcpListener::bind(addr).await {
             Ok(listener) => return Ok(listener),
-            Err(err) if tokio::time::Instant::now() < deadline => {
-                tracing::warn!("{component}: unable to listen on {addr}, retrying: {err}");
-                tokio::time::sleep(delay).await;
-                delay = (delay * 2).min(Duration::from_millis(500));
-            }
-            Err(err) => {
-                return Err(anyhow::Error::new(err))
-                    .with_context(|| format!("start {component} on {addr}"));
-            }
+            Err(err) => err,
+        };
+        if err.kind() == io::ErrorKind::AddrInUse
+            && start.elapsed() >= V1_DAEMON_GRACE
+            && let Some(stop) = stop_v1_daemon.take()
+            && stop().await
+        {
+            tracing::info!(
+                "{component}: {addr} is taken and an Encore v1 daemon was running; \
+                 stopped it, as one started before Encore v2 was installed serves its dashboard there"
+            );
+            deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(anyhow::Error::new(err))
+                .with_context(|| format!("start {component} on {addr}"));
+        }
+        tracing::warn!("{component}: unable to listen on {addr}, retrying: {err}");
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(Duration::from_millis(500));
     }
 }
 
@@ -163,5 +199,30 @@ mod tests {
             workspace_url(base, "my shop#wip/1?x"),
             "http://127.0.0.1:9400/my%20shop%23wip%2F1%3Fx"
         );
+    }
+
+    #[tokio::test]
+    async fn a_v1_daemon_on_the_dashboard_port_is_stopped_for_it() {
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = held.local_addr().unwrap();
+        let held = std::sync::Mutex::new(Some(held));
+
+        // The "v1 daemon" lets go of the port when it is stopped.
+        let listener = bind_listener_stopping("test", addr, || async {
+            held.lock().unwrap().take().is_some()
+        })
+        .await
+        .unwrap();
+        assert_eq!(listener.local_addr().unwrap(), addr);
+        assert!(held.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_free_address_stops_no_v1_daemon() {
+        let listener = bind_listener_stopping("test", "127.0.0.1:0".parse().unwrap(), || async {
+            panic!("stopped a v1 daemon for a free address")
+        })
+        .await;
+        assert!(listener.is_ok());
     }
 }
