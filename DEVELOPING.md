@@ -24,8 +24,8 @@ For what the pieces *are* and how they relate, see [CONTEXT-MAP.md](./CONTEXT-MA
 
 Run **Release v2 CLI** in `encoredev/releaser` on its default branch. Enter an
 alpha or beta version such as `v2.0.0-alpha.2` and leave `source_sha` empty.
-The workflow creates `release/2.0` from `v2` for the first release in the
-series. For subsequent releases it merges `v2` into that branch. It commits
+The workflow creates `release/2.0` from `main` for the first release in the
+series. For subsequent releases it merges `main` into that branch. It commits
 any version, lockfile, and channel changes, pushes the branch, and publishes
 from the exact commit shown in the run summary.
 
@@ -118,7 +118,7 @@ What the CLI's SDK is depends on the build:
   app rewrites the app's manifests to these absolute paths; don't commit them.
   The fixture apps under `tests/` point here with relative paths, which count
   as the same.
-- **Any other build**, such as the `dev`-channel builds of the `v2` branch the
+- **Any other build**, such as the `dev`-channel builds of `main` the
   platform builds apps with: the packages its distribution bundles in `sdk/`
   (`npm/`, `pypi/`, `crates/`; `cargo xtask dist --sdk-packages`), as nothing
   of its version is published.
@@ -596,7 +596,7 @@ update one language and run the others against it).
 
 [expect-test]: https://docs.rs/expect-test
 
-CI runs them on each `v2` build (`latest-v2.yml`), against the
+CI runs them on each build of `main` (`latest-v2.yml`), against the
 distributions for Linux x64 and arm64, Apple Silicon macOS and Windows x64,
 along with
 `tests/containers/run.sh` on Linux x64.
