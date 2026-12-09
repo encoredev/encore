@@ -235,6 +235,28 @@ impl JobRegistry {
         Some(job)
     }
 
+    /// Waits for the job to finish, and returns it as it ended. Should `stop`
+    /// be cancelled first, the job is cancelled, once, and waited for to end
+    /// as cancelled.
+    ///
+    /// A loop selecting on `stop` would find it cancelled on every turn and
+    /// never yield: the job's supervisor, woken onto the same worker by the
+    /// cancellation, would then never run to stop it.
+    pub async fn wait_until_done(&self, id: &str, stop: &CancellationToken) -> Option<pb::Job> {
+        let entry = self.find(id)?;
+        let mut done = entry.done.subscribe();
+        let stopped = tokio::select! {
+            _ = done.wait_for(|done| *done) => false,
+            _ = stop.cancelled() => true,
+        };
+        if stopped {
+            entry.cancel.cancel();
+            let _ = done.wait_for(|done| *done).await;
+        }
+        let job = entry.job.lock().expect("job poisoned").clone();
+        Some(job)
+    }
+
     /// Stops the job if it is running. Returns whether there was one to stop.
     pub fn cancel(&self, id: &str) -> bool {
         match self.find(id) {
@@ -524,5 +546,46 @@ mod tests {
         assert_eq!(job.state, "cancelled");
         // Finished, there is nothing to cancel.
         assert!(!jobs.cancel(&id));
+    }
+
+    /// Waited for until done, a job that ends on its own is returned as it
+    /// ended.
+    #[tokio::test]
+    async fn waiting_until_done_returns_the_job_as_it_ended() {
+        let (jobs, id, group) = run("echo done").await;
+        let stop = CancellationToken::new();
+        let job = tokio::time::timeout(Duration::from_secs(10), jobs.wait_until_done(&id, &stop))
+            .await
+            .expect("the job did not end")
+            .unwrap();
+        clean_up(group);
+        assert_eq!(job.state, "passed");
+    }
+
+    /// Stopped while waited for, a job is cancelled and ends at once, as
+    /// cancelled. The wait runs as a task of its own, as a validation run's
+    /// does, so that a wait which kept the worker it shares with the job's
+    /// supervisor busy would leave the job running past the timeout.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stopping_a_wait_until_done_cancels_the_job() {
+        let (jobs, id, group) = run("echo started; sleep 30").await;
+        let jobs = Arc::new(jobs);
+        let stop = CancellationToken::new();
+        let waiting = tokio::spawn({
+            let (jobs, id, stop) = (jobs.clone(), id.clone(), stop.clone());
+            async move { jobs.wait_until_done(&id, &stop).await }
+        });
+        // Running, it is not done.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!waiting.is_finished());
+
+        stop.cancel();
+        let job = tokio::time::timeout(Duration::from_secs(10), waiting)
+            .await
+            .expect("the job was not stopped")
+            .unwrap()
+            .unwrap();
+        clean_up(group);
+        assert_eq!(job.state, "cancelled");
     }
 }

@@ -518,19 +518,8 @@ async fn drive(
         report.job = job.id.clone();
     });
 
-    // Until the job ends, or the run is stopped.
-    let finished = loop {
-        tokio::select! {
-            _ = run.cancel.cancelled() => {
-                jobs.cancel(&job.id);
-            }
-            done = jobs.wait(&job.id, Duration::from_secs(5)) => match done {
-                Some(done) if done.state != "running" => break Some(done),
-                Some(_) => {}
-                None => break None,
-            }
-        }
-    };
+    // Until the job ends: stopping the run cancels it.
+    let finished = jobs.wait_until_done(&job.id, &run.cancel).await;
     let output = jobs
         .output(&job.id, None)
         .await
