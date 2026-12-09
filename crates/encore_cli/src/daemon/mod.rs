@@ -171,9 +171,9 @@ async fn guard_processes() {
 }
 
 /// Has the processes the daemon starts asked to stop with Ctrl-Break, as Unix
-/// asks with SIGTERM, through `encore ctrl-break`: a daemon started in the
-/// background has no console, so each has one of its own, which only a
-/// process attached to it can send Ctrl-Break on (see
+/// asks with SIGTERM, through `encore ctrl-break` if the daemon was
+/// launched without a console. In that case each child has its own console,
+/// which only an attached process can send Ctrl-Break on (see
 /// [`encore_os::process::set_ctrl_break_helper`]). Without it they would be
 /// killed at once, with no chance to finish what they are doing.
 #[cfg(windows)]

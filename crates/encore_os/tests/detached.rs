@@ -22,18 +22,39 @@ fn detached_child() {
 
     #[cfg(windows)]
     {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetConsoleCP() -> u32;
-        }
-        // SAFETY: GetConsoleCP has no arguments; zero means no attached console.
-        assert_eq!(unsafe { GetConsoleCP() }, 0);
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "inherits_windowless_console"])
+            .env("ENCORE_OS_DETACHED_PARENT", std::process::id().to_string())
+            .status()
+            .unwrap();
+        assert!(status.success());
     }
     assert_eq!(
         std::env::current_dir().unwrap().canonicalize().unwrap(),
         std::env::temp_dir().canonicalize().unwrap()
     );
     println!("detached child completed");
+}
+
+#[cfg(windows)]
+#[test]
+fn inherits_windowless_console() {
+    use windows_sys::Win32::System::Console::{GetConsoleProcessList, GetConsoleWindow};
+
+    let Ok(parent) = std::env::var("ENCORE_OS_DETACHED_PARENT") else {
+        return;
+    };
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn IsWindowVisible(window: windows_sys::Win32::Foundation::HWND) -> i32;
+    }
+    let mut processes = [0; 8];
+    // SAFETY: the buffer holds the specified number of process IDs.
+    let count = unsafe { GetConsoleProcessList(processes.as_mut_ptr(), processes.len() as u32) };
+    assert!(count as usize <= processes.len());
+    assert!(processes[..count as usize].contains(&parent.parse().unwrap()));
+    // SAFETY: both calls only query the current console window, if any.
+    assert_eq!(unsafe { IsWindowVisible(GetConsoleWindow()) }, 0);
 }
 
 #[test]
