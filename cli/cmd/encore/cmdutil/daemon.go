@@ -87,7 +87,7 @@ func ConnectDaemon(ctx context.Context) daemonpb.DaemonClient {
 	if err := StartDaemonInBackground(ctx); err != nil {
 		Fatal("starting daemon: ", err)
 	}
-	cc, err := dialDaemon(ctx, socketPath)
+	cc, err := dialStartedDaemon(ctx, socketPath)
 	if err != nil {
 		Fatal("dialing daemon: ", err)
 	}
@@ -148,8 +148,30 @@ func StartDaemonInBackground(ctx context.Context) error {
 	return fmt.Errorf("timed out waiting for daemon to start")
 }
 
+const (
+	// runningDaemonDialTimeout is how long a running daemon has to answer
+	// before it is taken to be unresponsive.
+	runningDaemonDialTimeout = 500 * time.Millisecond
+
+	// startedDaemonDialTimeout is how long a daemon just started has to
+	// answer. It creates its socket before it opens and migrates its
+	// database, which on a fresh machine (a CI runner) can take longer than
+	// runningDaemonDialTimeout.
+	startedDaemonDialTimeout = 10 * time.Second
+)
+
+// dialDaemon connects to a daemon already running.
 func dialDaemon(ctx context.Context, socketPath string) (*grpc.ClientConn, error) {
-	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	return dialDaemonWithin(ctx, socketPath, runningDaemonDialTimeout)
+}
+
+// dialStartedDaemon connects to a daemon just started, once it answers.
+func dialStartedDaemon(ctx context.Context, socketPath string) (*grpc.ClientConn, error) {
+	return dialDaemonWithin(ctx, socketPath, startedDaemonDialTimeout)
+}
+
+func dialDaemonWithin(ctx context.Context, socketPath string, timeout time.Duration) (*grpc.ClientConn, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	dialer := func(ctx context.Context, addr string) (net.Conn, error) {
