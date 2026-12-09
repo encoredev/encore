@@ -7,7 +7,7 @@ toc: true
 
 <!-- symbol-start: Connection -->
 ### Connection
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L555" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L555" />
 
 Represents a dedicated PostgreSQL connection acquired from the pool.
 
@@ -22,7 +22,7 @@ Represents a dedicated PostgreSQL connection acquired from the pool.
 #### Methods
 
 ##### \[asyncDispose\]()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L573" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L573" />
 
 `asyncDispose: Promise<void>`
 
@@ -35,7 +35,7 @@ Represents a dedicated PostgreSQL connection acquired from the pool.
 `AsyncDisposable.[asyncDispose]`
 
 ##### begin()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L569" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L569" />
 
 `begin(options?): Promise<Transaction>`
 
@@ -54,7 +54,7 @@ See [Database.begin](#begin-1).
 `Promise`\<[`Transaction`](#transaction)\>
 
 ##### close()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L580" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L580" />
 
 `close(): Promise<void>`
 
@@ -65,7 +65,7 @@ Returns the connection to the database pool.
 `Promise`\<`void`\>
 
 ##### exec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L220" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L220" />
 
 `exec(strings, ...params): Promise<ExecResult>`
 
@@ -98,7 +98,7 @@ const result = await database.exec`DELETE FROM users WHERE email=${email}`;
 [`Queryable`](#abstract-queryable).[`exec`](#exec-3)
 
 ##### query()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L98" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L98" />
 
 `query<T>(strings, ...params): AsyncGenerator<T>`
 
@@ -139,7 +139,7 @@ const result = database.query`SELECT id FROM users WHERE email=${email}`;
 [`Queryable`](#abstract-queryable).[`query`](#query-3)
 
 ##### queryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L146" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L146" />
 
 `queryAll<T>(strings, ...params): Promise<T[]>`
 
@@ -178,7 +178,7 @@ const rows = await database.queryAll`SELECT id FROM users WHERE email=${email}`;
 [`Queryable`](#abstract-queryable).[`queryAll`](#queryall-3)
 
 ##### queryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L179" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L179" />
 
 `queryRow<T>(strings, ...params): Promise<T | null>`
 
@@ -218,7 +218,7 @@ const row = await database.queryRow`SELECT id FROM users WHERE email=${email}`;
 [`Queryable`](#abstract-queryable).[`queryRow`](#queryrow-3)
 
 ##### rawExec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L239" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L239" />
 
 `rawExec(query, ...params): Promise<ExecResult>`
 
@@ -257,7 +257,7 @@ await database.rawExec(query, email);
 [`Queryable`](#abstract-queryable).[`rawExec`](#rawexec-3)
 
 ##### rawQuery()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L120" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L120" />
 
 `rawQuery<T>(query, ...params): AsyncGenerator<T>`
 
@@ -305,7 +305,7 @@ for await (const row of database.rawQuery(query, email)) {
 [`Queryable`](#abstract-queryable).[`rawQuery`](#rawquery-3)
 
 ##### rawQueryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L161" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L161" />
 
 `rawQueryAll<T>(query, ...params): Promise<T[]>`
 
@@ -344,7 +344,7 @@ const rows = await database.rawQueryAll(query, email);
 [`Queryable`](#abstract-queryable).[`rawQueryAll`](#rawqueryall-3)
 
 ##### rawQueryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L200" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L200" />
 
 `rawQueryRow<T>(query, ...params): Promise<T | null>`
 
@@ -396,7 +396,7 @@ const result = await database.rawQueryRow(query, email);
 
 <!-- symbol-start: Database -->
 ### Database
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L395" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L395" />
 
 Declares a PostgreSQL database. Encore provisions the database, runs its
 migrations, and returns this handle.
@@ -411,7 +411,7 @@ To reference an existing database without declaring a duplicate, use
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L401" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L401" />
 
 `new Database(name, _cfg?): Database`
 
@@ -451,7 +451,7 @@ For a read-only connection string, use [DatabaseRef.connectionString](#connectio
 #### Methods
 
 ##### acquire()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L467" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L467" />
 
 `acquire(): Promise<Connection>`
 
@@ -471,7 +471,7 @@ tenant ID for row-level security to one unit of work, use
 A dedicated [Connection](#connection) implementing `AsyncDisposable`.
 
 ##### admin()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L432" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L432" />
 
 `admin(): DatabaseRef`
 
@@ -482,7 +482,7 @@ Returns an admin handle with read, write, and admin access.
 [`DatabaseRef`](#databaseref)
 
 ##### begin()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L494" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L494" />
 
 `begin(options?): Promise<Transaction>`
 
@@ -516,7 +516,7 @@ read-only mode, or deferrability:
 A [Transaction](#transaction) implementing `AsyncDisposable`.
 
 ##### exec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L220" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L220" />
 
 `exec(strings, ...params): Promise<ExecResult>`
 
@@ -549,7 +549,7 @@ const result = await database.exec`DELETE FROM users WHERE email=${email}`;
 `BaseQueryExecutor.exec`
 
 ##### query()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L98" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L98" />
 
 `query<T>(strings, ...params): AsyncGenerator<T>`
 
@@ -590,7 +590,7 @@ const result = database.query`SELECT id FROM users WHERE email=${email}`;
 `BaseQueryExecutor.query`
 
 ##### queryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L146" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L146" />
 
 `queryAll<T>(strings, ...params): Promise<T[]>`
 
@@ -629,7 +629,7 @@ const rows = await database.queryAll`SELECT id FROM users WHERE email=${email}`;
 `BaseQueryExecutor.queryAll`
 
 ##### queryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L179" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L179" />
 
 `queryRow<T>(strings, ...params): Promise<T | null>`
 
@@ -669,7 +669,7 @@ const row = await database.queryRow`SELECT id FROM users WHERE email=${email}`;
 `BaseQueryExecutor.queryRow`
 
 ##### rawExec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L239" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L239" />
 
 `rawExec(query, ...params): Promise<ExecResult>`
 
@@ -708,7 +708,7 @@ await database.rawExec(query, email);
 `BaseQueryExecutor.rawExec`
 
 ##### rawQuery()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L120" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L120" />
 
 `rawQuery<T>(query, ...params): AsyncGenerator<T>`
 
@@ -756,7 +756,7 @@ for await (const row of database.rawQuery(query, email)) {
 `BaseQueryExecutor.rawQuery`
 
 ##### rawQueryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L161" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L161" />
 
 `rawQueryAll<T>(query, ...params): Promise<T[]>`
 
@@ -795,7 +795,7 @@ const rows = await database.rawQueryAll(query, email);
 `BaseQueryExecutor.rawQueryAll`
 
 ##### rawQueryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L200" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L200" />
 
 `rawQueryRow<T>(query, ...params): Promise<T | null>`
 
@@ -842,7 +842,7 @@ const result = await database.rawQueryRow(query, email);
 `BaseQueryExecutor.rawQueryRow`
 
 ##### read()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L419" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L419" />
 
 `read(options?): DatabaseRef`
 
@@ -861,7 +861,7 @@ write statements fail.
 [`DatabaseRef`](#databaseref)
 
 ##### write()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L427" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L427" />
 
 `write(): DatabaseRef`
 
@@ -872,7 +872,7 @@ Returns a read-write handle.
 [`DatabaseRef`](#databaseref)
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L410" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L410" />
 
 `static named<name>(name): Database`
 
@@ -901,7 +901,7 @@ declare a new database.
 
 <!-- symbol-start: DatabaseError -->
 ### DatabaseError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/errors.ts#L70" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/errors.ts#L70" />
 
 Error reported by PostgreSQL or caused by a connection failure.
 
@@ -923,7 +923,7 @@ constraint "users_pkey" (Code unique_violation: SQLSTATE 23505)`.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/errors.ts#L93" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/errors.ts#L93" />
 
 `new DatabaseError(fields): DatabaseError`
 
@@ -1059,7 +1059,7 @@ Table name associated with the error, if provided.
 
 <!-- symbol-start: DatabaseRef -->
 ### DatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L355" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L355" />
 
 A database handle with an access level recorded statically by Encore at its
 creation site (`read()`, `write()`, or `admin()`).
@@ -1099,7 +1099,7 @@ handles connect to the read-only replica pool if configured (unless
 #### Methods
 
 ##### acquire()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L375" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L375" />
 
 `acquire(): Promise<Connection>`
 
@@ -1111,7 +1111,7 @@ level. See [Database.acquire](#acquire).
 `Promise`\<[`Connection`](#connection)\>
 
 ##### begin()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L383" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L383" />
 
 `begin(options?): Promise<Transaction>`
 
@@ -1129,7 +1129,7 @@ read handles). See [Database.begin](#begin-1).
 `Promise`\<[`Transaction`](#transaction)\>
 
 ##### exec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L220" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L220" />
 
 `exec(strings, ...params): Promise<ExecResult>`
 
@@ -1162,7 +1162,7 @@ const result = await database.exec`DELETE FROM users WHERE email=${email}`;
 [`Queryable`](#abstract-queryable).[`exec`](#exec-3)
 
 ##### query()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L98" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L98" />
 
 `query<T>(strings, ...params): AsyncGenerator<T>`
 
@@ -1203,7 +1203,7 @@ const result = database.query`SELECT id FROM users WHERE email=${email}`;
 [`Queryable`](#abstract-queryable).[`query`](#query-3)
 
 ##### queryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L146" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L146" />
 
 `queryAll<T>(strings, ...params): Promise<T[]>`
 
@@ -1242,7 +1242,7 @@ const rows = await database.queryAll`SELECT id FROM users WHERE email=${email}`;
 [`Queryable`](#abstract-queryable).[`queryAll`](#queryall-3)
 
 ##### queryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L179" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L179" />
 
 `queryRow<T>(strings, ...params): Promise<T | null>`
 
@@ -1282,7 +1282,7 @@ const row = await database.queryRow`SELECT id FROM users WHERE email=${email}`;
 [`Queryable`](#abstract-queryable).[`queryRow`](#queryrow-3)
 
 ##### rawExec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L239" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L239" />
 
 `rawExec(query, ...params): Promise<ExecResult>`
 
@@ -1321,7 +1321,7 @@ await database.rawExec(query, email);
 [`Queryable`](#abstract-queryable).[`rawExec`](#rawexec-3)
 
 ##### rawQuery()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L120" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L120" />
 
 `rawQuery<T>(query, ...params): AsyncGenerator<T>`
 
@@ -1369,7 +1369,7 @@ for await (const row of database.rawQuery(query, email)) {
 [`Queryable`](#abstract-queryable).[`rawQuery`](#rawquery-3)
 
 ##### rawQueryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L161" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L161" />
 
 `rawQueryAll<T>(query, ...params): Promise<T[]>`
 
@@ -1408,7 +1408,7 @@ const rows = await database.rawQueryAll(query, email);
 [`Queryable`](#abstract-queryable).[`rawQueryAll`](#rawqueryall-3)
 
 ##### rawQueryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L200" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L200" />
 
 `rawQueryRow<T>(query, ...params): Promise<T | null>`
 
@@ -1460,7 +1460,7 @@ const result = await database.rawQueryRow(query, email);
 
 <!-- symbol-start: Interval -->
 ### Interval
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/interval.ts#L23" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/interval.ts#L23" />
 
 Represents a PostgreSQL `interval` with its three independent components —
 `months`, `days`, and `microseconds` — matching PostgreSQL's internal model
@@ -1484,7 +1484,7 @@ Interval.parse(d); // months 0, days 1, microseconds 7_200_000_000
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/interval.ts#L29" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/interval.ts#L29" />
 
 ```ts
 new Interval(
@@ -1540,7 +1540,7 @@ Whole months (signed 32-bit integer).
 #### Methods
 
 ##### toJSON()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/interval.ts#L81" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/interval.ts#L81" />
 
 `toJSON(): string`
 
@@ -1549,7 +1549,7 @@ Whole months (signed 32-bit integer).
 `string`
 
 ##### toString()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/interval.ts#L60" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/interval.ts#L60" />
 
 `toString(): string`
 
@@ -1560,7 +1560,7 @@ Formats the interval as an ISO 8601 duration string (e.g. `P1Y2M3DT4H5M6.5S`, `P
 `string`
 
 ##### parse()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/interval.ts#L49" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/interval.ts#L49" />
 
 `static parse(s): Interval`
 
@@ -1591,7 +1591,7 @@ If `s` is not in a supported format.
 
 <!-- symbol-start: `abstract` Queryable -->
 ### `abstract` Queryable
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L325" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L325" />
 
 A scoped query handle safe to pass into application or library code. Obtain
 one with `read()`, `write()`, `admin()`, `acquire()`, or `begin()`.
@@ -1616,7 +1616,7 @@ one with `read()`, `write()`, `admin()`, `acquire()`, or `begin()`.
 #### Methods
 
 ##### exec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L220" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L220" />
 
 `exec(strings, ...params): Promise<ExecResult>`
 
@@ -1649,7 +1649,7 @@ const result = await database.exec`DELETE FROM users WHERE email=${email}`;
 `BaseQueryExecutor.exec`
 
 ##### query()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L98" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L98" />
 
 `query<T>(strings, ...params): AsyncGenerator<T>`
 
@@ -1690,7 +1690,7 @@ const result = database.query`SELECT id FROM users WHERE email=${email}`;
 `BaseQueryExecutor.query`
 
 ##### queryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L146" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L146" />
 
 `queryAll<T>(strings, ...params): Promise<T[]>`
 
@@ -1729,7 +1729,7 @@ const rows = await database.queryAll`SELECT id FROM users WHERE email=${email}`;
 `BaseQueryExecutor.queryAll`
 
 ##### queryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L179" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L179" />
 
 `queryRow<T>(strings, ...params): Promise<T | null>`
 
@@ -1769,7 +1769,7 @@ const row = await database.queryRow`SELECT id FROM users WHERE email=${email}`;
 `BaseQueryExecutor.queryRow`
 
 ##### rawExec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L239" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L239" />
 
 `rawExec(query, ...params): Promise<ExecResult>`
 
@@ -1808,7 +1808,7 @@ await database.rawExec(query, email);
 `BaseQueryExecutor.rawExec`
 
 ##### rawQuery()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L120" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L120" />
 
 `rawQuery<T>(query, ...params): AsyncGenerator<T>`
 
@@ -1856,7 +1856,7 @@ for await (const row of database.rawQuery(query, email)) {
 `BaseQueryExecutor.rawQuery`
 
 ##### rawQueryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L161" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L161" />
 
 `rawQueryAll<T>(query, ...params): Promise<T[]>`
 
@@ -1895,7 +1895,7 @@ const rows = await database.rawQueryAll(query, email);
 `BaseQueryExecutor.rawQueryAll`
 
 ##### rawQueryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L200" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L200" />
 
 `rawQueryRow<T>(query, ...params): Promise<T | null>`
 
@@ -1947,7 +1947,7 @@ const result = await database.rawQueryRow(query, email);
 
 <!-- symbol-start: TooManyRowsError -->
 ### TooManyRowsError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/errors.ts#L126" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/errors.ts#L126" />
 
 Thrown by `queryRow` and `rawQueryRow` when a query returns more than one row.
 
@@ -1958,7 +1958,7 @@ Thrown by `queryRow` and `rawQueryRow` when a query returns more than one row.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/errors.ts#L129" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/errors.ts#L129" />
 
 `new TooManyRowsError(): TooManyRowsError`
 
@@ -1986,7 +1986,7 @@ Thrown by `queryRow` and `rawQueryRow` when a query returns more than one row.
 
 <!-- symbol-start: Transaction -->
 ### Transaction
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L512" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L512" />
 
 Represents an active database transaction.
 
@@ -2011,7 +2011,7 @@ await tx.commit();
 #### Methods
 
 ##### \[asyncDispose\]()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L545" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L545" />
 
 `asyncDispose: Promise<void>`
 
@@ -2024,7 +2024,7 @@ await tx.commit();
 `AsyncDisposable.[asyncDispose]`
 
 ##### commit()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L526" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L526" />
 
 `commit(): Promise<void>`
 
@@ -2035,7 +2035,7 @@ Commits the transaction.
 `Promise`\<`void`\>
 
 ##### exec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L220" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L220" />
 
 `exec(strings, ...params): Promise<ExecResult>`
 
@@ -2068,7 +2068,7 @@ const result = await database.exec`DELETE FROM users WHERE email=${email}`;
 [`Queryable`](#abstract-queryable).[`exec`](#exec-3)
 
 ##### query()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L98" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L98" />
 
 `query<T>(strings, ...params): AsyncGenerator<T>`
 
@@ -2109,7 +2109,7 @@ const result = database.query`SELECT id FROM users WHERE email=${email}`;
 [`Queryable`](#abstract-queryable).[`query`](#query-3)
 
 ##### queryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L146" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L146" />
 
 `queryAll<T>(strings, ...params): Promise<T[]>`
 
@@ -2148,7 +2148,7 @@ const rows = await database.queryAll`SELECT id FROM users WHERE email=${email}`;
 [`Queryable`](#abstract-queryable).[`queryAll`](#queryall-3)
 
 ##### queryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L179" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L179" />
 
 `queryRow<T>(strings, ...params): Promise<T | null>`
 
@@ -2188,7 +2188,7 @@ const row = await database.queryRow`SELECT id FROM users WHERE email=${email}`;
 [`Queryable`](#abstract-queryable).[`queryRow`](#queryrow-3)
 
 ##### rawExec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L239" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L239" />
 
 `rawExec(query, ...params): Promise<ExecResult>`
 
@@ -2227,7 +2227,7 @@ await database.rawExec(query, email);
 [`Queryable`](#abstract-queryable).[`rawExec`](#rawexec-3)
 
 ##### rawQuery()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L120" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L120" />
 
 `rawQuery<T>(query, ...params): AsyncGenerator<T>`
 
@@ -2275,7 +2275,7 @@ for await (const row of database.rawQuery(query, email)) {
 [`Queryable`](#abstract-queryable).[`rawQuery`](#rawquery-3)
 
 ##### rawQueryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L161" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L161" />
 
 `rawQueryAll<T>(query, ...params): Promise<T[]>`
 
@@ -2314,7 +2314,7 @@ const rows = await database.rawQueryAll(query, email);
 [`Queryable`](#abstract-queryable).[`rawQueryAll`](#rawqueryall-3)
 
 ##### rawQueryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L200" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L200" />
 
 `rawQueryRow<T>(query, ...params): Promise<T | null>`
 
@@ -2361,7 +2361,7 @@ const result = await database.rawQueryRow(query, email);
 [`Queryable`](#abstract-queryable).[`rawQueryRow`](#rawqueryrow-3)
 
 ##### rollback()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L537" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L537" />
 
 `rollback(): Promise<void>`
 
@@ -2377,7 +2377,7 @@ Rolls back the transaction.
 
 <!-- symbol-start: DatabaseConfig -->
 ### DatabaseConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L19" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L19" />
 
 Configuration options for declaring a PostgreSQL [Database](#database).
 
@@ -2402,7 +2402,7 @@ and cannot start with the reserved prefix `encore`. At most 32 tags.
 
 <!-- symbol-start: ExecResult -->
 ### ExecResult
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L74" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L74" />
 
 Result of an `exec` statement, with an exact affected-row count even beyond `Number.MAX_SAFE_INTEGER`.
 
@@ -2418,7 +2418,7 @@ Result of an `exec` statement, with an exact affected-row count even beyond `Num
 
 <!-- symbol-start: MigrationsConfig -->
 ### MigrationsConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L11" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L11" />
 
 Configures how database migrations are managed for a [Database](#database).
 
@@ -2438,7 +2438,7 @@ Configures how database migrations are managed for a [Database](#database).
 
 <!-- symbol-start: ReadOptions -->
 ### ReadOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L332" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L332" />
 
 Options for [Database.read](#read).
 
@@ -2457,7 +2457,7 @@ omitted, Encore uses a read-replica pool if one is configured.
 
 <!-- symbol-start: TransactionOptions -->
 ### TransactionOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L263" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L263" />
 
 Options for starting a PostgreSQL transaction. Unspecified options use the
 database defaults (`read_committed`, read-write — or read-only on a read
@@ -2491,7 +2491,7 @@ Passing `false` on a read handle throws a `TypeError`.
 
 <!-- symbol-start: ErrorCode -->
 ### ErrorCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/errors.ts#L16" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/errors.ts#L16" />
 
 `type ErrorCode = typeof ErrorCode[keyof typeof ErrorCode]`
 
@@ -2503,7 +2503,7 @@ Union of [ErrorCode](#errorcode-1) string values (e.g. `'unique_violation'`).
 
 <!-- symbol-start: IsolationLevel -->
 ### IsolationLevel
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L255" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L255" />
 
 `type IsolationLevel = "read_committed" | "repeatable_read" | "serializable"`
 
@@ -2515,7 +2515,7 @@ PostgreSQL transaction isolation level.
 
 <!-- symbol-start: Primitive -->
 ### Primitive
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L48" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L48" />
 
 ```ts
 type Primitive = 
@@ -2546,7 +2546,7 @@ Parameter value accepted in query template literals and raw queries.
 
 <!-- symbol-start: ResultRow -->
 ### ResultRow
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/database.ts#L45" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L45" />
 
 `type ResultRow = Record<string, any>`
 
@@ -2569,7 +2569,7 @@ Column types map to JavaScript values as follows:
 
 <!-- symbol-start: ErrorCode -->
 ### ErrorCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/postgres/errors.ts#L16" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/errors.ts#L16" />
 
 ```ts
 const ErrorCode: {

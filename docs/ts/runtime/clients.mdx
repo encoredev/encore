@@ -152,7 +152,7 @@ so you can mock them. In system tests (`system` from
 
 <!-- symbol-start: CallError -->
 ### CallError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L85" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/call.ts#L85" />
 
 A call to another service that failed: an error answer, or none at all.
 
@@ -166,7 +166,7 @@ monorepo with two versions of it installed has, not only from its own.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L118" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/call.ts#L118" />
 
 ```ts
 new CallError(
@@ -254,7 +254,7 @@ was sent.
 #### Methods
 
 ##### \[hasInstance\]()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L148" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/call.ts#L148" />
 
 `static hasInstance: value is CallError`
 
@@ -277,7 +277,7 @@ another, known by its name and code.
 
 <!-- symbol-start: ResponseInfo -->
 ### ResponseInfo
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L211" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/call.ts#L211" />
 
 Response metadata captured from a service call when passed via
 [CallOptions.responseInfo](#responseinfo-1).
@@ -329,7 +329,7 @@ Response trailers (trailing metadata for gRPC calls; empty for HTTP and GraphQL 
 
 <!-- symbol-start: CallOptions -->
 ### CallOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L270" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/call.ts#L270" />
 
 The settings of one call, which go over its client's.
 
@@ -366,7 +366,7 @@ lifts the client's, leaving the call no limit but its signal.
 
 <!-- symbol-start: ClientOptions -->
 ### ClientOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L283" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/call.ts#L283" />
 
 The settings of a client, for every call made with it.
 
@@ -409,7 +409,7 @@ A limit on each call, in milliseconds, unless the call sets its own.
 
 <!-- symbol-start: GraphQLError -->
 ### GraphQLError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/call.ts#L61" />
 
 One error of a GraphQL answer, as the service sent it.
 
@@ -450,7 +450,7 @@ optional locations?: {
 
 <!-- symbol-start: GrpcDetail -->
 ### GrpcDetail
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L75" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/call.ts#L75" />
 
 A detail of a gRPC error answer's status: a protobuf-es message, of the
 type its `$typeName` names, which `isMessage` of the generated schema
@@ -470,7 +470,7 @@ with its `typeUrl` and `value`.
 
 <!-- symbol-start: ServiceClient -->
 ### ServiceClient
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/clients/mod.ts#L173" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/clients/mod.ts#L173" />
 
 HTTP client scoped to a single Encore service.
 
@@ -486,7 +486,7 @@ Base URL of the target service without a trailing slash (the same as
 #### Methods
 
 ##### fetch()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/clients/mod.ts#L184" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/clients/mod.ts#L184" />
 
 `fetch(path, init?): Promise<Response>`
 
@@ -514,7 +514,7 @@ are joined to `baseUrl` with a single `/` (so `'/invoices'` and
 
 <!-- symbol-start: StreamIn -->
 ### StreamIn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L43" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/stream.ts#L43" />
 
 A stream of messages from a service: of an `api.streamOut` endpoint.
 
@@ -535,7 +535,7 @@ A stream of messages from a service: of an `api.streamOut` endpoint.
 #### Methods
 
 ##### close()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L51" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/stream.ts#L51" />
 
 `close(): Promise<void>`
 
@@ -546,7 +546,7 @@ Closes the stream. Breaking out of a loop over it does too.
 `Promise`\<`void`\>
 
 ##### recv()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L49" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/stream.ts#L49" />
 
 `recv(): Promise<Message>`
 
@@ -564,7 +564,7 @@ instead ends with it, and throws only if it failed.
 
 <!-- symbol-start: StreamInOut -->
 ### StreamInOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L56" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/stream.ts#L56" />
 
 A stream of messages both to and from a service: of an `api.streamInOut`
 endpoint.
@@ -586,7 +586,7 @@ endpoint.
 #### Methods
 
 ##### close()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L51" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/stream.ts#L51" />
 
 `close(): Promise<void>`
 
@@ -601,7 +601,7 @@ Closes the stream. Breaking out of a loop over it does too.
 [`StreamIn`](#streamin).[`close`](#close)
 
 ##### recv()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L49" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/stream.ts#L49" />
 
 `recv(): Promise<Response>`
 
@@ -618,7 +618,7 @@ instead ends with it, and throws only if it failed.
 [`StreamIn`](#streamin).[`recv`](#recv)
 
 ##### send()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L59" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/stream.ts#L59" />
 
 `send(msg): Promise<void>`
 
@@ -641,7 +641,7 @@ stream has ended, saying why.
 
 <!-- symbol-start: StreamOut -->
 ### StreamOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L63" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/stream.ts#L63" />
 
 A stream of messages to a service: of an `api.streamIn` endpoint.
 
@@ -658,7 +658,7 @@ A stream of messages to a service: of an `api.streamIn` endpoint.
 #### Methods
 
 ##### close()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L73" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/stream.ts#L73" />
 
 `close(): Promise<void>`
 
@@ -669,7 +669,7 @@ Closes the stream, giving up its response.
 `Promise`\<`void`\>
 
 ##### response()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L71" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/stream.ts#L71" />
 
 `response(): Promise<Response>`
 
@@ -682,7 +682,7 @@ from one: a WebSocket cannot be closed one way.
 `Promise`\<`Response`\>
 
 ##### send()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/stream.ts#L65" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/stream.ts#L65" />
 
 `send(msg): Promise<void>`
 
@@ -704,7 +704,7 @@ Sends the service a message, as [StreamInOut.send](#send) does.
 
 <!-- symbol-start: ErrCode -->
 ### ErrCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L12" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/call.ts#L12" />
 
 ```ts
 type ErrCode = 
@@ -734,7 +734,7 @@ The code of a failed call: what went wrong, as Encore's errors say.
 
 <!-- symbol-start: fetch -->
 ### fetch
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/fetch.ts#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/fetch.ts#L61" />
 
 `const fetch: typeof globalThis.fetch`
 
@@ -780,7 +780,7 @@ const res = await fetch(`${service("orders").url}/orders/1`);
 
 <!-- symbol-start: httpStatus() -->
 ### httpStatus()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L51" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/call.ts#L51" />
 
 `function httpStatus(code): number`
 
@@ -802,7 +802,7 @@ The HTTP status Encore answers `code` with: 404 for `not_found`.
 
 <!-- symbol-start: isErrCode() -->
 ### isErrCode()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L56" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/call.ts#L56" />
 
 `function isErrCode(code): code is ErrCode`
 
@@ -824,7 +824,7 @@ Whether `code` is one of the codes.
 
 <!-- symbol-start: serviceClient() -->
 ### serviceClient()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/clients/mod.ts#L202" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/clients/mod.ts#L202" />
 
 `function serviceClient(service): ServiceClient`
 
@@ -859,7 +859,7 @@ const res = await orders.fetch("/orders/1");
 
 <!-- symbol-start: unlessNotFound() -->
 ### unlessNotFound()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/clients/call.ts#L314" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/clients/call.ts#L314" />
 
 `function unlessNotFound<T>(call): Promise<T | undefined>`
 
@@ -891,7 +891,7 @@ may not be there. Any other failure is thrown as it is.
 
 <!-- symbol-start: wrapFetch() -->
 ### wrapFetch()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/fetch.ts#L73" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/fetch.ts#L73" />
 
 `function wrapFetch(base?): typeof fetch`
 

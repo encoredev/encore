@@ -24,7 +24,7 @@ either = match.service("billing", "orders") | match.route("GET", "/users/{id}")
 ## Classes
 
 ### Cond
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L88" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L88" />
 
 ```python
 class Cond:
@@ -42,7 +42,7 @@ the helper functions in this module.
 Wrap a gateway Interest JSON condition expression.
 
 ### Matcher
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L46" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L46" />
 
 ```python
 class Matcher:
@@ -61,7 +61,7 @@ Wrap a gateway Interest JSON matcher expression.
 ## Functions
 
 ### absent
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L250" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L250" />
 
 ```python
 def absent() -> Cond
@@ -70,7 +70,7 @@ def absent() -> Cond
 Match when the field is absent from the request.
 
 ### all_of
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L129" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L129" />
 
 ```python
 def all_of(*matchers: Matcher) -> Matcher
@@ -81,7 +81,7 @@ Match requests that satisfy all of `matchers`.
 Matches every request when called with no arguments.
 
 ### any_of
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L137" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L137" />
 
 ```python
 def any_of(*matchers: Matcher) -> Matcher
@@ -92,7 +92,7 @@ Match requests that satisfy at least one of `matchers`.
 Matches no requests when called with no arguments.
 
 ### cookie
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L236" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L236" />
 
 ```python
 def cookie(name: str, cond: Optional[Cond] = None) -> Matcher
@@ -104,7 +104,7 @@ When `cond` is `None`, matches if the cookie is present. Names are
 case-sensitive; values are compared as sent.
 
 ### equals
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L255" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L255" />
 
 ```python
 def equals(value: str) -> Cond
@@ -113,7 +113,7 @@ def equals(value: str) -> Cond
 Match when the field's value equals `value`.
 
 ### header
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L218" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L218" />
 
 ```python
 def header(name: str, cond: Optional[Cond] = None) -> Matcher
@@ -125,7 +125,7 @@ When `cond` is `None`, matches if the header is present. Header names
 are case-insensitive; values are compared as sent.
 
 ### method
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L169" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L169" />
 
 ```python
 def method(*methods: str) -> Matcher
@@ -138,7 +138,7 @@ the `GET` handler; the middleware still sees `HEAD` as the request's
 method.
 
 ### not_
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L145" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L145" />
 
 ```python
 def not_(matcher: Matcher) -> Matcher
@@ -147,7 +147,7 @@ def not_(matcher: Matcher) -> Matcher
 Match requests that do not satisfy `matcher` (same as `~matcher`).
 
 ### one_of
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L265" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L265" />
 
 ```python
 def one_of(*values: str) -> Cond
@@ -156,7 +156,7 @@ def one_of(*values: str) -> Cond
 Match when the field's value is one of `values`.
 
 ### path
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L179" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L179" />
 
 ```python
 def path(path: str) -> Matcher
@@ -169,7 +169,7 @@ percent-decoded (`/a%3Ab` is `/a:b`), so write [`path`](/py/runtime/gateway-matc
 A trailing slash is ignored, matching the gateway router's behavior.
 
 ### path_glob
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L199" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L199" />
 
 ```python
 def path_glob(glob: str) -> Matcher
@@ -183,7 +183,7 @@ matches the path with each segment percent-decoded, so write `glob`
 decoded too.
 
 ### path_prefix
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L189" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L189" />
 
 ```python
 def path_prefix(prefix: str) -> Matcher
@@ -196,7 +196,7 @@ For example, `/admin` matches `/admin` and `/admin/users`, but not
 segment percent-decoded, so write [`prefix`](/py/runtime/gateway-match#prefix) decoded too.
 
 ### prefix
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L260" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L260" />
 
 ```python
 def prefix(prefix: str) -> Cond
@@ -205,7 +205,7 @@ def prefix(prefix: str) -> Cond
 Match when the field's value starts with [`prefix`](/py/runtime/gateway-match#prefix) (for example, `"Bearer "`).
 
 ### present
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L245" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L245" />
 
 ```python
 def present() -> Cond
@@ -214,7 +214,7 @@ def present() -> Cond
 Match when the field is present on the request.
 
 ### query
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L227" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L227" />
 
 ```python
 def query(name: str, cond: Optional[Cond] = None) -> Matcher
@@ -226,7 +226,7 @@ When `cond` is `None`, matches if the parameter is present. Names are
 case-sensitive; values are percent-decoded before comparison.
 
 ### regex
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L270" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L270" />
 
 ```python
 def regex(pattern: str) -> Cond
@@ -239,7 +239,7 @@ before requests reach Python. An invalid pattern causes [`gateway.serve`](/py/ru
 to fail.
 
 ### route
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L155" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L155" />
 
 ```python
 def route(method: Optional[str], template: str) -> Matcher
@@ -253,7 +253,7 @@ any HTTP method. Parameter names are ignored during matching, so
 `"GET"` matches `HEAD` requests too, as for [`method`](/py/runtime/gateway-match#method).
 
 ### service
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/match.py#L150" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/match.py#L150" />
 
 ```python
 def service(*services: str) -> Matcher

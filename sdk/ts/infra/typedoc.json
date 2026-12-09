@@ -56,7 +56,7 @@
   "skipErrorChecking": true,
   "treatWarningsAsErrors": true,
   "disableSources": false,
-  "gitRevision": "v2",
+  "gitRevision": "main",
   "sourceLinkTemplate": "https://github.com/encoredev/encore/blob/{gitRevision}/{path}#L{line}",
   "outputFileStrategy": "modules",
   "flattenOutputFiles": true,

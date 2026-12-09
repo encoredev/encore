@@ -8,7 +8,7 @@ Commands on sorted sets: members ordered by a score.
 ## Structs
 
 ### Commands
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L622" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L622" />
 
 ```rust
 pub struct Commands<'a> { /* private fields */ }
@@ -355,7 +355,7 @@ pub fn zscan<T: FromRedisValue>(&self, key: impl ToRedisArgs, options: ScanOptio
 Iterates over the sorted set's members, each a `(member, score)` pair.
 
 ### ReadCommands
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L622" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L622" />
 
 ```rust
 pub struct ReadCommands<'a> { /* private fields */ }
@@ -519,7 +519,7 @@ pub fn zscan<T: FromRedisValue>(&self, key: impl ToRedisArgs, options: ScanOptio
 Iterates over the sorted set's members, each a `(member, score)` pair.
 
 ### Queue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L622" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L622" />
 
 ```rust
 pub struct Queue<'a> { /* private fields */ }

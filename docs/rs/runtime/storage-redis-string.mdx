@@ -8,7 +8,7 @@ Commands on strings, which is what a plain value is.
 ## Structs
 
 ### Commands
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L328" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L328" />
 
 ```rust
 pub struct Commands<'a> { /* private fields */ }
@@ -176,7 +176,7 @@ pub async fn decr(&self, key: impl ToRedisArgs, delta: i64) -> Result<i64, Error
 Subtracts `delta` from the integer at the key, returning the result.
 
 ### ReadCommands
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L328" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L328" />
 
 ```rust
 pub struct ReadCommands<'a> { /* private fields */ }
@@ -225,7 +225,7 @@ The part of the value from byte `from` to byte `to`, inclusive.
 Negative offsets count from the end.
 
 ### Queue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L328" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L328" />
 
 ```rust
 pub struct Queue<'a> { /* private fields */ }

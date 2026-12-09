@@ -140,7 +140,7 @@ recording methods are no-ops.
 ## Structs
 
 ### MeterProvider
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L151" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L151" />
 
 ```rust
 pub struct MeterProvider(/* private field */);
@@ -152,7 +152,7 @@ runtime. Cheap to clone.
 Implements `Clone`, `Debug`, `MeterProvider`.
 
 ### Counter
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L635" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L635" />
 
 ```rust
 pub struct Counter<N: CounterValue = u64> { /* private fields */ }
@@ -273,7 +273,7 @@ impl<N: CounterValue> Counter<N> {
 Binds a shared or global counter named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's kind, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
 
 ### CounterGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L635" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L635" />
 
 ```rust
 pub struct CounterGroup<L: Labels, N: CounterValue = u64> { /* private fields */ }
@@ -378,7 +378,7 @@ impl<L: Labels, N: CounterValue> CounterGroup<L, N> {
 Binds a shared or global counter group named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's labels, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
 
 ### UpDownCounter
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L663" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L663" />
 
 ```rust
 pub struct UpDownCounter<N: UpDownCounterValue = i64> { /* private fields */ }
@@ -509,7 +509,7 @@ impl<N: UpDownCounterValue> UpDownCounter<N> {
 Binds a shared or global up-down counter named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's kind, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
 
 ### UpDownCounterGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L663" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L663" />
 
 ```rust
 pub struct UpDownCounterGroup<L: Labels, N: UpDownCounterValue = i64> { /* private fields */ }
@@ -614,7 +614,7 @@ impl<L: Labels, N: UpDownCounterValue> UpDownCounterGroup<L, N> {
 Binds a shared or global up-down counter group named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's labels, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
 
 ### Gauge
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L696" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L696" />
 
 ```rust
 pub struct Gauge<N: GaugeValue = f64> { /* private fields */ }
@@ -724,7 +724,7 @@ impl<N: GaugeValue> Gauge<N> {
 Binds a shared or global gauge named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's kind, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
 
 ### GaugeGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L696" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L696" />
 
 ```rust
 pub struct GaugeGroup<L: Labels, N: GaugeValue = f64> { /* private fields */ }
@@ -829,7 +829,7 @@ impl<L: Labels, N: GaugeValue> GaugeGroup<L, N> {
 Binds a shared or global gauge group named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's labels, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
 
 ### Histogram
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L718" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L718" />
 
 ```rust
 pub struct Histogram<N: HistogramValue = f64> { /* private fields */ }
@@ -954,7 +954,7 @@ impl<N: HistogramValue> Histogram<N> {
 Binds a shared or global histogram named `name` that was declared elsewhere (for example, in another service or language). It inherits the declaration's kind, scope, unit, description, and buckets, and is exported as `name` without a service prefix. `name` must be a string literal so Encore can parse it statically.
 
 ### HistogramGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L718" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L718" />
 
 ```rust
 pub struct HistogramGroup<L: Labels, N: HistogramValue = f64> { /* private fields */ }
@@ -1076,7 +1076,7 @@ Binds a shared or global histogram group named `name` that was declared elsewher
 ## Traits
 
 ### CounterValue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L296" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L296" />
 
 ```rust
 pub trait CounterValue: sealed::Counter + Copy + Send + Sync + 'static {}
@@ -1085,7 +1085,7 @@ pub trait CounterValue: sealed::Counter + Copy + Send + Sync + 'static {}
 Numeric types supported by [`Counter`](#counter): `u64` (default) and `f64`.
 
 ### UpDownCounterValue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L299" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L299" />
 
 ```rust
 pub trait UpDownCounterValue: sealed::UpDownCounter + Copy + std::ops::Neg<Output = Self> + Send + Sync + 'static {}
@@ -1094,7 +1094,7 @@ pub trait UpDownCounterValue: sealed::UpDownCounter + Copy + std::ops::Neg<Outpu
 Numeric types supported by [`UpDownCounter`](#updowncounter): `i64` (default) and `f64`.
 
 ### GaugeValue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L305" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L305" />
 
 ```rust
 pub trait GaugeValue: sealed::Gauge + Copy + Send + Sync + 'static {}
@@ -1103,7 +1103,7 @@ pub trait GaugeValue: sealed::Gauge + Copy + Send + Sync + 'static {}
 Numeric types supported by [`Gauge`](#gauge): `f64` (default), `i64`, and `u64`.
 
 ### HistogramValue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L308" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L308" />
 
 ```rust
 pub trait HistogramValue: sealed::Histogram + Copy + Send + Sync + 'static {}
@@ -1112,7 +1112,7 @@ pub trait HistogramValue: sealed::Histogram + Copy + Send + Sync + 'static {}
 Numeric types supported by [`Histogram`](#histogram): `f64`.
 
 ### Labels
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L385" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L385" />
 
 ```rust
 pub trait Labels {
@@ -1140,7 +1140,7 @@ fn attributes(&self) -> Vec<KeyValue>;
 Converts the label fields into OpenTelemetry key-value attributes.
 
 ### LabelValue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L408" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L408" />
 
 ```rust
 pub trait LabelValue {
@@ -1179,7 +1179,7 @@ integer, or `bool`).
 ## Functions
 
 ### meter_provider
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/metrics.rs#L182" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/metrics.rs#L182" />
 
 ```rust
 pub fn meter_provider() -> MeterProvider
@@ -1191,7 +1191,7 @@ the runtime does not export metrics.
 ## Macros
 
 ### Labels
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore-macros/src/lib.rs#L299" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore-macros/src/lib.rs#L299" />
 
 ```rust
 #[derive(Labels)]

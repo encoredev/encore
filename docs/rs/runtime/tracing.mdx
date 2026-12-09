@@ -25,7 +25,7 @@ subscriber or global logger.
 ## Functions
 
 ### layer
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry/tracing.rs#L22" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry/tracing.rs#L22" />
 
 ```rust
 pub fn layer<S>() -> impl tracing_subscriber::Layer<S>
@@ -36,7 +36,7 @@ where
 Console events and collector spans. The application installs the subscriber.
 
 ### logs_layer
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry/tracing.rs#L44" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry/tracing.rs#L44" />
 
 ```rust
 pub fn logs_layer<S>() -> impl tracing_subscriber::Layer<S>
@@ -59,7 +59,7 @@ encore::telemetry::log::flush();
 ```
 
 ### traces_layer
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry/tracing.rs#L53" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry/tracing.rs#L53" />
 
 ```rust
 pub fn traces_layer<S>() -> impl tracing_subscriber::Layer<S>

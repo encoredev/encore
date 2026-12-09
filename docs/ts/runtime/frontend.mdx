@@ -13,7 +13,7 @@ Pure TypeScript with no backend runtime dependencies.
 
 <!-- symbol-start: APIError -->
 ### APIError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L40" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L40" />
 
 Error thrown when the gateway responds with a non-2xx status.
 
@@ -24,7 +24,7 @@ Error thrown when the gateway responds with a non-2xx status.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L41" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L41" />
 
 `new APIError(status, body): APIError`
 
@@ -62,7 +62,7 @@ Error thrown when the gateway responds with a non-2xx status.
 
 <!-- symbol-start: CallClient -->
 ### CallClient
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L94" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L94" />
 
 Shared HTTP transport used by generated Gateway Clients. A gateway's
 per-service clients share a single instance so base URL and auth
@@ -71,7 +71,7 @@ configuration are resolved once.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L102" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L102" />
 
 `new CallClient(baseURL, options?): CallClient`
 
@@ -100,7 +100,7 @@ configuration are resolved once.
 #### Methods
 
 ##### binary()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L244" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L244" />
 
 `binary(spec): Promise<Uint8Array>`
 
@@ -117,7 +117,7 @@ Performs the request and returns the response body as bytes.
 `Promise`\<`Uint8Array`\>
 
 ##### graphqlSubscribe()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L196" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L196" />
 
 `graphqlSubscribe<T>(path, request): AsyncGenerator<T, void, undefined>`
 
@@ -147,7 +147,7 @@ and opens the socket via the configured `webSocket` factory.
 `AsyncGenerator`\<`T`, `void`, `undefined`\>
 
 ##### json()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L232" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L232" />
 
 `json<T>(spec): Promise<T>`
 
@@ -170,7 +170,7 @@ Performs the request and decodes the JSON response body.
 `Promise`\<`T`\>
 
 ##### request()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L122" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L122" />
 
 `request(spec): Promise<Response>`
 
@@ -188,7 +188,7 @@ on any non-2xx status.
 `Promise`\<`Response`\>
 
 ##### requestRaw()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L135" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L135" />
 
 `requestRaw(spec): Promise<Response>`
 
@@ -207,7 +207,7 @@ response bodies.
 `Promise`\<`Response`\>
 
 ##### streamIn()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L173" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L173" />
 
 `streamIn<Message>(spec): Promise<StreamIn<Message>>`
 
@@ -230,7 +230,7 @@ Opens a stream of messages from the service.
 `Promise`\<[`StreamIn`](#streamin-1)\<`Message`\>\>
 
 ##### streamInOut()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L168" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L168" />
 
 `streamInOut<Request, Response>(spec): Promise<StreamInOut<Request, Response>>`
 
@@ -257,7 +257,7 @@ Opens a stream of messages both to and from the service.
 `Promise`\<[`StreamInOut`](#streaminout-1)\<`Request`, `Response`\>\>
 
 ##### streamOut()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L178" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L178" />
 
 `streamOut<Request, Response>(spec): Promise<StreamOut<Request, Response>>`
 
@@ -284,7 +284,7 @@ Opens a stream of messages to the service.
 `Promise`\<[`StreamOut`](#streamout-1)\<`Request`, `Response`\>\>
 
 ##### text()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L238" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L238" />
 
 `text(spec): Promise<string>`
 
@@ -306,7 +306,7 @@ Performs the request and returns the response body as text.
 
 <!-- symbol-start: GraphQLRequestError -->
 ### GraphQLRequestError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/graphql.ts#L15" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/graphql.ts#L15" />
 
 Error thrown when a GraphQL response contains one or more errors. Partial
 data is discarded.
@@ -318,7 +318,7 @@ data is discarded.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/graphql.ts#L16" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/graphql.ts#L16" />
 
 `new GraphQLRequestError(errors): GraphQLRequestError`
 
@@ -348,7 +348,7 @@ data is discarded.
 
 <!-- symbol-start: GraphQLSubscriptionError -->
 ### GraphQLSubscriptionError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/graphql-ws.ts#L17" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/graphql-ws.ts#L17" />
 
 Error thrown when a GraphQL subscription fails or receives server-side errors.
 
@@ -359,7 +359,7 @@ Error thrown when a GraphQL subscription fails or receives server-side errors.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/graphql-ws.ts#L18" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/graphql-ws.ts#L18" />
 
 `new GraphQLSubscriptionError(errors): GraphQLSubscriptionError`
 
@@ -389,7 +389,7 @@ Error thrown when a GraphQL subscription fails or receives server-side errors.
 
 <!-- symbol-start: StreamError -->
 ### StreamError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L16" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L16" />
 
 Error of a stream that could not be opened, or that failed.
 
@@ -400,7 +400,7 @@ Error of a stream that could not be opened, or that failed.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L17" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L17" />
 
 `new StreamError(code, message): StreamError`
 
@@ -442,7 +442,7 @@ lost. A browser does not tell why a handshake was refused.
 
 <!-- symbol-start: CallOptions -->
 ### CallOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L60" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L60" />
 
 Options a generated Gateway Client method takes for one call.
 
@@ -466,7 +466,7 @@ page no longer needs, such as when it navigates away.
 
 <!-- symbol-start: ClientOptions -->
 ### ClientOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L22" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L22" />
 
 Options accepted by every generated Gateway Client.
 
@@ -526,7 +526,7 @@ Opens the WebSockets of streams. Defaults to the global `WebSocket`.
 
 <!-- symbol-start: GraphQLError -->
 ### GraphQLError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/graphql.ts#L4" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/graphql.ts#L4" />
 
 A single error entry from a GraphQL response.
 
@@ -554,7 +554,7 @@ A single error entry from a GraphQL response.
 
 <!-- symbol-start: GraphQLRequest -->
 ### GraphQLRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/graphql-ws.ts#L10" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/graphql-ws.ts#L10" />
 
 A GraphQL request payload.
 
@@ -578,7 +578,7 @@ A GraphQL request payload.
 
 <!-- symbol-start: RequestSpec -->
 ### RequestSpec
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L70" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L70" />
 
 Describes an HTTP request constructed by generated client methods.
 
@@ -638,7 +638,7 @@ page no longer needs, such as when it navigates away.
 
 <!-- symbol-start: SSEEvent -->
 ### SSEEvent
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/sse.ts#L7" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/sse.ts#L7" />
 
 A single parsed SSE event.
 
@@ -668,7 +668,7 @@ The `id:` field, if sent by the server.
 
 <!-- symbol-start: StreamIn -->
 ### StreamIn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L32" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L32" />
 
 A stream of messages from the service.
 
@@ -697,7 +697,7 @@ The underlying connection.
 #### Methods
 
 ##### close()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L40" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L40" />
 
 `close(): void`
 
@@ -708,7 +708,7 @@ Closes the stream. Breaking out of a loop over it does too.
 `void`
 
 ##### next()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L38" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L38" />
 
 `next(): Promise<Message | undefined>`
 
@@ -726,7 +726,7 @@ the stream ends with it, and throws if it failed.
 
 <!-- symbol-start: StreamInOut -->
 ### StreamInOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L46" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L46" />
 
 A stream of messages both to and from the service.
 
@@ -759,7 +759,7 @@ The underlying connection.
 #### Methods
 
 ##### close()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L40" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L40" />
 
 `close(): void`
 
@@ -774,7 +774,7 @@ Closes the stream. Breaking out of a loop over it does too.
 [`StreamIn`](#streamin-1).[`close`](#close)
 
 ##### next()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L38" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L38" />
 
 `next(): Promise<Response | undefined>`
 
@@ -791,7 +791,7 @@ the stream ends with it, and throws if it failed.
 [`StreamIn`](#streamin-1).[`next`](#next)
 
 ##### send()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L49" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L49" />
 
 `send(msg): Promise<void>`
 
@@ -814,7 +814,7 @@ is closed.
 
 <!-- symbol-start: StreamOut -->
 ### StreamOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L53" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L53" />
 
 A stream of messages to the service.
 
@@ -839,7 +839,7 @@ The underlying connection.
 #### Methods
 
 ##### close()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L63" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L63" />
 
 `close(): void`
 
@@ -850,7 +850,7 @@ Closes the stream, giving up its response.
 `void`
 
 ##### response()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L61" />
 
 `response(): Promise<Response>`
 
@@ -862,7 +862,7 @@ Resolves with the endpoint's response, once it returns. Rejects with a
 `Promise`\<`Response`\>
 
 ##### send()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L56" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L56" />
 
 `send(msg): Promise<void>`
 
@@ -885,7 +885,7 @@ is closed.
 
 <!-- symbol-start: StreamSpec -->
 ### StreamSpec
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L84" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L84" />
 
 Describes a stream opened by generated client methods.
 
@@ -935,7 +935,7 @@ Whether the stream's last message is the endpoint's response.
 
 <!-- symbol-start: SubscribeOptions -->
 ### SubscribeOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/graphql-ws.ts#L24" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/graphql-ws.ts#L24" />
 
 #### Properties
 
@@ -992,7 +992,7 @@ Factory opening the WebSocket (takes precedence over `webSocket`).
 
 <!-- symbol-start: AuthFn -->
 ### AuthFn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L19" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L19" />
 
 ```ts
 type AuthFn = () => 
@@ -1014,7 +1014,7 @@ tokens take effect without creating a new client.
 
 <!-- symbol-start: Fetcher -->
 ### Fetcher
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L13" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L13" />
 
 `type Fetcher = typeof fetch`
 
@@ -1026,7 +1026,7 @@ The transport used for requests; defaults to the global `fetch`.
 
 <!-- symbol-start: QueryValue -->
 ### QueryValue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/client.ts#L51" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/client.ts#L51" />
 
 ```ts
 type QueryValue = 
@@ -1046,7 +1046,7 @@ A query parameter value; `undefined` and `null` omit the parameter.
 
 <!-- symbol-start: WebSocketFactory -->
 ### WebSocketFactory
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/stream.ts#L13" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/stream.ts#L13" />
 
 `type WebSocketFactory = (url, protocols) => WebSocket`
 
@@ -1073,7 +1073,7 @@ there is none.
 
 <!-- symbol-start: GRAPHQL\_TRANSPORT\_WS -->
 ### GRAPHQL\_TRANSPORT\_WS
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/graphql-ws.ts#L38" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/graphql-ws.ts#L38" />
 
 `const GRAPHQL_TRANSPORT_WS: "graphql-transport-ws" = "graphql-transport-ws"`
 
@@ -1085,7 +1085,7 @@ The `graphql-transport-ws` subprotocol name.
 
 <!-- symbol-start: graphqlSubscribe() -->
 ### graphqlSubscribe()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/graphql-ws.ts#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/graphql-ws.ts#L61" />
 
 `function graphqlSubscribe<T>(opts, request): AsyncGenerator<T, void, undefined>`
 
@@ -1120,7 +1120,7 @@ errors. Breaking out of the loop sends `complete` and closes the socket.
 
 <!-- symbol-start: resolveBaseURL() -->
 ### resolveBaseURL()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/config.ts#L18" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/config.ts#L18" />
 
 `function resolveBaseURL(gateway, baseURL): string`
 
@@ -1152,7 +1152,7 @@ The client's `baseURL` option.
 
 <!-- symbol-start: sseEvents() -->
 ### sseEvents()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/sse.ts#L22" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/sse.ts#L22" />
 
 `function sseEvents(resp): AsyncGenerator<SSEEvent, void, undefined>`
 
@@ -1177,7 +1177,7 @@ lines are joined with newlines.
 
 <!-- symbol-start: sseStream() -->
 ### sseStream()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/sse.ts#L103" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/sse.ts#L103" />
 
 `function sseStream<T>(resp): AsyncGenerator<T, void, undefined>`
 
@@ -1206,7 +1206,7 @@ Parses a `text/event-stream` response and yields each event's JSON-decoded
 
 <!-- symbol-start: websocketURL() -->
 ### websocketURL()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/frontend/graphql-ws.ts#L199" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/frontend/graphql-ws.ts#L199" />
 
 `function websocketURL(baseURL, path): string`
 

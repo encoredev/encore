@@ -30,7 +30,7 @@ func users(ctx context.Context) (int64, error) {
 ## Variables
 
 ### ErrNoRows
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L47" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L47" />
 
 ```go
 var ErrNoRows = sql.ErrNoRows
@@ -41,7 +41,7 @@ ErrNoRows is returned by Scan when QueryRow returns no rows. Test for it with er
 ## Functions
 
 ### ErrCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/errors.go#L15" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/errors.go#L15" />
 
 ```go
 func ErrCode(err error) sqlerr.Code
@@ -52,7 +52,7 @@ ErrCode returns the error code for err: the Code of an [\*Error](#error), or [sq
 ## Types
 
 ### Database
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L22" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/db.go#L22" />
 
 ```go
 type Database struct {
@@ -67,7 +67,7 @@ Database represents a PostgreSQL database declared with [NewDatabase](#newdataba
 Queries run on the Encore runtime's connection pool, which records tracing spans. Declaring a database does not open a connection; the pool connects on first use.
 
 #### Named
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/pkgfn.go#L40" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/pkgfn.go#L40" />
 
 ```go
 func Named(name string) *Database
@@ -78,7 +78,7 @@ Named returns a handle to the database with the given name.
 The name must be a string literal constant for static analysis.
 
 #### NewDatabase
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/pkgfn.go#L14" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/pkgfn.go#L14" />
 
 ```go
 func NewDatabase(name string, config DatabaseConfig) *Database
@@ -93,7 +93,7 @@ NewDatabase may only be called in a package-level variable declaration; calling 
 The database name must be unique within the Encore application and use kebab-case (lowercase alphanumeric characters separated by hyphens). Do not rename a database after deployment, as doing so creates a new database.
 
 #### Database.Admin
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L10" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L10" />
 
 ```go
 func (db *Database) Admin() DatabaseRef
@@ -102,7 +102,7 @@ func (db *Database) Admin() DatabaseRef
 Admin returns a handle to the database with admin-level privileges.
 
 #### Database.Begin
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L137" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/db.go#L137" />
 
 ```go
 func (db *Database) Begin(ctx context.Context) (*Tx, error)
@@ -113,7 +113,7 @@ Begin starts a new database transaction on its own connection.
 See (\*database/sql.DB).Begin() for additional documentation.
 
 #### Database.BeginTx
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L145" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/db.go#L145" />
 
 ```go
 func (db *Database) BeginTx(ctx context.Context, opts TxOptions) (*Tx, error)
@@ -124,7 +124,7 @@ BeginTx starts a new database transaction on its own connection with the specifi
 See (\*database/sql.DB).BeginTx() for additional documentation.
 
 #### Database.ConnectionString
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L88" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/db.go#L88" />
 
 ```go
 func (db *Database) ConnectionString() (string, error)
@@ -137,7 +137,7 @@ Because ConnectionString takes no context, in tests it resolves to the active te
 Queries made through this connection string are not traced.
 
 #### Database.Exec
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L114" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/db.go#L114" />
 
 ```go
 func (db *Database) Exec(ctx context.Context, query string, args ...any) (ExecResult, error)
@@ -148,7 +148,7 @@ Exec executes a query without returning any rows. The args are for any placehold
 See (\*database/sql.DB).ExecContext() for additional documentation.
 
 #### Database.Query
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L122" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/db.go#L122" />
 
 ```go
 func (db *Database) Query(ctx context.Context, query string, args ...any) (*Rows, error)
@@ -159,7 +159,7 @@ Query executes a query that returns rows, typically a SELECT. The args are for a
 See (\*database/sql.DB).QueryContext() for additional documentation.
 
 #### Database.QueryRow
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L129" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/db.go#L129" />
 
 ```go
 func (db *Database) QueryRow(ctx context.Context, query string, args ...any) *Row
@@ -170,7 +170,7 @@ QueryRow executes a query that is expected to return at most one row.
 See (\*database/sql.DB).QueryRowContext() for additional documentation.
 
 #### Database.Read
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L22" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L22" />
 
 ```go
 func (db *Database) Read() DatabaseRef
@@ -179,7 +179,7 @@ func (db *Database) Read() DatabaseRef
 Read returns a handle to the database with read-only privileges, which may connect to a read replica. To always read from the primary server, use [Database.ReadPrimary](#databasereadprimary).
 
 #### Database.ReadPrimary
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L28" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L28" />
 
 ```go
 func (db *Database) ReadPrimary() DatabaseRef
@@ -188,7 +188,7 @@ func (db *Database) ReadPrimary() DatabaseRef
 ReadPrimary returns a handle to the database with read-only privileges that always connects to the primary server, even when read replicas are available.
 
 #### Database.Write
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L15" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L15" />
 
 ```go
 func (db *Database) Write() DatabaseRef
@@ -197,7 +197,7 @@ func (db *Database) Write() DatabaseRef
 Write returns a handle to the database with read-write privileges.
 
 ### DatabaseConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/pkgfn.go#L19" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/pkgfn.go#L19" />
 
 ```go
 type DatabaseConfig struct {
@@ -222,7 +222,7 @@ type DatabaseConfig struct {
 DatabaseConfig specifies configuration for declaring a new database.
 
 ### DatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L63" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L63" />
 
 ```go
 type DatabaseRef struct {
@@ -235,7 +235,7 @@ DatabaseRef is a scoped handle to a [Database](#database) created by [Database.A
 Its methods mirror those on [Database](#database). On a read-only handle, queries run on read-only connections where writes fail with read\_only\_sql\_transaction (SQLSTATE 25006), and started transactions are always read-only. When no dedicated read-only pool is configured, read handles share the primary pool with default\_transaction\_read\_only enabled per checkout, which guards against accidental writes rather than untrusted SQL (a session can run SET default\_transaction\_read\_only = off). When a read-only pool is configured, its database role enforces read-only access.
 
 #### DatabaseRef.Begin
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L98" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L98" />
 
 ```go
 func (r DatabaseRef) Begin(ctx context.Context) (*Tx, error)
@@ -244,7 +244,7 @@ func (r DatabaseRef) Begin(ctx context.Context) (*Tx, error)
 Begin starts a new transaction. See [Database.Begin](#databasebegin). Transactions started on a read handle are always read-only.
 
 #### DatabaseRef.BeginTx
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L104" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L104" />
 
 ```go
 func (r DatabaseRef) BeginTx(ctx context.Context, opts TxOptions) (*Tx, error)
@@ -253,7 +253,7 @@ func (r DatabaseRef) BeginTx(ctx context.Context, opts TxOptions) (*Tx, error)
 BeginTx starts a new transaction with the given options. See [Database.BeginTx](#databasebegintx). Transactions started on a read handle are always read-only regardless of opts.
 
 #### DatabaseRef.ConnectionString
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L115" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L115" />
 
 ```go
 func (r DatabaseRef) ConnectionString() (string, error)
@@ -264,7 +264,7 @@ ConnectionString returns a connection string for this handle's access level. See
 Queries made through this connection string are not traced.
 
 #### DatabaseRef.Exec
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L81" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L81" />
 
 ```go
 func (r DatabaseRef) Exec(ctx context.Context, query string, args ...any) (ExecResult, error)
@@ -273,7 +273,7 @@ func (r DatabaseRef) Exec(ctx context.Context, query string, args ...any) (ExecR
 Exec executes a query without returning any rows. See [Database.Exec](#databaseexec).
 
 #### DatabaseRef.Query
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L86" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L86" />
 
 ```go
 func (r DatabaseRef) Query(ctx context.Context, query string, args ...any) (*Rows, error)
@@ -282,7 +282,7 @@ func (r DatabaseRef) Query(ctx context.Context, query string, args ...any) (*Row
 Query executes a query that returns rows. See [Database.Query](#databasequery).
 
 #### DatabaseRef.QueryRow
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L91" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L91" />
 
 ```go
 func (r DatabaseRef) QueryRow(ctx context.Context, query string, args ...any) *Row
@@ -291,7 +291,7 @@ func (r DatabaseRef) QueryRow(ctx context.Context, query string, args ...any) *R
 QueryRow executes a query expected to return at most one row. See [Database.QueryRow](#databasequeryrow).
 
 ### Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/errors.go#L36" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/errors.go#L36" />
 
 ```go
 type Error struct {
@@ -343,14 +343,14 @@ Error represents an error reported by the database server. Not all errors return
 Fields such as SchemaName, TableName, ColumnName, DataTypeName, and ConstraintName are populated only for certain error types; see [https://www.postgresql.org/docs/current/errcodes-appendix.html](https://www.postgresql.org/docs/current/errcodes-appendix.html). Do not assume the presence of one field guarantees the presence of another.
 
 #### Error.Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/errors.go#L79" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/errors.go#L79" />
 
 ```go
 func (pe *Error) Error() string
 ```
 
 #### Error.SQLState
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/errors.go#L86" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/errors.go#L86" />
 
 ```go
 func (pe *Error) SQLState() string
@@ -359,7 +359,7 @@ func (pe *Error) SQLState() string
 SQLState returns the error's SQLSTATE code (its DatabaseCode). Encore's API framework maps this code to an API error code (for example, already\_exists for a unique violation).
 
 ### ExecResult
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L50" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L50" />
 
 ```go
 type ExecResult interface {
@@ -372,7 +372,7 @@ type ExecResult interface {
 ExecResult is the result of an Exec query.
 
 ### IsolationLevel
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L150" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/db.go#L150" />
 
 ```go
 type IsolationLevel int
@@ -392,7 +392,7 @@ const (
 ```
 
 ### Queryable
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/ref.go#L125" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L125" />
 
 ```go
 type Queryable interface {
@@ -407,7 +407,7 @@ Queryable is implemented by [DatabaseRef](#databaseref) and [\*Tx](#tx), allowin
 Although [\*Database](#database) implements these methods, Encore rejects passing a \*Database to helper functions; pass a [DatabaseRef](#databaseref) with the required privileges instead.
 
 ### Row
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L413" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L413" />
 
 ```go
 type Row struct {
@@ -420,7 +420,7 @@ Row is the result of calling QueryRow to select a single row.
 See \*database/sql.Row for additional documentation.
 
 #### Row.Err
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L438" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L438" />
 
 ```go
 func (r *Row) Err() error
@@ -429,7 +429,7 @@ func (r *Row) Err() error
 Err returns any error encountered while running the query. Scan also returns this error.
 
 #### Row.Scan
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L422" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L422" />
 
 ```go
 func (r *Row) Scan(dest ...any) error
@@ -440,7 +440,7 @@ Scan copies the columns from the matched row into the values pointed at by dest.
 See (\*database/sql.Row).Scan() for additional documentation.
 
 ### Rows
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L263" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L263" />
 
 ```go
 type Rows struct {
@@ -466,7 +466,7 @@ Rows holds a connection until it is exhausted or closed. It is not safe for conc
 See \*database/sql.Rows for additional documentation.
 
 #### Rows.Close
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L287" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L287" />
 
 ```go
 func (r *Rows) Close()
@@ -477,7 +477,7 @@ Close closes the Rows, preventing further enumeration.
 See (\*database/sql.Rows).Close() for additional documentation.
 
 #### Rows.Err
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L305" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L305" />
 
 ```go
 func (r *Rows) Err() error
@@ -488,7 +488,7 @@ Err returns the error, if any, encountered during iteration. Err may be called a
 See (\*database/sql.Rows).Err() for additional documentation.
 
 #### Rows.Next
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L322" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L322" />
 
 ```go
 func (r *Rows) Next() bool
@@ -501,7 +501,7 @@ Every call to Scan, including the first, must be preceded by a call to Next.
 See (\*database/sql.Rows).Next() for additional documentation.
 
 #### Rows.Scan
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L372" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L372" />
 
 ```go
 func (r *Rows) Scan(dest ...any) error
@@ -512,7 +512,7 @@ Scan copies the columns in the current row into the values pointed at by dest. T
 See (\*database/sql.Rows).Scan() for additional documentation.
 
 ### Tx
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L187" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L187" />
 
 ```go
 type Tx struct {
@@ -527,7 +527,7 @@ Tx is a handle to a database transaction.
 See \*database/sql.Tx for additional documentation.
 
 #### Tx.Commit
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L208" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L208" />
 
 ```go
 func (tx *Tx) Commit() error
@@ -538,7 +538,7 @@ Commit commits the transaction.
 See (\*database/sql.Tx).Commit() for additional documentation.
 
 #### Tx.Exec
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L236" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L236" />
 
 ```go
 func (tx *Tx) Exec(ctx context.Context, query string, args ...any) (ExecResult, error)
@@ -549,7 +549,7 @@ Exec executes a query in the transaction without returning any rows.
 See (\*database/sql.Tx).ExecContext() for additional documentation.
 
 #### Tx.Query
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L243" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L243" />
 
 ```go
 func (tx *Tx) Query(ctx context.Context, query string, args ...any) (*Rows, error)
@@ -560,7 +560,7 @@ Query executes a query in the transaction that returns rows.
 See (\*database/sql.Tx).QueryContext() for additional documentation.
 
 #### Tx.QueryRow
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L251" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L251" />
 
 ```go
 func (tx *Tx) QueryRow(ctx context.Context, query string, args ...any) *Row
@@ -571,7 +571,7 @@ QueryRow executes a query in the transaction that is expected to return at most 
 See (\*database/sql.Tx).QueryRowContext() for additional documentation.
 
 #### Tx.Rollback
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/postgres.go#L222" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/postgres.go#L222" />
 
 ```go
 func (tx *Tx) Rollback() error
@@ -582,7 +582,7 @@ Rollback aborts the transaction.
 See (\*database/sql.Tx).Rollback() for additional documentation.
 
 ### TxOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/db.go#L163" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/db.go#L163" />
 
 ```go
 type TxOptions struct {

@@ -16,7 +16,7 @@ This package is separate from sdk.encore.dev/v2/clients so services without stre
 ## Types
 
 ### Caller
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L104" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L104" />
 
 ```go
 type Caller[Out, Resp any] struct {
@@ -27,7 +27,7 @@ type Caller[Out, Resp any] struct {
 Caller is a stream of messages to a service that answers with a response.
 
 #### Call
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L163" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L163" />
 
 ```go
 func Call[Out, Resp any](ctx context.Context, s *clientcall.Service, settings *clients.ClientSettings, opts []clients.CallOption, req *clientrt.Request) (*Caller[Out, Resp], error)
@@ -36,7 +36,7 @@ func Call[Out, Resp any](ctx context.Context, s *clientcall.Service, settings *c
 Call connects to a stream endpoint that takes messages and answers with a response. For the generated code.
 
 #### Caller.Close
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L129" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L129" />
 
 ```go
 func (c *Caller[Out, Resp]) Close() error
@@ -45,7 +45,7 @@ func (c *Caller[Out, Resp]) Close() error
 Close closes the stream, giving up its response.
 
 #### Caller.Response
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L117" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L117" />
 
 ```go
 func (c *Caller[Out, Resp]) Response() (Resp, error)
@@ -54,7 +54,7 @@ func (c *Caller[Out, Resp]) Response() (Resp, error)
 Response waits for the response, which the service sends when it has taken the messages it wants, and the stream then ends. WebSockets cannot be closed one way: tell the service in a message that there are no more.
 
 #### Caller.Send
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L112" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L112" />
 
 ```go
 func (c *Caller[Out, Resp]) Send(msg Out) error
@@ -63,7 +63,7 @@ func (c *Caller[Out, Resp]) Send(msg Out) error
 Send sends the service a message, as [Stream.Send](#streamsend) does.
 
 ### Receiver
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L69" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L69" />
 
 ```go
 type Receiver[In any] struct {
@@ -74,7 +74,7 @@ type Receiver[In any] struct {
 Receiver is a stream of messages from a service.
 
 #### GraphQLSubscribe
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/graphql.go#L29" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/graphql.go#L29" />
 
 ```go
 func GraphQLSubscribe[In any](
@@ -90,7 +90,7 @@ func GraphQLSubscribe[In any](
 GraphQLSubscribe executes a GraphQL subscription over graphql-transport-ws, returning a [Receiver](#receiver) yielding each `next` message's decoded `data` object. For the generated code.
 
 #### Receive
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L143" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L143" />
 
 ```go
 func Receive[In any](ctx context.Context, s *clientcall.Service, settings *clients.ClientSettings, opts []clients.CallOption, req *clientrt.Request) (*Receiver[In], error)
@@ -99,7 +99,7 @@ func Receive[In any](ctx context.Context, s *clientcall.Service, settings *clien
 Receive connects to a stream endpoint that sends messages. For the generated code.
 
 #### Receiver.All
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L75" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L75" />
 
 ```go
 func (r *Receiver[In]) All() iter.Seq2[In, error]
@@ -108,7 +108,7 @@ func (r *Receiver[In]) All() iter.Seq2[In, error]
 All iterates over the messages the service sends, as [Stream.All](#streamall) does.
 
 #### Receiver.Close
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L78" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L78" />
 
 ```go
 func (r *Receiver[In]) Close() error
@@ -117,7 +117,7 @@ func (r *Receiver[In]) Close() error
 Close closes the stream.
 
 #### Receiver.Recv
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L72" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L72" />
 
 ```go
 func (r *Receiver[In]) Recv() (In, error)
@@ -126,7 +126,7 @@ func (r *Receiver[In]) Recv() (In, error)
 Recv returns the next message the service sends, as [Stream.Recv](#streamrecv) does.
 
 ### Sender
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L81" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L81" />
 
 ```go
 type Sender[Out any] struct {
@@ -137,7 +137,7 @@ type Sender[Out any] struct {
 Sender is a stream of messages to a service.
 
 #### Send
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L153" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L153" />
 
 ```go
 func Send[Out any](ctx context.Context, s *clientcall.Service, settings *clients.ClientSettings, opts []clients.CallOption, req *clientrt.Request) (*Sender[Out], error)
@@ -146,7 +146,7 @@ func Send[Out any](ctx context.Context, s *clientcall.Service, settings *clients
 Send connects to a stream endpoint that takes messages. For the generated code.
 
 #### Sender.Close
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L101" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L101" />
 
 ```go
 func (s *Sender[Out]) Close() error
@@ -155,7 +155,7 @@ func (s *Sender[Out]) Close() error
 Close closes the stream. The service receives the messages sent before, but cannot answer: tell it in a message that there are no more and call Wait to learn how the endpoint ended.
 
 #### Sender.Send
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L84" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L84" />
 
 ```go
 func (s *Sender[Out]) Send(msg Out) error
@@ -164,7 +164,7 @@ func (s *Sender[Out]) Send(msg Out) error
 Send sends the service a message, as [Stream.Send](#streamsend) does.
 
 #### Sender.Wait
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L88" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L88" />
 
 ```go
 func (s *Sender[Out]) Wait() error
@@ -173,7 +173,7 @@ func (s *Sender[Out]) Wait() error
 Wait waits for the service to close the stream, and returns the error it closed it with, if any.
 
 ### Stream
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L43" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L43" />
 
 ```go
 type Stream[Out, In any] struct {
@@ -184,7 +184,7 @@ type Stream[Out, In any] struct {
 Stream is a stream of messages both to and from a service.
 
 #### Connect
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L133" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L133" />
 
 ```go
 func Connect[Out, In any](ctx context.Context, s *clientcall.Service, settings *clients.ClientSettings, opts []clients.CallOption, req *clientrt.Request) (*Stream[Out, In], error)
@@ -193,7 +193,7 @@ func Connect[Out, In any](ctx context.Context, s *clientcall.Service, settings *
 Connect connects to a stream endpoint that takes and sends messages. For the generated code.
 
 #### Stream.All
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L57" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L57" />
 
 ```go
 func (s *Stream[Out, In]) All() iter.Seq2[In, error]
@@ -202,7 +202,7 @@ func (s *Stream[Out, In]) All() iter.Seq2[In, error]
 All iterates over the messages the service sends, until the stream is closed. If it fails, the last iteration yields its error.
 
 #### Stream.Close
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L60" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L60" />
 
 ```go
 func (s *Stream[Out, In]) Close() error
@@ -211,7 +211,7 @@ func (s *Stream[Out, In]) Close() error
 Close closes the stream.
 
 #### Stream.Recv
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L53" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L53" />
 
 ```go
 func (s *Stream[Out, In]) Recv() (In, error)
@@ -220,7 +220,7 @@ func (s *Stream[Out, In]) Recv() (In, error)
 Recv returns the next message the service sends, waiting for it, and [io.EOF](https://pkg.go.dev/io#EOF) once the service closes the stream without an error, or this side does.
 
 #### Stream.Send
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/streamclient/streamclient.go#L48" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/streamclient/streamclient.go#L48" />
 
 ```go
 func (s *Stream[Out, In]) Send(msg Out) error

@@ -8,7 +8,7 @@ Start Encore shutdown and observe its progress.
 ## Classes
 
 ### ShutdownPhase
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/shutdown/__init__.py#L42" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/shutdown/__init__.py#L42" />
 
 ```python
 class ShutdownPhase(Enum)
@@ -26,7 +26,7 @@ A phase of the Encore runtime's shutdown process.
   the result or exception to determine the outcome.
 
 ### ShutdownResult
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/shutdown/__init__.py#L72" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/shutdown/__init__.py#L72" />
 
 ```python
 class ShutdownResult(Enum)
@@ -53,7 +53,7 @@ Return 0 for success or 1 for any other outcome.
 ## Exceptions
 
 ### ShutdownError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/shutdown/__init__.py#L38" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/shutdown/__init__.py#L38" />
 
 ```python
 class ShutdownError(EncoreError)
@@ -64,7 +64,7 @@ Encore cleanup failed or shutdown progress could not be observed.
 ## Functions
 
 ### begin
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/shutdown/__init__.py#L103" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/shutdown/__init__.py#L103" />
 
 ```python
 def begin(cooperative: bool = False) -> None
@@ -82,7 +82,7 @@ shutdown or reset its deadline.
   entering CLEANUP, unless the shutdown deadline expires first.
 
 ### cleanup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/shutdown/__init__.py#L185" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/shutdown/__init__.py#L185" />
 
 ```python
 async def cleanup() -> None
@@ -97,7 +97,7 @@ Call begin() first. Cancelling this wait does not cancel shutdown.
 - [`ShutdownError`](/py/runtime/shutdown#shutdownerror): Shutdown has not begun or progress cannot be observed.
 
 ### completed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/shutdown/__init__.py#L146" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/shutdown/__init__.py#L146" />
 
 ```python
 async def completed() -> ShutdownResult
@@ -118,7 +118,7 @@ Call begin() first. Cancelling this wait does not cancel shutdown.
   cannot be observed.
 
 ### finish
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/shutdown/__init__.py#L132" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/shutdown/__init__.py#L132" />
 
 ```python
 async def finish() -> ShutdownResult
@@ -131,7 +131,7 @@ cooperative shutdown is already in progress, marks the application as
 drained. Returns the final [`ShutdownResult`](/py/runtime/shutdown#shutdownresult) once cleanup finishes.
 
 ### force_cleanup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/shutdown/__init__.py#L199" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/shutdown/__init__.py#L199" />
 
 ```python
 def force_cleanup() -> None
@@ -149,7 +149,7 @@ Forcing cleanup alone does not change the result to TIMEOUT.
 - [`ShutdownError`](/py/runtime/shutdown#shutdownerror): Shutdown has not begun or cleanup cannot be forced.
 
 ### mark_application_drained
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/shutdown/__init__.py#L216" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/shutdown/__init__.py#L216" />
 
 ```python
 def mark_application_drained() -> None
@@ -162,7 +162,7 @@ when begin(cooperative=True) was used to advance from STARTED to CLEANUP
 without waiting for the deadline. Repeated calls are harmless.
 
 ### phase
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/shutdown/__init__.py#L166" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/shutdown/__init__.py#L166" />
 
 ```python
 def phase() -> ShutdownPhase
@@ -171,7 +171,7 @@ def phase() -> ShutdownPhase
 Return the current shutdown phase, including before shutdown begins.
 
 ### started
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/shutdown/__init__.py#L171" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/shutdown/__init__.py#L171" />
 
 ```python
 async def started() -> None
@@ -186,7 +186,7 @@ Call begin() first. Cancelling this wait does not cancel shutdown.
 - [`ShutdownError`](/py/runtime/shutdown#shutdownerror): Shutdown has not begun or progress cannot be observed.
 
 ### watch_signals
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/shutdown/__init__.py#L122" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/shutdown/__init__.py#L122" />
 
 ```python
 def watch_signals() -> None

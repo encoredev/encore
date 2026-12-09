@@ -116,7 +116,7 @@ Individual tests can override a config value in isolation using
 ## Structs
 
 ### Value
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/config.rs#L149" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/config.rs#L149" />
 
 ```rust
 pub struct Value<T>(/* private field */);
@@ -130,7 +130,7 @@ shares the underlying value.
 Implements `Clone`, `Debug`, `Deref`.
 
 ### Config
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/config.rs#L289" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/config.rs#L289" />
 
 ```rust
 pub struct Config<T>(/* private field */);
@@ -239,7 +239,7 @@ Callbacks run on the runtime's threads, so keep `f` fast and spawn async
 tasks for any blocking or I/O work.
 
 ### Duration
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/config.rs#L380" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/config.rs#L380" />
 
 ```rust
 pub struct Duration(pub std::time::Duration);
@@ -256,7 +256,7 @@ Implements `Clone`, `Copy`, `Debug`, `Default`, `Deref`, `Deserialize<'de>`, `Eq
 ## Traits
 
 ### ConfigType
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/config.rs#L138" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/config.rs#L138" />
 
 ```rust
 pub trait ConfigType: DeserializeOwned + Send + Sync + 'static {}
@@ -269,7 +269,7 @@ Derive it with `#[derive(ConfigType)]` alongside Serde's `Deserialize`.
 ## Macros
 
 ### ConfigType
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore-macros/src/lib.rs#L349" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore-macros/src/lib.rs#L349" />
 
 ```rust
 #[derive(ConfigType)]

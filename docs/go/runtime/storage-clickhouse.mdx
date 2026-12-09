@@ -42,7 +42,7 @@ ClickHouse HTTP requests are stateless: there are no transactions, and temporary
 ## Variables
 
 ### ErrNoRows, ErrTooManyRows, ErrServer, ErrUnavailable, ErrCanceled, ErrDecode, ErrInvalidArgument
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/errors.go#L96" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/errors.go#L96" />
 
 ```go
 var (
@@ -63,7 +63,7 @@ Sentinel errors for each [Kind](#kind), for use with [errors.Is](https://pkg.go.
 ## Types
 
 ### Database
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/clickhouse.go#L102" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/clickhouse.go#L102" />
 
 ```go
 type Database struct {
@@ -78,7 +78,7 @@ Database represents a ClickHouse database declared with [NewDatabase](#newdataba
 Calls route through the Encore runtime, which traces each query. Because queries run over ClickHouse's HTTP interface, declaring a Database does not eagerly open a connection.
 
 #### Named
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/clickhouse.go#L92" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/clickhouse.go#L92" />
 
 ```go
 func Named(name string) *Database
@@ -87,7 +87,7 @@ func Named(name string) *Database
 Named returns a handle to an existing ClickHouse database declared elsewhere with [NewDatabase](#newdatabase). The name must be a string literal constant for static analysis.
 
 #### NewDatabase
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/clickhouse.go#L63" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/clickhouse.go#L63" />
 
 ```go
 func NewDatabase(name string, config DatabaseConfig) *Database
@@ -100,7 +100,7 @@ Because Encore discovers databases via static analysis, NewDatabase must be call
 The database name must be unique across the app's ClickHouse databases and use kebab-case (lowercase alphanumeric characters and hyphens). Do not rename a deployed database, as doing so provisions a new database instead.
 
 #### Database.Admin
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/ref.go#L28" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/ref.go#L28" />
 
 ```go
 func (db *Database) Admin() DatabaseRef
@@ -109,7 +109,7 @@ func (db *Database) Admin() DatabaseRef
 Admin returns a [DatabaseRef](#databaseref) with full admin access, including DDL statements.
 
 #### Database.ConnectionString
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/clickhouse.go#L209" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/clickhouse.go#L209" />
 
 ```go
 func (db *Database) ConnectionString() (string, error)
@@ -120,7 +120,7 @@ ConnectionString returns a connection URL (http\[s]://user:password@host:port/da
 Because ConnectionString takes no context, in tests it resolves the test's isolated instance from the calling goroutine (see encoretest). Queries made through a custom client are not traced by Encore.
 
 #### Database.Exec
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/clickhouse.go#L180" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/clickhouse.go#L180" />
 
 ```go
 func (db *Database) Exec(ctx context.Context, query string, args ...any) (ExecResult, error)
@@ -129,7 +129,7 @@ func (db *Database) Exec(ctx context.Context, query string, args ...any) (ExecRe
 Exec executes a statement using write access, discards any returned rows, and returns the server's execution summary.
 
 #### Database.Insert
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/clickhouse.go#L198" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/clickhouse.go#L198" />
 
 ```go
 func (db *Database) Insert(ctx context.Context, table string, rows any, opts ...InsertOption) (ExecResult, error)
@@ -142,7 +142,7 @@ rows must be a slice of structs, struct pointers, or map\[string]any keyed by co
 Values convert according to the same rules as [Param](#param). Because rows are sent as JSON, non-UTF-8 byte slices cannot be inserted verbatim—use a parameterized INSERT ... VALUES statement for binary data. Pass Date values as "2006-01-02" strings rather than time.Time.
 
 #### Database.Query
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/clickhouse.go#L167" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/clickhouse.go#L167" />
 
 ```go
 func (db *Database) Query(ctx context.Context, query string, args ...any) (*Rows, error)
@@ -153,7 +153,7 @@ Query executes a query that returns rows (typically SELECT) using write access. 
 Rows stream from the server as they are read. Always close the returned [\*Rows](#rows) or read them to completion; closing early cancels a read-only query on the server.
 
 #### Database.QueryRow
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/clickhouse.go#L174" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/clickhouse.go#L174" />
 
 ```go
 func (db *Database) QueryRow(ctx context.Context, query string, args ...any) *Row
@@ -162,7 +162,7 @@ func (db *Database) QueryRow(ctx context.Context, query string, args ...any) *Ro
 QueryRow executes a query expected to return a single row using write access. [Row.Scan](#rowscan) returns [ErrNoRows](#errnorows-errtoomanyrows-errserver-errunavailable-errcanceled-errdecode-errinvalidargument) if no rows match, or an [\*Error](#error) of kind [TooManyRows](#kind) if more than one row matches.
 
 #### Database.Read
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/ref.go#L16" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/ref.go#L16" />
 
 ```go
 func (db *Database) Read() DatabaseRef
@@ -171,7 +171,7 @@ func (db *Database) Read() DatabaseRef
 Read returns a [DatabaseRef](#databaseref) with read-only access (SELECT and SHOW). Requests execute as the database's read user (or a higher-privilege user with readonly=2), rejecting write statements.
 
 #### Database.Write
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/ref.go#L22" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/ref.go#L22" />
 
 ```go
 func (db *Database) Write() DatabaseRef
@@ -180,7 +180,7 @@ func (db *Database) Write() DatabaseRef
 Write returns a [DatabaseRef](#databaseref) with write access (reads, INSERT, and ALTER ... UPDATE/DELETE).
 
 ### DatabaseConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/clickhouse.go#L69" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/clickhouse.go#L69" />
 
 ```go
 type DatabaseConfig struct {
@@ -207,7 +207,7 @@ type DatabaseConfig struct {
 DatabaseConfig configures a new ClickHouse database declared with [NewDatabase](#newdatabase).
 
 ### DatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/ref.go#L56" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/ref.go#L56" />
 
 ```go
 type DatabaseRef struct {
@@ -218,7 +218,7 @@ type DatabaseRef struct {
 DatabaseRef is an access-scoped handle to a [Database](#database), created with [Database.Read](#databaseread), [Database.Write](#databasewrite), or [Database.Admin](#databaseadmin). Unlike \*Database, a DatabaseRef can be passed freely to helper functions and libraries.
 
 #### DatabaseRef.ConnectionString
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/ref.go#L86" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/ref.go#L86" />
 
 ```go
 func (r DatabaseRef) ConnectionString() (string, error)
@@ -227,7 +227,7 @@ func (r DatabaseRef) ConnectionString() (string, error)
 ConnectionString returns [Database.ConnectionString](#databaseconnectionstring) for this handle's access level. When a database does not have a dedicated read user, a read handle may return a higher-privilege user's credentials; external clients should set readonly=2 themselves to enforce read-only access.
 
 #### DatabaseRef.Exec
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/ref.go#L72" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/ref.go#L72" />
 
 ```go
 func (r DatabaseRef) Exec(ctx context.Context, query string, args ...any) (ExecResult, error)
@@ -236,7 +236,7 @@ func (r DatabaseRef) Exec(ctx context.Context, query string, args ...any) (ExecR
 Exec runs [Database.Exec](#databaseexec) using this handle's access level.
 
 #### DatabaseRef.Insert
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/ref.go#L78" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/ref.go#L78" />
 
 ```go
 func (r DatabaseRef) Insert(ctx context.Context, table string, rows any, opts ...InsertOption) (ExecResult, error)
@@ -245,7 +245,7 @@ func (r DatabaseRef) Insert(ctx context.Context, table string, rows any, opts ..
 Insert runs [Database.Insert](#databaseinsert) using this handle's access level. Calling Insert on a read-only handle fails.
 
 #### DatabaseRef.Query
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/ref.go#L62" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/ref.go#L62" />
 
 ```go
 func (r DatabaseRef) Query(ctx context.Context, query string, args ...any) (*Rows, error)
@@ -254,7 +254,7 @@ func (r DatabaseRef) Query(ctx context.Context, query string, args ...any) (*Row
 Query runs [Database.Query](#databasequery) using this handle's access level.
 
 #### DatabaseRef.QueryRow
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/ref.go#L67" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/ref.go#L67" />
 
 ```go
 func (r DatabaseRef) QueryRow(ctx context.Context, query string, args ...any) *Row
@@ -263,7 +263,7 @@ func (r DatabaseRef) QueryRow(ctx context.Context, query string, args ...any) *R
 QueryRow runs [Database.QueryRow](#databasequeryrow) using this handle's access level.
 
 ### Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/errors.go#L65" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/errors.go#L65" />
 
 ```go
 type Error struct {
@@ -288,14 +288,14 @@ if errors.Is(err, &clickhouse.Error{Kind: clickhouse.Server, Name: "UNKNOWN_TABL
 ```
 
 #### Error.Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/errors.go#L77" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/errors.go#L77" />
 
 ```go
 func (e *Error) Error() string
 ```
 
 #### Error.Is
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/errors.go#L81" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/errors.go#L81" />
 
 ```go
 func (e *Error) Is(target error) bool
@@ -304,7 +304,7 @@ func (e *Error) Is(target error) bool
 Is reports whether target matches e as described on [Error](#error). It also matches [NoRows](#kind) against [sql.ErrNoRows](https://pkg.go.dev/database/sql#ErrNoRows) and [Canceled](#kind) against [context.Canceled](https://pkg.go.dev/context#Canceled).
 
 ### ExecResult
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/ref.go#L92" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/ref.go#L92" />
 
 ```go
 type ExecResult struct {
@@ -326,7 +326,7 @@ type ExecResult struct {
 ExecResult holds the execution summary reported by ClickHouse (from X-ClickHouse-Summary) for a statement or insert.
 
 ### InsertOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/args.go#L67" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/args.go#L67" />
 
 ```go
 type InsertOption interface {
@@ -337,7 +337,7 @@ type InsertOption interface {
 InsertOption configures [Database.Insert](#databaseinsert). Available options are [Settings](#settings) and [QueryID](#queryid).
 
 #### QueryID
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/args.go#L57" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/args.go#L57" />
 
 ```go
 func QueryID(id string) InsertOption
@@ -346,7 +346,7 @@ func QueryID(id string) InsertOption
 QueryID sets an explicit ClickHouse query ID (visible in system.query\_log and system.processes) instead of a server-generated ID. Pass it among query args or as an [InsertOption](#insertoption).
 
 ### Kind
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/errors.go#L12" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/errors.go#L12" />
 
 ```go
 type Kind int
@@ -381,14 +381,14 @@ const (
 ```
 
 #### Kind.String
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/errors.go#L38" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/errors.go#L38" />
 
 ```go
 func (k Kind) String() string
 ```
 
 ### NamedParam
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/args.go#L37" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/args.go#L37" />
 
 ```go
 type NamedParam struct {
@@ -400,7 +400,7 @@ type NamedParam struct {
 NamedParam pairs a parameter name and value for a ClickHouse query. Create one with [Param](#param).
 
 #### Param
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/args.go#L31" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/args.go#L31" />
 
 ```go
 func Param(name string, value any) NamedParam
@@ -429,7 +429,7 @@ ClickHouse parses the value according to the declared SQL type. Supported Go val
 Pass Decimal values as strings to preserve exact precision.
 
 ### Row
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/rows.go#L178" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/rows.go#L178" />
 
 ```go
 type Row struct {
@@ -440,7 +440,7 @@ type Row struct {
 Row represents a single-row result returned by [Database.QueryRow](#databasequeryrow) or [DatabaseRef.QueryRow](#databaserefqueryrow).
 
 #### Row.Err
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/rows.go#L208" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/rows.go#L208" />
 
 ```go
 func (r *Row) Err() error
@@ -449,7 +449,7 @@ func (r *Row) Err() error
 Err returns any query error without requiring a call to [Row.Scan](#rowscan).
 
 #### Row.Scan
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/rows.go#L187" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/rows.go#L187" />
 
 ```go
 func (r *Row) Scan(dest ...any) error
@@ -458,7 +458,7 @@ func (r *Row) Scan(dest ...any) error
 Scan copies the matched row's columns into dest (see [Rows.Scan](#rowsscan)). It returns [ErrNoRows](#errnorows-errtoomanyrows-errserver-errunavailable-errcanceled-errdecode-errinvalidargument) if the query returned no rows, or an [\*Error](#error) of kind [TooManyRows](#kind) if it returned more than one row (add LIMIT 1 if you only want the first row).
 
 ### Rows
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/rows.go#L18" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/rows.go#L18" />
 
 ```go
 type Rows struct {
@@ -476,7 +476,7 @@ Rows represents the streaming result set of a ClickHouse query. Its cursor start
 Always call [Rows.Close](#rowsclose) or read until [Rows.Next](#rowsnext) returns false; closing early cancels a read-only query on the server. Rows is not safe for concurrent use.
 
 #### Rows.Close
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/rows.go#L51" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/rows.go#L51" />
 
 ```go
 func (r *Rows) Close()
@@ -485,7 +485,7 @@ func (r *Rows) Close()
 Close closes the result set and releases its resources. Closing early cancels a read-only query on the server.
 
 #### Rows.ColumnTypes
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/rows.go#L44" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/rows.go#L44" />
 
 ```go
 func (r *Rows) ColumnTypes() []string
@@ -494,7 +494,7 @@ func (r *Rows) ColumnTypes() []string
 ColumnTypes returns the ClickHouse type names of the result columns (for example, "UInt64", "Nullable(String)", or "DateTime64(3, 'UTC')").
 
 #### Rows.Columns
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/rows.go#L40" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/rows.go#L40" />
 
 ```go
 func (r *Rows) Columns() []string
@@ -503,7 +503,7 @@ func (r *Rows) Columns() []string
 Columns returns the column names of the result set.
 
 #### Rows.Err
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/rows.go#L64" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/rows.go#L64" />
 
 ```go
 func (r *Rows) Err() error
@@ -512,7 +512,7 @@ func (r *Rows) Err() error
 Err returns any error encountered during iteration (such as a server exception raised mid-stream). Err may be called after an explicit or implicit [Rows.Close](#rowsclose).
 
 #### Rows.Next
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/rows.go#L79" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/rows.go#L79" />
 
 ```go
 func (r *Rows) Next() bool
@@ -523,7 +523,7 @@ Next prepares the next result row for reading with [Rows.Scan](#rowsscan). It re
 Every call to [Rows.Scan](#rowsscan), including the first, must be preceded by Next.
 
 #### Rows.QueryID
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/rows.go#L47" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/rows.go#L47" />
 
 ```go
 func (r *Rows) QueryID() string
@@ -532,7 +532,7 @@ func (r *Rows) QueryID() string
 QueryID returns the server's query ID for this result set.
 
 #### Rows.Scan
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/rows.go#L152" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/rows.go#L152" />
 
 ```go
 func (r *Rows) Scan(dest ...any) error
@@ -556,7 +556,7 @@ Supported destination conversions:
   - jsontext.Value, \[]byte, and string from JSON as raw text; any other type from JSON via encoding/json/v2.Unmarshal.
 
 ### Settings
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/clickhouse/args.go#L48" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/clickhouse/args.go#L48" />
 
 ```go
 type Settings map[string]any

@@ -47,7 +47,7 @@ Run tests with `encore test`, which provisions the required infrastructure.
 ## Functions
 
 ### Begin
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/encoretest.go#L144" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/encoretest.go#L144" />
 
 ```go
 func Begin(t testing.TB, opts ...Option) context.Context
@@ -60,7 +60,7 @@ In a system test, resources are shared with the application's services for that 
 The test starts from the fixture specified in opts, or from the default fixture set by [UseFixture](#usefixture), building it first if needed. If neither is set, the test starts from empty, migrated resources.
 
 ### Deliver
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/encoretest.go#L276" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/encoretest.go#L276" />
 
 ```go
 func Deliver[T any](ctx context.Context, sub *pubsub.Subscription[T]) (int, error)
@@ -75,7 +75,7 @@ Deliver stops at the first handler error and returns it. That message remains un
 Deliver returns an error in system tests, where subscriptions run automatically in their declaring services; use [sdk.encore.dev/v2/encoretest/system.Settled](/go/runtime/testing-system#settled) to wait for them instead.
 
 ### Published
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/encoretest.go#L225" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/encoretest.go#L225" />
 
 ```go
 func Published[T any](ctx context.Context, topic pubsub.Subscribable[T]) []pubsub.Message[T]
@@ -86,7 +86,7 @@ Published returns the messages published to topic during the test associated wit
 Published fails the test if a message cannot be decoded as T, or if called in a system test (where published messages are delivered to services rather than recorded locally).
 
 ### SetConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/overrides.go#L80" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/overrides.go#L80" />
 
 ```go
 func SetConfig[T any](t testing.TB, c *config.Config[T], value T)
@@ -99,7 +99,7 @@ Because c.Get takes no context, isolation follows the same goroutine rules as [S
 SetConfig cannot be used in system tests, where services read their own values; configure test values in the config's test config file instead.
 
 ### SetSecret
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/overrides.go#L50" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/overrides.go#L50" />
 
 ```go
 func SetSecret[T secrets.Value](t testing.TB, s *secrets.Secret[T], value string)
@@ -114,7 +114,7 @@ In a subtest that did not call [Begin](#begin), the override applies to its pare
 SetSecret cannot be used in system tests, where services read their own values; configure test secrets in secrets.test.toml instead.
 
 ### UseFixture
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/fixture.go#L73" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/fixture.go#L73" />
 
 ```go
 func UseFixture(f *Fixture)
@@ -125,7 +125,7 @@ UseFixture sets f as the default fixture for every test in the current test bina
 ## Types
 
 ### Fixture
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/fixture.go#L40" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/fixture.go#L40" />
 
 ```go
 type Fixture struct {
@@ -152,7 +152,7 @@ The setup function runs once per test run, the first time any test starts from t
 Databases, object buckets, and Redis databases are saved. Fixtures are cached across test runs while the application source is unchanged, except when a fixture touches a Redis database, in which case it is cached only for the current test run.
 
 #### NewFixture
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/fixture.go#L53" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/fixture.go#L53" />
 
 ```go
 func NewFixture(name string, setup func(ctx context.Context) error) *Fixture
@@ -161,7 +161,7 @@ func NewFixture(name string, setup func(ctx context.Context) error) *Fixture
 NewFixture declares a named fixture. The name uniquely identifies the fixture across all test binaries in the app: two fixtures with the same name refer to the same state, built by whichever runs first.
 
 #### Fixture.Extend
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/fixture.go#L59" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/fixture.go#L59" />
 
 ```go
 func (f *Fixture) Extend(name string, setup func(ctx context.Context) error) *Fixture
@@ -170,7 +170,7 @@ func (f *Fixture) Extend(name string, setup func(ctx context.Context) error) *Fi
 Extend declares a fixture built on top of f. Its setup function starts from the state saved by f.
 
 #### Fixture.Name
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/fixture.go#L64" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/fixture.go#L64" />
 
 ```go
 func (f *Fixture) Name() string
@@ -179,7 +179,7 @@ func (f *Fixture) Name() string
 Name returns the fixture's name.
 
 ### Option
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/encoretest.go#L97" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/encoretest.go#L97" />
 
 ```go
 type Option interface {
@@ -190,7 +190,7 @@ type Option interface {
 Option configures [Begin](#begin). Available options are [WithFixture](#withfixture) and [WithoutFixture](#withoutfixture).
 
 #### WithFixture
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/encoretest.go#L113" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/encoretest.go#L113" />
 
 ```go
 func WithFixture(f *Fixture) Option
@@ -199,7 +199,7 @@ func WithFixture(f *Fixture) Option
 WithFixture starts the test from f instead of the default fixture set by [UseFixture](#usefixture) or empty resources.
 
 #### WithoutFixture
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/encoretest.go#L119" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/encoretest.go#L119" />
 
 ```go
 func WithoutFixture() Option

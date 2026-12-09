@@ -117,7 +117,7 @@ fields set so far in `onRequest`).
 
 <!-- symbol-start: ErrCode -->
 ### ErrCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L5" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/errors.ts#L5" />
 
 Standard Encore error codes used with [reject](#reject), matching the error
 codes returned by Encore services and their corresponding HTTP status codes.
@@ -226,7 +226,7 @@ codes returned by Encore services and their corresponding HTTP status codes.
 
 <!-- symbol-start: GatewayError -->
 ### GatewayError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L168" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/errors.ts#L168" />
 
 Thrown when the gateway cannot be started — for example, when a middleware
 definition is invalid, the process is not running as an Encore gateway, or
@@ -316,7 +316,7 @@ definition is invalid, the process is not running as an Encore gateway, or
 
 <!-- symbol-start: Rejection -->
 ### Rejection
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L78" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/errors.ts#L78" />
 
 A middleware response that short-circuits a request in `onRequest`. Return
 or throw a `Rejection` to have the gateway respond directly to the client
@@ -372,7 +372,7 @@ The HTTP status code sent to the client.
 #### Methods
 
 ##### withHeader()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L112" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/errors.ts#L112" />
 
 `withHeader(name, value): this`
 
@@ -398,7 +398,7 @@ Appends a header (such as `Retry-After` on a 429) and returns `this`.
 
 <!-- symbol-start: Request -->
 ### Request
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L156" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L156" />
 
 Represents an incoming public request passed to a middleware's hooks. The
 same instance is reused across all hooks of a single middleware for a given
@@ -555,7 +555,7 @@ after a hook has timed out throws an error.
 #### Methods
 
 ##### addHeader()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L324" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L324" />
 
 `addHeader(name, value): void`
 
@@ -577,7 +577,7 @@ Only valid in `onRequest`; see [Request.setHeader](#setheader).
 `void`
 
 ##### cookie()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L270" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L270" />
 
 `cookie(name): string | undefined`
 
@@ -595,7 +595,7 @@ Returns the value of cookie `name` from the current `Cookie` headers, or
 `string` \| `undefined`
 
 ##### delHeader()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L332" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L332" />
 
 `delHeader(name): void`
 
@@ -613,7 +613,7 @@ Removes request header `name`. Only valid in `onRequest`; see
 `void`
 
 ##### get()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L385" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L385" />
 
 `get<T>(field): T | undefined`
 
@@ -639,7 +639,7 @@ treated as unset.
 `T` \| `undefined`
 
 ##### header()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L241" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L241" />
 
 `header(name): string | undefined`
 
@@ -657,7 +657,7 @@ Returns the first value of request header `name` (case-insensitive), or
 `string` \| `undefined`
 
 ##### headerValues()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L246" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L246" />
 
 `headerValues(name): string[]`
 
@@ -674,7 +674,7 @@ Returns all values of request header `name` (case-insensitive) in order.
 `string`[]
 
 ##### pathParam()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L233" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L233" />
 
 `pathParam(name): string | undefined`
 
@@ -692,7 +692,7 @@ Returns the raw (non-percent-decoded) value of path parameter `name`, or
 `string` \| `undefined`
 
 ##### query()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L257" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L257" />
 
 `query(name): string | undefined`
 
@@ -710,7 +710,7 @@ Returns the first percent-decoded value of query parameter `name`, or
 `string` \| `undefined`
 
 ##### queryValues()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L262" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L262" />
 
 `queryValues(name): string[]`
 
@@ -727,7 +727,7 @@ Returns all percent-decoded values of query parameter `name` in order.
 `string`[]
 
 ##### set()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L419" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L419" />
 
 `set<T>(field, value): void`
 
@@ -785,7 +785,7 @@ or 1 KiB for fields with `pubsub` enabled) or pushes total request fields
 past 8 KiB.
 
 ##### setAttributes()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L341" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L341" />
 
 `setAttributes(attributes): void`
 
@@ -804,7 +804,7 @@ Safe integers are recorded as integers; other numbers are recorded as floats.
 `void`
 
 ##### setHeader()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L316" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L316" />
 
 `setHeader(name, value): void`
 
@@ -828,7 +828,7 @@ HTTP framing, or CORS headers).
 `void`
 
 ##### skip()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L369" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L369" />
 
 `skip(hooks): void`
 
@@ -846,7 +846,7 @@ Skips the specified later `hooks` of this middleware for this request
 `void`
 
 ##### unset()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L435" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L435" />
 
 `unset(field): void`
 
@@ -869,7 +869,7 @@ earlier middleware). Only valid in `onRequest`.
 
 <!-- symbol-start: Response -->
 ### Response
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L485" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L485" />
 
 Represents the HTTP response passed to `onResponse`. Headers are read lazily
 and reflect edits made by downstream middleware as well as this middleware.
@@ -885,7 +885,7 @@ The HTTP status code.
 #### Methods
 
 ##### addHeader()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L547" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L547" />
 
 `addHeader(name, value): void`
 
@@ -906,7 +906,7 @@ Appends `value` to response header `name`.
 `void`
 
 ##### delHeader()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L552" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L552" />
 
 `delHeader(name): void`
 
@@ -923,7 +923,7 @@ Removes response header `name`.
 `void`
 
 ##### header()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L507" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L507" />
 
 `header(name): string | undefined`
 
@@ -940,7 +940,7 @@ Returns the first value of response header `name` (case-insensitive), or `undefi
 `string` \| `undefined`
 
 ##### headerValues()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L512" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L512" />
 
 `headerValues(name): string[]`
 
@@ -957,7 +957,7 @@ Returns all values of response header `name` (case-insensitive) in order.
 `string`[]
 
 ##### setHeader()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L542" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L542" />
 
 `setHeader(name, value): void`
 
@@ -985,7 +985,7 @@ headers as [Request.setHeader](#setheader).
 
 <!-- symbol-start: Completed -->
 ### Completed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L558" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L558" />
 
 Summary of a completed request passed to `onComplete`.
 
@@ -1053,7 +1053,7 @@ Time spent waiting for the upstream service, in milliseconds (if forwarded).
 
 <!-- symbol-start: Middleware -->
 ### Middleware
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/middleware.ts#L47" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/middleware.ts#L47" />
 
 Middleware executed by the gateway on public requests before they reach a
 service, as responses return, and after requests finish.
@@ -1243,7 +1243,7 @@ Observes each chunk of the response body, behaving like `onRequestBody`.
 
 <!-- symbol-start: AttributeValue -->
 ### AttributeValue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L57" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L57" />
 
 `type AttributeValue = string | boolean | number`
 
@@ -1255,7 +1255,7 @@ Allowed value type for request span attributes.
 
 <!-- symbol-start: Decision -->
 ### Decision
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/middleware.ts#L24" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/middleware.ts#L24" />
 
 `type Decision = void | undefined | Rejection`
 
@@ -1268,7 +1268,7 @@ a [Rejection](#rejection) to answer it directly.
 
 <!-- symbol-start: ErrorPolicy -->
 ### ErrorPolicy
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/middleware.ts#L18" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/middleware.ts#L18" />
 
 `type ErrorPolicy = "failClosed" | "failOpen"`
 
@@ -1290,7 +1290,7 @@ that is not a [Rejection](#rejection), or a timeout).
 
 <!-- symbol-start: Headers -->
 ### Headers
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L68" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/errors.ts#L68" />
 
 ```ts
 type Headers = 
@@ -1306,7 +1306,7 @@ Response headers, either as a record or as name-value pairs for repeated headers
 
 <!-- symbol-start: Hooks -->
 ### Hooks
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L54" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L54" />
 
 `type Hooks = number`
 
@@ -1318,7 +1318,7 @@ A [Hook](#hook) flag or bitwise-OR combination of flags.
 
 <!-- symbol-start: Hook -->
 ### Hook
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/request.ts#L42" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/request.ts#L42" />
 
 ```ts
 const Hook: {
@@ -1366,7 +1366,7 @@ hook that calls `skip`.
 
 <!-- symbol-start: httpStatus() -->
 ### httpStatus()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L63" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/errors.ts#L63" />
 
 `function httpStatus(code): number`
 
@@ -1389,7 +1389,7 @@ Returns the HTTP status code corresponding to `code` (e.g. 401 for
 
 <!-- symbol-start: reject() -->
 ### reject()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L128" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/errors.ts#L128" />
 
 `function reject(code, message): Rejection`
 
@@ -1420,7 +1420,7 @@ containing `code` and `message`, using the HTTP status mapped from `code`
 
 <!-- symbol-start: respond() -->
 ### respond()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/errors.ts#L147" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/errors.ts#L147" />
 
 ```ts
 function respond(
@@ -1458,7 +1458,7 @@ and `body`, for example to issue a redirect:
 
 <!-- symbol-start: serve() -->
 ### serve()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/mod.ts#L174" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/mod.ts#L174" />
 
 `function serve(...middleware): Promise<void>`
 

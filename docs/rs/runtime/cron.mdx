@@ -62,7 +62,7 @@ or send a `POST` request directly to its handler path.
 ## Structs
 
 ### Job
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/cron.rs#L94" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/cron.rs#L94" />
 
 ```rust
 pub struct Job { /* private fields */ }
@@ -176,7 +176,7 @@ Returns whether the job is configured to run on schedule locally (see
 ## Enums
 
 ### Schedule
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/cron.rs#L72" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/cron.rs#L72" />
 
 ```rust
 pub enum Schedule {
@@ -211,7 +211,7 @@ are valid, whereas `"50m"` and `"7h"` are not).
 ## Constants
 
 ### IDEMPOTENCY_KEY_HEADER
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/cron.rs#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/cron.rs#L61" />
 
 ```rust
 pub const IDEMPOTENCY_KEY_HEADER: &str = "x-encore-cron-execution";
@@ -223,7 +223,7 @@ The value stays the same if Encore retries the same run. See the
 [module documentation](/rs/runtime/cron).
 
 ### TRIGGER_HEADER
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/cron.rs#L65" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/cron.rs#L65" />
 
 ```rust
 pub const TRIGGER_HEADER: &str = "x-encore-cron-trigger";

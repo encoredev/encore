@@ -15,7 +15,7 @@ an exception.
 ## Classes
 
 ### Interface
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/pubsub.py#L257" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/pubsub.py#L257" />
 
 ```python
 class Interface(ReadOnlyInterface):
@@ -47,7 +47,7 @@ Publish a message to a Redis channel.
 - `EncoreError`: Redis rejects the command or the request fails.
 
 ### Message
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/pubsub.py#L24" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/pubsub.py#L24" />
 
 ```python
 class Message(Generic[T]):
@@ -63,7 +63,7 @@ A message received from a Redis channel.
   argument.
 
 ### ReadOnlyInterface
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/pubsub.py#L235" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/pubsub.py#L235" />
 
 ```python
 class ReadOnlyInterface(CommandInterface):
@@ -97,7 +97,7 @@ Use psubscribe[T](...) to decode message payloads as T. Plain calls keep
 payloads as bytes; channel names are always bytes.
 
 ### Subscription
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/pubsub.py#L38" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/pubsub.py#L38" />
 
 ```python
 class Subscription(Generic[T]):

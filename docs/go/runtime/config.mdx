@@ -75,7 +75,7 @@ Config values can change while the application is running without a restart, eit
 ## Types
 
 ### Config
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L124" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/config/config.go#L124" />
 
 ```go
 type Config[T any] struct {
@@ -86,7 +86,7 @@ type Config[T any] struct {
 Config is a typed handle to an application config value.
 
 #### New
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L163" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/config/config.go#L163" />
 
 ```go
 func New[T any](name string, opts ...Options) *Config[T]
@@ -97,7 +97,7 @@ New declares a typed config with the given name and optional [Options](#options)
 New is statically recognized by Encore's parser: calls must appear at package scope assigned to a variable, with name as a string literal, the config struct type as the type argument, and at most one literal [Options](#options) value. [Service](#scope-1)-scoped configs must be declared inside a service.
 
 #### Config.Get
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L182" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/config/config.go#L182" />
 
 ```go
 func (c *Config[T]) Get() T
@@ -108,7 +108,7 @@ Get returns the current config value.
 Get cannot fail under normal operation because the runtime validates each config value against its schema before starting the service and before applying updates. Each revision is decoded once and cached until the config changes. Treat the returned value as read-only.
 
 #### Config.Name
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L172" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/config/config.go#L172" />
 
 ```go
 func (c *Config[T]) Name() string
@@ -117,7 +117,7 @@ func (c *Config[T]) Name() string
 Name returns the name the config was declared with.
 
 #### Config.OnChange
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L244" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/config/config.go#L244" />
 
 ```go
 func (c *Config[T]) OnChange(f func(T))
@@ -126,7 +126,7 @@ func (c *Config[T]) OnChange(f func(T))
 OnChange registers f to be called whenever the config value changes while the process is running. Rapid updates are coalesced so f receives the latest value once. Callbacks run sequentially on a dedicated goroutine.
 
 ### Duration
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/duration.go#L16" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/config/duration.go#L16" />
 
 ```go
 type Duration struct {
@@ -139,7 +139,7 @@ Duration represents a non-negative duration in a config file, written as a strin
 Duration embeds time.Duration and adds JSON string marshaling, because encoding/json/v2 does not define a default format for time.Duration.
 
 #### ParseDuration
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/duration.go#L26" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/config/duration.go#L26" />
 
 ```go
 func ParseDuration(s string) (Duration, error)
@@ -148,7 +148,7 @@ func ParseDuration(s string) (Duration, error)
 ParseDuration parses a config duration string such as "30s" or "1h30m".
 
 #### Duration.MarshalJSON
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/duration.go#L52" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/config/duration.go#L52" />
 
 ```go
 func (d Duration) MarshalJSON() ([]byte, error)
@@ -157,7 +157,7 @@ func (d Duration) MarshalJSON() ([]byte, error)
 MarshalJSON encodes d as a JSON string using time.Duration.String.
 
 #### Duration.UnmarshalJSON
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/duration.go#L38" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/config/duration.go#L38" />
 
 ```go
 func (d *Duration) UnmarshalJSON(data []byte) error
@@ -166,7 +166,7 @@ func (d *Duration) UnmarshalJSON(data []byte) error
 UnmarshalJSON decodes a [Duration](#duration) from a JSON string.
 
 ### Options
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L141" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/config/config.go#L141" />
 
 ```go
 type Options struct {
@@ -188,7 +188,7 @@ type Options struct {
 Options configures a config declaration. All fields are optional and parsed statically by Encore, so they must be constant literals.
 
 ### Scope
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/config/config.go#L108" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/config/config.go#L108" />
 
 ```go
 type Scope int

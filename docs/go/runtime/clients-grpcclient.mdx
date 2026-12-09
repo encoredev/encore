@@ -32,7 +32,7 @@ Except for [NewTransport](#newtransport) and the stream types, symbols in this p
 ## Functions
 
 ### NewTransport
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L80" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L80" />
 
 ```go
 func NewTransport() *http.Transport
@@ -41,7 +41,7 @@ func NewTransport() *http.Transport
 NewTransport returns an [\*http.Transport](https://pkg.go.dev/net/http#Transport) configured for gRPC: HTTP/2 only, supporting both TLS (ALPN h2) for https:// URLs and unencrypted h2c with prior knowledge for http:// URLs, with all other settings cloned from [http.DefaultTransport](https://pkg.go.dev/net/http#DefaultTransport).
 
 ### Unary
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L190" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L190" />
 
 ```go
 func Unary[Req, Resp any](ctx context.Context, c Call, req *Req, opts []clients.CallOption) (*Resp, error)
@@ -52,7 +52,7 @@ Unary invokes a unary gRPC method, treating a nil req as an empty message. Used 
 ## Types
 
 ### BidiStream
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L373" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L373" />
 
 ```go
 type BidiStream[Req, Resp any] struct {
@@ -63,7 +63,7 @@ type BidiStream[Req, Resp any] struct {
 BidiStream sends requests and receives responses independently on a bidirectional-streaming gRPC call. Sending and receiving may run concurrently in separate goroutines.
 
 #### BidiStreaming
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L250" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L250" />
 
 ```go
 func BidiStreaming[Req, Resp any](ctx context.Context, c Call, opts []clients.CallOption) (*BidiStream[Req, Resp], error)
@@ -72,7 +72,7 @@ func BidiStreaming[Req, Resp any](ctx context.Context, c Call, opts []clients.Ca
 BidiStreaming opens a bidirectional-streaming gRPC stream. Used by generated clients.
 
 #### BidiStream.CloseRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L396" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L396" />
 
 ```go
 func (s *BidiStream[Req, Resp]) CloseRequest() error
@@ -81,7 +81,7 @@ func (s *BidiStream[Req, Resp]) CloseRequest() error
 CloseRequest closes the send side of the stream.
 
 #### BidiStream.CloseResponse
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L433" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L433" />
 
 ```go
 func (s *BidiStream[Req, Resp]) CloseResponse() error
@@ -90,7 +90,7 @@ func (s *BidiStream[Req, Resp]) CloseResponse() error
 CloseResponse closes the receive side of the stream early and releases its resources. Streams drained until [BidiStream.Receive](#bidistreamreceive) returns io.EOF do not need to be closed.
 
 #### BidiStream.Receive
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L405" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L405" />
 
 ```go
 func (s *BidiStream[Req, Resp]) Receive() (*Resp, error)
@@ -99,7 +99,7 @@ func (s *BidiStream[Req, Resp]) Receive() (*Resp, error)
 Receive reads the next response message from the stream, returning an error matching io.EOF when the server closes the stream cleanly.
 
 #### BidiStream.Send
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L382" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L382" />
 
 ```go
 func (s *BidiStream[Req, Resp]) Send(req *Req) error
@@ -108,7 +108,7 @@ func (s *BidiStream[Req, Resp]) Send(req *Req) error
 Send writes a request message to the stream. If the server stops receiving, Send returns an error matching io.EOF; call [BidiStream.Receive](#bidistreamreceive) to retrieve the server's error.
 
 ### Call
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L136" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L136" />
 
 ```go
 type Call struct {
@@ -124,7 +124,7 @@ type Call struct {
 Call describes a single gRPC procedure invocation. Used by generated clients.
 
 ### ClientStream
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L334" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L334" />
 
 ```go
 type ClientStream[Req, Resp any] struct {
@@ -135,7 +135,7 @@ type ClientStream[Req, Resp any] struct {
 ClientStream sends requests on a client-streaming gRPC call and receives a single response upon closing.
 
 #### ClientStreaming
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L238" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L238" />
 
 ```go
 func ClientStreaming[Req, Resp any](ctx context.Context, c Call, opts []clients.CallOption) (*ClientStream[Req, Resp], error)
@@ -144,7 +144,7 @@ func ClientStreaming[Req, Resp any](ctx context.Context, c Call, opts []clients.
 ClientStreaming opens a client-streaming gRPC stream. Used by generated clients.
 
 #### ClientStream.CloseAndReceive
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L357" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L357" />
 
 ```go
 func (s *ClientStream[Req, Resp]) CloseAndReceive() (*Resp, error)
@@ -153,7 +153,7 @@ func (s *ClientStream[Req, Resp]) CloseAndReceive() (*Resp, error)
 CloseAndReceive closes the request stream and waits for the server's response.
 
 #### ClientStream.Send
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L342" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L342" />
 
 ```go
 func (s *ClientStream[Req, Resp]) Send(req *Req) error
@@ -162,7 +162,7 @@ func (s *ClientStream[Req, Resp]) Send(req *Req) error
 Send writes a request message to the stream. If the server closes the stream early, Send returns an error matching io.EOF; call [ClientStream.CloseAndReceive](#clientstreamcloseandreceive) to retrieve the server's error.
 
 ### ServerStream
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L275" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L275" />
 
 ```go
 type ServerStream[T any] struct {
@@ -182,7 +182,7 @@ if err := stream.Err(); err != nil {
 ```
 
 #### ServerStreaming
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L214" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L214" />
 
 ```go
 func ServerStreaming[Req, Resp any](ctx context.Context, c Call, req *Req, opts []clients.CallOption) (*ServerStream[Resp], error)
@@ -191,7 +191,7 @@ func ServerStreaming[Req, Resp any](ctx context.Context, c Call, req *Req, opts 
 ServerStreaming invokes a server-streaming gRPC method, treating a nil req as an empty message. Used by generated clients.
 
 #### ServerStream.Close
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L322" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L322" />
 
 ```go
 func (s *ServerStream[T]) Close() error
@@ -200,7 +200,7 @@ func (s *ServerStream[T]) Close() error
 Close closes the stream early and releases its resources. Streams drained until [ServerStream.Receive](#serverstreamreceive) returns false do not need to be closed.
 
 #### ServerStream.Err
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L310" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L310" />
 
 ```go
 func (s *ServerStream[T]) Err() error
@@ -209,7 +209,7 @@ func (s *ServerStream[T]) Err() error
 Err returns the error that terminated the stream, or nil if the stream completed cleanly.
 
 #### ServerStream.Msg
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L306" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L306" />
 
 ```go
 func (s *ServerStream[T]) Msg() *T
@@ -218,7 +218,7 @@ func (s *ServerStream[T]) Msg() *T
 Msg returns the message read by the most recent call to [ServerStream.Receive](#serverstreamreceive).
 
 #### ServerStream.Receive
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/grpcclient/grpcclient.go#L285" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/grpcclient/grpcclient.go#L285" />
 
 ```go
 func (s *ServerStream[T]) Receive() bool

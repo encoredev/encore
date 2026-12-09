@@ -134,7 +134,7 @@ downstream calls in unit tests (or use [system tests](/rs/runtime/testing-system
 ## Structs
 
 ### BidiStreaming
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated/grpc.rs#L891" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients/generated/grpc.rs#L891" />
 
 ```rust
 #[must_use = "a call is not sent until awaited"]
@@ -188,7 +188,7 @@ pub fn response_info(self, info: &mut super::ResponseInfo) -> Self
 Captures the response's HTTP status code, headers, and trailers into `info`.
 
 ### CallError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated.rs#L50" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients/generated.rs#L50" />
 
 ```rust
 #[non_exhaustive]
@@ -252,7 +252,7 @@ Creates a `CallError` with `code`, `message`, and the default HTTP
 status for `code` (useful for mocking calls in tests).
 
 ### ClientStreaming
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated/grpc.rs#L821" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients/generated/grpc.rs#L821" />
 
 ```rust
 #[must_use = "a call is not sent until awaited"]
@@ -305,7 +305,7 @@ pub fn response_info(self, info: &mut super::ResponseInfo) -> Self
 Captures the response's HTTP status code, headers, and trailers into `info`.
 
 ### GraphQlSubscription
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated/graphql_ws.rs#L36" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients/generated/graphql_ws.rs#L36" />
 
 ```rust
 pub struct GraphQlSubscription<T> { /* private fields */ }
@@ -338,7 +338,7 @@ pub async fn close(self)
 Cancels the subscription, sending `complete` and closing the WebSocket.
 
 ### ResponseInfo
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated.rs#L212" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients/generated.rs#L212" />
 
 ```rust
 pub struct ResponseInfo { /* private fields */ }
@@ -395,7 +395,7 @@ Returns a copy of the response trailers (trailing metadata for gRPC calls;
 empty for HTTP and GraphQL calls).
 
 ### ServerStreaming
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated/grpc.rs#L744" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients/generated/grpc.rs#L744" />
 
 ```rust
 #[must_use = "a call is not sent until awaited"]
@@ -448,7 +448,7 @@ pub fn response_info(self, info: &mut super::ResponseInfo) -> Self
 Captures the response's HTTP status code, headers, and trailers into `info`.
 
 ### Streaming
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated/grpc.rs#L985" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients/generated/grpc.rs#L985" />
 
 ```rust
 pub struct Streaming<T> { /* private fields */ }
@@ -472,7 +472,7 @@ pub async fn message(&mut self) -> Result<Option<T>, CallError>
 The next message; `None` after the last.
 
 ### Unary
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated/grpc.rs#L676" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients/generated/grpc.rs#L676" />
 
 ```rust
 #[must_use = "a call is not sent until awaited"]
@@ -525,7 +525,7 @@ pub fn response_info(self, info: &mut super::ResponseInfo) -> Self
 Captures the response's HTTP status code, headers, and trailers into `info`.
 
 ### ServiceClient
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients.rs#L170" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients.rs#L170" />
 
 ```rust
 pub struct ServiceClient { /* private fields */ }
@@ -636,7 +636,7 @@ scheme are used as-is.
 Panics under the same conditions as [`crate::env::service`](/rs/runtime/env#service).
 
 ### RequestBuilder
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients.rs#L298" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients.rs#L298" />
 
 ```rust
 #[must_use = "a request is not sent until `.send()` is called"]
@@ -764,7 +764,7 @@ redirect requires re-sending a streamed body, the redirect response is
 returned as-is.
 
 ### PropagateLayer
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients.rs#L555" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients.rs#L555" />
 
 ```rust
 pub struct PropagateLayer;
@@ -804,7 +804,7 @@ outside it so each redirected request is prepared individually.
 Implements `Clone`, `Copy`, `Debug`, `Default`, `Layer<S>`.
 
 ### Propagate
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients.rs#L567" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients.rs#L567" />
 
 ```rust
 pub struct Propagate<S> { /* private fields */ }
@@ -817,7 +817,7 @@ Implements `Clone`, `Debug`, `Service<Request<B>>`.
 ## Traits
 
 ### UnlessNotFound
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/clients/generated.rs#L147" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/clients/generated.rs#L147" />
 
 ```rust
 pub trait UnlessNotFound<T> {

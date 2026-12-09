@@ -47,7 +47,7 @@ Run system tests with `encore test`, or `go test` inside the suite directory.
 ## Functions
 
 ### Headers
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L226" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/system.go#L226" />
 
 ```go
 func Headers(ctx context.Context) http.Header
@@ -66,7 +66,7 @@ req.Header = system.Headers(ctx)
 Headers fails the test if called outside a system test.
 
 ### Settled
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L171" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/system.go#L171" />
 
 ```go
 func Settled(ctx context.Context, opts ...SettleOption)
@@ -88,7 +88,7 @@ Detached goroutines that continue running after a service responds are not track
 Settled fails the test if called outside a system test.
 
 ### URL
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L199" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/system.go#L199" />
 
 ```go
 func URL(ctx context.Context, name string) string
@@ -103,7 +103,7 @@ URL fails the test if no gateway or frontend with the given name exists, or if c
 ## Types
 
 ### BrowserOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L24" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/browser.go#L24" />
 
 ```go
 type BrowserOption interface {
@@ -114,7 +114,7 @@ type BrowserOption interface {
 BrowserOption configures [Browser](#browser). Available options are [Record](#record), [BrowserArgs](#browserargs), and [Window](#window).
 
 #### BrowserArgs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L62" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/browser.go#L62" />
 
 ```go
 func BrowserArgs(args ...string) BrowserOption
@@ -123,7 +123,7 @@ func BrowserArgs(args ...string) BrowserOption
 BrowserArgs appends extra command-line arguments to the browser launch flags after Encore's defaults.
 
 #### Record
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L56" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/browser.go#L56" />
 
 ```go
 func Record(when RecordWhen) BrowserOption
@@ -132,7 +132,7 @@ func Record(when RecordWhen) BrowserOption
 Record controls when the browser recording is saved, overriding the default [RecordFailed](#recordwhen) behavior.
 
 #### Window
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L68" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/browser.go#L68" />
 
 ```go
 func Window(width, height int) BrowserOption
@@ -141,7 +141,7 @@ func Window(width, height int) BrowserOption
 Window sets the browser viewport size in CSS pixels, overriding the default 1280×800.
 
 ### Log
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L204" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L204" />
 
 ```go
 type Log struct {
@@ -162,7 +162,7 @@ type Log struct {
 Log represents a log line emitted by a service or a request event captured by Encore.
 
 ### LostContext
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L37" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L37" />
 
 ```go
 type LostContext struct {
@@ -187,7 +187,7 @@ type LostContext struct {
 LostContext describes an inter-service call that failed to propagate its request context and therefore lost the test ID, causing the downstream service to operate on shared data instead of the test's isolated data.
 
 ### RecordWhen
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L42" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/browser.go#L42" />
 
 ```go
 type RecordWhen string
@@ -208,7 +208,7 @@ const (
 ```
 
 ### Recorded
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L16" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L16" />
 
 ```go
 type Recorded struct {
@@ -229,7 +229,7 @@ type Recorded struct {
 Recorded holds the telemetry captured by the application for a single system test. See [Telemetry](#telemetry).
 
 #### Telemetry
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L269" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/system.go#L269" />
 
 ```go
 func Telemetry(ctx context.Context, opts ...TelemetryOption) *Recorded
@@ -259,7 +259,7 @@ if errs := recorded.Errors(); len(errs) > 0 {
 Telemetry fails the test if the application does not settle in time or if called outside a system test.
 
 #### Recorded.Deliveries
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L244" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L244" />
 
 ```go
 func (r *Recorded) Deliveries(matches ...What) []*Span
@@ -268,7 +268,7 @@ func (r *Recorded) Deliveries(matches ...What) []*Span
 Deliveries returns all Pub/Sub delivery-attempt spans in chronological order. If matches are provided, only spans matching at least one filter (for example, What&#123;Topic: "signups", Subscription: "welcome"&#125;) are returned.
 
 #### Recorded.Errors
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L278" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L278" />
 
 ```go
 func (r *Recorded) Errors() []string
@@ -277,7 +277,7 @@ func (r *Recorded) Errors() []string
 Errors returns human-readable descriptions of every error observed during the test: 5xx responses, failed spans, failed Pub/Sub deliveries, calls that lost request context, and error-level log lines.
 
 #### Recorded.LostContext
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L287" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L287" />
 
 ```go
 func (r *Recorded) LostContext() []LostContext
@@ -286,7 +286,7 @@ func (r *Recorded) LostContext() []LostContext
 LostContext returns deduplicated inter-service calls that lost their request context (and thus the test ID), ordered with calls definitively from this test first, followed by concurrent calls observed while the test ran. Check this if a test does not see expected changes in its isolated data. [Recorded.String](#recordedstring) also lists these calls below the trace tree.
 
 #### Recorded.Publishes
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L237" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L237" />
 
 ```go
 func (r *Recorded) Publishes(matches ...What) []*Span
@@ -295,7 +295,7 @@ func (r *Recorded) Publishes(matches ...What) []*Span
 Publishes returns all Pub/Sub publish spans in chronological order. If matches are provided, only spans matching at least one filter (for example, What&#123;Topic: "signups"&#125;) are returned.
 
 #### Recorded.Queries
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L230" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L230" />
 
 ```go
 func (r *Recorded) Queries(matches ...What) []*Span
@@ -304,7 +304,7 @@ func (r *Recorded) Queries(matches ...What) []*Span
 Queries returns all database query spans in chronological order. If matches are provided, only spans matching at least one filter (for example, What&#123;Database: "orders"&#125;) are returned.
 
 #### Recorded.Requests
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L223" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L223" />
 
 ```go
 func (r *Recorded) Requests(matches ...What) []*Span
@@ -317,7 +317,7 @@ recorded.Requests(system.What{Service: "catalog", Caller: "test"})
 ```
 
 #### Recorded.Shape
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L302" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L302" />
 
 ```go
 func (r *Recorded) Shape() string
@@ -326,7 +326,7 @@ func (r *Recorded) Shape() string
 Shape returns a normalized version of [Recorded.String](#recordedstring) with run-specific values (IDs, timestamps, durations, cold starts) stripped out, suitable for snapshot testing. Overlapping sibling spans are sorted by name so concurrent calls produce a deterministic shape.
 
 #### Recorded.String
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L294" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L294" />
 
 ```go
 func (r *Recorded) String() string
@@ -335,7 +335,7 @@ func (r *Recorded) String() string
 String formats the recorded activity as an indented tree of requests and deliveries with statuses, durations, and any [Recorded.LostContext](#recordedlostcontext) calls. This is the summary automatically logged when a system test fails.
 
 ### SettleOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L86" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/system.go#L86" />
 
 ```go
 type SettleOption interface {
@@ -346,7 +346,7 @@ type SettleOption interface {
 SettleOption configures [Settled](#settled). See [Within](#within).
 
 ### Span
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L56" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L56" />
 
 ```go
 type Span struct {
@@ -382,7 +382,7 @@ type Span struct {
 Span represents a single recorded trace span.
 
 #### Span.Duration
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L87" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L87" />
 
 ```go
 func (s *Span) Duration() time.Duration
@@ -391,7 +391,7 @@ func (s *Span) Duration() time.Duration
 Duration returns the elapsed duration of the span, or 0 if End precedes Start.
 
 ### SpanEvent
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L115" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L115" />
 
 ```go
 type SpanEvent struct {
@@ -404,7 +404,7 @@ type SpanEvent struct {
 SpanEvent represents a timestamped event recorded on a span.
 
 ### SpanKind
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L95" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L95" />
 
 ```go
 type SpanKind string
@@ -423,7 +423,7 @@ const (
 ```
 
 ### SpanLink
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L122" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L122" />
 
 ```go
 type SpanLink struct {
@@ -435,7 +435,7 @@ type SpanLink struct {
 SpanLink references another span in the same or another trace.
 
 ### SpanStatus
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L106" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L106" />
 
 ```go
 type SpanStatus string
@@ -452,7 +452,7 @@ const (
 ```
 
 ### TelemetryOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L92" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/system.go#L92" />
 
 ```go
 type TelemetryOption interface {
@@ -463,7 +463,7 @@ type TelemetryOption interface {
 TelemetryOption configures [Telemetry](#telemetry). Available options are [Within](#within) and [WithoutSettling](#withoutsettling).
 
 #### WithoutSettling
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L131" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/system.go#L131" />
 
 ```go
 func WithoutSettling() TelemetryOption
@@ -472,7 +472,7 @@ func WithoutSettling() TelemetryOption
 WithoutSettling instructs [Telemetry](#telemetry) to return whatever has been recorded so far without waiting for the application to settle.
 
 ### TestBrowser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L74" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/browser.go#L74" />
 
 ```go
 type TestBrowser struct {
@@ -495,7 +495,7 @@ type TestBrowser struct {
 TestBrowser represents the managed browser instance for a system test. See [Browser](#browser).
 
 #### Browser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L125" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/browser.go#L125" />
 
 ```go
 func Browser(ctx context.Context, opts ...BrowserOption) *TestBrowser
@@ -523,7 +523,7 @@ Encore downloads the browser/chromium component automatically the first time a t
 Browser fails the test if called outside a system test or if the browser fails to start.
 
 #### TestBrowser.BeginStep
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L251" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/browser.go#L251" />
 
 ```go
 func (b *TestBrowser) BeginStep(name, file string, line int) (end func(err error))
@@ -534,7 +534,7 @@ BeginStep starts a named step at the given source file and line (pass an empty f
 BeginStep is intended for browser tool adapters; tests should normally use [TestBrowser.Step](#testbrowserstep). It blocks until the session acknowledges the step so subsequent browser commands stay ordered. If the session cannot be reached, further step notifications are silently skipped.
 
 #### TestBrowser.Step
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L226" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/browser.go#L226" />
 
 ```go
 func (b *TestBrowser) Step(name string, fn func() error) error
@@ -551,7 +551,7 @@ err := b.Step("pay with a saved card", func() error {
 Use Step to group multiple actions under one label, or when using a browser tool without a dedicated step adapter.
 
 #### TestBrowser.URL
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/browser.go#L192" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/browser.go#L192" />
 
 ```go
 func (b *TestBrowser) URL(name string) string
@@ -564,7 +564,7 @@ Unlike the package-level [URL](#url) function, which returns direct session addr
 URL fails the test if no gateway or frontend with the given name exists.
 
 ### WaitOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L97" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/system.go#L97" />
 
 ```go
 type WaitOption interface {
@@ -576,7 +576,7 @@ type WaitOption interface {
 WaitOption configures both [Settled](#settled) and [Telemetry](#telemetry). See [Within](#within).
 
 #### Within
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/system.go#L121" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/system.go#L121" />
 
 ```go
 func Within(timeout time.Duration) WaitOption
@@ -585,7 +585,7 @@ func Within(timeout time.Duration) WaitOption
 Within sets the maximum duration [Settled](#settled) and [Telemetry](#telemetry) wait for the application to settle, overriding the 30-second default. A timeout of zero or less keeps the default.
 
 ### What
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L153" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L153" />
 
 ```go
 type What struct {
@@ -641,7 +641,7 @@ type What struct {
 What classifies a [Span](#span) and holds structured fields for matching in test assertions. Type determines which fields are populated; all other fields are zero.
 
 #### What.Matches
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L265" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L265" />
 
 ```go
 func (w What) Matches(match What) bool
@@ -650,7 +650,7 @@ func (w What) Matches(match What) bool
 Matches reports whether w equals every non-zero field of match (including Type, if set). Zero-valued fields in match act as wildcards, so Matches cannot filter specifically for Handled == false or Status == 0.
 
 ### WhatType
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/recorded.go#L128" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/recorded.go#L128" />
 
 ```go
 type WhatType string

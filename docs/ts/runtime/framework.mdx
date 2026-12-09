@@ -28,7 +28,7 @@ export const get = api(
 
 <!-- symbol-start: ErrCode -->
 ### ErrCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L5" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L5" />
 
 Error codes for [APIError](#apierror), mapping directly to HTTP status codes
 across Encore's frameworks.
@@ -145,7 +145,7 @@ An unknown error occurred (HTTP 500).
 
 <!-- symbol-start: APIError -->
 ### APIError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L88" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L88" />
 
 Error returned by an endpoint handler or middleware. Responds with the
 error code's HTTP status and a JSON body containing `code`, `message`,
@@ -165,7 +165,7 @@ as an `internal` (HTTP 500) error without exposing its message.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L94" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L94" />
 
 ```ts
 new APIError(
@@ -232,7 +232,7 @@ The HTTP status code for this error.
 #### Methods
 
 ##### toJSON()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L122" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L122" />
 
 ```ts
 toJSON(): {
@@ -267,7 +267,7 @@ Serializes this error to the JSON payload sent to clients.
 `message: string`
 
 ##### withDetails()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L107" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L107" />
 
 `withDetails(details): APIError`
 
@@ -284,7 +284,7 @@ Returns a copy of this error with structured `details` attached.
 [`APIError`](#apierror)
 
 ##### aborted()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L167" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L167" />
 
 `static aborted(msg, cause?): APIError`
 
@@ -305,7 +305,7 @@ Creates an error with code `Aborted`.
 [`APIError`](#apierror)
 
 ##### alreadyExists()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L151" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L151" />
 
 `static alreadyExists(msg, cause?): APIError`
 
@@ -326,7 +326,7 @@ Creates an error with code `AlreadyExists`.
 [`APIError`](#apierror)
 
 ##### canceled()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L131" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L131" />
 
 `static canceled(msg, cause?): APIError`
 
@@ -347,7 +347,7 @@ Creates an error with code `Canceled`.
 [`APIError`](#apierror)
 
 ##### dataLoss()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L187" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L187" />
 
 `static dataLoss(msg, cause?): APIError`
 
@@ -368,7 +368,7 @@ Creates an error with code `DataLoss`.
 [`APIError`](#apierror)
 
 ##### deadlineExceeded()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L143" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L143" />
 
 `static deadlineExceeded(msg, cause?): APIError`
 
@@ -389,7 +389,7 @@ Creates an error with code `DeadlineExceeded`.
 [`APIError`](#apierror)
 
 ##### failedPrecondition()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L163" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L163" />
 
 `static failedPrecondition(msg, cause?): APIError`
 
@@ -410,7 +410,7 @@ Creates an error with code `FailedPrecondition`.
 [`APIError`](#apierror)
 
 ##### internal()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L179" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L179" />
 
 `static internal(msg, cause?): APIError`
 
@@ -431,7 +431,7 @@ Creates an error with code `Internal`.
 [`APIError`](#apierror)
 
 ##### invalidArgument()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L139" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L139" />
 
 `static invalidArgument(msg, cause?): APIError`
 
@@ -452,7 +452,7 @@ Creates an error with code `InvalidArgument`.
 [`APIError`](#apierror)
 
 ##### notFound()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L147" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L147" />
 
 `static notFound(msg, cause?): APIError`
 
@@ -473,7 +473,7 @@ Creates an error with code `NotFound`.
 [`APIError`](#apierror)
 
 ##### outOfRange()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L171" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L171" />
 
 `static outOfRange(msg, cause?): APIError`
 
@@ -494,7 +494,7 @@ Creates an error with code `OutOfRange`.
 [`APIError`](#apierror)
 
 ##### permissionDenied()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L155" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L155" />
 
 `static permissionDenied(msg, cause?): APIError`
 
@@ -515,7 +515,7 @@ Creates an error with code `PermissionDenied`.
 [`APIError`](#apierror)
 
 ##### resourceExhausted()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L159" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L159" />
 
 `static resourceExhausted(msg, cause?): APIError`
 
@@ -536,7 +536,7 @@ Creates an error with code `ResourceExhausted`.
 [`APIError`](#apierror)
 
 ##### unauthenticated()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L191" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L191" />
 
 `static unauthenticated(msg, cause?): APIError`
 
@@ -557,7 +557,7 @@ Creates an error with code `Unauthenticated`.
 [`APIError`](#apierror)
 
 ##### unavailable()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L183" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L183" />
 
 `static unavailable(msg, cause?): APIError`
 
@@ -578,7 +578,7 @@ Creates an error with code `Unavailable`.
 [`APIError`](#apierror)
 
 ##### unimplemented()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L175" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L175" />
 
 `static unimplemented(msg, cause?): APIError`
 
@@ -599,7 +599,7 @@ Creates an error with code `Unimplemented`.
 [`APIError`](#apierror)
 
 ##### unknown()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L135" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L135" />
 
 `static unknown(msg, cause?): APIError`
 
@@ -625,14 +625,14 @@ Creates an error with code `Unknown`.
 
 <!-- symbol-start: HandlerResponse -->
 ### HandlerResponse
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L119" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L119" />
 
 Response returned by `next()` or constructed directly by middleware.
 
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L126" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L126" />
 
 `new HandlerResponse(payload): HandlerResponse`
 
@@ -703,7 +703,7 @@ HTTP status code for a typed endpoint's response (defaults to `200`).
 
 <!-- symbol-start: MiddlewareRequest -->
 ### MiddlewareRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L28" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L28" />
 
 Request object passed to middleware functions.
 
@@ -780,7 +780,7 @@ one thrown after closes the stream.
 
 <!-- symbol-start: ResponseHeader -->
 ### ResponseHeader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L85" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L85" />
 
 Mutable response headers set by middleware.
 
@@ -803,7 +803,7 @@ Mutable response headers set by middleware.
 #### Methods
 
 ##### add()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L95" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L95" />
 
 `add(key, value): void`
 
@@ -824,7 +824,7 @@ Appends a value to header `key` without overwriting existing values.
 `void`
 
 ##### delete()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L106" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L106" />
 
 `delete(key): void`
 
@@ -841,7 +841,7 @@ Removes header `key` (case-insensitive).
 `void`
 
 ##### set()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L89" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L89" />
 
 `set(key, value): void`
 
@@ -867,7 +867,7 @@ Sets header `key`, replacing any previously set value (case-insensitive).
 
 <!-- symbol-start: Service -->
 ### Service
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/service.ts#L21" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/service.ts#L21" />
 
 Configures runtime options (such as middleware) for a service declared in
 `encore.service.json`. Default-export an instance from the service's
@@ -881,7 +881,7 @@ the name must match the service name in `encore.service.json`.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/service.ts#L27" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/service.ts#L27" />
 
 `new Service(options?): Service`
 
@@ -896,7 +896,7 @@ the name must match the service name in `encore.service.json`.
 [`Service`](#service)
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/service.ts#L28" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/service.ts#L28" />
 
 `new Service(name, options?): Service`
 
@@ -934,7 +934,7 @@ Optional service name passed to the constructor.
 
 <!-- symbol-start: APICallMeta -->
 ### APICallMeta
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/req_meta.ts#L26" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/req_meta.ts#L26" />
 
 Metadata for the API call currently being handled.
 
@@ -1004,7 +1004,7 @@ Trace context from the incoming request, if present.
 
 <!-- symbol-start: APIDesc -->
 ### APIDesc
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/req_meta.ts#L6" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/req_meta.ts#L6" />
 
 Describes the endpoint handling an API call.
 
@@ -1040,7 +1040,7 @@ Key/value tags effective on the endpoint (domain -> service -> endpoint).
 
 <!-- symbol-start: APIOptions -->
 ### APIOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/api.ts#L28" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/api.ts#L28" />
 
 Endpoint configuration options. Because Encore parses these statically from
 source code, values must be written as literals.
@@ -1100,7 +1100,7 @@ Key/value tags for policy evaluation and targeting middleware (ADR 0023).
 
 <!-- symbol-start: CookieWithOptions -->
 ### CookieWithOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L78" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L78" />
 
 A response cookie value along with `Set-Cookie` attributes.
 
@@ -1156,7 +1156,7 @@ Lifetime in seconds; `0` or a negative value expires the cookie immediately.
 
 <!-- symbol-start: Middleware() -->
 ### Middleware()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L164" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L164" />
 
 A middleware function with its attached options.
 
@@ -1194,7 +1194,7 @@ A middleware function with its attached options.
 
 <!-- symbol-start: MiddlewareOptions -->
 ### MiddlewareOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L6" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L6" />
 
 Configures which endpoints a middleware applies to. All specified conditions must match.
 
@@ -1243,7 +1243,7 @@ Empty or omitted matches all endpoints.
 
 <!-- symbol-start: ServiceOptions -->
 ### ServiceOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/service.ts#L4" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/service.ts#L4" />
 
 Configuration for a service's runtime behavior (default-exported from `index.ts`).
 
@@ -1261,7 +1261,7 @@ Middleware wrapping the service's endpoints, executed in order (first is outermo
 
 <!-- symbol-start: StreamIn -->
 ### StreamIn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/stream.ts#L2" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/stream.ts#L2" />
 
 The messages a stream's client sends.
 
@@ -1299,7 +1299,7 @@ Iterating over the stream instead ends when it is closed:
 
 <!-- symbol-start: StreamOut -->
 ### StreamOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/stream.ts#L18" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/stream.ts#L18" />
 
 The messages a stream's client is sent.
 
@@ -1345,7 +1345,7 @@ the handler while it runs, for example to broadcast to several streams.
 
 <!-- symbol-start: TraceData -->
 ### TraceData
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/req_meta.ts#L18" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/req_meta.ts#L18" />
 
 Incoming trace context attached to the request.
 
@@ -1369,7 +1369,7 @@ Trace ID (32 lowercase hex characters).
 
 <!-- symbol-start: Cookie -->
 ### Cookie
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L65" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L65" />
 
 ```ts
 type Cookie<TypeOrName, Name> = [TypeOrName] extends [string] ? string : TypeOrName & {
@@ -1418,7 +1418,7 @@ return { session: { value: token, httpOnly: true, secure: true, maxAge: 3600 } }
 
 <!-- symbol-start: EndsWith -->
 ### EndsWith
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L155" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L155" />
 
 ```ts
 type EndsWith<S> = {
@@ -1446,7 +1446,7 @@ Validates that a string ends with `S`.
 
 <!-- symbol-start: ErrDetails -->
 ### ErrDetails
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/error.ts#L74" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/error.ts#L74" />
 
 `type ErrDetails = Record<string, any>`
 
@@ -1458,7 +1458,7 @@ Structured error details attached to an [APIError](#apierror) and sent to the cl
 
 <!-- symbol-start: HandlerFn -->
 ### HandlerFn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/api.ts#L84" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/api.ts#L84" />
 
 `type HandlerFn<Params, Response> = Params extends void ? () => Promise<Response> : (params) => Promise<Response>`
 
@@ -1480,7 +1480,7 @@ Callable signature of a typed endpoint (always returns a Promise).
 
 <!-- symbol-start: Header -->
 ### Header
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L21" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L21" />
 
 ```ts
 type Header<TypeOrName, Name> = [TypeOrName] extends [string] ? string : TypeOrName & {
@@ -1523,7 +1523,7 @@ interface GetParams {
 
 <!-- symbol-start: HttpStatus -->
 ### HttpStatus
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L97" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L97" />
 
 ```ts
 type HttpStatus = number & {
@@ -1548,7 +1548,7 @@ to 599). The field is omitted from the response body. Responses without an
 
 <!-- symbol-start: IsEmail -->
 ### IsEmail
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L144" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L144" />
 
 ```ts
 type IsEmail = {
@@ -1570,7 +1570,7 @@ Validates that a string is a valid email address.
 
 <!-- symbol-start: IsURL -->
 ### IsURL
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L147" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L147" />
 
 ```ts
 type IsURL = {
@@ -1592,7 +1592,7 @@ Validates that a string is an absolute URL.
 
 <!-- symbol-start: MatchesRegexp -->
 ### MatchesRegexp
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L160" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L160" />
 
 ```ts
 type MatchesRegexp<S> = {
@@ -1620,7 +1620,7 @@ Validates that a string matches the regular expression `S`.
 
 <!-- symbol-start: Max -->
 ### Max
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L135" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L135" />
 
 ```ts
 type Max<N> = {
@@ -1648,7 +1648,7 @@ Validates that a number is at most `N`.
 
 <!-- symbol-start: MaxLen -->
 ### MaxLen
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L141" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L141" />
 
 ```ts
 type MaxLen<N> = {
@@ -1676,7 +1676,7 @@ Validates that a string or array has length at most `N`.
 
 <!-- symbol-start: Method -->
 ### Method
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/api.ts#L13" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/api.ts#L13" />
 
 ```ts
 type Method = 
@@ -1699,7 +1699,7 @@ HTTP methods supported by an endpoint.
 
 <!-- symbol-start: MiddlewareFn -->
 ### MiddlewareFn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L158" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L158" />
 
 `type MiddlewareFn = (req, next) => Promise<HandlerResponse>`
 
@@ -1725,7 +1725,7 @@ Middleware function that wraps an endpoint handler.
 
 <!-- symbol-start: MiddlewareStream -->
 ### MiddlewareStream
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L24" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L24" />
 
 ```ts
 type MiddlewareStream = 
@@ -1742,7 +1742,7 @@ A stream endpoint's stream, of whichever direction.
 
 <!-- symbol-start: Min -->
 ### Min
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L132" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L132" />
 
 ```ts
 type Min<N> = {
@@ -1770,7 +1770,7 @@ Validates that a number is at least `N`.
 
 <!-- symbol-start: MinLen -->
 ### MinLen
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L138" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L138" />
 
 ```ts
 type MinLen<N> = {
@@ -1798,7 +1798,7 @@ Validates that a string or array has length at least `N`.
 
 <!-- symbol-start: Next -->
 ### Next
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L155" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L155" />
 
 `type Next = (req) => Promise<HandlerResponse>`
 
@@ -1820,7 +1820,7 @@ Invokes the next middleware in the chain, or the endpoint handler.
 
 <!-- symbol-start: Query -->
 ### Query
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L35" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L35" />
 
 ```ts
 type Query<TypeOrName, Name> = [TypeOrName] extends [string] ? string : TypeOrName & {
@@ -1856,7 +1856,7 @@ unmarked fields are read from the query string automatically.
 
 <!-- symbol-start: RawHandler -->
 ### RawHandler
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/api.ts#L78" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/api.ts#L78" />
 
 `type RawHandler = (req, resp) => void | Promise<void>`
 
@@ -1883,7 +1883,7 @@ Handler function for a raw endpoint, working directly with Node's
 
 <!-- symbol-start: StartsWith -->
 ### StartsWith
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L150" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L150" />
 
 ```ts
 type StartsWith<S> = {
@@ -1911,7 +1911,7 @@ Validates that a string starts with `S`.
 
 <!-- symbol-start: StreamInHandlerFn -->
 ### StreamInHandlerFn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/stream.ts#L50" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/stream.ts#L50" />
 
 `type StreamInHandlerFn<HandshakeData, Request, Response> = HandshakeData extends void ? (stream) => Promise<Response> : (data, stream) => Promise<Response>`
 
@@ -1937,7 +1937,7 @@ Handler function for an `api.streamIn()` endpoint.
 
 <!-- symbol-start: StreamInOut -->
 ### StreamInOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/stream.ts#L31" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/stream.ts#L31" />
 
 `type StreamInOut<Request, Response> = StreamIn<Request> & StreamOut<Response>`
 
@@ -1959,7 +1959,7 @@ A stream of messages both from and to its client.
 
 <!-- symbol-start: StreamInOutHandlerFn -->
 ### StreamInOutHandlerFn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/stream.ts#L35" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/stream.ts#L35" />
 
 `type StreamInOutHandlerFn<HandshakeData, Request, Response> = HandshakeData extends void ? (stream) => Promise<void> : (data, stream) => Promise<void>`
 
@@ -1985,7 +1985,7 @@ Handler function for an `api.streamInOut()` endpoint.
 
 <!-- symbol-start: StreamOptions -->
 ### StreamOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/api.ts#L72" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/api.ts#L72" />
 
 `type StreamOptions = Omit<APIOptions, "method" | "bodyLimit">`
 
@@ -1999,7 +1999,7 @@ WebSocket handshake, a GET request without a body, so a stream takes neither
 
 <!-- symbol-start: StreamOutHandlerFn -->
 ### StreamOutHandlerFn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/stream.ts#L44" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/stream.ts#L44" />
 
 `type StreamOutHandlerFn<HandshakeData, Response> = HandshakeData extends void ? (stream) => Promise<void> : (data, stream) => Promise<void>`
 
@@ -2021,7 +2021,7 @@ Handler function for an `api.streamOut()` endpoint.
 
 <!-- symbol-start: HttpStatus -->
 ### HttpStatus
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/markers.ts#L97" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/markers.ts#L97" />
 
 ```ts
 HttpStatus: {
@@ -2143,7 +2143,7 @@ Common HTTP status codes for use with [HttpStatus](#httpstatus-1) fields.
 
 <!-- symbol-start: api() -->
 ### api()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/api.ts#L146" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/api.ts#L146" />
 
 #### Call Signature
 
@@ -2233,7 +2233,7 @@ decodes and validates incoming requests before invoking the handler.
 
 <!-- symbol-start: currentRequest() -->
 ### currentRequest()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/req_meta.ts#L62" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/req_meta.ts#L62" />
 
 `function currentRequest(): APICallMeta | undefined`
 
@@ -2252,7 +2252,7 @@ available in the active context.)
 
 <!-- symbol-start: middleware() -->
 ### middleware()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts-api/api/middleware.ts#L184" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts-api/api/middleware.ts#L184" />
 
 #### Call Signature
 

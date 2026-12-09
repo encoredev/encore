@@ -369,7 +369,7 @@ func main() {
 ## Functions
 
 ### Get
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reqctx.go#L47" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/reqctx.go#L47" />
 
 ```go
 func Get[T any](req *Request, field *reqctx.Field[T]) (T, bool)
@@ -378,7 +378,7 @@ func Get[T any](req *Request, field *reqctx.Field[T]) (T, bool)
 Get returns the value of the Request Context field on req (set by an earlier middleware or this one) and true, or the zero value and false if the field is unset or cannot be decoded into T.
 
 ### Serve
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/serve.go#L48" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/serve.go#L48" />
 
 ```go
 func Serve(mw ...*Middleware) error
@@ -404,7 +404,7 @@ Serve returns immediately with an error if the gateway fails to start, such as w
   - the process is not running under Encore, or Serve was called more than once.
 
 ### Set
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reqctx.go#L23" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/reqctx.go#L23" />
 
 ```go
 func Set[T any](req *Request, field *reqctx.Field[T], v T) error
@@ -423,7 +423,7 @@ Set may only be called inside OnRequest. It returns an error without modifying r
 ## Types
 
 ### Completed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L298" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L298" />
 
 ```go
 type Completed struct {
@@ -457,7 +457,7 @@ type Completed struct {
 Completed summarizes a finished request passed to OnComplete.
 
 ### Cond
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L133" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L133" />
 
 ```go
 type Cond struct {
@@ -470,7 +470,7 @@ Cond specifies a condition on a header, query parameter, or cookie value for [He
 The zero Cond behaves like [Present](#present).
 
 #### Absent
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L149" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L149" />
 
 ```go
 func Absent() Cond
@@ -479,7 +479,7 @@ func Absent() Cond
 Absent matches when the field is absent.
 
 #### Equals
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L152" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L152" />
 
 ```go
 func Equals(value string) Cond
@@ -488,7 +488,7 @@ func Equals(value string) Cond
 Equals matches when the field's value equals value.
 
 #### OneOf
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L159" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L159" />
 
 ```go
 func OneOf(values ...string) Cond
@@ -497,7 +497,7 @@ func OneOf(values ...string) Cond
 OneOf matches when the field's value equals any entry in values.
 
 #### Prefix
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L156" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L156" />
 
 ```go
 func Prefix(prefix string) Cond
@@ -506,7 +506,7 @@ func Prefix(prefix string) Cond
 Prefix matches when the field's value starts with prefix (for example, "Bearer ").
 
 #### Present
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L146" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L146" />
 
 ```go
 func Present() Cond
@@ -515,7 +515,7 @@ func Present() Cond
 Present matches when the field is present.
 
 #### Regexp
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L163" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L163" />
 
 ```go
 func Regexp(pattern string) Cond
@@ -524,7 +524,7 @@ func Regexp(pattern string) Cond
 Regexp matches when pattern (RE2 syntax) matches the field's entire value. An invalid regular expression causes [Serve](#serve) to return an error.
 
 #### Cond.MarshalJSON
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L138" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L138" />
 
 ```go
 func (c Cond) MarshalJSON() ([]byte, error)
@@ -533,7 +533,7 @@ func (c Cond) MarshalJSON() ([]byte, error)
 MarshalJSON encodes c into the gateway core's Interest JSON format.
 
 ### ErrCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/codes.go#L6" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/codes.go#L6" />
 
 ```go
 type ErrCode string
@@ -563,7 +563,7 @@ const (
 ```
 
 #### ErrCode.HTTPStatus
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/codes.go#L47" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/codes.go#L47" />
 
 ```go
 func (c ErrCode) HTTPStatus() int
@@ -572,7 +572,7 @@ func (c ErrCode) HTTPStatus() int
 HTTPStatus returns the HTTP status code for c, or 500 if c is unrecognized.
 
 #### ErrCode.String
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/codes.go#L55" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/codes.go#L55" />
 
 ```go
 func (c ErrCode) String() string
@@ -581,7 +581,7 @@ func (c ErrCode) String() string
 String returns the wire representation of c, such as "unauthenticated".
 
 ### ErrorPolicy
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/middleware.go#L82" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/middleware.go#L82" />
 
 ```go
 type ErrorPolicy int
@@ -605,7 +605,7 @@ const (
 ```
 
 ### Hooks
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/middleware.go#L99" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/middleware.go#L99" />
 
 ```go
 type Hooks uint8
@@ -631,7 +631,7 @@ const (
 ```
 
 ### Matcher
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L22" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L22" />
 
 ```go
 type Matcher struct {
@@ -656,7 +656,7 @@ The zero Matcher matches all requests.
 Encore compiles matchers against the gateway's route table at startup so per-request checks are fast and non-matching requests never invoke Go. Matchers evaluate the original incoming request as sent by the client: header edits made by earlier middleware do not affect whether later middleware match.
 
 #### All
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L42" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L42" />
 
 ```go
 func All(ms ...Matcher) Matcher
@@ -665,7 +665,7 @@ func All(ms ...Matcher) Matcher
 All matches requests that satisfy every matcher in ms. With no arguments, All matches every request.
 
 #### AnyOf
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L48" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L48" />
 
 ```go
 func AnyOf(ms ...Matcher) Matcher
@@ -674,7 +674,7 @@ func AnyOf(ms ...Matcher) Matcher
 AnyOf matches requests that satisfy at least one matcher in ms. With no arguments, AnyOf matches no requests.
 
 #### Cookie
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L120" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L120" />
 
 ```go
 func Cookie(name string, c Cond) Matcher
@@ -683,7 +683,7 @@ func Cookie(name string, c Cond) Matcher
 Cookie matches requests whose cookie name satisfies c. Names are case-sensitive; values are compared as sent.
 
 #### Header
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L108" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L108" />
 
 ```go
 func Header(name string, c Cond) Matcher
@@ -692,7 +692,7 @@ func Header(name string, c Cond) Matcher
 Header matches requests whose header name satisfies c. Header names are matched case-insensitively; values are compared as sent.
 
 #### Method
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L78" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L78" />
 
 ```go
 func Method(methods ...string) Matcher
@@ -701,7 +701,7 @@ func Method(methods ...string) Matcher
 Method matches requests using any of the given HTTP methods (for example, "POST"). "GET" matches HEAD requests too, since services answer HEAD with the GET handler; the middleware still sees HEAD as the request's method.
 
 #### Not
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L53" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L53" />
 
 ```go
 func Not(m Matcher) Matcher
@@ -710,7 +710,7 @@ func Not(m Matcher) Matcher
 Not matches requests that do not satisfy m.
 
 #### Path
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L86" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L86" />
 
 ```go
 func Path(path string) Matcher
@@ -719,7 +719,7 @@ func Path(path string) Matcher
 Path matches requests whose path equals path. Paths are matched as the router matches them, each segment percent-decoded ("/a%3Ab" is "/a:b"), so write path decoded too. Trailing slashes are ignored, matching router behavior.
 
 #### PathGlob
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L102" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L102" />
 
 ```go
 func PathGlob(glob string) Matcher
@@ -728,7 +728,7 @@ func PathGlob(glob string) Matcher
 PathGlob matches requests whose path matches glob, where a "\*" segment matches any single segment and "\*\*" matches zero or more segments (for example, "/users/\*/posts/\*\*"). Like [Path](#path), it matches the path with each segment percent-decoded, so write glob decoded too.
 
 #### PathPrefix
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L94" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L94" />
 
 ```go
 func PathPrefix(prefix string) Matcher
@@ -737,7 +737,7 @@ func PathPrefix(prefix string) Matcher
 PathPrefix matches requests whose path begins with prefix on whole-segment boundaries. For example, "/admin" matches "/admin" and "/admin/users", but not "/administrators". Like [Path](#path), it matches the path with each segment percent-decoded, so write prefix decoded too.
 
 #### Query
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L114" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L114" />
 
 ```go
 func Query(name string, c Cond) Matcher
@@ -746,7 +746,7 @@ func Query(name string, c Cond) Matcher
 Query matches requests whose query parameter name satisfies c. Names are case-sensitive; values are percent-decoded before comparison.
 
 #### Route
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L67" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L67" />
 
 ```go
 func Route(method, template string) Matcher
@@ -755,7 +755,7 @@ func Route(method, template string) Matcher
 Route matches requests handled by the gateway route with the given path template (for example, "/users/&#123;id&#125;") and HTTP method. Pass an empty method to match any HTTP method. Parameter names are ignored during matching, so "/users/&#123;userID&#125;" matches the same route as "/users/&#123;id&#125;". A method of "GET" matches HEAD requests too, as for [Method](#method).
 
 #### Service
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L58" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L58" />
 
 ```go
 func Service(services ...string) Matcher
@@ -764,7 +764,7 @@ func Service(services ...string) Matcher
 Service matches requests routed to any of the named services.
 
 #### Matcher.MarshalJSON
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/match.go#L29" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/match.go#L29" />
 
 ```go
 func (m Matcher) MarshalJSON() ([]byte, error)
@@ -773,7 +773,7 @@ func (m Matcher) MarshalJSON() ([]byte, error)
 MarshalJSON encodes m into the gateway core's Interest JSON format.
 
 ### Middleware
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/middleware.go#L25" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/middleware.go#L25" />
 
 ```go
 type Middleware struct {
@@ -842,7 +842,7 @@ For a single request, a middleware's hooks run sequentially in lifecycle order: 
 Each hook's ctx carries the request's trace context (so child spans attach to the request trace) and its Request Context (so [sdk.encore.dev/v2/reqctx](/go/runtime/reqctx) fields can be read and are forwarded on calls made via [sdk.encore.dev/v2/clients.Transport](/go/runtime/clients#transport)).
 
 ### Rejection
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reject.go#L16" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/reject.go#L16" />
 
 ```go
 type Rejection struct {
@@ -855,7 +855,7 @@ Rejection is an immediate response returned from an OnRequest hook instead of fo
 Use [Reject](#reject) for a standard Encore JSON error response (matching framework.encore.dev/v2/errs), or [Respond](#respond) for an arbitrary HTTP response such as a redirect.
 
 #### Reject
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reject.go#L30" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/reject.go#L30" />
 
 ```go
 func Reject(code ErrCode, msg string) *Rejection
@@ -868,7 +868,7 @@ return gateway.Reject(gateway.Unauthenticated, "missing token")
 ```
 
 #### Respond
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reject.go#L38" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/reject.go#L38" />
 
 ```go
 func Respond(status int, header http.Header, body []byte) *Rejection
@@ -881,7 +881,7 @@ return gateway.Respond(http.StatusFound, http.Header{"Location": {"/login"}}, ni
 ```
 
 #### Rejection.Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reject.go#L53" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/reject.go#L53" />
 
 ```go
 func (r *Rejection) Error() string
@@ -890,7 +890,7 @@ func (r *Rejection) Error() string
 Error returns a human-readable summary of the rejection for error logs.
 
 #### Rejection.WithHeader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/reject.go#L44" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/reject.go#L44" />
 
 ```go
 func (r *Rejection) WithHeader(name, value string) *Rejection
@@ -899,7 +899,7 @@ func (r *Rejection) WithHeader(name, value string) *Rejection
 WithHeader adds a header to the rejection response (for example, Retry-After on a 429 response) and returns r.
 
 ### Request
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L27" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L27" />
 
 ```go
 type Request struct {
@@ -934,7 +934,7 @@ Request represents a public HTTP request routed by the gateway, including its ta
 The same Request instance is passed to every hook of a middleware for a given request, carrying any per-request state set via [Request.SetState](#requestsetstate). Mutations (headers, attributes, Request Context, and hook skipping) are only allowed during OnRequest.
 
 #### Request.AddHeader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L183" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L183" />
 
 ```go
 func (r *Request) AddHeader(name, value string)
@@ -943,7 +943,7 @@ func (r *Request) AddHeader(name, value string)
 AddHeader appends value to request header name without removing existing values. Like [Request.SetHeader](#requestsetheader), it may only be called during OnRequest and panics on protected headers.
 
 #### Request.ClientIP
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L99" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L99" />
 
 ```go
 func (r *Request) ClientIP() netip.Addr
@@ -952,7 +952,7 @@ func (r *Request) ClientIP() netip.Addr
 ClientIP returns the client's IP address as seen by the gateway, or an invalid netip.Addr if unknown.
 
 #### Request.Cookie
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L129" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L129" />
 
 ```go
 func (r *Request) Cookie(name string) (string, bool)
@@ -961,7 +961,7 @@ func (r *Request) Cookie(name string) (string, bool)
 Cookie returns the value of the first cookie named name from the request's Cookie headers and true, or ("", false) if absent. Surrounding double quotes around the cookie value are stripped.
 
 #### Request.DelHeader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L190" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L190" />
 
 ```go
 func (r *Request) DelHeader(name string)
@@ -970,7 +970,7 @@ func (r *Request) DelHeader(name string)
 DelHeader removes request header name. Like [Request.SetHeader](#requestsetheader), it may only be called during OnRequest and panics on protected headers.
 
 #### Request.Header
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L104" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L104" />
 
 ```go
 func (r *Request) Header(name string) string
@@ -979,7 +979,7 @@ func (r *Request) Header(name string) string
 Header returns the first value of the named request header (including edits from earlier middleware and this middleware), or "" if absent. Header names are case-insensitive.
 
 #### Request.HeaderValues
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L110" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L110" />
 
 ```go
 func (r *Request) HeaderValues(name string) []string
@@ -988,7 +988,7 @@ func (r *Request) HeaderValues(name string) []string
 HeaderValues returns all values of the named request header in order. Header names are case-insensitive.
 
 #### Request.PathParam
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L88" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L88" />
 
 ```go
 func (r *Request) PathParam(name string) string
@@ -997,7 +997,7 @@ func (r *Request) PathParam(name string) string
 PathParam returns the raw (non-percent-decoded) value of the named route path parameter, or "" if the route has no parameter with that name.
 
 #### Request.Query
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L116" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L116" />
 
 ```go
 func (r *Request) Query(name string) string
@@ -1006,7 +1006,7 @@ func (r *Request) Query(name string) string
 Query returns the first percent-decoded value of the named query parameter, or "" if absent.
 
 #### Request.QueryValues
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L122" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L122" />
 
 ```go
 func (r *Request) QueryValues(name string) []string
@@ -1015,7 +1015,7 @@ func (r *Request) QueryValues(name string) []string
 QueryValues returns all percent-decoded values of the named query parameter in order.
 
 #### Request.SetAttributes
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L199" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L199" />
 
 ```go
 func (r *Request) SetAttributes(attrs ...attribute.KeyValue)
@@ -1024,7 +1024,7 @@ func (r *Request) SetAttributes(attrs ...attribute.KeyValue)
 SetAttributes attaches OpenTelemetry attributes to the gateway's request span (for example, "user.id" for trace search). Only callable during OnRequest. Values other than string, bool, int64, or float64 are recorded as strings.
 
 #### Request.SetHeader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L175" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L175" />
 
 ```go
 func (r *Request) SetHeader(name, value string)
@@ -1035,7 +1035,7 @@ SetHeader sets request header name to value, replacing any existing values, for 
 SetHeader may only be called during OnRequest. It panics if called on protected headers (x-encore-\*, trace context, HTTP framing headers such as Content-Length, or CORS headers).
 
 #### Request.SetState
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L214" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L214" />
 
 ```go
 func (r *Request) SetState(v any)
@@ -1044,7 +1044,7 @@ func (r *Request) SetState(v any)
 SetState stores per-request middleware state v for retrieval in later hooks via [Request.State](#requeststate). Encore discards the state once the request completes.
 
 #### Request.Skip
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L207" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L207" />
 
 ```go
 func (r *Request) Skip(h Hooks)
@@ -1053,7 +1053,7 @@ func (r *Request) Skip(h Hooks)
 Skip prevents the hooks specified by h from running on this request for the current middleware (for example, skipping OnResponse when a request has no session). Only callable during OnRequest.
 
 #### Request.SpanContext
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L165" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L165" />
 
 ```go
 func (r *Request) SpanContext() trace.SpanContext
@@ -1062,7 +1062,7 @@ func (r *Request) SpanContext() trace.SpanContext
 SpanContext returns the OpenTelemetry span context for the request at the gateway (the parent of spans started inside hooks), or an invalid SpanContext if the request is not traced.
 
 #### Request.State
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L220" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L220" />
 
 ```go
 func (r *Request) State() any
@@ -1071,7 +1071,7 @@ func (r *Request) State() any
 State returns the per-request state previously stored with [Request.SetState](#requestsetstate), or nil if none was set.
 
 ### Response
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L241" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L241" />
 
 ```go
 type Response struct {
@@ -1084,7 +1084,7 @@ type Response struct {
 Response represents the upstream HTTP response passed to OnResponse, including its status code and headers. Internal Encore headers (x-encore-\*) are never exposed.
 
 #### Response.AddHeader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L272" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L272" />
 
 ```go
 func (r *Response) AddHeader(name, value string)
@@ -1093,7 +1093,7 @@ func (r *Response) AddHeader(name, value string)
 AddHeader appends value to response header name. See [Response.SetHeader](#responsesetheader) for restrictions.
 
 #### Response.DelHeader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L276" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L276" />
 
 ```go
 func (r *Response) DelHeader(name string)
@@ -1102,7 +1102,7 @@ func (r *Response) DelHeader(name string)
 DelHeader removes response header name. See [Response.SetHeader](#responsesetheader) for restrictions.
 
 #### Response.Header
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L254" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L254" />
 
 ```go
 func (r *Response) Header(name string) string
@@ -1111,7 +1111,7 @@ func (r *Response) Header(name string) string
 Header returns the first value of the named response header (including edits from earlier OnResponse hooks and this middleware), or "" if absent. Header names are case-insensitive.
 
 #### Response.HeaderValues
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L260" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L260" />
 
 ```go
 func (r *Response) HeaderValues(name string) []string
@@ -1120,7 +1120,7 @@ func (r *Response) HeaderValues(name string) []string
 HeaderValues returns all values of the named response header in order. Header names are case-insensitive.
 
 #### Response.SetHeader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/gateway/request.go#L268" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/gateway/request.go#L268" />
 
 ```go
 func (r *Response) SetHeader(name, value string)

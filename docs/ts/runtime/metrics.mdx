@@ -72,7 +72,7 @@ To pass a metric handle to helper functions or other modules, pass `ref()`
 
 <!-- symbol-start: Counter -->
 ### Counter
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L205" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L205" />
 
 A monotonically increasing metric for counting occurrences or totals.
 Scoped to the declaring service by default.
@@ -80,7 +80,7 @@ Scoped to the declaring service by default.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L210" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L210" />
 
 `new Counter(name, opts?): Counter`
 
@@ -103,7 +103,7 @@ Declares a counter named `name`.
 #### Methods
 
 ##### add()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L225" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L225" />
 
 `add(n): void`
 
@@ -120,7 +120,7 @@ Adds `n` to the counter. Negative values are ignored.
 `void`
 
 ##### increment()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L220" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L220" />
 
 `increment(): void`
 
@@ -131,7 +131,7 @@ Increments the counter by 1.
 `void`
 
 ##### ref()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L230" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L230" />
 
 `ref(): this`
 
@@ -142,7 +142,7 @@ Returns this counter handle so it can be passed to other code.
 `this`
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L215" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L215" />
 
 `static named<N>(name): Counter`
 
@@ -170,7 +170,7 @@ Binds to a shared or global counter declared elsewhere.
 
 <!-- symbol-start: CounterGroup -->
 ### CounterGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L345" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L345" />
 
 A labeled group of [Counter](#counter) metrics keyed by `L`. Scoped to the
 declaring service by default.
@@ -184,7 +184,7 @@ declaring service by default.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L349" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L349" />
 
 `new CounterGroup<L>(name, opts?): CounterGroup<L>`
 
@@ -207,7 +207,7 @@ Declares a counter group named `name`.
 #### Methods
 
 ##### ref()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L367" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L367" />
 
 `ref(): this`
 
@@ -218,7 +218,7 @@ Returns this metric group handle so it can be passed to other code.
 `this`
 
 ##### with()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L362" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L362" />
 
 `with(labels): Counter`
 
@@ -236,7 +236,7 @@ hot paths to avoid re-encoding the label attributes.
 [`Counter`](#counter)
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L354" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L354" />
 
 `static named<L>(name): CounterGroup<L>`
 
@@ -264,7 +264,7 @@ Binds to a shared or global counter group declared elsewhere with labels `L`.
 
 <!-- symbol-start: Gauge -->
 ### Gauge
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L282" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L282" />
 
 A metric that records the latest instantaneous value of something. Scoped to
 the declaring service by default.
@@ -272,7 +272,7 @@ the declaring service by default.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L287" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L287" />
 
 `new Gauge(name, opts?): Gauge`
 
@@ -295,7 +295,7 @@ Declares a gauge named `name`.
 #### Methods
 
 ##### ref()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L302" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L302" />
 
 `ref(): this`
 
@@ -306,7 +306,7 @@ Returns this gauge handle so it can be passed to other code.
 `this`
 
 ##### set()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L297" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L297" />
 
 `set(value): void`
 
@@ -323,7 +323,7 @@ Sets the gauge to `value`.
 `void`
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L292" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L292" />
 
 `static named<N>(name): Gauge`
 
@@ -351,7 +351,7 @@ Binds to a shared or global gauge declared elsewhere.
 
 <!-- symbol-start: GaugeGroup -->
 ### GaugeGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L410" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L410" />
 
 A labeled group of [Gauge](#gauge) metrics keyed by `L`. Scoped to the
 declaring service by default.
@@ -365,7 +365,7 @@ declaring service by default.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L414" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L414" />
 
 `new GaugeGroup<L>(name, opts?): GaugeGroup<L>`
 
@@ -388,7 +388,7 @@ Declares a gauge group named `name`.
 #### Methods
 
 ##### ref()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L432" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L432" />
 
 `ref(): this`
 
@@ -399,7 +399,7 @@ Returns this metric group handle so it can be passed to other code.
 `this`
 
 ##### with()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L427" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L427" />
 
 `with(labels): Gauge`
 
@@ -417,7 +417,7 @@ hot paths to avoid re-encoding the label attributes.
 [`Gauge`](#gauge)
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L419" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L419" />
 
 `static named<L>(name): GaugeGroup<L>`
 
@@ -445,7 +445,7 @@ Binds to a shared or global gauge group declared elsewhere with labels `L`.
 
 <!-- symbol-start: Histogram -->
 ### Histogram
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L311" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L311" />
 
 A metric that records the distribution of values, such as request latencies
 or upload sizes. Scoped to the declaring service by default.
@@ -453,7 +453,7 @@ or upload sizes. Scoped to the declaring service by default.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L316" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L316" />
 
 `new Histogram(name, opts?): Histogram`
 
@@ -476,7 +476,7 @@ Declares a histogram named `name`.
 #### Methods
 
 ##### record()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L326" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L326" />
 
 `record(value): void`
 
@@ -493,7 +493,7 @@ Records `value` in the histogram.
 `void`
 
 ##### ref()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L331" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L331" />
 
 `ref(): this`
 
@@ -504,7 +504,7 @@ Returns this histogram handle so it can be passed to other code.
 `this`
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L321" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L321" />
 
 `static named<N>(name): Histogram`
 
@@ -532,7 +532,7 @@ Binds to a shared or global histogram declared elsewhere.
 
 <!-- symbol-start: HistogramGroup -->
 ### HistogramGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L441" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L441" />
 
 A labeled group of [Histogram](#histogram) metrics keyed by `L`. Scoped to the
 declaring service by default.
@@ -546,7 +546,7 @@ declaring service by default.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L445" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L445" />
 
 `new HistogramGroup<L>(name, opts?): HistogramGroup<L>`
 
@@ -569,7 +569,7 @@ Declares a histogram group named `name`.
 #### Methods
 
 ##### ref()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L463" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L463" />
 
 `ref(): this`
 
@@ -580,7 +580,7 @@ Returns this metric group handle so it can be passed to other code.
 `this`
 
 ##### with()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L458" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L458" />
 
 `with(labels): Histogram`
 
@@ -598,7 +598,7 @@ on hot paths to avoid re-encoding the label attributes.
 [`Histogram`](#histogram)
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L450" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L450" />
 
 `static named<L>(name): HistogramGroup<L>`
 
@@ -626,7 +626,7 @@ Binds to a shared or global histogram group declared elsewhere with labels `L`.
 
 <!-- symbol-start: UpDownCounter -->
 ### UpDownCounter
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L240" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L240" />
 
 A metric that can increase or decrease by arbitrary deltas, such as
 in-flight requests or queued jobs. Scoped to the declaring service by
@@ -635,7 +635,7 @@ default.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L245" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L245" />
 
 `new UpDownCounter(name, opts?): UpDownCounter`
 
@@ -658,7 +658,7 @@ Declares an up-down counter named `name`.
 #### Methods
 
 ##### add()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L258" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L258" />
 
 `add(n): void`
 
@@ -675,7 +675,7 @@ Adds `n` (positive or negative) to the counter.
 `void`
 
 ##### decrement()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L268" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L268" />
 
 `decrement(): void`
 
@@ -686,7 +686,7 @@ Decrements the counter by 1.
 `void`
 
 ##### increment()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L263" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L263" />
 
 `increment(): void`
 
@@ -697,7 +697,7 @@ Increments the counter by 1.
 `void`
 
 ##### ref()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L273" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L273" />
 
 `ref(): this`
 
@@ -708,7 +708,7 @@ Returns this up-down counter handle so it can be passed to other code.
 `this`
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L250" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L250" />
 
 `static named<N>(name): UpDownCounter`
 
@@ -736,7 +736,7 @@ Binds to a shared or global up-down counter declared elsewhere.
 
 <!-- symbol-start: UpDownCounterGroup -->
 ### UpDownCounterGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L376" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L376" />
 
 A labeled group of [UpDownCounter](#updowncounter) metrics keyed by `L`. Scoped to the
 declaring service by default.
@@ -750,7 +750,7 @@ declaring service by default.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L380" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L380" />
 
 `new UpDownCounterGroup<L>(name, opts?): UpDownCounterGroup<L>`
 
@@ -773,7 +773,7 @@ Declares an up-down counter group named `name`.
 #### Methods
 
 ##### ref()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L401" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L401" />
 
 `ref(): this`
 
@@ -784,7 +784,7 @@ Returns this metric group handle so it can be passed to other code.
 `this`
 
 ##### with()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L396" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L396" />
 
 `with(labels): UpDownCounter`
 
@@ -802,7 +802,7 @@ handle on hot paths to avoid re-encoding the label attributes.
 [`UpDownCounter`](#updowncounter)
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L385" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L385" />
 
 `static named<L>(name): UpDownCounterGroup<L>`
 
@@ -830,7 +830,7 @@ Binds to a shared or global up-down counter group declared elsewhere with labels
 
 <!-- symbol-start: HistogramOptions -->
 ### HistogramOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L105" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L105" />
 
 Options for declaring a histogram metric.
 
@@ -904,7 +904,7 @@ Unit of measurement using [UCUM](https://ucum.org/ucum) syntax (e.g. `"s"`, `"By
 
 <!-- symbol-start: MetricOptions -->
 ### MetricOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L80" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L80" />
 
 Common options for declaring a metric.
 
@@ -953,7 +953,7 @@ Unit of measurement using [UCUM](https://ucum.org/ucum) syntax (e.g. `"s"`, `"By
 
 <!-- symbol-start: Labels -->
 ### Labels
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/metrics/mod.ts#L121" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/metrics/mod.ts#L121" />
 
 `type Labels<L> = { [K in keyof L]: string | number | boolean }`
 

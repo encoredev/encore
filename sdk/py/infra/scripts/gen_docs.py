@@ -38,8 +38,8 @@ PACKAGE = "encore"
 PARSER_OPTIONS: griffe.GoogleOptions = {"returns_multiple_items": False}
 SOURCE_ROOT = Path(__file__).resolve().parent.parent
 
-#: Where a source link points: the package's directory on the ``v2`` branch.
-SOURCE_URL = "https://github.com/encoredev/encore/blob/v2/sdk/py/infra/"
+#: Where a source link points: the package's directory on ``main``, Encore v2's upstream.
+SOURCE_URL = "https://github.com/encoredev/encore/blob/main/sdk/py/infra/"
 
 #: Where the pages are served, and so where links between them point.
 PAGE_URL = "/py/runtime/"

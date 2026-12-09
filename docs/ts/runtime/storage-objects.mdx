@@ -7,7 +7,7 @@ toc: true
 
 <!-- symbol-start: Bucket -->
 ### Bucket
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L143" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L143" />
 
 Declares an Object Storage bucket infrastructure resource.
 
@@ -32,7 +32,7 @@ Declares an Object Storage bucket infrastructure resource.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L166" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L166" />
 
 `new Bucket(name, cfg?): Bucket`
 
@@ -59,7 +59,7 @@ Declares a new bucket with the given name and configuration.
 #### Methods
 
 ##### attrs()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L276" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L276" />
 
 `attrs(name, options?): Promise<ObjectAttrs>`
 
@@ -85,7 +85,7 @@ Throws `ObjectNotFound` if the object does not exist.
 [`Attrser`](#attrser).[`attrs`](#attrs-1)
 
 ##### download()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L443" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L443" />
 
 `download(name, options?): Promise<Download>`
 
@@ -120,7 +120,7 @@ await uploads.uploadIfMatch("state.json", next(state), d.revision);
 [`Downloader`](#downloader).[`download`](#download-2)
 
 ##### exists()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L265" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L265" />
 
 `exists(name, options?): Promise<boolean>`
 
@@ -146,7 +146,7 @@ Throws an error on network failure.
 [`Attrser`](#attrser).[`exists`](#exists-1)
 
 ##### extendRetention()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L384" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L384" />
 
 ```ts
 extendRetention(
@@ -182,7 +182,7 @@ be extended — passing a time earlier than the current retention throws
 [`AttrsUpdater`](#attrsupdater).[`extendRetention`](#extendretention-1)
 
 ##### list()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L195" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L195" />
 
 `list(options?): AsyncGenerator<ListEntry>`
 
@@ -207,7 +207,7 @@ up to the delimiter are grouped into a single entry with `isPrefix: true`
 [`Lister`](#lister).[`list`](#list-1)
 
 ##### listVersions()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L231" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L231" />
 
 `listVersions(options?): AsyncGenerator<ObjectVersion>`
 
@@ -230,7 +230,7 @@ buckets, yields one `latest` version per object.
 [`Lister`](#lister).[`listVersions`](#listversions-1)
 
 ##### publicUrl()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L489" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L489" />
 
 `publicUrl(name): string`
 
@@ -252,7 +252,7 @@ Throws an error if the bucket is not declared with `public: true`.
 [`PublicUrler`](#publicurler).[`publicUrl`](#publicurl-1)
 
 ##### ref()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L494" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L494" />
 
 `ref<P>(): P`
 
@@ -267,7 +267,7 @@ Throws an error if the bucket is not declared with `public: true`.
 `P`
 
 ##### remove()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L454" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L454" />
 
 `remove(name, options?): Promise<void>`
 
@@ -293,7 +293,7 @@ Throws an error on network failure.
 [`Remover`](#remover).[`remove`](#remove-1)
 
 ##### removeIfMatch()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L475" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L475" />
 
 `removeIfMatch(name, revision): Promise<void>`
 
@@ -327,7 +327,7 @@ Cloudflare R2 does not support conditional deletes and throws
 [`IfMatchRemover`](#ifmatchremover).[`removeIfMatch`](#removeifmatch-1)
 
 ##### signedDownloadUrl()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L420" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L420" />
 
 `signedDownloadUrl(name, options?): Promise<SignedDownloadUrl>`
 
@@ -353,7 +353,7 @@ without additional authentication.
 [`SignedDownloader`](#signeddownloader).[`signedDownloadUrl`](#signeddownloadurl-1)
 
 ##### signedUploadUrl()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L406" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L406" />
 
 `signedUploadUrl(name, options?): Promise<SignedUploadUrl>`
 
@@ -382,7 +382,7 @@ Note: Pre-signed upload URLs do not enforce the bucket's configured
 [`SignedUploader`](#signeduploader).[`signedUploadUrl`](#signeduploadurl-1)
 
 ##### updateAttrs()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L356" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L356" />
 
 ```ts
 updateAttrs(
@@ -422,7 +422,7 @@ in versioned buckets and resetting the object's lifecycle age.
 [`AttrsUpdater`](#attrsupdater).[`updateAttrs`](#updateattrs-1)
 
 ##### upload()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L286" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L286" />
 
 ```ts
 upload(
@@ -456,7 +456,7 @@ Uploads an object to the bucket.
 [`Uploader`](#uploader).[`upload`](#upload-1)
 
 ##### uploadIfMatch()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L332" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L332" />
 
 ```ts
 uploadIfMatch(
@@ -509,7 +509,7 @@ grants automatically to calling services.
 [`IfMatchUploader`](#ifmatchuploader).[`uploadIfMatch`](#uploadifmatch-1)
 
 ##### uploadStream()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L305" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L305" />
 
 ```ts
 uploadStream(
@@ -547,7 +547,7 @@ If the stream errors, the upload is aborted and nothing is stored.
 [`Uploader`](#uploader).[`uploadStream`](#uploadstream-1)
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L184" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L184" />
 
 `static named<name>(name): Bucket`
 
@@ -576,7 +576,7 @@ To declare a new bucket, use `new Bucket(...)` instead.
 
 <!-- symbol-start: InvalidArgument -->
 ### InvalidArgument
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/error.ts#L60" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/error.ts#L60" />
 
 #### Extends
 
@@ -585,7 +585,7 @@ To declare a new bucket, use `new Bucket(...)` instead.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/error.ts#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/error.ts#L61" />
 
 `new InvalidArgument(msg): InvalidArgument`
 
@@ -609,7 +609,7 @@ To declare a new bucket, use `new Bucket(...)` instead.
 
 <!-- symbol-start: ObjectNotFound -->
 ### ObjectNotFound
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/error.ts#L22" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/error.ts#L22" />
 
 #### Extends
 
@@ -618,7 +618,7 @@ To declare a new bucket, use `new Bucket(...)` instead.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/error.ts#L23" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/error.ts#L23" />
 
 `new ObjectNotFound(msg): ObjectNotFound`
 
@@ -642,7 +642,7 @@ To declare a new bucket, use `new Bucket(...)` instead.
 
 <!-- symbol-start: ObjectRetained -->
 ### ObjectRetained
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/error.ts#L85" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/error.ts#L85" />
 
 Thrown when deleting or overwriting an object blocked by bucket-level or
 object-level retention (on GCP, Encore Cloud, and Cloudflare R2). On AWS S3,
@@ -656,7 +656,7 @@ underneath.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/error.ts#L86" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/error.ts#L86" />
 
 `new ObjectRetained(msg): ObjectRetained`
 
@@ -680,7 +680,7 @@ underneath.
 
 <!-- symbol-start: ObjectsError -->
 ### ObjectsError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/error.ts#L3" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/error.ts#L3" />
 
 #### Extends
 
@@ -696,7 +696,7 @@ underneath.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/error.ts#L4" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/error.ts#L4" />
 
 `new ObjectsError(msg): ObjectsError`
 
@@ -720,7 +720,7 @@ underneath.
 
 <!-- symbol-start: PreconditionFailed -->
 ### PreconditionFailed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/error.ts#L41" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/error.ts#L41" />
 
 #### Extends
 
@@ -729,7 +729,7 @@ underneath.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/error.ts#L42" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/error.ts#L42" />
 
 `new PreconditionFailed(msg): PreconditionFailed`
 
@@ -753,7 +753,7 @@ underneath.
 
 <!-- symbol-start: Attrser -->
 ### Attrser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L59" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L59" />
 
 #### Extends
 
@@ -762,7 +762,7 @@ underneath.
 #### Methods
 
 ##### attrs()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L60" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L60" />
 
 `abstract attrs(name, options?): Promise<ObjectAttrs>`
 
@@ -781,7 +781,7 @@ underneath.
 `Promise`\<[`ObjectAttrs`](#objectattrs)\>
 
 ##### exists()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L61" />
 
 `abstract exists(name, options?): Promise<boolean>`
 
@@ -805,7 +805,7 @@ underneath.
 
 <!-- symbol-start: AttrsOptions -->
 ### AttrsOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L759" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L759" />
 
 Options for retrieving an object's attributes.
 
@@ -824,7 +824,7 @@ Ignored if bucket versioning is disabled.
 
 <!-- symbol-start: AttrsUpdater -->
 ### AttrsUpdater
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L79" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L79" />
 
 #### Extends
 
@@ -833,7 +833,7 @@ Ignored if bucket versioning is disabled.
 #### Methods
 
 ##### extendRetention()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L85" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L85" />
 
 ```ts
 abstract extendRetention(
@@ -861,7 +861,7 @@ options?): Promise<ObjectAttrs>;
 `Promise`\<[`ObjectAttrs`](#objectattrs)\>
 
 ##### updateAttrs()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L80" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L80" />
 
 ```ts
 abstract updateAttrs(
@@ -894,7 +894,7 @@ options?): Promise<ObjectAttrs>;
 
 <!-- symbol-start: BucketConfig -->
 ### BucketConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L40" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L40" />
 
 Configuration options for declaring a [Bucket](#bucket). Values must be
 literals so Encore can inspect them at build time.
@@ -963,7 +963,7 @@ Defaults to `false`.
 
 <!-- symbol-start: BucketPerms -->
 ### BucketPerms
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L24" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L24" />
 
 #### Extended by
 
@@ -986,7 +986,7 @@ Defaults to `false`.
 
 <!-- symbol-start: DeleteOptions -->
 ### DeleteOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L781" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L781" />
 
 Options for deleting an object from a bucket.
 
@@ -1005,7 +1005,7 @@ Ignored if bucket versioning is disabled.
 
 <!-- symbol-start: Download -->
 ### Download
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L847" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L847" />
 
 An in-progress download returned by [Bucket.download](#download), exposing basic
 response metadata and one-shot body readers (`bytes()` or `stream()`).
@@ -1043,7 +1043,7 @@ Full object size in bytes, even when downloading a byte range.
 #### Methods
 
 ##### bytes()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L863" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L863" />
 
 `bytes(): Promise<Buffer>`
 
@@ -1055,7 +1055,7 @@ the body has already been consumed.
 `Promise`\<`Buffer`\>
 
 ##### stream()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L872" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L872" />
 
 `stream(): ReadableStream<Uint8Array>`
 
@@ -1075,7 +1075,7 @@ In Node.js, use `Readable.fromWeb` to convert this into a Node stream.
 
 <!-- symbol-start: Downloader -->
 ### Downloader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L48" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L48" />
 
 #### Extends
 
@@ -1084,7 +1084,7 @@ In Node.js, use `Readable.fromWeb` to convert this into a Node stream.
 #### Methods
 
 ##### download()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L49" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L49" />
 
 `abstract download(name, options?): Promise<Download>`
 
@@ -1108,7 +1108,7 @@ In Node.js, use `Readable.fromWeb` to convert this into a Node stream.
 
 <!-- symbol-start: DownloadOptions -->
 ### DownloadOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L820" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L820" />
 
 Options for downloading an object from a bucket.
 
@@ -1138,7 +1138,7 @@ Ignored if bucket versioning is disabled.
 
 <!-- symbol-start: DownloadUrlOptions -->
 ### DownloadUrlOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L1045" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L1045" />
 
 Options for generating a signed download URL.
 
@@ -1156,7 +1156,7 @@ URL lifetime in seconds from creation (maximum 7 days; defaults to 1 hour).
 
 <!-- symbol-start: ExistsOptions -->
 ### ExistsOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L770" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L770" />
 
 Options for checking whether an object exists.
 
@@ -1175,7 +1175,7 @@ Ignored if bucket versioning is disabled.
 
 <!-- symbol-start: ExtendRetentionOptions -->
 ### ExtendRetentionOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L1020" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L1020" />
 
 Options for extending an object's retention.
 
@@ -1193,7 +1193,7 @@ Object version to retain. Defaults to the latest version.
 
 <!-- symbol-start: IfMatchRemover -->
 ### IfMatchRemover
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L101" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L101" />
 
 #### Extends
 
@@ -1202,7 +1202,7 @@ Object version to retain. Defaults to the latest version.
 #### Methods
 
 ##### removeIfMatch()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L102" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L102" />
 
 `abstract removeIfMatch(name, revision): Promise<void>`
 
@@ -1226,7 +1226,7 @@ Object version to retain. Defaults to the latest version.
 
 <!-- symbol-start: IfMatchUploader -->
 ### IfMatchUploader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L92" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L92" />
 
 #### Extends
 
@@ -1235,7 +1235,7 @@ Object version to retain. Defaults to the latest version.
 #### Methods
 
 ##### uploadIfMatch()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L93" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L93" />
 
 ```ts
 abstract uploadIfMatch(
@@ -1275,7 +1275,7 @@ options?): Promise<ObjectAttrs>;
 
 <!-- symbol-start: LifecycleRule -->
 ### LifecycleRule
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L96" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L96" />
 
 A lifecycle rule with an optional key prefix and at least one action. Day
 counts are whole numbers from 1 to 36500 measured from creation time (or
@@ -1331,7 +1331,7 @@ Restrict the rule to objects whose names start with this prefix. Defaults to all
 
 <!-- symbol-start: ListEntry -->
 ### ListEntry
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L924" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L924" />
 
 A single entry yielded by [Bucket.list](#list).
 
@@ -1370,7 +1370,7 @@ Object key, or common prefix ending with the delimiter.
 
 <!-- symbol-start: Lister -->
 ### Lister
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L64" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L64" />
 
 #### Extends
 
@@ -1379,7 +1379,7 @@ Object key, or common prefix ending with the delimiter.
 #### Methods
 
 ##### list()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L65" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L65" />
 
 `abstract list(options?): AsyncGenerator<ListEntry>`
 
@@ -1394,7 +1394,7 @@ Object key, or common prefix ending with the delimiter.
 `AsyncGenerator`\<[`ListEntry`](#listentry)\>
 
 ##### listVersions()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L66" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L66" />
 
 `abstract listVersions(options?): AsyncGenerator<ObjectVersion>`
 
@@ -1414,7 +1414,7 @@ Object key, or common prefix ending with the delimiter.
 
 <!-- symbol-start: ListOptions -->
 ### ListOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L722" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L722" />
 
 Options for listing objects in a bucket.
 
@@ -1447,7 +1447,7 @@ Defaults to all objects.
 
 <!-- symbol-start: ListVersionsOptions -->
 ### ListVersionsOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L745" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L745" />
 
 Options for listing object versions in a bucket.
 
@@ -1472,7 +1472,7 @@ Defaults to all objects.
 
 <!-- symbol-start: ObjectAttrs -->
 ### ObjectAttrs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L899" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L899" />
 
 Attributes of an object stored in a bucket.
 
@@ -1539,7 +1539,7 @@ Object version identifier, if bucket versioning is enabled.
 
 <!-- symbol-start: ObjectVersion -->
 ### ObjectVersion
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L941" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L941" />
 
 A single stored object version yielded by [Bucket.listVersions](#listversions).
 
@@ -1577,7 +1577,7 @@ Whether this is the object's current (latest) version.
 
 <!-- symbol-start: Preconditions -->
 ### Preconditions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L888" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L888" />
 
 Preconditions for an upload.
 
@@ -1596,7 +1596,7 @@ Only write the object if it does not already exist; throws
 
 <!-- symbol-start: PublicUrler -->
 ### PublicUrler
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L75" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L75" />
 
 #### Extends
 
@@ -1605,7 +1605,7 @@ Only write the object if it does not already exist; throws
 #### Methods
 
 ##### publicUrl()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L76" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L76" />
 
 `abstract publicUrl(name): string`
 
@@ -1625,7 +1625,7 @@ Only write the object if it does not already exist; throws
 
 <!-- symbol-start: Remover -->
 ### Remover
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L71" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L71" />
 
 #### Extends
 
@@ -1634,7 +1634,7 @@ Only write the object if it does not already exist; throws
 #### Methods
 
 ##### remove()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L72" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L72" />
 
 `abstract remove(name, options?): Promise<void>`
 
@@ -1658,7 +1658,7 @@ Only write the object if it does not already exist; throws
 
 <!-- symbol-start: Retention -->
 ### Retention
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L135" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L135" />
 
 Bucket-level retention period.
 
@@ -1676,7 +1676,7 @@ Number of days (1 to 36500) to retain each object after creation.
 
 <!-- symbol-start: Revision -->
 ### Revision
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L880" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L880" />
 
 Identifies a specific content revision of an object for conditional
 operations (`uploadIfMatch`, `removeIfMatch`, and `updateAttrs` `ifMatch`).
@@ -1698,7 +1698,7 @@ Both [ObjectAttrs](#objectattrs) and [Download.revision](#revision) satisfy `Rev
 
 <!-- symbol-start: SignedDownloader -->
 ### SignedDownloader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L52" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L52" />
 
 #### Extends
 
@@ -1707,7 +1707,7 @@ Both [ObjectAttrs](#objectattrs) and [Download.revision](#revision) satisfy `Rev
 #### Methods
 
 ##### signedDownloadUrl()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L53" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L53" />
 
 `abstract signedDownloadUrl(name, options?): Promise<SignedDownloadUrl>`
 
@@ -1731,7 +1731,7 @@ Both [ObjectAttrs](#objectattrs) and [Download.revision](#revision) satisfy `Rev
 
 <!-- symbol-start: SignedDownloadUrl -->
 ### SignedDownloadUrl
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L1055" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L1055" />
 
 A signed URL that allows downloading an object without additional auth.
 
@@ -1747,7 +1747,7 @@ A signed URL that allows downloading an object without additional auth.
 
 <!-- symbol-start: SignedUploader -->
 ### SignedUploader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L41" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L41" />
 
 #### Extends
 
@@ -1756,7 +1756,7 @@ A signed URL that allows downloading an object without additional auth.
 #### Methods
 
 ##### signedUploadUrl()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L42" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L42" />
 
 `abstract signedUploadUrl(name, options?): Promise<SignedUploadUrl>`
 
@@ -1780,7 +1780,7 @@ A signed URL that allows downloading an object without additional auth.
 
 <!-- symbol-start: SignedUploadUrl -->
 ### SignedUploadUrl
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L1038" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L1038" />
 
 A signed URL that allows uploading an object without additional auth.
 
@@ -1796,7 +1796,7 @@ A signed URL that allows uploading an object without additional auth.
 
 <!-- symbol-start: UpdateAttrs -->
 ### UpdateAttrs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L994" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L994" />
 
 Attributes to update via [Bucket.updateAttrs](#updateattrs). Omitted fields remain
 unchanged; an empty string clears a field (clearing `contentType` resets it
@@ -1827,7 +1827,7 @@ clears it).
 
 <!-- symbol-start: UpdateAttrsOptions -->
 ### UpdateAttrsOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L1004" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L1004" />
 
 Options for updating an object's attributes.
 
@@ -1860,7 +1860,7 @@ Object version to update. Defaults to the latest version.
 
 <!-- symbol-start: Uploader -->
 ### Uploader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L28" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L28" />
 
 #### Extends
 
@@ -1869,7 +1869,7 @@ Object version to update. Defaults to the latest version.
 #### Methods
 
 ##### upload()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L29" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L29" />
 
 ```ts
 abstract upload(
@@ -1897,7 +1897,7 @@ options?): Promise<ObjectAttrs>;
 `Promise`\<[`ObjectAttrs`](#objectattrs)\>
 
 ##### uploadStream()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L34" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L34" />
 
 ```ts
 abstract uploadStream(
@@ -1930,7 +1930,7 @@ options?): Promise<ObjectAttrs>;
 
 <!-- symbol-start: UploadOptions -->
 ### UploadOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L954" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L954" />
 
 Options for uploading an object to a bucket.
 
@@ -1983,7 +1983,7 @@ Object storage class. Defaults to the bucket's configured storage class.
 
 <!-- symbol-start: UploadUrlOptions -->
 ### UploadUrlOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L1028" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L1028" />
 
 Options for generating a signed upload URL.
 
@@ -2001,7 +2001,7 @@ URL lifetime in seconds from creation (maximum 7 days; defaults to 1 hour).
 
 <!-- symbol-start: ByteRange -->
 ### ByteRange
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L793" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L793" />
 
 ```ts
 type ByteRange = 
@@ -2082,7 +2082,7 @@ is shorter). Check [Download.size](#size) for the object's full length.
 
 <!-- symbol-start: ReadWriter -->
 ### ReadWriter
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/refs.ts#L105" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/refs.ts#L105" />
 
 `type ReadWriter = Uploader & SignedUploader & Downloader & SignedDownloader & Attrser & Lister & Remover & AttrsUpdater & IfMatchUploader & IfMatchRemover`
 
@@ -2092,7 +2092,7 @@ is shorter). Check [Download.size](#size) for the object's full length.
 
 <!-- symbol-start: StorageClass -->
 ### StorageClass
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L34" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L34" />
 
 `type StorageClass = "standard" | "infrequent" | "cold"`
 
@@ -2114,7 +2114,7 @@ Objects in every class remain immediately readable.
 
 <!-- symbol-start: UploadIfMatchOptions -->
 ### UploadIfMatchOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/objects/bucket.ts#L986" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/objects/bucket.ts#L986" />
 
 `type UploadIfMatchOptions = Omit<UploadOptions, "preconditions">`
 

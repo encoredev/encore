@@ -51,7 +51,7 @@ test("signup sends a welcome", async () => {
 
 <!-- symbol-start: Fixture -->
 ### Fixture
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L250" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L250" />
 
 A reusable snapshot of resource state (such as seeded database rows) that
 tests can start from instead of empty resources. Create one with
@@ -74,7 +74,7 @@ Optional parent fixture whose snapshot is loaded before this fixture's setup run
 #### Methods
 
 ##### load()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L260" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L260" />
 
 `load(): Promise<void>`
 
@@ -92,7 +92,7 @@ any resource.
 
 <!-- symbol-start: FixtureOptions -->
 ### FixtureOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L264" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L264" />
 
 Options for [fixture](#fixture-2).
 
@@ -110,7 +110,7 @@ Parent fixture to build on; this fixture's setup starts from its saved state.
 
 <!-- symbol-start: Hooks -->
 ### Hooks
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/scope.ts#L315" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/scope.ts#L315" />
 
 A runner's hooks, as `setup` takes them.
 
@@ -131,7 +131,7 @@ A runner's hooks, as `setup` takes them.
 `void`
 
 ##### afterEach()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/scope.ts#L317" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/scope.ts#L317" />
 
 `afterEach(fn): void`
 
@@ -146,7 +146,7 @@ A runner's hooks, as `setup` takes them.
 `void`
 
 ##### beforeEach()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/scope.ts#L316" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/scope.ts#L316" />
 
 `beforeEach(fn): void`
 
@@ -166,7 +166,7 @@ A runner's hooks, as `setup` takes them.
 
 <!-- symbol-start: ScopeOptions -->
 ### ScopeOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L66" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L66" />
 
 Options for [setup](#setup) and [scoped](#scoped).
 
@@ -185,7 +185,7 @@ from freshly provisioned empty resources regardless of [useFixture](#usefixture)
 
 <!-- symbol-start: deliver() -->
 ### deliver()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L193" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L193" />
 
 `function deliver<T>(subscription): Promise<number>`
 
@@ -228,7 +228,7 @@ Not available in system tests, where subscriptions run automatically — use
 
 <!-- symbol-start: fixture() -->
 ### fixture()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L285" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L285" />
 
 ```ts
 function fixture(
@@ -276,7 +276,7 @@ Fixtures with the same `name` refer to the same snapshot across files.
 
 <!-- symbol-start: published() -->
 ### published()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L154" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L154" />
 
 `function published<T>(topic): Message<T>[]`
 
@@ -313,7 +313,7 @@ running services automatically.
 
 <!-- symbol-start: scoped() -->
 ### scoped()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L114" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L114" />
 
 `function scoped<A, R>(fn, options?): (...args) => Promise<R>`
 
@@ -360,7 +360,7 @@ runner and prints app telemetry when it fails (see [system](/ts/runtime/testing-
 
 <!-- symbol-start: setConfig() -->
 ### setConfig()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L235" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L235" />
 
 `function setConfig<T>(config, value): void`
 
@@ -397,7 +397,7 @@ set test config values in `<name>.test.config.toml` instead.
 
 <!-- symbol-start: setSecret() -->
 ### setSecret()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L217" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L217" />
 
 `function setSecret(secret, value): void`
 
@@ -427,7 +427,7 @@ test secret values in `secrets.test.toml` instead.
 
 <!-- symbol-start: setup() -->
 ### setup()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L89" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L89" />
 
 `function setup(hooks, options?): void`
 
@@ -462,7 +462,7 @@ Outside test mode, this is a no-op so test files can still be imported.
 
 <!-- symbol-start: useFixture() -->
 ### useFixture()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/mod.ts#L306" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L306" />
 
 `function useFixture(f): void`
 

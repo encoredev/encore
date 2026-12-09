@@ -40,7 +40,7 @@ async def notify(publisher: pubsub.Publisher[Order]) -> None:
 ## Classes
 
 ### BatchMessage
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L303" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L303" />
 
 ```python
 class BatchMessage(Generic[_T_co]):
@@ -55,7 +55,7 @@ A message to publish to a [`Topic`](/py/runtime/pubsub#topic) via `publish_batch
 - `attributes` (`Mapping[str, str] | None`): Optional string metadata sent alongside the payload.
 
 ### Message
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L213" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L213" />
 
 ```python
 class Message(Generic[_T]):
@@ -87,7 +87,7 @@ A delivered message with its decoded payload and provider metadata.
 - `ordering_key` (`str | None`): The ordering key, if supplied.
 
 ### OrderedBatchMessage
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L316" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L316" />
 
 ```python
 class OrderedBatchMessage(Generic[_T_co]):
@@ -108,7 +108,7 @@ A message to publish to an [`OrderedTopic`](/py/runtime/pubsub#orderedtopic) via
 - `attributes` (`Mapping[str, str] | None`): Optional string metadata sent alongside the payload.
 
 ### OrderedPublisher
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L378" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L378" />
 
 ```python
 class OrderedPublisher(Protocol[_T_contra])
@@ -154,7 +154,7 @@ async def publish_batch(
 Publish messages and return their identifiers in input order.
 
 ### OrderedTopic
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L551" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L551" />
 
 ```python
 class OrderedTopic(Generic[_T]):
@@ -307,7 +307,7 @@ are not published.
   [`MAX_BATCH_SIZE`](/py/runtime/pubsub#max_batch_size)). No messages are published.
 
 ### Publisher
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L352" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L352" />
 
 ```python
 class Publisher(Protocol[_T_contra])
@@ -349,7 +349,7 @@ async def publish_batch(self, messages: Sequence[BatchMessage[_T_contra]]) -> li
 Publish messages and return their identifiers in input order.
 
 ### Subscription
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L858" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L858" />
 
 ```python
 class Subscription(Generic[_T]):
@@ -455,7 +455,7 @@ def name(self) -> str
 The subscription's declared name within its topic.
 
 ### Topic
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L414" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L414" />
 
 ```python
 class Topic(Generic[_T]):
@@ -593,7 +593,7 @@ others succeed.
 ## Exceptions
 
 ### PublishBatchError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L331" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L331" />
 
 ```python
 class PublishBatchError(EncoreError):
@@ -613,7 +613,7 @@ Raised when one or more messages in a batch failed to publish.
 Create an error summarizing the failed entries in `results`.
 
 ### SubscriptionLoopError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L854" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L854" />
 
 ```python
 class SubscriptionLoopError(RuntimeError)
@@ -624,7 +624,7 @@ Raised when starting a subscription that is already running on another open even
 ## Attributes
 
 ### CONTENT_TYPE_ATTRIBUTE
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L262" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L262" />
 
 ```python
 CONTENT_TYPE_ATTRIBUTE = "encore_content_type"
@@ -637,14 +637,14 @@ read the bytes. A publisher that sets it in `attributes` keeps its own
 value, to name the format of a `bytes` payload, say.
 
 ### JSON
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L107" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L107" />
 
 ```python
 JSON = Union[dict[str, "JSON"], list["JSON"], str, int, float, bool, None]
 ```
 
 ### MAX_BATCH_SIZE
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L300" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L300" />
 
 ```python
 MAX_BATCH_SIZE = 1000
@@ -653,7 +653,7 @@ MAX_BATCH_SIZE = 1000
 Maximum number of messages accepted by a single `publish_batch` call.
 
 ### Payload
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/pubsub/__init__.py#L111" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/pubsub/__init__.py#L111" />
 
 ```python
 Payload = Union[_PydanticBaseModel, JSON, bytes]

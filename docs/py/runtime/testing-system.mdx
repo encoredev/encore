@@ -76,7 +76,7 @@ directory.
 ## Classes
 
 ### Browser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L310" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L310" />
 
 ```python
 class Browser:
@@ -144,7 +144,7 @@ Use `async with` in async tests. Adapters like
 use `step()` for other browser tools or to label a group of calls.
 
 ### Delivery
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L569" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L569" />
 
 ```python
 class Delivery:
@@ -195,7 +195,7 @@ handled: bool
 Whether the subscription handler succeeded.
 
 ### Event
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L618" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L618" />
 
 ```python
 class Event:
@@ -228,7 +228,7 @@ attributes: dict[str, Any] = field(default_factory=dict)
 ```
 
 ### Hop
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L582" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L582" />
 
 ```python
 class Hop:
@@ -238,7 +238,7 @@ class Hop:
 A proxy or gateway routing step (such as forwarding or cold-start wait).
 
 ### Link
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L627" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L627" />
 
 ```python
 class Link:
@@ -260,7 +260,7 @@ span_id: str
 ```
 
 ### Log
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L677" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L677" />
 
 ```python
 class Log:
@@ -332,7 +332,7 @@ attributes: dict[str, Any] = field(default_factory=dict)
 ```
 
 ### LostContext
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L693" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L693" />
 
 ```python
 class LostContext:
@@ -399,7 +399,7 @@ caller: Optional[str] = None
 Calling service name, if known.
 
 ### Other
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L587" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L587" />
 
 ```python
 class Other:
@@ -409,7 +409,7 @@ class Other:
 Any other span (such as a custom app span, cache command, or connection).
 
 ### Publish
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L561" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L561" />
 
 ```python
 class Publish:
@@ -431,7 +431,7 @@ message_id: str
 ```
 
 ### Query
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L551" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L551" />
 
 ```python
 class Query:
@@ -461,7 +461,7 @@ statement: str
 ```
 
 ### Request
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L525" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L525" />
 
 ```python
 class Request:
@@ -553,7 +553,7 @@ propagation: Optional[str] = None
 Context propagation status for inter-service calls (e.g. `"propagated"`).
 
 ### Span
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L635" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L635" />
 
 ```python
 class Span:
@@ -687,7 +687,7 @@ def duration_nanos(self) -> int
 Span duration in nanoseconds.
 
 ### Step
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L262" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L262" />
 
 ```python
 class Step:
@@ -705,7 +705,7 @@ failed and propagates.
 Create an unstarted step `name` at `file:line`.
 
 ### Telemetry
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L715" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L715" />
 
 ```python
 class Telemetry:
@@ -846,7 +846,7 @@ Return a deterministic trace tree without IDs, timestamps, or durations.
 Useful for snapshot testing which services and resources a flow touches.
 
 ### Test
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L515" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L515" />
 
 ```python
 class Test:
@@ -864,7 +864,7 @@ name: str
 ## Functions
 
 ### browser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L399" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L399" />
 
 ```python
 async def browser(
@@ -918,7 +918,7 @@ use.
 - `ValueError`: If `record` or `window` is invalid.
 
 ### headers
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L209" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L209" />
 
 ```python
 def headers() -> dict[str, str]
@@ -941,7 +941,7 @@ async with httpx.AsyncClient(base_url=system.url("api")) as client:
   currently active.
 
 ### settled
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L127" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L127" />
 
 ```python
 async def settled(timeout: Optional[float] = None) -> None
@@ -979,7 +979,7 @@ after answering a request are not tracked.
   currently active.
 
 ### sync_browser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L450" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L450" />
 
 ```python
 def sync_browser(
@@ -1008,7 +1008,7 @@ def test_pays_from_the_browser():
 - `ValueError`: If `record` or `window` is invalid.
 
 ### sync_settled
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L161" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L161" />
 
 ```python
 def sync_settled(timeout: Optional[float] = None) -> None
@@ -1037,7 +1037,7 @@ def test_pays_from_the_browser(page):
   currently active.
 
 ### sync_telemetry
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L474" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L474" />
 
 ```python
 def sync_telemetry(settle: bool = True, *, timeout: Optional[float] = None) -> Telemetry
@@ -1059,7 +1059,7 @@ Blocking equivalent of [`telemetry`](/py/runtime/testing-system#telemetry-1); se
   currently active.
 
 ### telemetry
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L226" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L226" />
 
 ```python
 async def telemetry(
@@ -1101,7 +1101,7 @@ suitable for snapshot testing.
   currently active.
 
 ### url
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L183" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L183" />
 
 ```python
 def url(name: str) -> str
@@ -1122,7 +1122,7 @@ pass [`headers`](/py/runtime/testing-system#headers).
 ## Attributes
 
 ### What
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/testing/system.py#L593" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/system.py#L593" />
 
 ```python
 What = Union[Test, Request, Query, Publish, Delivery, Hop, Other]

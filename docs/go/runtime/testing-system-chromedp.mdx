@@ -41,7 +41,7 @@ This package uses your module's chromedp dependency (v2 action API with chromedp
 ## Functions
 
 ### Do
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/chromedp/chromedp.go#L168" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/chromedp/chromedp.go#L168" />
 
 ```go
 func Do(ctx context.Context, actions ...chromedp.Action[chromedp.Void]) error
@@ -50,7 +50,7 @@ func Do(ctx context.Context, actions ...chromedp.Action[chromedp.Void]) error
 Do executes actions in order via chromedp.Do and records the calling statement as a test step (see [Run](#run)). It stops at the first error, marks the step failed, and returns the error.
 
 ### New
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/chromedp/chromedp.go#L84" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/chromedp/chromedp.go#L84" />
 
 ```go
 func New(ctx context.Context, opts ...system.BrowserOption) context.Context
@@ -71,7 +71,7 @@ Open additional tabs with chromedp.NewContext(browser).
 New fails the test if called outside a system test or if the browser cannot be started or reached.
 
 ### NewAllocator
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/chromedp/chromedp.go#L109" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/chromedp/chromedp.go#L109" />
 
 ```go
 func NewAllocator(ctx context.Context, opts ...system.BrowserOption) context.Context
@@ -87,7 +87,7 @@ browser, _ := chromedp.NewContext(alloc, chromedp.WithDebugf(t.Logf))
 Like [New](#new), the allocator ends automatically when the test browser shuts down.
 
 ### Run
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/chromedp/chromedp.go#L150" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/chromedp/chromedp.go#L150" />
 
 ```go
 func Run[T any](ctx context.Context, action chromedp.Action[T]) (T, error)
@@ -102,7 +102,7 @@ total, err := encorechromedp.Run(browser, chromedp.Text(`#total`))
 Pass the context returned by [New](#new) (or a context derived from it).
 
 ### Step
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/chromedp/chromedp.go#L209" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/chromedp/chromedp.go#L209" />
 
 ```go
 func Step(name string, actions ...chromedp.Action[chromedp.Void]) chromedp.Action[chromedp.Void]
@@ -122,7 +122,7 @@ err := chromedp.Do(browser,
 ```
 
 ### URL
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/encoretest/system/chromedp/chromedp.go#L136" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/system/chromedp/chromedp.go#L136" />
 
 ```go
 func URL(ctx context.Context, name string) string

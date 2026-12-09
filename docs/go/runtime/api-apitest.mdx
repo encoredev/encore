@@ -39,7 +39,7 @@ What the server does around a method is the test's: closing the stream when the 
 ## Functions
 
 ### StreamIn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/apitest/apitest.go#L50" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/apitest/apitest.go#L50" />
 
 ```go
 func StreamIn[In any]() (stream *api.StreamIn[In], client *api.StreamOut[In])
@@ -48,7 +48,7 @@ func StreamIn[In any]() (stream *api.StreamIn[In], client *api.StreamOut[In])
 StreamIn returns a stream for an endpoint to receive from, and its client.
 
 ### StreamInOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/apitest/apitest.go#L65" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/apitest/apitest.go#L65" />
 
 ```go
 func StreamInOut[In, Out any]() (stream *api.StreamInOut[In, Out], client *api.StreamInOut[Out, In])
@@ -137,7 +137,7 @@ ada hi <nil>
 ```
 
 ### StreamOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/apitest/apitest.go#L57" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/apitest/apitest.go#L57" />
 
 ```go
 func StreamOut[Out any]() (stream *api.StreamOut[Out], client *api.StreamIn[Out])

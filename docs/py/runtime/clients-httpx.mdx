@@ -34,7 +34,7 @@ Requires `httpx`: `pip install 'encore-dev[httpx]'`.
 ## Classes
 
 ### AsyncTransport
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/httpx.py#L210" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/clients/httpx.py#L210" />
 
 ```python
 class AsyncTransport(httpx.AsyncBaseTransport):
@@ -69,22 +69,22 @@ async def aclose(self) -> None
 Close the wrapped transport (or the current event loop's default transport).
 
 ### ClientDefault
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L110" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/clients/__init__.py#L110" />
 
 Re-exported from [`encore.clients.ClientDefault`](/py/runtime/clients#clientdefault).
 
 ### Headers
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L122" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/clients/__init__.py#L122" />
 
 Re-exported from [`encore.clients.Headers`](/py/runtime/clients#headers).
 
 ### ResponseInfo
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L171" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/clients/__init__.py#L171" />
 
 Re-exported from [`encore.clients.ResponseInfo`](/py/runtime/clients#responseinfo).
 
 ### Transport
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/httpx.py#L177" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/clients/httpx.py#L177" />
 
 ```python
 class Transport(httpx.BaseTransport):
@@ -116,19 +116,19 @@ Close the wrapped transport.
 ## Exceptions
 
 ### CallError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L210" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/clients/__init__.py#L210" />
 
 Re-exported from [`encore.clients.CallError`](/py/runtime/clients#callerror).
 
 ### GraphQLRequestError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L254" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/clients/__init__.py#L254" />
 
 Re-exported from [`encore.clients.GraphQLRequestError`](/py/runtime/clients#graphqlrequesterror).
 
 ## Functions
 
 ### service_client
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/httpx.py#L326" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/clients/httpx.py#L326" />
 
 ```python
 def service_client(name: str, **kwargs: Any) -> httpx.AsyncClient
@@ -155,7 +155,7 @@ can detect the service dependency.
 - `RuntimeError`: If this process has no URL for the service `name`.
 
 ### sync_service_client
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/httpx.py#L303" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/clients/httpx.py#L303" />
 
 ```python
 def sync_service_client(name: str, **kwargs: Any) -> httpx.Client
@@ -180,13 +180,13 @@ Encore's static analyzer can detect the service dependency.
 - `RuntimeError`: If this process has no URL for the service `name`.
 
 ### unless_not_found
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L285" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/clients/__init__.py#L285" />
 
 Re-exported from [`encore.clients.unless_not_found`](/py/runtime/clients#unless_not_found).
 
 ## Attributes
 
 ### CLIENT_DEFAULT
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/clients/__init__.py#L119" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/clients/__init__.py#L119" />
 
 Re-exported from [`encore.clients.CLIENT_DEFAULT`](/py/runtime/clients#client_default).

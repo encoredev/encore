@@ -122,7 +122,7 @@ reads the request's fields, and outgoing service calls propagate both
 ## Classes
 
 ### Completed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L824" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/__init__.py#L824" />
 
 ```python
 class Completed:
@@ -161,7 +161,7 @@ Summary of a completed request passed to `on_complete`.
 - `response_body_size` (`int`): Size of the response body in bytes.
 
 ### ErrorPolicy
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L172" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/__init__.py#L172" />
 
 ```python
 class ErrorPolicy(Enum)
@@ -183,7 +183,7 @@ or [`encore.errs.APIError`](/py/runtime/errs#apierror).
   Use for non-critical middleware such as a best-effort rate limiter.
 
 ### Hook
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L192" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/__init__.py#L192" />
 
 ```python
 class Hook(Flag)
@@ -202,7 +202,7 @@ Later middleware hooks that can be skipped with [`Request.skip`](/py/runtime/gat
 - `COMPLETE`: `on_complete`.
 
 ### Middleware
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L262" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/__init__.py#L262" />
 
 ```python
 class Middleware
@@ -315,7 +315,7 @@ billing. Under heavy load, completions that cannot be processed in time
 are dropped and logged.
 
 ### Request
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L449" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/__init__.py#L449" />
 
 ```python
 class Request:
@@ -590,7 +590,7 @@ prefer replacing it with a new object (for example,
 after updating it.
 
 ### Response
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L744" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/__init__.py#L744" />
 
 ```python
 class Response:
@@ -655,7 +655,7 @@ Remove all values of response header `name`.
 ## Exceptions
 
 ### GatewayError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L164" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/__init__.py#L164" />
 
 ```python
 class GatewayError(RuntimeError)
@@ -667,7 +667,7 @@ Raised by [`serve`](/py/runtime/gateway#serve) when a middleware definition is i
 not running as an Encore gateway, or the gateway is already being served.
 
 ### Rejection
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L857" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/__init__.py#L857" />
 
 ```python
 class Rejection(Exception):
@@ -709,7 +709,7 @@ Append a response header (for example, `Retry-After` on a 429) and return `self`
 ## Functions
 
 ### reject
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L895" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/__init__.py#L895" />
 
 ```python
 def reject(code: ErrCode, message: str) -> Rejection
@@ -730,7 +730,7 @@ raise gateway.reject(ErrCode.UNAUTHENTICATED, "missing token")
 - [`Rejection`](/py/runtime/gateway#rejection): A [`Rejection`](/py/runtime/gateway#rejection) to raise from `on_request`.
 
 ### respond
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L912" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/__init__.py#L912" />
 
 ```python
 def respond(status: int, headers: Headers = (), body: bytes = b"") -> Rejection
@@ -749,7 +749,7 @@ raise gateway.respond(302, {"location": "/login"})
 - [`Rejection`](/py/runtime/gateway#rejection): A [`Rejection`](/py/runtime/gateway#rejection) to raise from `on_request`.
 
 ### serve
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/gateway/__init__.py#L930" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/gateway/__init__.py#L930" />
 
 ```python
 async def serve(*middleware: Middleware) -> None

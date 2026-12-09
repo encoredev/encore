@@ -30,7 +30,7 @@ settings via [QueryOptions.settings](#settings) instead.
 
 <!-- symbol-start: Database -->
 ### Database
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L454" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L454" />
 
 Declares a ClickHouse database. Encore provisions the database, runs its
 migrations, and returns this handle. Methods called directly on `Database`
@@ -58,7 +58,7 @@ const rows = await events.queryAll`
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L458" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L458" />
 
 `new Database(name, _cfg?): Database`
 
@@ -103,7 +103,7 @@ option.
 #### Methods
 
 ##### admin()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L485" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L485" />
 
 `admin(): DatabaseRef`
 
@@ -114,7 +114,7 @@ Returns an admin handle with full access (including DDL).
 [`DatabaseRef`](#databaseref)
 
 ##### exec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L249" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L249" />
 
 `exec(strings, ...params): Promise<ExecResult>`
 
@@ -144,7 +144,7 @@ Executes a tagged-template statement (binding `${value}` placeholders like
 `BaseQueryExecutor.exec`
 
 ##### insert()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L284" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L284" />
 
 ```ts
 insert<T>(
@@ -199,7 +199,7 @@ await db.insert('events', [
 `BaseQueryExecutor.insert`
 
 ##### query()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L173" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L173" />
 
 `query<T>(strings, ...params): AsyncGenerator<T>`
 
@@ -234,7 +234,7 @@ override the inferred type. Iterate results with `for await`.
 `BaseQueryExecutor.query`
 
 ##### queryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L199" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L199" />
 
 `queryAll<T>(strings, ...params): Promise<T[]>`
 
@@ -265,7 +265,7 @@ Runs a tagged-template query (like [query](#query)) and collects all rows into a
 `BaseQueryExecutor.queryAll`
 
 ##### queryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L221" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L221" />
 
 `queryRow<T>(strings, ...params): Promise<T | null>`
 
@@ -298,7 +298,7 @@ if more than one row is returned.
 `BaseQueryExecutor.queryRow`
 
 ##### rawExec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L261" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L261" />
 
 ```ts
 rawExec(
@@ -333,7 +333,7 @@ Executes a raw statement with named typed parameters (like
 `BaseQueryExecutor.rawExec`
 
 ##### rawQuery()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L190" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L190" />
 
 ```ts
 rawQuery<T>(
@@ -377,7 +377,7 @@ Streams rows from a raw SQL query with named typed placeholders (such as
 `BaseQueryExecutor.rawQuery`
 
 ##### rawQueryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L208" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L208" />
 
 ```ts
 rawQueryAll<T>(
@@ -417,7 +417,7 @@ Runs a raw query (like [rawQuery](#rawquery)) and collects all rows into an arra
 `BaseQueryExecutor.rawQueryAll`
 
 ##### rawQueryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L234" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L234" />
 
 ```ts
 rawQueryRow<T>(
@@ -459,7 +459,7 @@ more than one row is returned.
 `BaseQueryExecutor.rawQueryRow`
 
 ##### read()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L475" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L475" />
 
 `read(): DatabaseRef`
 
@@ -470,7 +470,7 @@ Returns a read-only handle (`SELECT` and `SHOW`).
 [`DatabaseRef`](#databaseref)
 
 ##### write()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L480" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L480" />
 
 `write(): DatabaseRef`
 
@@ -481,7 +481,7 @@ Returns a read-write handle (`SELECT`, `INSERT`, and mutations).
 [`DatabaseRef`](#databaseref)
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L470" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L470" />
 
 `static named<name>(name): Database`
 
@@ -510,7 +510,7 @@ References an existing ClickHouse database by name. Use
 
 <!-- symbol-start: DatabaseError -->
 ### DatabaseError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/errors.ts#L45" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/errors.ts#L45" />
 
 Error returned when a ClickHouse operation fails (either on the server or in
 the SDK).
@@ -543,7 +543,7 @@ try {
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/errors.ts#L54" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/errors.ts#L54" />
 
 `new DatabaseError(fields): DatabaseError`
 
@@ -609,7 +609,7 @@ Category of error.
 
 <!-- symbol-start: DatabaseRef -->
 ### DatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L430" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L430" />
 
 A ClickHouse database handle scoped to a specific access level recorded by
 Encore's parser where it is created:
@@ -650,7 +650,7 @@ option.
 #### Methods
 
 ##### exec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L249" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L249" />
 
 `exec(strings, ...params): Promise<ExecResult>`
 
@@ -680,7 +680,7 @@ Executes a tagged-template statement (binding `${value}` placeholders like
 [`Queryable`](#abstract-queryable).[`exec`](#exec-2)
 
 ##### insert()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L284" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L284" />
 
 ```ts
 insert<T>(
@@ -735,7 +735,7 @@ await db.insert('events', [
 [`Queryable`](#abstract-queryable).[`insert`](#insert-2)
 
 ##### query()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L173" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L173" />
 
 `query<T>(strings, ...params): AsyncGenerator<T>`
 
@@ -770,7 +770,7 @@ override the inferred type. Iterate results with `for await`.
 [`Queryable`](#abstract-queryable).[`query`](#query-2)
 
 ##### queryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L199" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L199" />
 
 `queryAll<T>(strings, ...params): Promise<T[]>`
 
@@ -801,7 +801,7 @@ Runs a tagged-template query (like [query](#query)) and collects all rows into a
 [`Queryable`](#abstract-queryable).[`queryAll`](#queryall-2)
 
 ##### queryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L221" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L221" />
 
 `queryRow<T>(strings, ...params): Promise<T | null>`
 
@@ -834,7 +834,7 @@ if more than one row is returned.
 [`Queryable`](#abstract-queryable).[`queryRow`](#queryrow-2)
 
 ##### rawExec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L261" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L261" />
 
 ```ts
 rawExec(
@@ -869,7 +869,7 @@ Executes a raw statement with named typed parameters (like
 [`Queryable`](#abstract-queryable).[`rawExec`](#rawexec-2)
 
 ##### rawQuery()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L190" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L190" />
 
 ```ts
 rawQuery<T>(
@@ -913,7 +913,7 @@ Streams rows from a raw SQL query with named typed placeholders (such as
 [`Queryable`](#abstract-queryable).[`rawQuery`](#rawquery-2)
 
 ##### rawQueryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L208" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L208" />
 
 ```ts
 rawQueryAll<T>(
@@ -953,7 +953,7 @@ Runs a raw query (like [rawQuery](#rawquery)) and collects all rows into an arra
 [`Queryable`](#abstract-queryable).[`rawQueryAll`](#rawqueryall-2)
 
 ##### rawQueryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L234" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L234" />
 
 ```ts
 rawQueryRow<T>(
@@ -1000,7 +1000,7 @@ more than one row is returned.
 
 <!-- symbol-start: `abstract` Queryable -->
 ### `abstract` Queryable
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L413" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L413" />
 
 A scoped query handle safe to pass into application or library code. Obtain
 one with `read()`, `write()`, or `admin()`. [Database](#database) deliberately
@@ -1037,7 +1037,7 @@ option.
 #### Methods
 
 ##### exec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L249" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L249" />
 
 `exec(strings, ...params): Promise<ExecResult>`
 
@@ -1067,7 +1067,7 @@ Executes a tagged-template statement (binding `${value}` placeholders like
 `BaseQueryExecutor.exec`
 
 ##### insert()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L284" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L284" />
 
 ```ts
 insert<T>(
@@ -1122,7 +1122,7 @@ await db.insert('events', [
 `BaseQueryExecutor.insert`
 
 ##### query()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L173" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L173" />
 
 `query<T>(strings, ...params): AsyncGenerator<T>`
 
@@ -1157,7 +1157,7 @@ override the inferred type. Iterate results with `for await`.
 `BaseQueryExecutor.query`
 
 ##### queryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L199" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L199" />
 
 `queryAll<T>(strings, ...params): Promise<T[]>`
 
@@ -1188,7 +1188,7 @@ Runs a tagged-template query (like [query](#query)) and collects all rows into a
 `BaseQueryExecutor.queryAll`
 
 ##### queryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L221" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L221" />
 
 `queryRow<T>(strings, ...params): Promise<T | null>`
 
@@ -1221,7 +1221,7 @@ if more than one row is returned.
 `BaseQueryExecutor.queryRow`
 
 ##### rawExec()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L261" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L261" />
 
 ```ts
 rawExec(
@@ -1256,7 +1256,7 @@ Executes a raw statement with named typed parameters (like
 `BaseQueryExecutor.rawExec`
 
 ##### rawQuery()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L190" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L190" />
 
 ```ts
 rawQuery<T>(
@@ -1300,7 +1300,7 @@ Streams rows from a raw SQL query with named typed placeholders (such as
 `BaseQueryExecutor.rawQuery`
 
 ##### rawQueryAll()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L208" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L208" />
 
 ```ts
 rawQueryAll<T>(
@@ -1340,7 +1340,7 @@ Runs a raw query (like [rawQuery](#rawquery)) and collects all rows into an arra
 `BaseQueryExecutor.rawQueryAll`
 
 ##### rawQueryRow()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L234" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L234" />
 
 ```ts
 rawQueryRow<T>(
@@ -1387,7 +1387,7 @@ more than one row is returned.
 
 <!-- symbol-start: TooManyRowsError -->
 ### TooManyRowsError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/errors.ts#L76" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/errors.ts#L76" />
 
 Thrown by `queryRow` and `rawQueryRow` when a query returns more than one
 row. Subclass of [DatabaseError](#databaseerror) with `kind === 'too_many_rows'`.
@@ -1399,7 +1399,7 @@ row. Subclass of [DatabaseError](#databaseerror) with `kind === 'too_many_rows'`
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/errors.ts#L79" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/errors.ts#L79" />
 
 `new TooManyRowsError(): TooManyRowsError`
 
@@ -1457,7 +1457,7 @@ Category of error.
 
 <!-- symbol-start: Typed -->
 ### Typed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L117" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L117" />
 
 Wraps a query parameter value with an explicit ClickHouse type (see
 [typed](#typed-1)).
@@ -1488,7 +1488,7 @@ The parameter value.
 
 <!-- symbol-start: DatabaseConfig -->
 ### DatabaseConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L11" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L11" />
 
 Configuration for a ClickHouse [Database](#database).
 
@@ -1518,7 +1518,7 @@ and cannot start with the reserved prefix `encore`. At most 32 tags.
 
 <!-- symbol-start: ExecResult -->
 ### ExecResult
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L99" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L99" />
 
 Execution statistics returned by ClickHouse for a statement or insert.
 
@@ -1554,7 +1554,7 @@ Number of rows written.
 
 <!-- symbol-start: QueryOptions -->
 ### QueryOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L86" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L86" />
 
 Per-call options for ClickHouse queries and statements.
 
@@ -1581,7 +1581,7 @@ a server error.
 
 <!-- symbol-start: ErrorKind -->
 ### ErrorKind
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/errors.ts#L18" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/errors.ts#L18" />
 
 ```ts
 type ErrorKind = 
@@ -1616,7 +1616,7 @@ Category of failure for a [DatabaseError](#databaseerror).
 
 <!-- symbol-start: Param -->
 ### Param
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L66" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L66" />
 
 ```ts
 type Param = 
@@ -1660,7 +1660,7 @@ Wrap a value with [typed](#typed-1) to specify an explicit ClickHouse type.
 
 <!-- symbol-start: Row -->
 ### Row
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L47" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L47" />
 
 `type Row = Record<string, any>`
 
@@ -1687,7 +1687,7 @@ Column types map to JavaScript values as follows:
 
 <!-- symbol-start: SettingValue -->
 ### SettingValue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L83" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L83" />
 
 `type SettingValue = string | number | boolean`
 
@@ -1699,7 +1699,7 @@ ClickHouse query setting value (booleans are sent as `1` or `0`).
 
 <!-- symbol-start: typed() -->
 ### typed()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/storage/clickhouse/database.ts#L137" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/clickhouse/database.ts#L137" />
 
 `function typed<T>(value, type): Typed<T>`
 

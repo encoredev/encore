@@ -7,7 +7,7 @@ toc: true
 
 <!-- symbol-start: OrderedTopic -->
 ### OrderedTopic
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L182" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L182" />
 
 A Pub/Sub topic that delivers messages sharing an ordering key in the exact
 order they were published:
@@ -57,7 +57,7 @@ are likewise delivered sequentially until processed or dead-lettered.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L194" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L194" />
 
 `new OrderedTopic<Msg>(name, cfg?): OrderedTopic<Msg>`
 
@@ -101,7 +101,7 @@ The topic's name.
 #### Methods
 
 ##### publish()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L224" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L224" />
 
 ```ts
 publish(
@@ -143,7 +143,7 @@ attributes).
 [`OrderedPublisher`](#orderedpublisher).[`publish`](#publish-2)
 
 ##### publishBatch()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L257" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L257" />
 
 `publishBatch(messages): Promise<string[]>`
 
@@ -173,7 +173,7 @@ readonly [`OrderedBatchMessage`](#orderedbatchmessage)\<`Msg`\>[]
 [`OrderedPublisher`](#orderedpublisher).[`publishBatch`](#publishbatch-2)
 
 ##### ref()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L279" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L279" />
 
 `ref<P>(): P`
 
@@ -188,7 +188,7 @@ readonly [`OrderedBatchMessage`](#orderedbatchmessage)\<`Msg`\>[]
 `P`
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L208" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L208" />
 
 `static named<Msg>(name): OrderedTopic<Msg>`
 
@@ -218,7 +218,7 @@ References an existing ordered topic by name (see [Topic.named](#named-1)).
 
 <!-- symbol-start: PublishBatchError -->
 ### PublishBatchError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L48" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L48" />
 
 Thrown when one or more messages in a `publishBatch` call fail to publish.
 [results](#results) contains each message's ID or error in input order.
@@ -230,7 +230,7 @@ Thrown when one or more messages in a `publishBatch` call fail to publish.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L51" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L51" />
 
 `new PublishBatchError(results): PublishBatchError`
 
@@ -260,7 +260,7 @@ readonly [`PublishBatchResult`](#publishbatchresult)[]
 
 <!-- symbol-start: Subscription -->
 ### Subscription
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L83" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/subscription.ts#L83" />
 
 #### Type Parameters
 
@@ -271,7 +271,7 @@ readonly [`PublishBatchResult`](#publishbatchresult)[]
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L97" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/subscription.ts#L97" />
 
 ```ts
 new Subscription<Msg>(
@@ -312,7 +312,7 @@ Subscription name, unique within its topic.
 
 <!-- symbol-start: Topic -->
 ### Topic
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L67" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L67" />
 
 A Pub/Sub topic to which services can publish messages for asynchronous
 delivery to subscribers.
@@ -334,7 +334,7 @@ delivery to subscribers.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L76" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L76" />
 
 `new Topic<Msg>(name, cfg?): Topic<Msg>`
 
@@ -378,7 +378,7 @@ The topic's name.
 #### Methods
 
 ##### publish()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L109" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L109" />
 
 `publish(msg, attributes?): Promise<string>`
 
@@ -409,7 +409,7 @@ attributes).
 [`Publisher`](#publisher).[`publish`](#publish-3)
 
 ##### publishBatch()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L131" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L131" />
 
 `publishBatch(messages): Promise<string[]>`
 
@@ -437,7 +437,7 @@ readonly [`BatchMessage`](#batchmessage)\<`Msg`\>[]
 [`Publisher`](#publisher).[`publishBatch`](#publishbatch-3)
 
 ##### ref()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L145" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L145" />
 
 `ref<P>(): P`
 
@@ -452,7 +452,7 @@ readonly [`BatchMessage`](#batchmessage)\<`Msg`\>[]
 `P`
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L95" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L95" />
 
 `static named<Msg>(name): Topic<Msg>`
 
@@ -487,7 +487,7 @@ Specify the message type explicitly since it cannot be inferred:
 
 <!-- symbol-start: BatchMessage -->
 ### BatchMessage
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L28" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L28" />
 
 A single message entry for [Topic.publishBatch](#publishbatch-1).
 
@@ -521,7 +521,7 @@ Message payload, encoded the same way as [Topic.publish](#publish-1).
 
 <!-- symbol-start: Message -->
 ### Message
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L22" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/subscription.ts#L22" />
 
 A delivered Pub/Sub message along with its raw bytes and broker metadata.
 
@@ -588,7 +588,7 @@ Original payload bytes as published.
 
 <!-- symbol-start: OrderedBatchMessage -->
 ### OrderedBatchMessage
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L36" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L36" />
 
 A single message entry for [OrderedTopic.publishBatch](#publishbatch).
 
@@ -636,7 +636,7 @@ Non-empty ordering key grouping messages for ordered delivery.
 
 <!-- symbol-start: OrderedPublisher -->
 ### OrderedPublisher
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L25" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/refs.ts#L25" />
 
 #### Extends
 
@@ -659,7 +659,7 @@ The topic's name.
 #### Methods
 
 ##### publish()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L29" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/refs.ts#L29" />
 
 ```ts
 abstract publish(
@@ -687,7 +687,7 @@ attributes?): Promise<string>;
 `Promise`\<`string`\>
 
 ##### publishBatch()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L35" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/refs.ts#L35" />
 
 `abstract publishBatch(messages): Promise<string[]>`
 
@@ -707,7 +707,7 @@ readonly [`OrderedBatchMessage`](#orderedbatchmessage)\<`Msg`\>[]
 
 <!-- symbol-start: OrderedTopicPerms -->
 ### OrderedTopicPerms
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L21" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/refs.ts#L21" />
 
 #### Extended by
 
@@ -720,7 +720,7 @@ readonly [`OrderedBatchMessage`](#orderedbatchmessage)\<`Msg`\>[]
 
 <!-- symbol-start: Publisher -->
 ### Publisher
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L7" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/refs.ts#L7" />
 
 #### Extends
 
@@ -743,7 +743,7 @@ The topic's name.
 #### Methods
 
 ##### publish()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L11" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/refs.ts#L11" />
 
 `abstract publish(msg, attributes?): Promise<string>`
 
@@ -762,7 +762,7 @@ The topic's name.
 `Promise`\<`string`\>
 
 ##### publishBatch()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L16" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/refs.ts#L16" />
 
 `abstract publishBatch(messages): Promise<string[]>`
 
@@ -782,7 +782,7 @@ readonly [`BatchMessage`](#batchmessage)\<`Msg`\>[]
 
 <!-- symbol-start: RetryPolicy -->
 ### RetryPolicy
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L351" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/subscription.ts#L351" />
 
 Retry and dead-letter configuration for failed deliveries or handler errors.
 
@@ -820,7 +820,7 @@ Minimum backoff delay between retry attempts. Defaults to 10 seconds.
 
 <!-- symbol-start: SubscriptionOptions -->
 ### SubscriptionOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L251" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/subscription.ts#L251" />
 
 Subscription options other than payload decoding.
 
@@ -946,7 +946,7 @@ literal.
 
 <!-- symbol-start: TopicConfig -->
 ### TopicConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L403" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L403" />
 
 Configuration options for declaring a [Topic](#topic).
 
@@ -980,7 +980,7 @@ and cannot start with the reserved prefix `encore`. At most 32 tags.
 
 <!-- symbol-start: TopicPerms -->
 ### TopicPerms
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/refs.ts#L3" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/refs.ts#L3" />
 
 #### Extended by
 
@@ -993,7 +993,7 @@ and cannot start with the reserved prefix `encore`. At most 32 tags.
 
 <!-- symbol-start: DeliveryGuarantee -->
 ### DeliveryGuarantee
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L400" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L400" />
 
 `type DeliveryGuarantee = "at-least-once" | "exactly-once"`
 
@@ -1022,7 +1022,7 @@ Encore can read it statically:
 
 <!-- symbol-start: OrderedTopicConfig -->
 ### OrderedTopicConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L420" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L420" />
 
 `type OrderedTopicConfig<Msg> = TopicConfig<Msg>`
 
@@ -1040,7 +1040,7 @@ Configuration options for declaring an [OrderedTopic](#orderedtopic).
 
 <!-- symbol-start: PublishBatchResult -->
 ### PublishBatchResult
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L42" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L42" />
 
 ```ts
 type PublishBatchResult = 
@@ -1060,7 +1060,7 @@ Per-message outcome from `publishBatch`: either the message ID or the error.
 
 <!-- symbol-start: SubscriptionConfig -->
 ### SubscriptionConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L244" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/subscription.ts#L244" />
 
 ```ts
 type SubscriptionConfig<Msg> = SubscriptionOptions<Msg> & [Msg] extends [Uint8Array] ? {
@@ -1099,7 +1099,7 @@ their supported ranges.
 
 <!-- symbol-start: ContentTypeAttribute -->
 ### ContentTypeAttribute
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/encoding.ts#L27" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/encoding.ts#L27" />
 
 `const ContentTypeAttribute: "encore_content_type" = 'encore_content_type'`
 
@@ -1115,7 +1115,7 @@ value, to name the format of a bytes payload, say.
 
 <!-- symbol-start: MaxBatchSize -->
 ### MaxBatchSize
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/topic.ts#L25" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/pubsub/topic.ts#L25" />
 
 `const MaxBatchSize: 1000 = 1000`
 

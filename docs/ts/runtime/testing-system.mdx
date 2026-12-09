@@ -72,7 +72,7 @@ suite directory.
 
 <!-- symbol-start: Telemetry -->
 ### Telemetry
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L164" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L164" />
 
 What a test session recorded for one test.
 
@@ -101,7 +101,7 @@ The test's id.
 #### Methods
 
 ##### deliveries()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L230" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L230" />
 
 `deliveries(filter?): Span<DeliveryWhat>[]`
 
@@ -119,7 +119,7 @@ order.
 [`Span`](#span)\<[`DeliveryWhat`](#deliverywhat)\>[]
 
 ##### errors()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L254" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L254" />
 
 `errors(): string[]`
 
@@ -133,7 +133,7 @@ lines logged as errors.
 `string`[]
 
 ##### lostContext()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L265" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L265" />
 
 `lostContext(): LostContext[]`
 
@@ -148,7 +148,7 @@ finds its own data without what it expected finds why here. The tree
 [`LostContext`](#lostcontext-1)[]
 
 ##### publishes()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L224" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L224" />
 
 `publishes(filter?): Span<PublishWhat>[]`
 
@@ -165,7 +165,7 @@ The messages published, in order.
 [`Span`](#span)\<[`PublishWhat`](#publishwhat)\>[]
 
 ##### queries()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L219" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L219" />
 
 `queries(filter?): Span<QueryWhat>[]`
 
@@ -182,7 +182,7 @@ The queries run on the app's databases, in order.
 [`Span`](#span)\<[`QueryWhat`](#querywhat)\>[]
 
 ##### requests()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L214" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L214" />
 
 `requests(filter?): Span<RequestWhat>[]`
 
@@ -199,7 +199,7 @@ The requests services were handed, and gateways took, in order.
 [`Span`](#span)\<[`RequestWhat`](#requestwhat)\>[]
 
 ##### shape()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L275" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L275" />
 
 `shape(): string`
 
@@ -213,7 +213,7 @@ time are listed by name, so concurrent calls give one shape.
 `string`
 
 ##### toString()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L284" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L284" />
 
 `toString(): string`
 
@@ -231,7 +231,7 @@ a failed test prints.
 
 <!-- symbol-start: Browser -->
 ### Browser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L233" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/system.ts#L233" />
 
 Handle to the current test's managed Chromium instance (see [browser](#browser-1)).
 
@@ -255,7 +255,7 @@ Puppeteer (`connect`) or Playwright (`connectOverCDP`).
 #### Methods
 
 ##### step()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L266" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/system.ts#L266" />
 
 `step<R>(name, fn): Promise<R>`
 
@@ -297,7 +297,7 @@ await browser.step("pay with a saved card", async () => {
 ```
 
 ##### url()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L250" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/system.ts#L250" />
 
 `url(name): string`
 
@@ -321,7 +321,7 @@ session).
 
 <!-- symbol-start: BrowserOptions -->
 ### BrowserOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L219" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/system.ts#L219" />
 
 Options for [browser](#browser-1).
 
@@ -371,7 +371,7 @@ Browser viewport/window size in CSS pixels. Defaults to 1280×800.
 
 <!-- symbol-start: DeliveryWhat -->
 ### DeliveryWhat
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L68" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L68" />
 
 A message delivered to a subscription: one attempt.
 
@@ -411,7 +411,7 @@ Whether the handler handled it.
 
 <!-- symbol-start: HopWhat -->
 ### HopWhat
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L81" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L81" />
 
 Encore's own doing on a request's way: sending it on, or holding it
 while its service starts. Part of the request.
@@ -428,7 +428,7 @@ while its service starts. Part of the request.
 
 <!-- symbol-start: Log -->
 ### Log
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L141" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L141" />
 
 A line a service logged, or something Encore captured of a request.
 
@@ -479,7 +479,7 @@ Empty for a line logged outside any span.
 
 <!-- symbol-start: LostContext -->
 ### LostContext
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L327" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L327" />
 
 A call between services that did not carry its request's context, and so
 not the test: what the service called did for it, it did on the data the
@@ -529,7 +529,7 @@ without its Request Context, `detached` for one in a trace of its own,
 
 <!-- symbol-start: OtherWhat -->
 ### OtherWhat
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L86" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L86" />
 
 Anything else: a span of the app's own, a cache command, a connect.
 
@@ -545,7 +545,7 @@ Anything else: a span of the app's own, a cache command, a connect.
 
 <!-- symbol-start: PublishWhat -->
 ### PublishWhat
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L61" />
 
 A message published to a topic.
 
@@ -569,7 +569,7 @@ A message published to a topic.
 
 <!-- symbol-start: QueryWhat -->
 ### QueryWhat
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L52" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L52" />
 
 A query a service, or the test, ran on a database.
 
@@ -599,7 +599,7 @@ What it does to what (`INSERT charges`).
 
 <!-- symbol-start: RequestWhat -->
 ### RequestWhat
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L28" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L28" />
 
 A request Encore handed a service, or took at a gateway: recorded by
 Encore where it hands the request over, whether or not the service records
@@ -670,7 +670,7 @@ The response's status; 0 when none was sent.
 
 <!-- symbol-start: SettledOptions -->
 ### SettledOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L111" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/system.ts#L111" />
 
 Options for [settled](#settled).
 
@@ -688,7 +688,7 @@ Maximum wait time in milliseconds. Defaults to 30,000 ms (30 seconds).
 
 <!-- symbol-start: Span -->
 ### Span
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L114" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L114" />
 
 One span.
 
@@ -780,7 +780,7 @@ What the span is of.
 
 <!-- symbol-start: SpanEvent -->
 ### SpanEvent
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L101" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L101" />
 
 An event of a span.
 
@@ -804,7 +804,7 @@ An event of a span.
 
 <!-- symbol-start: SpanLink -->
 ### SpanLink
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L108" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L108" />
 
 A link to another span.
 
@@ -824,7 +824,7 @@ A link to another span.
 
 <!-- symbol-start: TelemetryOptions -->
 ### TelemetryOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L181" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/system.ts#L181" />
 
 Options for [telemetry](#telemetry-1).
 
@@ -850,7 +850,7 @@ Maximum time to wait for settling, in milliseconds. Defaults to 30,000 ms.
 
 <!-- symbol-start: TestWhat -->
 ### TestWhat
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L18" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L18" />
 
 The test itself: the root of its trace.
 
@@ -870,7 +870,7 @@ The test itself: the root of its trace.
 
 <!-- symbol-start: Filter -->
 ### Filter
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L161" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L161" />
 
 `type Filter<W> = Partial<Omit<W, "type">>`
 
@@ -890,7 +890,7 @@ value given. `{service: "orders", status: 200}` matches the requests the
 
 <!-- symbol-start: SpanKind -->
 ### SpanKind
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L11" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L11" />
 
 `type SpanKind = "internal" | "server" | "client" | "producer" | "consumer"`
 
@@ -902,7 +902,7 @@ A span's kind.
 
 <!-- symbol-start: SpanStatus -->
 ### SpanStatus
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L15" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L15" />
 
 `type SpanStatus = "unset" | "ok" | "error"`
 
@@ -914,7 +914,7 @@ A span's status.
 
 <!-- symbol-start: What -->
 ### What
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/testing/telemetry.ts#L91" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/testing/telemetry.ts#L91" />
 
 ```ts
 type What = 
@@ -935,7 +935,7 @@ What a span is of, with what a test asks of one.
 
 <!-- symbol-start: browser() -->
 ### browser()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L295" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/system.ts#L295" />
 
 `function browser(options?): Promise<Browser>`
 
@@ -983,7 +983,7 @@ await page.goto(url("web"));
 
 <!-- symbol-start: headers() -->
 ### headers()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L176" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/system.ts#L176" />
 
 `function headers(): Record<string, string>`
 
@@ -1009,7 +1009,7 @@ const res = await fetch(`${system.url("api")}/health`, {
 
 <!-- symbol-start: settled() -->
 ### settled()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L136" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/system.ts#L136" />
 
 `function settled(options?): Promise<void>`
 
@@ -1051,7 +1051,7 @@ await system.settled();                                // billing has handled it
 
 <!-- symbol-start: telemetry() -->
 ### telemetry()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L208" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/system.ts#L208" />
 
 `function telemetry(options?): Promise<Telemetry>`
 
@@ -1089,7 +1089,7 @@ expect(recorded.errors()).toEqual([]);
 
 <!-- symbol-start: url() -->
 ### url()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/testing/system.ts#L153" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/system.ts#L153" />
 
 `function url(name): string`
 

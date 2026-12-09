@@ -52,7 +52,7 @@ const FEATURES: &[&str] = &["local", "gateway", "chromiumoxide", "protobuf"];
 /// Where cargo writes the JSON: apart from the workspace's own `target/`
 /// builds, which use other flags and toolchains.
 const TARGET_DIR: &str = "target/rustdoc-json";
-const SOURCE_URL: &str = "https://github.com/encoredev/encore/blob/v2/";
+const SOURCE_URL: &str = "https://github.com/encoredev/encore/blob/main/";
 const LINK_PREFIX: &str = "/rs/runtime/";
 
 /// Module paths (below the crate) whose pages take the slug the other SDKs

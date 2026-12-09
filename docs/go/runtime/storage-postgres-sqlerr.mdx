@@ -12,7 +12,7 @@ Future releases may add new error codes and refine how underlying database error
 ## Types
 
 ### Code
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/sqlerr/sqlerr.go#L17" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/sqlerr/sqlerr.go#L17" />
 
 ```go
 type Code string
@@ -81,7 +81,7 @@ const (
 ```
 
 #### MapCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/sqlerr/sqlerr.go#L78" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/sqlerr/sqlerr.go#L78" />
 
 ```go
 func MapCode(code string) Code
@@ -90,7 +90,7 @@ func MapCode(code string) Code
 MapCode maps an underlying database error's SQLSTATE to a Code.
 
 ### Severity
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/sqlerr/sqlerr.go#L113" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/sqlerr/sqlerr.go#L113" />
 
 ```go
 type Severity string
@@ -112,7 +112,7 @@ const (
 ```
 
 #### MapSeverity
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/postgres/sqlerr/sqlerr.go#L130" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/sqlerr/sqlerr.go#L130" />
 
 ```go
 func MapSeverity(severity string) Severity

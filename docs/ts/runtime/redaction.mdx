@@ -7,7 +7,7 @@ toc: true
 
 <!-- symbol-start: Redactor -->
 ### Redactor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L121" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L121" />
 
 Applies the service's deployed policy to copies, without emitting telemetry.
 
@@ -24,7 +24,7 @@ Applies the service's deployed policy to copies, without emitting telemetry.
 #### Methods
 
 ##### grpc()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L157" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L157" />
 
 ```ts
 grpc(descriptor): {
@@ -77,7 +77,7 @@ grpc(descriptor): {
 [`SafeGrpcResponse`](#safegrpcresponse)
 
 ##### http()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L122" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L122" />
 
 ```ts
 http(method, pathAndQuery): {
@@ -144,7 +144,7 @@ http(method, pathAndQuery): {
 [`SafeHttpExchange`](#safehttpexchange)
 
 ##### topic()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L199" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L199" />
 
 ```ts
 topic(name): {
@@ -203,7 +203,7 @@ Redact a publish payload using the topic's deployed policy.
 
 <!-- symbol-start: GrpcRequest -->
 ### GrpcRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L35" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L35" />
 
 #### Extended by
 
@@ -225,7 +225,7 @@ Redact a publish payload using the topic's deployed policy.
 
 <!-- symbol-start: GrpcResponse -->
 ### GrpcResponse
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L40" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L40" />
 
 #### Extends
 
@@ -259,7 +259,7 @@ Redact a publish payload using the topic's deployed policy.
 
 <!-- symbol-start: HttpExchange -->
 ### HttpExchange
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L25" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L25" />
 
 #### Properties
 
@@ -277,7 +277,7 @@ Redact a publish payload using the topic's deployed policy.
 
 <!-- symbol-start: RequestUrl -->
 ### RequestUrl
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L8" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L8" />
 
 #### Properties
 
@@ -303,7 +303,7 @@ Safe query without the leading question mark.
 
 <!-- symbol-start: SafeGrpcRequest -->
 ### SafeGrpcRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L44" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L44" />
 
 #### Extended by
 
@@ -325,7 +325,7 @@ Safe query without the leading question mark.
 
 <!-- symbol-start: SafeGrpcResponse -->
 ### SafeGrpcResponse
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L49" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L49" />
 
 #### Extends
 
@@ -359,7 +359,7 @@ Safe query without the leading question mark.
 
 <!-- symbol-start: SafeHttpExchange -->
 ### SafeHttpExchange
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L30" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L30" />
 
 #### Properties
 
@@ -377,7 +377,7 @@ Safe query without the leading question mark.
 
 <!-- symbol-start: Headers -->
 ### Headers
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L6" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L6" />
 
 `type Headers = Iterable<readonly [string, string]>`
 
@@ -389,7 +389,7 @@ HTTP headers or gRPC metadata in wire form. gRPC binary values use base64.
 
 <!-- symbol-start: Payload -->
 ### Payload
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L16" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L16" />
 
 ```ts
 type Payload = 
@@ -413,7 +413,7 @@ type Payload =
 
 <!-- symbol-start: redactor() -->
 ### redactor()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/redaction/mod.ts#L224" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/redaction/mod.ts#L224" />
 
 `function redactor(): Redactor`
 

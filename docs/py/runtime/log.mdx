@@ -63,7 +63,7 @@ structured logs. Global OpenTelemetry logger providers are left unchanged.
 ## Classes
 
 ### StructuredLogHandler
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_console.py#L27" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/logs/_console.py#L27" />
 
 ```python
 class StructuredLogHandler(logging.StreamHandler):
@@ -114,7 +114,7 @@ Custom logging formatters are ignored.
 ## Functions
 
 ### critical
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_api.py#L167" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/logs/_api.py#L167" />
 
 ```python
 def critical(message: str, /, **fields: Any) -> None
@@ -128,7 +128,7 @@ Log a critical error with structured fields.
 - `**fields` (`Any`): Structured attributes.
 
 ### debug
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_api.py#L127" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/logs/_api.py#L127" />
 
 ```python
 def debug(message: str, /, **fields: Any) -> None
@@ -142,7 +142,7 @@ Log a debug message with structured fields.
 - `**fields` (`Any`): Structured attributes.
 
 ### error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_api.py#L157" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/logs/_api.py#L157" />
 
 ```python
 def error(message: str, /, **fields: Any) -> None
@@ -156,7 +156,7 @@ Log an error with structured fields.
 - `**fields` (`Any`): Structured attributes.
 
 ### exception
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_api.py#L177" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/logs/_api.py#L177" />
 
 ```python
 def exception(message: str, /, **fields: Any) -> None
@@ -170,7 +170,7 @@ Log an error with the active exception and structured fields.
 - `**fields` (`Any`): Structured attributes.
 
 ### info
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_api.py#L137" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/logs/_api.py#L137" />
 
 ```python
 def info(message: str, /, **fields: Any) -> None
@@ -184,7 +184,7 @@ Log an informational message with structured fields.
 - `**fields` (`Any`): Structured attributes.
 
 ### warning
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/logs/_api.py#L147" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/logs/_api.py#L147" />
 
 ```python
 def warning(message: str, /, **fields: Any) -> None

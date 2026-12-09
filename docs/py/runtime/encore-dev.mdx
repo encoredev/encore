@@ -42,7 +42,7 @@ subscriptions.
 ## Classes
 
 ### Sensitive
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/_schema.py#L4" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/_schema.py#L4" />
 
 ```python
 class Sensitive
@@ -53,7 +53,7 @@ Mark a value for redaction with `Annotated[T, Sensitive()]`.
 ## Exceptions
 
 ### EncoreError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/internal/runtime.py#L25" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/internal/runtime.py#L25" />
 
 ```python
 class EncoreError(RuntimeError)
@@ -62,7 +62,7 @@ class EncoreError(RuntimeError)
 ## Functions
 
 ### listen_addr
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/_run.py#L25" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/_run.py#L25" />
 
 ```python
 def listen_addr() -> str
@@ -74,7 +74,7 @@ Reads `ENCORE_LISTEN_ADDR` when set by Encore, otherwise `0.0.0.0:PORT`
 (defaulting `PORT` to `8000`).
 
 ### run
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/_run.py#L37" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/_run.py#L37" />
 
 ```python
 def run(
@@ -166,7 +166,7 @@ providers unchanged.
 - `OSError`: If the listen address cannot be bound.
 
 ### start
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/internal/startup.py#L13" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/internal/startup.py#L13" />
 
 ```python
 async def start(
@@ -227,7 +227,7 @@ dispatched to handlers until explicitly delivered with
 - `subscriptions` (`bool`): Whether to start registered Pub/Sub subscriptions.
 
 ### version
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/internal/runtime.py#L209" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/internal/runtime.py#L209" />
 
 ```python
 def version() -> str

@@ -37,7 +37,7 @@ precedence until detached.
 ## Structs
 
 ### Tracer
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_telemetry/src/pipeline.rs#L394" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_telemetry/src/pipeline.rs#L394" />
 
 ```rust
 pub struct Tracer { /* private fields */ }
@@ -94,7 +94,7 @@ A new trace with the chosen sampled bit, ignoring head rules.
 A valid parent still supplies its context and flags.
 
 ### TracerProvider
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry.rs#L50" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry.rs#L50" />
 
 ```rust
 pub struct TracerProvider(/* private field */);
@@ -107,7 +107,7 @@ into the runtime's telemetry pipeline. Cheap to clone.
 Implements `Clone`, `Debug`, `TracerProvider`.
 
 ### Propagator
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry.rs#L90" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry.rs#L90" />
 
 ```rust
 pub struct Propagator { /* private fields */ }
@@ -128,7 +128,7 @@ Implements `Clone`, `Copy`, `Debug`, `Default`, `TextMapPropagator`.
 ## Functions
 
 ### tracer_provider
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry.rs#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry.rs#L61" />
 
 ```rust
 pub fn tracer_provider() -> TracerProvider
@@ -137,7 +137,7 @@ pub fn tracer_provider() -> TracerProvider
 Encore's tracer provider.
 
 ### tracer
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry.rs#L67" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry.rs#L67" />
 
 ```rust
 pub fn tracer(name: impl Into<std::borrow::Cow<'static, str>>) -> Tracer
@@ -147,7 +147,7 @@ A [`Tracer`](#tracer) recording into Encore's pipeline with instrumentation scop
 `name`.
 
 ### parse_traceparent
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry.rs#L73" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry.rs#L73" />
 
 ```rust
 pub fn parse_traceparent(
@@ -160,7 +160,7 @@ Parses a W3C `traceparent` header value and an optional `tracestate` into
 a remote span context. `None` for malformed input.
 
 ### propagator
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry.rs#L97" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry.rs#L97" />
 
 ```rust
 pub fn propagator() -> Propagator

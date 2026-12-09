@@ -26,7 +26,7 @@ std::process::exit(encore::shutdown::drained().await.code());
 ## Enums
 
 ### ShutdownResult
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/shutdown.rs#L47" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/shutdown.rs#L47" />
 
 ```rust
 #[must_use]
@@ -60,7 +60,7 @@ The process exit code: 0 for `Self::Success`, else 1.
 ## Functions
 
 ### watch_signals
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/shutdown.rs#L49" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/shutdown.rs#L49" />
 
 ```rust
 pub fn watch_signals()
@@ -74,7 +74,7 @@ own server instead of using [`crate::run`](/rs/runtime/encore-dev#run). Subseque
 and no watchers are installed in test environments.
 
 ### begin
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/shutdown.rs#L58" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/shutdown.rs#L58" />
 
 ```rust
 pub fn begin(cooperative: bool)
@@ -86,7 +86,7 @@ When `cooperative` is `true`, Encore waits for [`drained`](#drained) / [`finish`
 before closing infrastructure (up to the shutdown deadline).
 
 ### signal
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/shutdown.rs#L72" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/shutdown.rs#L72" />
 
 ```rust
 pub fn signal() -> impl Future<Output = ()> + Send + 'static
@@ -99,7 +99,7 @@ cleanup until [`drained`](#drained) / [`finish`](#finish) is awaited or the shut
 passes.
 
 ### finish
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/shutdown.rs#L92" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/shutdown.rs#L92" />
 
 ```rust
 pub async fn finish() -> ShutdownResult
@@ -111,7 +111,7 @@ yet) and waits for Encore's cleanup to complete.
 Equivalent to [`drained`](#drained).
 
 ### drained
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/shutdown.rs#L102" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/shutdown.rs#L102" />
 
 ```rust
 pub async fn drained() -> ShutdownResult

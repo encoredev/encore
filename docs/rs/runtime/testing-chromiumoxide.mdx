@@ -54,7 +54,7 @@ async fn pays_from_the_browser() -> Result<(), Box<dyn std::error::Error>> {
 ## Structs
 
 ### Browser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/chromiumoxide.rs#L65" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/chromiumoxide.rs#L65" />
 
 ```rust
 pub struct Browser { /* private fields */ }
@@ -124,7 +124,7 @@ Returns the underlying [`system::Browser`](/rs/runtime/testing-system#browser) h
 ## Functions
 
 ### connect
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/chromiumoxide.rs#L77" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/chromiumoxide.rs#L77" />
 
 ```rust
 pub async fn connect() -> Result<Browser, crate::error::Error>
@@ -137,7 +137,7 @@ Spawns a background task on the current Tokio runtime to drive the DevTools
 connection; the task stops when [`Browser`](#browser) is dropped or when the test ends.
 
 ### connect_with
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/chromiumoxide.rs#L83" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/chromiumoxide.rs#L83" />
 
 ```rust
 pub async fn connect_with(

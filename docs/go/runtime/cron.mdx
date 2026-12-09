@@ -10,7 +10,7 @@ For more information, see [https://encore.dev/docs/develop/cron-jobs](https://en
 ## Constants
 
 ### IdempotencyKeyHeader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/cron/cron.go#L64" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/cron/cron.go#L64" />
 
 ```go
 const IdempotencyKeyHeader = "X-Encore-Cron-Execution"
@@ -19,7 +19,7 @@ const IdempotencyKeyHeader = "X-Encore-Cron-Execution"
 IdempotencyKeyHeader is the HTTP header carrying a run's idempotency key. The key stays the same across retries of the same cron execution.
 
 ### TriggerHeader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/cron/cron.go#L68" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/cron/cron.go#L68" />
 
 ```go
 const TriggerHeader = "X-Encore-Cron-Trigger"
@@ -30,7 +30,7 @@ TriggerHeader is the HTTP header indicating why a cron job ran: "scheduled" for 
 ## Types
 
 ### Duration
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/cron/cron.go#L140" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/cron/cron.go#L140" />
 
 ```go
 type Duration int64
@@ -50,7 +50,7 @@ const (
 ```
 
 ### Job
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/cron/cron.go#L125" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/cron/cron.go#L125" />
 
 ```go
 type Job struct {
@@ -68,7 +68,7 @@ type Job struct {
 Job represents a declared cron job and exposes its configuration at runtime.
 
 #### NewJob
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/cron/cron.go#L51" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/cron/cron.go#L51" />
 
 ```go
 func NewJob(id string, jobConfig JobConfig) *Job
@@ -109,7 +109,7 @@ func sendWelcomeEmail(w http.ResponseWriter, r *http.Request) {
 [TriggerHeader](#triggerheader) indicates why the run occurred ("scheduled" or "manual"). Gateways strip both headers from external client requests so only Encore can set them.
 
 ### JobConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/cron/cron.go#L74" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/cron/cron.go#L74" />
 
 ```go
 type JobConfig struct {
@@ -156,7 +156,7 @@ JobConfig configures a cron job.
 All fields in JobConfig must be constant literals, because Encore parses them statically rather than evaluating them at runtime.
 
 ### RunIn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/cron/cron.go#L117" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/cron/cron.go#L117" />
 
 ```go
 type RunIn struct {
