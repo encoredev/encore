@@ -172,8 +172,7 @@ After every upload succeeds, `latest-v2/COMMIT` is updated with the source SHA.
 Consumers should read that pointer once, then fetch artifacts from that SHA's
 folder. These builds do not publish numbered releases or deploy packages.
 
-Encore v2 is the `main` branch of encoredev/encore (`sync-v2.yml` keeps a `v2`
-branch at it for tooling that still checks out `v2`). Encore v1 is the `v1`
+Encore v2 is the `main` branch of encoredev/encore. Encore v1 is the `v1`
 branch, with workflows of its own, among them `latest-release.yml`, which
 uploads v1's rolling builds from the `latest` environment. The upload job here
 runs in the `latest-v2` environment instead: configure it to allow only `main`,
