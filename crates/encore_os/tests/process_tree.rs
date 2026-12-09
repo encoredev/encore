@@ -211,8 +211,7 @@ async fn a_tree_asked_through_its_stop_event_breaks_the_rest_once_it_is_gone() {
 }
 
 /// A child of a process with no console has one of its own, which Windows
-/// sends Ctrl-Break on through the helper: as the daemon's services, the
-/// daemon running in the background, that don't listen for their stop event.
+/// sends Ctrl-Break on through the helper.
 #[cfg(windows)]
 #[tokio::test]
 async fn terminate_lets_a_child_of_a_process_without_a_console_stop_gracefully() {
@@ -227,7 +226,9 @@ async fn terminate_lets_a_child_of_a_process_without_a_console_stop_gracefully()
         owner
             .env("ENCORE_PROCESS_FIXTURE_CHILD", role)
             .stderr(std::fs::File::create(dir.path().join("owner.err")).unwrap());
-        let mut owner = encore_os::process::spawn_detached(owner).unwrap();
+        use std::os::windows::process::CommandExt;
+        owner.creation_flags(windows_sys::Win32::System::Threading::DETACHED_PROCESS);
+        let mut owner = owner.spawn().unwrap();
         let status = tokio::task::spawn_blocking(move || owner.wait())
             .await
             .unwrap()
@@ -527,7 +528,7 @@ async fn process_fixture() {
             tokio::time::sleep(Duration::from_millis(500)).await;
             std::fs::write(root.join("stopped"), "").unwrap();
         }
-        // As the daemon, running in the background with no console.
+        // Exercise the helper path for a parent launched without a console.
         #[cfg(windows)]
         "detached-owner" => {
             set_ctrl_break_helper();

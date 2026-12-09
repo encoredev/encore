@@ -23,7 +23,7 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    INFINITE, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME, TerminateProcess,
+    CREATE_NO_WINDOW, INFINITE, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME, TerminateProcess,
     WaitForSingleObject,
 };
 
@@ -467,7 +467,10 @@ pub(super) fn spawn_detached(mut command: Command) -> io::Result<Child> {
             unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
         }
     }
-    command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    // Give ordinary descendants (such as initdb) a windowless console to
+    // inherit. DETACHED_PROCESS would leave the daemon without a console,
+    // so Windows would allocate one with a window for each such child.
+    command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     command.spawn()
 }
 

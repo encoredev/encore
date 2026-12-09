@@ -49,8 +49,8 @@ pub struct SupervisedChild {
 ///
 /// On Windows this replaces creation flags with CREATE_SUSPENDED and
 /// CREATE_NEW_PROCESS_GROUP (for [`SupervisedChild::terminate_tree`]), and
-/// CREATE_NO_WINDOW when this process has no console (so that a detached
-/// daemon's children open no console windows), sets the child's stop event in
+/// CREATE_NO_WINDOW when this process has no console (so the child opens
+/// no console window), sets the child's stop event in
 /// its environment ([`crate::signal::STOP_EVENT_ENV`]), assigns the child to
 /// its job, then resumes it. Setup failure kills and waits for the suspended child.
 /// Existing parent job restrictions remain in effect.
@@ -223,8 +223,8 @@ pub fn send_ctrl_break(group: u32, consoles: &[u32]) -> io::Result<()> {
 
 /// Spawns a child detached from the caller's controlling terminal.
 ///
-/// On Unix the child starts a new session. On Windows it starts without
-/// inheriting the parent's console, in a new process group. This does not
+/// On Unix the child starts a new session. On Windows a console program starts in a new
+/// process group with its own windowless console that its children can inherit. This does not
 /// remove Windows Job Object restrictions imposed by the parent environment.
 ///
 /// Configure arguments, environment, working directory, and standard streams

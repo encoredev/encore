@@ -11,10 +11,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// starts: suspended until it is in its job; leading a process group of its
 /// own, what Ctrl-Break can be sent to, so that it can be asked to stop; and,
 /// when this process has no console (`has_console`), with a console of its
-/// own that has no window. A console program started by a process without a console, as the daemon is
-/// (it runs detached), is otherwise given a new console, and a window opens
-/// for each service, build and dev server. A process with a console shares it
-/// with the child, as before.
+/// own that has no window. Otherwise the child shares the parent's console.
 pub(super) fn supervised(has_console: bool) -> u32 {
     let flags = CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP;
     if has_console {
@@ -31,12 +28,12 @@ mod tests {
     #[test]
     fn a_supervised_child_leads_a_group_and_opens_no_window() {
         // Each in a group of its own, which Ctrl-Break can be sent to.
-        // The daemon, which runs detached: no window for each service and build.
+        // A parent without a console.
         assert_eq!(
             supervised(false),
             CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
         );
-        // `encore daemon -f` in a terminal: the children share its console.
+        // A parent with a console, including a windowless one.
         assert_eq!(
             supervised(true),
             CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP
