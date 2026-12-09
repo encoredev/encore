@@ -44,9 +44,9 @@ import (
 	"unicode"
 )
 
-// sourceURL is where a symbol's source links point: the v2 branch, which the
-// docs site fetches the pages from.
-const sourceURL = "https://github.com/encoredev/encore/blob/v2/"
+// sourceURL is where a symbol's source links point: main, Encore v2's
+// upstream, which the docs site fetches the pages from.
+const sourceURL = "https://github.com/encoredev/encore/blob/main/"
 
 // A module the reference documents.
 type module struct {

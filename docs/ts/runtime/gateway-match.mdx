@@ -26,7 +26,7 @@ const either = match.service("billing", "orders").or(match.route("GET", "/users/
 
 <!-- symbol-start: Cond -->
 ### Cond
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L68" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L68" />
 
 A value condition for [header](#header), [query](#query), or [cookie](#cookie).
 When a field appears multiple times, any condition other than [absent](#absent)
@@ -36,7 +36,7 @@ functions in this module.
 #### Methods
 
 ##### toJSON()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L78" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L78" />
 
 `toJSON(): Expr`
 
@@ -52,7 +52,7 @@ Serializes the condition to the gateway core's JSON format.
 
 <!-- symbol-start: Matcher -->
 ### Matcher
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L32" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L32" />
 
 A predicate over incoming requests (by service, route, method, path,
 headers, query parameters, or cookies). Construct matchers using the
@@ -61,7 +61,7 @@ functions in this module.
 #### Methods
 
 ##### and()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L42" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L42" />
 
 `and(other): Matcher`
 
@@ -78,7 +78,7 @@ Matches requests that satisfy both this matcher and `other`.
 [`Matcher`](#matcher)
 
 ##### not()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L52" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L52" />
 
 `not(): Matcher`
 
@@ -89,7 +89,7 @@ Matches requests that do not satisfy this matcher.
 [`Matcher`](#matcher)
 
 ##### or()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L47" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L47" />
 
 `or(other): Matcher`
 
@@ -106,7 +106,7 @@ Matches requests that satisfy either this matcher or `other`.
 [`Matcher`](#matcher)
 
 ##### toJSON()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L57" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L57" />
 
 `toJSON(): Expr`
 
@@ -122,7 +122,7 @@ Serializes the matcher to the gateway core's JSON format.
 
 <!-- symbol-start: absent() -->
 ### absent()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L226" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L226" />
 
 `function absent(): Cond`
 
@@ -138,7 +138,7 @@ Matches when the field is absent.
 
 <!-- symbol-start: allOf() -->
 ### allOf()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L114" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L114" />
 
 `function allOf(...ms): Matcher`
 
@@ -160,7 +160,7 @@ Matches requests that satisfy every matcher in `ms` (matches all requests when e
 
 <!-- symbol-start: anyOf() -->
 ### anyOf()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L119" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L119" />
 
 `function anyOf(...ms): Matcher`
 
@@ -182,7 +182,7 @@ Matches requests that satisfy at least one matcher in `ms` (matches no requests 
 
 <!-- symbol-start: cookie() -->
 ### cookie()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L216" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L216" />
 
 `function cookie(name, cond?): Matcher`
 
@@ -210,7 +210,7 @@ sent.
 
 <!-- symbol-start: equals() -->
 ### equals()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L231" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L231" />
 
 `function equals(value): Cond`
 
@@ -232,7 +232,7 @@ Matches when the field equals `value`.
 
 <!-- symbol-start: header() -->
 ### header()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L198" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L198" />
 
 `function header(name, cond?): Matcher`
 
@@ -260,7 +260,7 @@ sent.
 
 <!-- symbol-start: method() -->
 ### method()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L151" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L151" />
 
 `function method(...methods): Matcher`
 
@@ -284,7 +284,7 @@ Matches requests using any of the given HTTP `methods` (e.g. `"POST"`).
 
 <!-- symbol-start: not() -->
 ### not()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L124" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L124" />
 
 `function not(m): Matcher`
 
@@ -306,7 +306,7 @@ Matches requests that do not satisfy `m` (equivalent to `m.not()`).
 
 <!-- symbol-start: oneOf() -->
 ### oneOf()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L241" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L241" />
 
 `function oneOf(...values): Cond`
 
@@ -328,7 +328,7 @@ Matches when the field equals one of `values`.
 
 <!-- symbol-start: path() -->
 ### path()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L160" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L160" />
 
 `function path(path): Matcher`
 
@@ -352,7 +352,7 @@ matches them, each segment percent-decoded (`/a%3Ab` is `/a:b`), so write
 
 <!-- symbol-start: pathGlob() -->
 ### pathGlob()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L181" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L181" />
 
 `function pathGlob(glob): Matcher`
 
@@ -378,7 +378,7 @@ write `glob` decoded too.
 
 <!-- symbol-start: pathPrefix() -->
 ### pathPrefix()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L170" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L170" />
 
 `function pathPrefix(prefix): Matcher`
 
@@ -403,7 +403,7 @@ percent-decoded, so write `prefix` decoded too.
 
 <!-- symbol-start: prefix() -->
 ### prefix()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L236" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L236" />
 
 `function prefix(prefix): Cond`
 
@@ -425,7 +425,7 @@ Matches when the field starts with `prefix` (e.g. `"Bearer "`).
 
 <!-- symbol-start: present() -->
 ### present()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L221" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L221" />
 
 `function present(): Cond`
 
@@ -441,7 +441,7 @@ Matches when the field is present.
 
 <!-- symbol-start: query() -->
 ### query()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L207" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L207" />
 
 `function query(name, cond?): Matcher`
 
@@ -469,7 +469,7 @@ are percent-decoded before comparison.
 
 <!-- symbol-start: regex() -->
 ### regex()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L250" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L250" />
 
 `function regex(pattern): Cond`
 
@@ -493,7 +493,7 @@ invalid pattern causes `serve` to reject.
 
 <!-- symbol-start: route() -->
 ### route()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L140" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L140" />
 
 `function route(method, template): Matcher`
 
@@ -523,7 +523,7 @@ as for `method()`.
 
 <!-- symbol-start: service() -->
 ### service()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/gateway/match.ts#L129" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/gateway/match.ts#L129" />
 
 `function service(...services): Matcher`
 

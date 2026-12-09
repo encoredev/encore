@@ -80,7 +80,7 @@ std::thread::spawn(move || {
 ## Structs
 
 ### Fixture
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/fixture.rs#L56" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/fixture.rs#L56" />
 
 ```rust
 pub struct Fixture { /* private fields */ }
@@ -167,7 +167,7 @@ Must be called before the test accesses any resource; calling `load`
 after a resource has already been used returns an error.
 
 ### TestScope
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L308" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L308" />
 
 ```rust
 pub struct TestScope { /* private fields */ }
@@ -208,7 +208,7 @@ the crate, such as `tests::creates_a_user`), or `None` if the test has
 only been observed on worker threads so far.
 
 ### ScopeGuard
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L341" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L341" />
 
 ```rust
 pub struct ScopeGuard<'a> { /* private fields */ }
@@ -221,7 +221,7 @@ Implements `Drop`.
 ## Functions
 
 ### without_fixture
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/fixture.rs#L188" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/fixture.rs#L188" />
 
 ```rust
 pub fn without_fixture() -> Result<(), crate::error::Error>
@@ -234,7 +234,7 @@ Like [`Fixture::load`](#fixtureload), this must be called before the test access
 resource.
 
 ### current
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L98" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L98" />
 
 ```rust
 pub fn current() -> Result<TestScope, crate::error::Error>
@@ -246,7 +246,7 @@ Fails outside `encore test` or on a thread that Encore cannot associate with
 a test. See the [module documentation](/rs/runtime/testing).
 
 ### published
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L121" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L121" />
 
 ```rust
 pub fn published<T, E: crate::pubsub::Encoding<T>, O>(
@@ -269,7 +269,7 @@ send_welcome(published[0].clone()).await?;
 ```
 
 ### deliver
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L160" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L160" />
 
 ```rust
 pub async fn deliver<T: Send + 'static>(
@@ -298,7 +298,7 @@ assert_eq!(encore::testing::deliver(&SEND_WELCOME).await?, 1);
 ```
 
 ### set_secret
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L189" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L189" />
 
 ```rust
 pub fn set_secret<T: secrets::SecretValue>(
@@ -319,7 +319,7 @@ assert_eq!(*API_KEY.value(), "test-key");
 ```
 
 ### set_config
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/mod.rs#L230" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L230" />
 
 ```rust
 pub fn set_config<T: config::ConfigType>(
@@ -350,7 +350,7 @@ assert_eq!(CHECKOUT.get().max_items, 2);
 ## Type Aliases
 
 ### SetupFn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/fixture.rs#L16" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/fixture.rs#L16" />
 
 ```rust
 pub type SetupFn = fn() -> std::pin::Pin<Box<dyn Future<Output = Result<(), crate::error::Error>> + Send>>;

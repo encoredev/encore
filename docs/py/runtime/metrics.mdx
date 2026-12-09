@@ -142,7 +142,7 @@ Encore leaves the global meter and logger providers unchanged, including in
 ## Classes
 
 ### Counter
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L349" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/metrics/_metrics.py#L349" />
 
 ```python
 class Counter(_Counter, _Named):
@@ -228,7 +228,7 @@ the declaration's unit, description, and bucket boundaries, and uses
 - `name` (`str`): The declared metric name as a string literal.
 
 ### CounterGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L377" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/metrics/_metrics.py#L377" />
 
 ```python
 class CounterGroup(_Group[_L, Counter], _Named):
@@ -289,7 +289,7 @@ the declaration's unit, description, and bucket boundaries, and uses
 - `name` (`str`): The declared metric name as a string literal.
 
 ### Gauge
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L363" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/metrics/_metrics.py#L363" />
 
 ```python
 class Gauge(_Gauge, _Named):
@@ -365,7 +365,7 @@ the declaration's unit, description, and bucket boundaries, and uses
 - `name` (`str`): The declared metric name as a string literal.
 
 ### GaugeGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L389" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/metrics/_metrics.py#L389" />
 
 ```python
 class GaugeGroup(_Group[_L, Gauge], _Named):
@@ -426,7 +426,7 @@ the declaration's unit, description, and bucket boundaries, and uses
 - `name` (`str`): The declared metric name as a string literal.
 
 ### Histogram
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L370" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/metrics/_metrics.py#L370" />
 
 ```python
 class Histogram(_Histogram, _Named):
@@ -505,7 +505,7 @@ the declaration's unit, description, and bucket boundaries, and uses
 - `name` (`str`): The declared metric name as a string literal.
 
 ### HistogramGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L395" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/metrics/_metrics.py#L395" />
 
 ```python
 class HistogramGroup(_HistogramGroup[_L, Histogram], _Named):
@@ -567,7 +567,7 @@ the declaration's unit, description, and bucket boundaries, and uses
 - `name` (`str`): The declared metric name as a string literal.
 
 ### MeterProvider
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_provider.py#L216" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/metrics/_provider.py#L216" />
 
 ```python
 class MeterProvider(metrics.MeterProvider):
@@ -593,7 +593,7 @@ def get_meter(
 ```
 
 ### UpDownCounter
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L356" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/metrics/_metrics.py#L356" />
 
 ```python
 class UpDownCounter(_UpDownCounter, _Named):
@@ -685,7 +685,7 @@ the declaration's unit, description, and bucket boundaries, and uses
 - `name` (`str`): The declared metric name as a string literal.
 
 ### UpDownCounterGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_metrics.py#L383" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/metrics/_metrics.py#L383" />
 
 ```python
 class UpDownCounterGroup(_Group[_L, UpDownCounter], _Named):
@@ -748,7 +748,7 @@ the declaration's unit, description, and bucket boundaries, and uses
 ## Functions
 
 ### meter_provider
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/metrics/_provider.py#L273" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/metrics/_provider.py#L273" />
 
 ```python
 def meter_provider() -> MeterProvider

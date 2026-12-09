@@ -144,7 +144,7 @@ async fn record(name: &str) -> Result<(), encore::Error> {
 ## Structs
 
 ### Row
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/row.rs#L18" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/row.rs#L18" />
 
 ```rust
 pub struct Row(/* private field */);
@@ -212,7 +212,7 @@ where
 Like [`Row::get`](#rowget), but returns an error rather than panicking.
 
 ### RowStream
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/row.rs#L97" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/row.rs#L97" />
 
 ```rust
 pub struct RowStream { /* private fields */ }
@@ -248,7 +248,7 @@ The number of rows affected by the statement. `None` until the stream
 has been read to its end.
 
 ### Statement
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/row.rs#L149" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/row.rs#L149" />
 
 ```rust
 pub struct Statement { /* private fields */ }
@@ -279,7 +279,7 @@ pub fn columns(&self) -> &[Column]
 Information about the columns returned when the statement is queried.
 
 ### DatabaseError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/postgres/error.rs#L135" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/postgres/error.rs#L135" />
 
 ```rust
 pub struct DatabaseError {
@@ -419,7 +419,7 @@ pub fn constraint_name(&self) -> Option<&str>
 The constraint the error is about; an index counts as one.
 
 ### ErrorDetails
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/postgres/error.rs#L153" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/postgres/error.rs#L153" />
 
 ```rust
 pub struct ErrorDetails {
@@ -468,7 +468,7 @@ The data type the error is about.
 The constraint the error is about; an index counts as one.
 
 ### Database
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L163" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L163" />
 
 ```rust
 pub struct Database { /* private fields */ }
@@ -799,7 +799,7 @@ The statements, separated by semicolons, take no parameters:
 never build the query from untrusted input.
 
 ### DatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L426" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L426" />
 
 ```rust
 pub struct DatabaseRef { /* private fields */ }
@@ -1014,7 +1014,7 @@ The statements, separated by semicolons, take no parameters:
 never build the query from untrusted input.
 
 ### Connection
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L471" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L471" />
 
 ```rust
 pub struct Connection { /* private fields */ }
@@ -1259,7 +1259,7 @@ Executes a `COPY TO STDOUT` statement, returning a stream of
 the resulting data.
 
 ### Transaction
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L516" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L516" />
 
 ```rust
 pub struct Transaction<'c> { /* private fields */ }
@@ -1483,7 +1483,7 @@ Executes a `COPY TO STDOUT` statement, returning a stream of
 the resulting data.
 
 ### TransactionBuilder
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L562" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L562" />
 
 ```rust
 pub struct TransactionBuilder<'a> { /* private fields */ }
@@ -1533,7 +1533,7 @@ read-only, and `read_only(false)` is an `InvalidArgument` error.
 ## Enums
 
 ### ErrorCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/postgres/error.rs#L21" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/postgres/error.rs#L21" />
 
 ```rust
 #[non_exhaustive]
@@ -1648,7 +1648,7 @@ the table. See
 [https://www.postgresql.org/docs/current/errcodes-appendix.html](https://www.postgresql.org/docs/current/errcodes-appendix.html).
 
 ### Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L1477" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L1477" />
 
 ```rust
 #[non_exhaustive]
@@ -1697,7 +1697,7 @@ for the other kinds.
 ## Traits
 
 ### RowIndex
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/row.rs#L84" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/row.rs#L84" />
 
 ```rust
 pub trait RowIndex: tokio_postgres::row::RowIndex {}
@@ -1707,7 +1707,7 @@ A sealed trait for types that can index into a [`Row`](#row): `usize` (zero-base
 column position) or `&str` (column name).
 
 ### ToStatement
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/row.rs#L173" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/row.rs#L173" />
 
 ```rust
 pub trait ToStatement: sealed::Sealed + Sync {}
@@ -1717,7 +1717,7 @@ A sealed trait for values accepted as a query: a SQL string (`str`,
 `String`) or a prepared [`Statement`](#statement).
 
 ### Queryable
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/mod.rs#L1060" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L1060" />
 
 ```rust
 pub trait Queryable: Send + Sync {

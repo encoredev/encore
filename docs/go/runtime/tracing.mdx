@@ -43,7 +43,7 @@ Native and OpenTelemetry spans share the same context and can nest in either dir
 ## Functions
 
 ### Middleware
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/http.go#L54" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/http.go#L54" />
 
 ```go
 func Middleware(next http.Handler) http.Handler
@@ -64,7 +64,7 @@ For optional ResponseWriter capabilities (Flush, Hijack, deadlines, etc.), use [
 Middleware does not install OpenTelemetry globals. Do not wrap a handler in both Middleware and another server tracing middleware such as otelhttp.
 
 ### Propagator
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/provider.go#L50" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/provider.go#L50" />
 
 ```go
 func Propagator() propagation.TextMapPropagator
@@ -79,7 +79,7 @@ otel.SetTextMapPropagator(tracing.Propagator())
 On injection, Propagator writes only W3C Trace Context so outgoing calls to third parties never leak internal Request Context headers. Outgoing Request Context propagation to Encore services is handled by sdk.encore.dev/v2/clients.Transport.
 
 ### SetRoute
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/http.go#L70" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/http.go#L70" />
 
 ```go
 func SetRoute(ctx context.Context, route string)
@@ -90,7 +90,7 @@ SetRoute names the span of the request ctx belongs to after route, a fixed route
 ## Types
 
 ### Attribute
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L56" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/native.go#L56" />
 
 ```go
 type Attribute struct {
@@ -101,7 +101,7 @@ type Attribute struct {
 Attribute is a typed span attribute. Its zero value is ignored.
 
 #### Bool
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L62" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/native.go#L62" />
 
 ```go
 func Bool(key string, value bool) Attribute
@@ -110,7 +110,7 @@ func Bool(key string, value bool) Attribute
 Bool returns a boolean attribute.
 
 #### Float64
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L71" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/native.go#L71" />
 
 ```go
 func Float64(key string, value float64) Attribute
@@ -119,7 +119,7 @@ func Float64(key string, value float64) Attribute
 Float64 returns a floating-point attribute.
 
 #### Int
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L65" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/native.go#L65" />
 
 ```go
 func Int(key string, value int) Attribute
@@ -128,7 +128,7 @@ func Int(key string, value int) Attribute
 Int returns an integer attribute.
 
 #### Int64
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L68" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/native.go#L68" />
 
 ```go
 func Int64(key string, value int64) Attribute
@@ -137,7 +137,7 @@ func Int64(key string, value int64) Attribute
 Int64 returns a 64-bit integer attribute.
 
 #### String
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L59" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/native.go#L59" />
 
 ```go
 func String(key, value string) Attribute
@@ -146,7 +146,7 @@ func String(key, value string) Attribute
 String returns a string attribute.
 
 ### Provider
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/provider.go#L56" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/provider.go#L56" />
 
 ```go
 type Provider struct {
@@ -160,7 +160,7 @@ type Provider struct {
 Provider implements [trace.TracerProvider](https://pkg.go.dev/go.opentelemetry.io/otel/trace#TracerProvider) on top of the Encore runtime's telemetry pipeline, which assigns trace/span IDs and timestamps.
 
 #### TracerProvider
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/provider.go#L25" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/provider.go#L25" />
 
 ```go
 func TracerProvider() *Provider
@@ -169,7 +169,7 @@ func TracerProvider() *Provider
 TracerProvider returns Encore's OpenTelemetry TracerProvider, which records spans into the Encore runtime's telemetry pipeline. sdk.encore.dev/v2.Run and sdk.encore.dev/v2.Start register it as OpenTelemetry's global one when the app has registered none, so OpenTelemetry spans are exported alongside Encore spans. An app that opts out of that passes it to instrumentation libraries or registers it itself with otel.SetTracerProvider.
 
 #### Provider.Tracer
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/provider.go#L76" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/provider.go#L76" />
 
 ```go
 func (p *Provider) Tracer(name string, opts ...trace.TracerOption) trace.Tracer
@@ -178,7 +178,7 @@ func (p *Provider) Tracer(name string, opts ...trace.TracerOption) trace.Tracer
 Tracer returns a [trace.Tracer](https://pkg.go.dev/go.opentelemetry.io/otel/trace#Tracer) for the given instrumentation scope name and version, reusing the same instance for identical scopes.
 
 ### Span
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L23" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/native.go#L23" />
 
 ```go
 type Span struct {
@@ -189,7 +189,7 @@ type Span struct {
 Span records an operation in Encore's telemetry pipeline. Its zero value records nothing. Methods are safe for concurrent use.
 
 #### Start
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L16" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/native.go#L16" />
 
 ```go
 func Start(ctx context.Context, name string) (context.Context, *Span)
@@ -198,7 +198,7 @@ func Start(ctx context.Context, name string) (context.Context, *Span)
 Start starts a child of the span in ctx. Pass the returned context to nested work, infrastructure calls and slog's context methods. End the span when the work finishes, usually with defer span.End(). It uses Encore's provider, independently of OpenTelemetry globals.
 
 #### Span.End
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L26" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/native.go#L26" />
 
 ```go
 func (s *Span) End()
@@ -207,7 +207,7 @@ func (s *Span) End()
 End finishes the span. Repeated calls have no effect.
 
 #### Span.RecordError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L47" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/native.go#L47" />
 
 ```go
 func (s *Span) RecordError(err error)
@@ -216,7 +216,7 @@ func (s *Span) RecordError(err error)
 RecordError records an exception and marks the span as an error. A nil error has no effect.
 
 #### Span.SetAttributes
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/tracing/native.go#L34" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/native.go#L34" />
 
 ```go
 func (s *Span) SetAttributes(attrs ...Attribute)

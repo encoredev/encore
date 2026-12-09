@@ -36,22 +36,22 @@ by the typed families (validated against Redis's command table before sending).
 ## Classes
 
 ### Bitfield
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/bitmap.py#L71" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/bitmap.py#L71" />
 
 Re-exported from [`encore.storage.redis.bitmap.Bitfield`](/py/runtime/storage-redis-bitmap#bitfield).
 
 ### BitfieldRo
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/bitmap.py#L23" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/bitmap.py#L23" />
 
 Re-exported from [`encore.storage.redis.bitmap.BitfieldRo`](/py/runtime/storage-redis-bitmap#bitfieldro).
 
 ### CommandInvocation
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/command.py#L13" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/command.py#L13" />
 
 Re-exported from [`encore.storage.redis.command.CommandInvocation`](/py/runtime/storage-redis-command#commandinvocation).
 
 ### Connection
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L350" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/__init__.py#L350" />
 
 ```python
 class Connection(DatabaseRef):
@@ -117,7 +117,7 @@ async def close(self) -> None
 Return the connection to its pool.
 
 ### Database
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L530" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/__init__.py#L530" />
 
 ```python
 class Database(DatabaseRef):
@@ -202,7 +202,7 @@ are always rejected before being sent.
 - [`ReadOnlyDatabaseRef`](/py/runtime/storage-redis#readonlydatabaseref): A lazy handle exposing only read-only command interfaces.
 
 ### DatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L171" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/__init__.py#L171" />
 
 ```python
 class DatabaseRef(ReadOnlyDatabaseRef):
@@ -429,12 +429,12 @@ has a dedicated SDK API (such as `MULTI`, `SUBSCRIBE`, `EVAL`,
 are sent with keys prefixed as marked.
 
 ### Invocation
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/script.py#L64" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/script.py#L64" />
 
 Re-exported from [`encore.storage.redis.script.Invocation`](/py/runtime/storage-redis-script#invocation).
 
 ### Pipeline
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L402" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/__init__.py#L402" />
 
 ```python
 class Pipeline(_Batch):
@@ -589,7 +589,7 @@ Send all queued commands, clear the batch, and return their results in order.
   exception.
 
 ### Queue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_batch.py#L169" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/_batch.py#L169" />
 
 ```python
 class Queue(Generic[I]):
@@ -601,7 +601,7 @@ A command family on a pipeline or a transaction: its commands, called as they ar
 A blocking command, a scan or a subscription can't be queued.
 
 ### Queued
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_batch.py#L75" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/_batch.py#L75" />
 
 ```python
 class Queued(Generic[T]):
@@ -627,7 +627,7 @@ The command's result, decoded as the command run alone decodes it.
 - `Exception`: Whatever decoding the reply raised.
 
 ### ReadOnlyDatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L85" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/__init__.py#L85" />
 
 ```python
 class ReadOnlyDatabaseRef:
@@ -774,7 +774,7 @@ Only read-only commands are permitted on a read-only handle; see
 [`DatabaseRef.command`](/py/runtime/storage-redis#databaserefcommand).
 
 ### RedisValue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_values.py#L10" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/_values.py#L10" />
 
 ```python
 class RedisValue(Protocol)
@@ -823,12 +823,12 @@ propagate to the caller rather than being treated as missing values.
 - `_R`: An instance of the class on which decode() was called.
 
 ### Script
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/script.py#L14" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/script.py#L14" />
 
 Re-exported from [`encore.storage.redis.script.Script`](/py/runtime/storage-redis-script#script).
 
 ### Transaction
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L495" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/__init__.py#L495" />
 
 ```python
 class Transaction(Pipeline):
@@ -858,7 +858,7 @@ def discard(self) -> None
 Abandon all queued commands without sending anything to Redis.
 
 ### WatchedTransaction
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/__init__.py#L515" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/__init__.py#L515" />
 
 ```python
 class WatchedTransaction(Pipeline):
@@ -883,7 +883,7 @@ In both cases, all watches on the connection are cleared afterwards.
 ## Exceptions
 
 ### BatchError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_batch.py#L27" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/_batch.py#L27" />
 
 ```python
 class BatchError(EncoreError):
@@ -901,7 +901,7 @@ transaction back when one of its commands fails as it runs.
   exception it failed with.
 
 ### CommandRefused
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_errors.py#L41" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/_errors.py#L41" />
 
 ```python
 class CommandRefused(EncoreError)
@@ -913,7 +913,7 @@ One named with [`command()`](/py/runtime/storage-redis-command) that Redis's com
 sent as it is, or a blocking command where it would hold up a connection.
 
 ### ServerError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_errors.py#L10" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/_errors.py#L10" />
 
 ```python
 class ServerError(EncoreError):
@@ -951,7 +951,7 @@ Make an error; the runtime makes them for what the server rejects.
 ## Attributes
 
 ### Value
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/_values.py#L47" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/_values.py#L47" />
 
 ```python
 Value = Union[int, float, str, bytes, RedisValue]

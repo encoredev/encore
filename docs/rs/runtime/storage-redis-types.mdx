@@ -19,7 +19,7 @@ depend on `encore`. Blanket implementations cover every type supported by
 ## Structs
 
 ### Json
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L97" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/types.rs#L97" />
 
 ```rust
 pub struct Json<T>(pub T);
@@ -35,7 +35,7 @@ may not exist.
 Implements `Clone`, `Copy`, `Debug`, `Eq`, `FromRedisValue`, `PartialEq`, `ToRedisArgs`.
 
 ### Popped
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L134" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/types.rs#L134" />
 
 ```rust
 pub struct Popped<V> {
@@ -50,7 +50,7 @@ the database's prefix, and the element.
 Implements `Clone`, `Debug`, `Eq`, `FromRedisValue`, `PartialEq`.
 
 ### PoppedMany
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L142" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/types.rs#L142" />
 
 ```rust
 pub struct PoppedMany<V> {
@@ -65,7 +65,7 @@ and the elements, in the order popped.
 Implements `Clone`, `Debug`, `Eq`, `FromRedisValue`, `PartialEq`.
 
 ### PoppedScored
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L150" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/types.rs#L150" />
 
 ```rust
 pub struct PoppedScored<M> {
@@ -81,7 +81,7 @@ from, the member and its score.
 Implements `Clone`, `Debug`, `FromRedisValue`, `PartialEq`.
 
 ### PoppedScoredMany
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L159" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/types.rs#L159" />
 
 ```rust
 pub struct PoppedScoredMany<M> {
@@ -98,7 +98,7 @@ Implements `Clone`, `Debug`, `FromRedisValue`, `PartialEq`.
 ## Traits
 
 ### ToRedisArgs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L25" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/types.rs#L25" />
 
 ```rust
 pub trait ToRedisArgs {
@@ -131,7 +131,7 @@ fn to_redis_args(&self) -> Vec<Vec<u8>> { ... }
 The value as arguments.
 
 ### Increment
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L50" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/types.rs#L50" />
 
 ```rust
 pub trait Increment: ToRedisArgs {
@@ -165,7 +165,7 @@ const FLOAT: bool;
 Whether the amount is a float.
 
 ### FromRedisValue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/types.rs#L74" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/types.rs#L74" />
 
 ```rust
 pub trait FromRedisValue: Sized {

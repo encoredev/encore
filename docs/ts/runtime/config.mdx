@@ -7,7 +7,7 @@ toc: true
 
 <!-- symbol-start: Duration -->
 ### Duration
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/value.ts#L30" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/value.ts#L30" />
 
 A non-negative length of time, written in config files as one or more
 number-and-unit pairs such as `"30s"`, `"250ms"`, or `"1h30m"`. Supported
@@ -59,7 +59,7 @@ Returns the duration in seconds.
 #### Methods
 
 ##### toJSON()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/value.ts#L101" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/value.ts#L101" />
 
 `toJSON(): string`
 
@@ -68,7 +68,7 @@ Returns the duration in seconds.
 `string`
 
 ##### toString()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/value.ts#L79" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/value.ts#L79" />
 
 `toString(): string`
 
@@ -79,7 +79,7 @@ Formats the duration in config-file syntax (e.g. `"1h30m"`, `"250ms"`, `"0s"`).
 `string`
 
 ##### ofMilliseconds()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/value.ts#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/value.ts#L61" />
 
 `static ofMilliseconds(ms): Duration`
 
@@ -96,7 +96,7 @@ Creates a duration of `ms` milliseconds.
 [`Duration`](#duration)
 
 ##### parse()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/value.ts#L44" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/value.ts#L44" />
 
 `static parse(text): Duration`
 
@@ -118,7 +118,7 @@ Parses a duration string and throws if the format is invalid.
 
 <!-- symbol-start: Config() -->
 ### Config()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L47" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/config.ts#L47" />
 
 A typed configuration value defined in config files alongside your code and
 hot-reloaded while the app runs. Call the handle to read the current value.
@@ -183,7 +183,7 @@ The name the config was declared with.
 #### Methods
 
 ##### onChange()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/config.ts#L61" />
 
 `onChange(listener): () => void`
 
@@ -209,7 +209,7 @@ the process alive.
 
 <!-- symbol-start: ConfigOptions -->
 ### ConfigOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L65" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/config.ts#L65" />
 
 Options for declaring a config with [config](#config-1).
 
@@ -249,7 +249,7 @@ and cannot start with the reserved prefix `encore`. At most 32 tags.
 
 <!-- symbol-start: Secret() -->
 ### Secret()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/secrets.ts#L19" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L19" />
 
 Represents a single secret loaded into the application. It is strongly typed
 to its secret name so functions can require a specific secret.
@@ -317,7 +317,7 @@ The name of the secret.
 
 <!-- symbol-start: SecretOptions -->
 ### SecretOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/secrets.ts#L58" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L58" />
 
 Options for declaring a secret with [secret](#secret-1). Values must be literals
 so Encore's parser can inspect them statically.
@@ -365,7 +365,7 @@ and cannot start with the reserved prefix `encore`. At most 32 tags.
 
 <!-- symbol-start: AnySecret -->
 ### AnySecret
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/secrets.ts#L52" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L52" />
 
 `type AnySecret = Secret<string>`
 
@@ -377,7 +377,7 @@ Represents any [Secret](#secret) without requiring a specific name.
 
 <!-- symbol-start: Int -->
 ### Int
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L224" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/config.ts#L224" />
 
 ```ts
 type Int = {
@@ -399,7 +399,7 @@ Requires a `number` config field to be an integer (`number & Int`). See [Min](#m
 
 <!-- symbol-start: Max -->
 ### Max
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L221" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/config.ts#L221" />
 
 ```ts
 type Max<N> = {
@@ -427,7 +427,7 @@ Requires a `number` config field to be at most `N` (`number & Max<500>`). See [M
 
 <!-- symbol-start: MaxItems -->
 ### MaxItems
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L239" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/config.ts#L239" />
 
 ```ts
 type MaxItems<N> = {
@@ -455,7 +455,7 @@ Requires an array config field to have at most `N` items (`string[] & MaxItems<1
 
 <!-- symbol-start: MaxLen -->
 ### MaxLen
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L230" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/config.ts#L230" />
 
 ```ts
 type MaxLen<N> = {
@@ -483,7 +483,7 @@ Requires a `string` config field to be at most `N` characters long (`string & Ma
 
 <!-- symbol-start: Min -->
 ### Min
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L218" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/config.ts#L218" />
 
 ```ts
 type Min<N> = {
@@ -513,7 +513,7 @@ at runtime the field is a plain `number`.
 
 <!-- symbol-start: MinItems -->
 ### MinItems
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L236" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/config.ts#L236" />
 
 ```ts
 type MinItems<N> = {
@@ -541,7 +541,7 @@ Requires an array config field to have at least `N` items (`string[] & MinItems<
 
 <!-- symbol-start: MinLen -->
 ### MinLen
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L227" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/config.ts#L227" />
 
 ```ts
 type MinLen<N> = {
@@ -569,7 +569,7 @@ Requires a `string` config field to be at least `N` characters long (`string & M
 
 <!-- symbol-start: Pattern -->
 ### Pattern
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L233" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/config.ts#L233" />
 
 ```ts
 type Pattern<S> = {
@@ -597,7 +597,7 @@ Requires a `string` config field to match the regular expression `S` (`string & 
 
 <!-- symbol-start: config() -->
 ### config()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/config.ts#L104" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/config.ts#L104" />
 
 `function config<T>(name, opts?): Config<T>`
 
@@ -638,7 +638,7 @@ export const flags = config<Flags>("flags", {scope: "shared"});
 
 <!-- symbol-start: secret() -->
 ### secret()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/config/secrets.ts#L121" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L121" />
 
 `function secret<Name>(name, opts?): Secret<Name>`
 

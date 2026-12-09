@@ -2,7 +2,7 @@
 //!
 //! Each SDK's reference is generated from its source into `docs/<lang>/runtime/`,
 //! one `.mdx` page per public module, which the docs site (encoredev/www)
-//! fetches from the `v2` branch at build time. The pages follow the site's
+//! fetches from `main`, Encore v2's upstream, at build time. The pages follow the site's
 //! contract: frontmatter with only `title` (the module's import path) and
 //! `toc`; `##` per group and `###` per symbol, each symbol's
 //! `<SymbolSource href=… />` on the line after its heading (on the heading's

@@ -8,7 +8,7 @@ Server spans for HTTP handlers.
 ## Structs
 
 ### TraceLayer
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry/http.rs#L127" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry/http.rs#L127" />
 
 ```rust
 pub struct TraceLayer;
@@ -19,7 +19,7 @@ Tower layer returned by [`layer`](#layer).
 Implements `Clone`, `Copy`, `Debug`, `Default`, `Layer<S>`.
 
 ### TraceService
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry/http.rs#L139" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry/http.rs#L139" />
 
 ```rust
 pub struct TraceService<S> { /* private fields */ }
@@ -32,7 +32,7 @@ Implements `Clone`, `Debug`, `Service<Request<ReqBody>>`.
 ## Functions
 
 ### start_span
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry/http.rs#L32" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry/http.rs#L32" />
 
 ```rust
 pub fn start_span<B>(request: &http::Request<B>) -> crate::opentelemetry::Context
@@ -57,7 +57,7 @@ async fn handle(request: http::Request<()>) {
 ```
 
 ### layer
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/telemetry/http.rs#L121" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/telemetry/http.rs#L121" />
 
 ```rust
 pub fn layer() -> TraceLayer

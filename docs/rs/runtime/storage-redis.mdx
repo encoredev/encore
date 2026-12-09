@@ -153,7 +153,7 @@ never sees it. Keep two caveats in mind:
 ## Structs
 
 ### Scan
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1019" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L1019" />
 
 ```rust
 pub struct Scan<'a, T> { /* private fields */ }
@@ -184,7 +184,7 @@ impl<'a, T: FromRedisValue> Scan<'a, T> {
 The next element, or `None` when the iteration is done.
 
 ### ScanOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L968" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L968" />
 
 ```rust
 pub struct ScanOptions { /* private fields */ }
@@ -211,7 +211,7 @@ pub fn count(self, count: usize) -> Self
 A hint for how many elements to look at per round trip.
 
 ### Database
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L155" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/mod.rs#L155" />
 
 ```rust
 pub struct Database { /* private fields */ }
@@ -514,7 +514,7 @@ External clients connect directly without this SDK's key prefix
 match the unprefixed names used by this SDK.
 
 ### DatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L311" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/mod.rs#L311" />
 
 ```rust
 pub struct DatabaseRef { /* private fields */ }
@@ -721,7 +721,7 @@ External clients connect directly without this SDK's key prefix
 match the unprefixed names used by this SDK.
 
 ### ReadOnlyDatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L320" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/mod.rs#L320" />
 
 ```rust
 pub struct ReadOnlyDatabaseRef { /* private fields */ }
@@ -841,7 +841,7 @@ pub fn script(&self, script: &'static Script) -> Invocation<'static>
 A call to `script`, which must be a [`Script::read_only`](#scriptread_only) one.
 
 ### Pipeline
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L685" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/mod.rs#L685" />
 
 ```rust
 pub struct Pipeline<'a> { /* private fields */ }
@@ -983,7 +983,7 @@ Sends the queued commands and returns their replies, in order, as a
 tuple or a `Vec`.
 
 ### Transaction
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L703" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/mod.rs#L703" />
 
 ```rust
 pub struct Transaction<'a> { /* private fields */ }
@@ -1134,7 +1134,7 @@ Abandons the transaction. Nothing was sent, so there is nothing to
 undo: this is dropping it, by name.
 
 ### WatchedTransaction
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L725" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/mod.rs#L725" />
 
 ```rust
 pub struct WatchedTransaction<'a> { /* private fields */ }
@@ -1277,7 +1277,7 @@ Runs the queued commands as one transaction and returns their replies.
 way the connection watches nothing afterwards.
 
 ### Connection
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L747" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/mod.rs#L747" />
 
 ```rust
 pub struct Connection { /* private fields */ }
@@ -1426,7 +1426,7 @@ pub fn script(&self, script: &'static Script) -> Invocation<'_>
 A call to `script` on this connection.
 
 ### Script
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L833" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/mod.rs#L833" />
 
 ```rust
 pub struct Script { /* private fields */ }
@@ -1476,7 +1476,7 @@ Declare a script that only reads. The server refuses to let it write,
 which is what lets it run on a [`ReadOnlyDatabaseRef`](#readonlydatabaseref).
 
 ### Invocation
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L888" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/mod.rs#L888" />
 
 ```rust
 pub struct Invocation<'a> { /* private fields */ }
@@ -1510,7 +1510,7 @@ pub async fn invoke<T: FromRedisValue>(self) -> Result<T, Error>
 Runs the script and converts what it returns.
 
 ### QueuedInvocation
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L934" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/mod.rs#L934" />
 
 ```rust
 pub struct QueuedInvocation<'a> { /* private fields */ }
@@ -1545,7 +1545,7 @@ Queues the call. Sent by source rather than by hash: a batch cannot
 stop halfway to send a script the server turns out not to have.
 
 ### CommandInvocation
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L964" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/mod.rs#L964" />
 
 ```rust
 pub struct CommandInvocation<'a> { /* private fields */ }
@@ -1580,7 +1580,7 @@ by Redis, except that keys returned by blocking pops and stream reads
 have the database prefix stripped.
 
 ### QueuedCommandInvocation
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/mod.rs#L996" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/mod.rs#L996" />
 
 ```rust
 pub struct QueuedCommandInvocation<'a> { /* private fields */ }

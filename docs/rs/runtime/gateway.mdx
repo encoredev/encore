@@ -137,7 +137,7 @@ Context.
 ## Structs
 
 ### Completed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L255" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/view.rs#L255" />
 
 ```rust
 pub struct Completed {
@@ -184,7 +184,7 @@ From its arrival until it was done.
 How long the service took, when the request reached one.
 
 ### Continue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L96" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/view.rs#L96" />
 
 ```rust
 pub struct Continue {
@@ -217,7 +217,7 @@ Attributes for the request's edge span.
 The Middleware's later hooks it does not need for this request.
 
 ### FieldMatch
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L246" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/interest.rs#L246" />
 
 ```rust
 pub struct FieldMatch {
@@ -234,7 +234,7 @@ not.
 Implements `Clone`, `Debug`, `Deserialize<'de>`, `Eq`, `PartialEq`, `Serialize`.
 
 ### HookError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/mod.rs#L78" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/mod.rs#L78" />
 
 ```rust
 pub struct HookError { /* private fields */ }
@@ -299,7 +299,7 @@ pub fn message(&self) -> &str
 What went wrong.
 
 ### Hooks
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L60" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/interest.rs#L60" />
 
 ```rust
 pub struct Hooks(/* private field */);
@@ -388,7 +388,7 @@ pub fn iter(self) -> impl Iterator<Item = Hook>
 ```
 
 ### Rejection
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L177" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/view.rs#L177" />
 
 ```rust
 pub struct Rejection {
@@ -433,7 +433,7 @@ The response to write, header and body. CORS is the caller's to
 apply, as on any response the gateway writes itself.
 
 ### RequestId
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L19" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/view.rs#L19" />
 
 ```rust
 pub struct RequestId(pub u64);
@@ -446,7 +446,7 @@ state by it alone.
 Implements `Clone`, `Copy`, `Debug`, `Eq`, `Hash`, `Ord`, `PartialEq`, `PartialOrd`.
 
 ### RequestView
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L30" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/view.rs#L30" />
 
 ```rust
 pub struct RequestView {
@@ -521,7 +521,7 @@ encoded as on the wire: base64url of its JSON.
 The hooks it will still be called at for this request.
 
 ### ResponseView
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L65" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/view.rs#L65" />
 
 ```rust
 pub struct ResponseView {
@@ -539,7 +539,7 @@ Implements `Clone`, `Debug`, `Eq`, `PartialEq`.
 The declared response headers, as later Middleware left them.
 
 ### RouteMatch
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L212" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/interest.rs#L212" />
 
 ```rust
 pub struct RouteMatch {
@@ -553,7 +553,7 @@ A route of the gateway, by template, and optionally one of its methods.
 Implements `Clone`, `Debug`, `Deserialize<'de>`, `Eq`, `PartialEq`, `Serialize`.
 
 ### Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L150" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/gateway.rs#L150" />
 
 ```rust
 pub struct Error(/* private field */);
@@ -566,7 +566,7 @@ or the gateway is already running).
 Implements `Clone`, `Debug`, `Display`, `Error`.
 
 ### Registration
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L162" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/gateway.rs#L162" />
 
 ```rust
 pub struct Registration { /* private fields */ }
@@ -606,7 +606,7 @@ Sets the behavior when `on_request` fails, panics, or times out.
 Defaults to [`OnError::FailClosed`](#onerrorfailclosed).
 
 ### State
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L629" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/gateway.rs#L629" />
 
 ```rust
 pub struct State<T> { /* private fields */ }
@@ -662,7 +662,7 @@ Returns a clone of the value stored for `req`.
 ## Enums
 
 ### AttributeValue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L138" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/view.rs#L138" />
 
 ```rust
 pub enum AttributeValue {
@@ -678,7 +678,7 @@ The value of a span attribute.
 Implements `Clone`, `Debug`, `From<&str>`, `From<String>`, `From<bool>`, `From<f64>`, `From<i64>`, `PartialEq`.
 
 ### Cond
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L265" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/interest.rs#L265" />
 
 ```rust
 pub enum Cond {
@@ -707,7 +707,7 @@ before they are compared; header and cookie values are compared as sent.
 Implements `Clone`, `Debug`, `Deserialize<'de>`, `Eq`, `PartialEq`, `Serialize`.
 
 ### Decision
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L73" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/view.rs#L73" />
 
 ```rust
 pub enum Decision {
@@ -738,7 +738,7 @@ pub fn proceed() -> Self
 Forward the request as it is.
 
 ### HeaderEdit
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L110" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/view.rs#L110" />
 
 ```rust
 pub enum HeaderEdit {
@@ -767,7 +767,7 @@ pub fn name(&self) -> &str
 ```
 
 ### Hook
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L21" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/interest.rs#L21" />
 
 ```rust
 pub enum Hook {
@@ -819,7 +819,7 @@ pub fn name(self) -> &'static str
 The hook's name, as the JSON spells it.
 
 ### Match
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L196" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/interest.rs#L196" />
 
 ```rust
 pub enum Match {
@@ -860,7 +860,7 @@ The Middleware still sees the method as sent.
 Implements `Clone`, `Debug`, `Deserialize<'de>`, `PartialEq`, `Serialize`.
 
 ### OnError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/mod.rs#L207" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/mod.rs#L207" />
 
 ```rust
 pub enum OnError {
@@ -883,7 +883,7 @@ authenticating Middleware needs, so its failure lets no one in.
 Let it through, as if the hook had, untouched.
 
 ### PathMatch
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/interest.rs#L234" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/interest.rs#L234" />
 
 ```rust
 pub enum PathMatch {
@@ -913,7 +913,7 @@ Implements `Clone`, `Debug`, `Deserialize<'de>`, `Eq`, `PartialEq`, `Serialize`.
 ## Traits
 
 ### Middleware
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/mod.rs#L160" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/mod.rs#L160" />
 
 ```rust
 pub trait Middleware: Send + Sync + 'static {
@@ -1021,7 +1021,7 @@ fn on_finish(&self, req: RequestId) { ... }
 Called last for a request, once, if any other hook was called for it.
 
 ### ContinueExt
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L420" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/gateway.rs#L420" />
 
 ```rust
 pub trait ContinueExt: Sized {
@@ -1123,7 +1123,7 @@ Clears a Request Context `field` for the forwarded request (such as one
 set by earlier middleware).
 
 ### RequestExt
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L541" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/gateway.rs#L541" />
 
 ```rust
 pub trait RequestExt {
@@ -1189,7 +1189,7 @@ fn path_param(&self, name: &str) -> Option<&str>;
 Returns route path parameter `name` (not percent-decoded).
 
 ### ResponseExt
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L597" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/gateway.rs#L597" />
 
 ```rust
 pub trait ResponseExt {
@@ -1220,7 +1220,7 @@ Returns all values of header `name` (case-insensitive) in order.
 ## Functions
 
 ### cookies
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/predicate.rs#L612" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/predicate.rs#L612" />
 
 ```rust
 pub fn cookies(value: &str) -> impl Iterator<Item = (&str, &str)>
@@ -1230,7 +1230,7 @@ The cookies of one `Cookie` header's value, as `parse_cookies` takes
 them: for a binding that reads cookies from the headers it was shown.
 
 ### register
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L177" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/gateway.rs#L177" />
 
 ```rust
 pub fn register(name: impl Into<String>, hooks: Hooks, handler: impl Middleware) -> Registration
@@ -1244,7 +1244,7 @@ kebab-case and unique within the gateway; it identifies the middleware in
 logs, traces, and [`Completed::rejected_by`](#completedrejected_by).
 
 ### proceed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L376" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/gateway.rs#L376" />
 
 ```rust
 pub fn proceed() -> Continue
@@ -1256,7 +1256,7 @@ Chain [`ContinueExt`](#continueext) methods to modify headers, attributes, or Re
 Context fields, then convert into a [`Decision`](#decision) with `.into()`.
 
 ### reject
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L386" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/gateway.rs#L386" />
 
 ```rust
 pub fn reject(code: crate::ErrCode, message: impl Into<String>) -> Decision
@@ -1270,7 +1270,7 @@ for `ErrCode::ResourceExhausted`), and Encore clients decode the response
 as a structured error.
 
 ### respond
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L398" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/gateway.rs#L398" />
 
 ```rust
 pub fn respond<K, V>(
@@ -1288,7 +1288,7 @@ Responds directly to the client with the given `status`, `headers`, and
 `respond(302, [("location", "/login")], "")`).
 
 ### serve
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/gateway.rs#L836" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/gateway.rs#L836" />
 
 ```rust
 pub async fn serve(middleware: impl IntoIterator<Item = Registration>) -> Result<(), Error>
@@ -1318,7 +1318,7 @@ If `serve` fails before the gateway starts, it may be called again.
 ## Constants
 
 ### REJECTED_BY_GATEWAY
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_gateway/src/middleware/view.rs#L276" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_gateway/src/middleware/view.rs#L276" />
 
 ```rust
 pub const REJECTED_BY_GATEWAY: &str = "gateway";

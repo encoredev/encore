@@ -86,7 +86,7 @@ subscription handlers explicitly with
 ## Structs
 
 ### Message
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L117" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L117" />
 
 ```rust
 pub struct Message<T> {
@@ -135,7 +135,7 @@ with its ordering key failed may keep its number.
 Ordering key set when published to an [`OrderedTopic`](#orderedtopic).
 
 ### Topic
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L216" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L216" />
 
 ```rust
 pub struct Topic<T, E = Json, O = Unordered> { /* private fields */ }
@@ -340,7 +340,7 @@ the same ordering key are not published to preserve ordering, and
 a no-op.
 
 ### PublishOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L258" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L258" />
 
 ```rust
 pub struct PublishOptions { /* private fields */ }
@@ -394,7 +394,7 @@ Adds multiple message attributes from a map or iterator of pairs (such as
 `[("source", "web")]`), overwriting any existing keys.
 
 ### BatchMessage
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L682" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L682" />
 
 ```rust
 pub struct BatchMessage<'a, T> {
@@ -452,7 +452,7 @@ Adds multiple message attributes from a map or iterator of pairs (such as
 `[("source", "web")]`), overwriting any existing keys.
 
 ### OrderedBatchMessage
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L728" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L728" />
 
 ```rust
 pub struct OrderedBatchMessage<'a, T> {
@@ -506,7 +506,7 @@ Adds multiple message attributes from a map or iterator of pairs (such as
 `[("source", "web")]`), overwriting any existing keys.
 
 ### BatchError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L796" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L796" />
 
 ```rust
 pub struct BatchError {
@@ -546,7 +546,7 @@ pub fn failed(&self) -> impl Iterator<Item = (usize, &Error)>
 Iterates over the index and error of each message that failed to publish.
 
 ### TopicRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L908" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L908" />
 
 ```rust
 pub struct TopicRef<P, T, E = Json, O = Unordered> { /* private fields */ }
@@ -642,7 +642,7 @@ impl<T, E: Encoding<T>> TopicRef<perms::Publisher, T, E, Ordered> {
 See [`Topic::publish_batch`](#topicpublish_batch).
 
 ### Subscription
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L1122" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L1122" />
 
 ```rust
 pub struct Subscription<T> { /* private fields */ }
@@ -832,7 +832,7 @@ automatically; call this manually for unregistered subscriptions.
 ## Enums
 
 ### Json
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L165" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L165" />
 
 ```rust
 pub enum Json {}
@@ -844,7 +844,7 @@ JSON encoding for message types implementing `Serialize` and `Deserialize`
 Implements `Encoding<T>`.
 
 ### Raw
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L180" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L180" />
 
 ```rust
 pub enum Raw {}
@@ -855,7 +855,7 @@ Raw byte encoding that passes `Vec<u8>` payloads through unmodified.
 Implements `Encoding<Vec<u8>>`.
 
 ### Protobuf
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L194" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L194" />
 
 ```rust
 pub enum Protobuf {}
@@ -868,7 +868,7 @@ Protocol Buffers encoding for `prost` message types.
 Implements `Encoding<T>`.
 
 ### Unordered
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L210" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L210" />
 
 ```rust
 pub enum Unordered {}
@@ -877,7 +877,7 @@ pub enum Unordered {}
 Marker type for an unordered [`Topic`](#topic).
 
 ### Ordered
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L213" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L213" />
 
 ```rust
 pub enum Ordered {}
@@ -888,7 +888,7 @@ Marker type for an ordered [`Topic`](#topic) ([`OrderedTopic`](#orderedtopic)).
 ## Traits
 
 ### Encoding
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L147" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L147" />
 
 ```rust
 pub trait Encoding<T> {
@@ -922,7 +922,7 @@ fn decode(raw: &[u8]) -> Result<T, Error>;
 ```
 
 ### TopicPerms
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L893" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L893" />
 
 ```rust
 pub trait TopicPerms: sealed::Sealed {}
@@ -931,7 +931,7 @@ pub trait TopicPerms: sealed::Sealed {}
 Sealed trait implemented by topic permission markers in [`perms`](/rs/runtime/pubsub-perms).
 
 ### Publisher
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L1016" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L1016" />
 
 ```rust
 pub trait Publisher<T>: Send + Sync {
@@ -1014,7 +1014,7 @@ fn name(&self) -> &'static str;
 Returns the name of the topic.
 
 ### OrderedPublisher
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L1044" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L1044" />
 
 ```rust
 pub trait OrderedPublisher<T>: Send + Sync {
@@ -1090,7 +1090,7 @@ Returns the name of the topic.
 ## Type Aliases
 
 ### OrderedTopic
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L233" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L233" />
 
 ```rust
 pub type OrderedTopic<T, E = Json> = Topic<T, E, Ordered>;
@@ -1104,7 +1104,7 @@ handled before its retry, and are then delivered again after it, so handlers
 must be idempotent.
 
 ### OrderedTopicRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L915" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L915" />
 
 ```rust
 pub type OrderedTopicRef<P, T, E = Json> = TopicRef<P, T, E, Ordered>;
@@ -1113,7 +1113,7 @@ pub type OrderedTopicRef<P, T, E = Json> = TopicRef<P, T, E, Ordered>;
 A permission-scoped reference to an [`OrderedTopic`](#orderedtopic).
 
 ### Handler
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L1119" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L1119" />
 
 ```rust
 pub type Handler<T> = fn(Message<T>) -> std::pin::Pin<Box<dyn Future<Output = Result<(), crate::error::Error>> + Send>>;
@@ -1127,7 +1127,7 @@ policy.
 ## Constants
 
 ### CONTENT_TYPE_ATTRIBUTE
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L144" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L144" />
 
 ```rust
 pub const CONTENT_TYPE_ATTRIBUTE: &str = "encore_content_type";
@@ -1140,7 +1140,7 @@ in its attributes keeps its own value, to name the format of a [`Raw`](#raw)
 payload, say.
 
 ### MAX_BATCH_SIZE
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/pubsub.rs#L662" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/pubsub.rs#L662" />
 
 ```rust
 pub const MAX_BATCH_SIZE: usize = core_pubsub::MAX_BATCH_SIZE;
@@ -1151,7 +1151,7 @@ Maximum number of messages accepted by a single `publish_batch` call.
 ## Macros
 
 ### register
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore-macros/src/lib.rs#L196" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore-macros/src/lib.rs#L196" />
 
 ```rust
 #[encore::pubsub::register]

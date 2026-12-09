@@ -232,7 +232,7 @@ func main() {
 ## Constants
 
 ### B, KB, KiB, MB, MiB, GB, GiB, DefaultBodyLimit, NoBodyLimit
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L13" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L13" />
 
 ```go
 const (
@@ -256,7 +256,7 @@ Byte-size constants for [Route.BodyLimit](#route), [Group.BodyLimit](#group), an
 ## Variables
 
 ### ErrStreamClosed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L100" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/stream.go#L100" />
 
 ```go
 var ErrStreamClosed = errors.New("api: the stream is closed")
@@ -267,7 +267,7 @@ ErrStreamClosed is wrapped by the errors of sending to a stream that is closed, 
 ## Types
 
 ### EndpointInfo
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L15" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L15" />
 
 ```go
 type EndpointInfo struct {
@@ -300,7 +300,7 @@ EndpointInfo describes the matched endpoint for a request, accessible from middl
 Callers must not modify the returned slices or Tags map.
 
 #### EndpointFromContext
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L54" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L54" />
 
 ```go
 func EndpointFromContext(ctx context.Context) (EndpointInfo, bool)
@@ -309,7 +309,7 @@ func EndpointFromContext(ctx context.Context) (EndpointInfo, bool)
 EndpointFromContext returns metadata about the matched endpoint for the current request. It returns (\_, false) when no endpoint matched (for example, inside global middleware registered with [Server.Use](#serveruse) handling a 404 or 405).
 
 ### Group
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L96" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L96" />
 
 ```go
 type Group[S any] struct {
@@ -326,7 +326,7 @@ type Group[S any] struct {
 Group declares a reusable subtree of routes and nested groups sharing a receiver type S, path prefix, exposure, tags, sensitivity, body limit, and middleware.
 
 #### Sub
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L148" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L148" />
 
 ```go
 func Sub[P, C any](get func(P) C, g Group[C]) Group[P]
@@ -335,7 +335,7 @@ func Sub[P, C any](get func(P) C, g Group[C]) Group[P]
 Sub adapts a child [Group](#group) with receiver C into a parent [Group](#group) with receiver P by extracting C from P via get when [Service.Bind](#servicebind) runs.
 
 ### Groups
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L116" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L116" />
 
 ```go
 type Groups[S any] map[string]Group[S]
@@ -344,7 +344,7 @@ type Groups[S any] map[string]Group[S]
 Groups maps URL path prefixes (starting with "/") to nested route groups.
 
 ### MethodHandler
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L21" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L21" />
 
 ```go
 type MethodHandler[S any] interface {
@@ -355,7 +355,7 @@ type MethodHandler[S any] interface {
 MethodHandler binds a Go method or function to an endpoint route for receiver type S. Construct values with [Handler](#handler), [NoReq](#noreq), [NoResp](#noresp), [Void](#void), [Raw](#raw), [HandleStreamIn](#handlestreamin), [HandleStreamOut](#handlestreamout), [HandleStreamInOut](#handlestreaminout), and their request/response or stateless ([Func](#func)…) variants.
 
 #### Func
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L611" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L611" />
 
 ```go
 func Func[Req, Resp any](fn func(context.Context, *Req) (*Resp, error)) MethodHandler[NoService]
@@ -364,7 +364,7 @@ func Func[Req, Resp any](fn func(context.Context, *Req) (*Resp, error)) MethodHa
 Func adapts a stateless function func(context.Context, \*Req) (\*Resp, error).
 
 #### FuncNoReq
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L621" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L621" />
 
 ```go
 func FuncNoReq[Resp any](fn func(context.Context) (*Resp, error)) MethodHandler[NoService]
@@ -373,7 +373,7 @@ func FuncNoReq[Resp any](fn func(context.Context) (*Resp, error)) MethodHandler[
 FuncNoReq adapts a stateless function func(context.Context) (\*Resp, error).
 
 #### FuncNoResp
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L631" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L631" />
 
 ```go
 func FuncNoResp[Req any](fn func(context.Context, *Req) error) MethodHandler[NoService]
@@ -382,7 +382,7 @@ func FuncNoResp[Req any](fn func(context.Context, *Req) error) MethodHandler[NoS
 FuncNoResp adapts a stateless function func(context.Context, \*Req) error.
 
 #### FuncRaw
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L651" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L651" />
 
 ```go
 func FuncRaw(fn func(http.ResponseWriter, *http.Request)) MethodHandler[NoService]
@@ -391,7 +391,7 @@ func FuncRaw(fn func(http.ResponseWriter, *http.Request)) MethodHandler[NoServic
 FuncRaw adapts a stateless raw HTTP handler func(http.ResponseWriter, \*http.Request).
 
 #### FuncStreamIn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L661" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L661" />
 
 ```go
 func FuncStreamIn[In any](fn func(context.Context, *StreamIn[In]) error) MethodHandler[NoService]
@@ -400,7 +400,7 @@ func FuncStreamIn[In any](fn func(context.Context, *StreamIn[In]) error) MethodH
 FuncStreamIn adapts func(context.Context, \*StreamIn\[In]) error.
 
 #### FuncStreamInOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L721" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L721" />
 
 ```go
 func FuncStreamInOut[In, Out any](fn func(context.Context, *StreamInOut[In, Out]) error) MethodHandler[NoService]
@@ -409,7 +409,7 @@ func FuncStreamInOut[In, Out any](fn func(context.Context, *StreamInOut[In, Out]
 FuncStreamInOut adapts func(context.Context, \*StreamInOut\[In, Out]) error.
 
 #### FuncStreamInOutReq
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L731" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L731" />
 
 ```go
 func FuncStreamInOutReq[Req, In, Out any](fn func(context.Context, *Req, *StreamInOut[In, Out]) error) MethodHandler[NoService]
@@ -418,7 +418,7 @@ func FuncStreamInOutReq[Req, In, Out any](fn func(context.Context, *Req, *Stream
 FuncStreamInOutReq adapts func(context.Context, \*Req, \*StreamInOut\[In, Out]) error.
 
 #### FuncStreamInReq
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L671" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L671" />
 
 ```go
 func FuncStreamInReq[Req, In any](fn func(context.Context, *Req, *StreamIn[In]) error) MethodHandler[NoService]
@@ -427,7 +427,7 @@ func FuncStreamInReq[Req, In any](fn func(context.Context, *Req, *StreamIn[In]) 
 FuncStreamInReq adapts func(context.Context, \*Req, \*StreamIn\[In]) error.
 
 #### FuncStreamInReqResp
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L691" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L691" />
 
 ```go
 func FuncStreamInReqResp[Req, In, Resp any](fn func(context.Context, *Req, *StreamIn[In]) (*Resp, error)) MethodHandler[NoService]
@@ -436,7 +436,7 @@ func FuncStreamInReqResp[Req, In, Resp any](fn func(context.Context, *Req, *Stre
 FuncStreamInReqResp adapts func(context.Context, \*Req, \*StreamIn\[In]) (\*Resp, error).
 
 #### FuncStreamInResp
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L681" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L681" />
 
 ```go
 func FuncStreamInResp[In, Resp any](fn func(context.Context, *StreamIn[In]) (*Resp, error)) MethodHandler[NoService]
@@ -445,7 +445,7 @@ func FuncStreamInResp[In, Resp any](fn func(context.Context, *StreamIn[In]) (*Re
 FuncStreamInResp adapts func(context.Context, \*StreamIn\[In]) (\*Resp, error).
 
 #### FuncStreamOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L701" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L701" />
 
 ```go
 func FuncStreamOut[Out any](fn func(context.Context, *StreamOut[Out]) error) MethodHandler[NoService]
@@ -454,7 +454,7 @@ func FuncStreamOut[Out any](fn func(context.Context, *StreamOut[Out]) error) Met
 FuncStreamOut adapts func(context.Context, \*StreamOut\[Out]) error.
 
 #### FuncStreamOutReq
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L711" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L711" />
 
 ```go
 func FuncStreamOutReq[Req, Out any](fn func(context.Context, *Req, *StreamOut[Out]) error) MethodHandler[NoService]
@@ -463,7 +463,7 @@ func FuncStreamOutReq[Req, Out any](fn func(context.Context, *Req, *StreamOut[Ou
 FuncStreamOutReq adapts func(context.Context, \*Req, \*StreamOut\[Out]) error.
 
 #### FuncVoid
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L641" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L641" />
 
 ```go
 func FuncVoid(fn func(context.Context) error) MethodHandler[NoService]
@@ -472,7 +472,7 @@ func FuncVoid(fn func(context.Context) error) MethodHandler[NoService]
 FuncVoid adapts a stateless function func(context.Context) error.
 
 #### HandleStreamIn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L423" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L423" />
 
 ```go
 func HandleStreamIn[S, In any](fn func(S, context.Context, *StreamIn[In]) error) MethodHandler[S]
@@ -481,7 +481,7 @@ func HandleStreamIn[S, In any](fn func(S, context.Context, *StreamIn[In]) error)
 HandleStreamIn adapts func(S, context.Context, \*StreamIn\[In]) error.
 
 #### HandleStreamInOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L563" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L563" />
 
 ```go
 func HandleStreamInOut[S, In, Out any](fn func(S, context.Context, *StreamInOut[In, Out]) error) MethodHandler[S]
@@ -490,7 +490,7 @@ func HandleStreamInOut[S, In, Out any](fn func(S, context.Context, *StreamInOut[
 HandleStreamInOut adapts func(S, context.Context, \*StreamInOut\[In, Out]) error.
 
 #### HandleStreamInOutReq
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L584" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L584" />
 
 ```go
 func HandleStreamInOutReq[S, Req, In, Out any](fn func(S, context.Context, *Req, *StreamInOut[In, Out]) error) MethodHandler[S]
@@ -499,7 +499,7 @@ func HandleStreamInOutReq[S, Req, In, Out any](fn func(S, context.Context, *Req,
 HandleStreamInOutReq adapts func(S, context.Context, \*Req, \*StreamInOut\[In, Out]) error.
 
 #### HandleStreamInReq
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L444" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L444" />
 
 ```go
 func HandleStreamInReq[S, Req, In any](fn func(S, context.Context, *Req, *StreamIn[In]) error) MethodHandler[S]
@@ -508,7 +508,7 @@ func HandleStreamInReq[S, Req, In any](fn func(S, context.Context, *Req, *Stream
 HandleStreamInReq adapts func(S, context.Context, \*Req, \*StreamIn\[In]) error.
 
 #### HandleStreamInReqResp
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L491" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L491" />
 
 ```go
 func HandleStreamInReqResp[S, Req, In, Resp any](fn func(S, context.Context, *Req, *StreamIn[In]) (*Resp, error)) MethodHandler[S]
@@ -517,7 +517,7 @@ func HandleStreamInReqResp[S, Req, In, Resp any](fn func(S, context.Context, *Re
 HandleStreamInReqResp adapts func(S, context.Context, \*Req, \*StreamIn\[In]) (\*Resp, error).
 
 #### HandleStreamInResp
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L469" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L469" />
 
 ```go
 func HandleStreamInResp[S, In, Resp any](fn func(S, context.Context, *StreamIn[In]) (*Resp, error)) MethodHandler[S]
@@ -526,7 +526,7 @@ func HandleStreamInResp[S, In, Resp any](fn func(S, context.Context, *StreamIn[I
 HandleStreamInResp adapts func(S, context.Context, \*StreamIn\[In]) (\*Resp, error).
 
 #### HandleStreamOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L517" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L517" />
 
 ```go
 func HandleStreamOut[S, Out any](fn func(S, context.Context, *StreamOut[Out]) error) MethodHandler[S]
@@ -535,7 +535,7 @@ func HandleStreamOut[S, Out any](fn func(S, context.Context, *StreamOut[Out]) er
 HandleStreamOut adapts func(S, context.Context, \*StreamOut\[Out]) error.
 
 #### HandleStreamOutReq
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L538" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L538" />
 
 ```go
 func HandleStreamOutReq[S, Req, Out any](fn func(S, context.Context, *Req, *StreamOut[Out]) error) MethodHandler[S]
@@ -544,7 +544,7 @@ func HandleStreamOutReq[S, Req, Out any](fn func(S, context.Context, *Req, *Stre
 HandleStreamOutReq adapts func(S, context.Context, \*Req, \*StreamOut\[Out]) error.
 
 #### Handler
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L215" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L215" />
 
 ```go
 func Handler[S, Req, Resp any](fn func(S, context.Context, *Req) (*Resp, error)) MethodHandler[S]
@@ -553,7 +553,7 @@ func Handler[S, Req, Resp any](fn func(S, context.Context, *Req) (*Resp, error))
 Handler adapts a method expression func(S, context.Context, \*Req) (\*Resp, error).
 
 #### NoReq
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L261" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L261" />
 
 ```go
 func NoReq[S, Resp any](fn func(S, context.Context) (*Resp, error)) MethodHandler[S]
@@ -562,7 +562,7 @@ func NoReq[S, Resp any](fn func(S, context.Context) (*Resp, error)) MethodHandle
 NoReq adapts a method expression func(S, context.Context) (\*Resp, error).
 
 #### NoResp
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L297" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L297" />
 
 ```go
 func NoResp[S, Req any](fn func(S, context.Context, *Req) error) MethodHandler[S]
@@ -571,7 +571,7 @@ func NoResp[S, Req any](fn func(S, context.Context, *Req) error) MethodHandler[S
 NoResp adapts a method expression func(S, context.Context, \*Req) error.
 
 #### Raw
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L365" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L365" />
 
 ```go
 func Raw[S any](fn func(S, http.ResponseWriter, *http.Request)) MethodHandler[S]
@@ -580,7 +580,7 @@ func Raw[S any](fn func(S, http.ResponseWriter, *http.Request)) MethodHandler[S]
 Raw adapts a raw HTTP method expression func(S, http.ResponseWriter, \*http.Request).
 
 #### Void
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/bind.go#L336" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/bind.go#L336" />
 
 ```go
 func Void[S any](fn func(S, context.Context) error) MethodHandler[S]
@@ -589,7 +589,7 @@ func Void[S any](fn func(S, context.Context) error) MethodHandler[S]
 Void adapts a method expression func(S, context.Context) error.
 
 ### Middleware
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L33" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L33" />
 
 ```go
 type Middleware = func(http.Handler) http.Handler
@@ -598,7 +598,7 @@ type Middleware = func(http.Handler) http.Handler
 Middleware wraps an [http.Handler](https://pkg.go.dev/net/http#Handler).
 
 #### MiddlewareFunc
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L136" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L136" />
 
 ```go
 func MiddlewareFunc(fn func(w http.ResponseWriter, r *http.Request, next http.Handler) error) Middleware
@@ -607,7 +607,7 @@ func MiddlewareFunc(fn func(w http.ResponseWriter, r *http.Request, next http.Ha
 MiddlewareFunc adapts an error-returning middleware function into a standard [Middleware](#middleware). If fn returns a non-nil error, it is encoded with [errs.HTTPError](/go/runtime/errs#httperror) using the same error-mapping rules as typed endpoints.
 
 ### NoService
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L37" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L37" />
 
 ```go
 type NoService struct{}
@@ -616,7 +616,7 @@ type NoService struct{}
 NoService is the receiver type for stateless APIs declared with [Stateless](#stateless) and [Func](#func) adapters.
 
 ### Predicate
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L61" />
 
 ```go
 type Predicate func(EndpointInfo) bool
@@ -625,7 +625,7 @@ type Predicate func(EndpointInfo) bool
 Predicate selects which endpoints a middleware registered with [Server.UseFor](#serverusefor) applies to. Predicates are evaluated once per route when the server builds.
 
 #### And
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L100" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L100" />
 
 ```go
 func And(preds ...Predicate) Predicate
@@ -634,7 +634,7 @@ func And(preds ...Predicate) Predicate
 And matches endpoints for which every predicate returns true.
 
 #### Exposed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L64" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L64" />
 
 ```go
 func Exposed() Predicate
@@ -643,7 +643,7 @@ func Exposed() Predicate
 Exposed matches endpoints exposed on at least one gateway.
 
 #### Gateway
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L69" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L69" />
 
 ```go
 func Gateway(name string) Predicate
@@ -652,7 +652,7 @@ func Gateway(name string) Predicate
 Gateway matches endpoints exposed on the named gateway.
 
 #### HasTag
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L74" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L74" />
 
 ```go
 func HasTag(key string) Predicate
@@ -661,7 +661,7 @@ func HasTag(key string) Predicate
 HasTag matches endpoints that carry a tag with the given key (any value).
 
 #### IsRaw
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L90" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L90" />
 
 ```go
 func IsRaw() Predicate
@@ -670,7 +670,7 @@ func IsRaw() Predicate
 IsRaw matches raw HTTP endpoints.
 
 #### IsStream
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L95" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L95" />
 
 ```go
 func IsStream() Predicate
@@ -679,7 +679,7 @@ func IsStream() Predicate
 IsStream matches streaming endpoints.
 
 #### Not
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L124" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L124" />
 
 ```go
 func Not(p Predicate) Predicate
@@ -688,7 +688,7 @@ func Not(p Predicate) Predicate
 Not negates a predicate.
 
 #### Or
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L112" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L112" />
 
 ```go
 func Or(preds ...Predicate) Predicate
@@ -697,7 +697,7 @@ func Or(preds ...Predicate) Predicate
 Or matches endpoints for which at least one predicate returns true.
 
 #### Tag
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/middleware.go#L82" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/middleware.go#L82" />
 
 ```go
 func Tag(key, value string) Predicate
@@ -706,7 +706,7 @@ func Tag(key, value string) Predicate
 Tag matches endpoints whose tag for key equals value.
 
 ### Route
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L122" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L122" />
 
 ```go
 type Route[S any] struct {
@@ -737,7 +737,7 @@ type Route[S any] struct {
 Route declares one HTTP endpoint.
 
 ### Routes
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L110" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L110" />
 
 ```go
 type Routes[S any] map[string]Route[S]
@@ -746,7 +746,7 @@ type Routes[S any] map[string]Route[S]
 Routes maps route patterns to route definitions for receiver type S.
 
 ### Server
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/server.go#L36" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/server.go#L36" />
 
 ```go
 type Server struct {
@@ -861,7 +861,7 @@ func main() {
 ```
 
 #### Server.EncorePrepare
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/server.go#L107" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/server.go#L107" />
 
 ```go
 func (s *Server) EncorePrepare()
@@ -870,7 +870,7 @@ func (s *Server) EncorePrepare()
 EncorePrepare builds the server eagerly before listening, overlaying Encore runtime metadata and logging any startup warnings. Called automatically by [sdk.encore.dev/v2.Run](/go/runtime/encore-dev#run).
 
 #### Server.ServeHTTP
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/server.go#L112" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/server.go#L112" />
 
 ```go
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request)
@@ -879,7 +879,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request)
 ServeHTTP handles r by dispatching to the bound endpoint for its route.
 
 #### Server.Use
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/server.go#L68" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/server.go#L68" />
 
 ```go
 func (s *Server) Use(mw ...Middleware)
@@ -992,7 +992,7 @@ func main() {
 ```
 
 #### Server.UseFor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/server.go#L86" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/server.go#L86" />
 
 ```go
 func (s *Server) UseFor(pred Predicate, mw ...Middleware)
@@ -1005,7 +1005,7 @@ Targeted middleware runs after global [Server.Use](#serveruse) middleware and be
 UseFor panics if pred is nil or if called after the server has begun serving.
 
 ### Service
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L58" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L58" />
 
 ```go
 type Service[S any] struct {
@@ -1051,7 +1051,7 @@ func main() {
 ```
 
 #### Service.Bind
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L215" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L215" />
 
 ```go
 func (s Service[S]) Bind(impl S) *Server
@@ -1064,7 +1064,7 @@ Bind panics on programming errors: a nil pointer or nil interface receiver, a ro
 Unlike legacy Encore, Bind works both under `encore run` and standalone outside Encore (such as under plain `go test` or `go run`).
 
 ### Stateless
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L83" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L83" />
 
 ```go
 type Stateless struct {
@@ -1081,7 +1081,7 @@ type Stateless struct {
 Stateless declares an HTTP API served by plain package-level functions (using [Func](#func), [FuncNoReq](#funcnoreq), [FuncNoResp](#funcnoresp), [FuncVoid](#funcvoid), [FuncRaw](#funcraw), and [FuncStreamIn](#funcstreamin)… adapters) without a receiver struct.
 
 #### Stateless.Bind
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L240" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L240" />
 
 ```go
 func (s Stateless) Bind() *Server
@@ -1090,7 +1090,7 @@ func (s Stateless) Bind() *Server
 Bind compiles and validates all stateless routes in s and returns a [\*Server](#server).
 
 ### StatelessGroup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L107" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L107" />
 
 ```go
 type StatelessGroup = Group[NoService]
@@ -1099,7 +1099,7 @@ type StatelessGroup = Group[NoService]
 StatelessGroup is a [Group](#group) for stateless function handlers.
 
 ### StatelessGroups
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L119" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L119" />
 
 ```go
 type StatelessGroups = Groups[NoService]
@@ -1108,7 +1108,7 @@ type StatelessGroups = Groups[NoService]
 StatelessGroups is a [Groups](#groups) map for stateless function handlers.
 
 ### StatelessRoutes
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L113" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L113" />
 
 ```go
 type StatelessRoutes = Routes[NoService]
@@ -1117,7 +1117,7 @@ type StatelessRoutes = Routes[NoService]
 StatelessRoutes is a [Routes](#routes) map for stateless function handlers.
 
 ### StreamIn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L35" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/stream.go#L35" />
 
 ```go
 type StreamIn[In any] struct {
@@ -1140,7 +1140,7 @@ func (s *Service) Upload(ctx context.Context, p *UploadParams, stream *api.Strea
 ```
 
 #### StreamIn.All
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L45" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/stream.go#L45" />
 
 ```go
 func (s *StreamIn[In]) All() iter.Seq2[In, error]
@@ -1149,7 +1149,7 @@ func (s *StreamIn[In]) All() iter.Seq2[In, error]
 All iterates over the messages the client sends, until the stream is closed. If the connection is lost, the last iteration yields its error.
 
 #### StreamIn.Recv
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L41" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/stream.go#L41" />
 
 ```go
 func (s *StreamIn[In]) Recv() (In, error)
@@ -1158,7 +1158,7 @@ func (s *StreamIn[In]) Recv() (In, error)
 Recv returns the next message the client sends, waiting for it. It returns [io.EOF](https://pkg.go.dev/io#EOF) once the stream is closed, by the client or the service, and an error wrapping [ErrStreamClosed](#errstreamclosed) if the connection was lost. A message that is not the JSON of an In is logged and skipped.
 
 ### StreamInOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L84" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/stream.go#L84" />
 
 ```go
 type StreamInOut[In, Out any] struct {
@@ -1183,7 +1183,7 @@ func (s *Service) Chat(ctx context.Context, p *ChatParams, stream *api.StreamInO
 ```
 
 #### StreamInOut.All
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L90" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/stream.go#L90" />
 
 ```go
 func (s *StreamInOut[In, Out]) All() iter.Seq2[In, error]
@@ -1192,7 +1192,7 @@ func (s *StreamInOut[In, Out]) All() iter.Seq2[In, error]
 All iterates over the messages the client sends, as [StreamIn.All](#streaminall) does.
 
 #### StreamInOut.Close
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L96" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/stream.go#L96" />
 
 ```go
 func (s *StreamInOut[In, Out]) Close() error
@@ -1201,7 +1201,7 @@ func (s *StreamInOut[In, Out]) Close() error
 Close closes the stream, as [StreamOut.Close](#streamoutclose) does.
 
 #### StreamInOut.Recv
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L87" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/stream.go#L87" />
 
 ```go
 func (s *StreamInOut[In, Out]) Recv() (In, error)
@@ -1210,7 +1210,7 @@ func (s *StreamInOut[In, Out]) Recv() (In, error)
 Recv returns the next message the client sends, as [StreamIn.Recv](#streaminrecv) does.
 
 #### StreamInOut.Send
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L93" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/stream.go#L93" />
 
 ```go
 func (s *StreamInOut[In, Out]) Send(msg Out) error
@@ -1219,7 +1219,7 @@ func (s *StreamInOut[In, Out]) Send(msg Out) error
 Send sends the client a message, as [StreamOut.Send](#streamoutsend) does.
 
 ### StreamOut
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L58" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/stream.go#L58" />
 
 ```go
 type StreamOut[Out any] struct {
@@ -1241,7 +1241,7 @@ func (s *Service) Logs(ctx context.Context, p *LogsParams, stream *api.StreamOut
 ```
 
 #### StreamOut.Close
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L67" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/stream.go#L67" />
 
 ```go
 func (s *StreamOut[Out]) Close() error
@@ -1250,7 +1250,7 @@ func (s *StreamOut[Out]) Close() error
 Close closes the stream, as the endpoint returning does.
 
 #### StreamOut.Send
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/stream.go#L64" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/stream.go#L64" />
 
 ```go
 func (s *StreamOut[Out]) Send(msg Out) error
@@ -1259,7 +1259,7 @@ func (s *StreamOut[Out]) Send(msg Out) error
 Send sends the client a message, as JSON. It returns an error wrapping [ErrStreamClosed](#errstreamclosed) if the stream is closed. It may be called concurrently, and from outside the endpoint while it runs, as to broadcast a message to several streams.
 
 ### Tags
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/api/tree.go#L30" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/api/tree.go#L30" />
 
 ```go
 type Tags map[string]string

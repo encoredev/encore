@@ -10,7 +10,7 @@ For more information, see [https://encore.dev/docs/primitives/object-storage](ht
 ## Variables
 
 ### ErrObjectNotFound, ErrPreconditionFailed, ErrInvalidArgument, ErrObjectRetained
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L838" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L838" />
 
 ```go
 var (
@@ -36,7 +36,7 @@ var (
 ## Functions
 
 ### BucketRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L250" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L250" />
 
 ```go
 func BucketRef[P BucketPerms](bucket *Bucket) P
@@ -61,7 +61,7 @@ var ref = objects.BucketRef[interface { objects.Uploader; objects.Downloader }](
 ```
 
 ### WithIfMatch
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L157" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L157" />
 
 ```go
 func WithIfMatch(rev Revision) withIfMatchOption
@@ -72,7 +72,7 @@ WithIfMatch restricts UpdateAttrs to succeed only if the object's revision still
 Matching compares object contents rather than metadata, so an earlier UpdateAttrs call does not invalidate a revision.
 
 ### WithPreconditions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L128" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L128" />
 
 ```go
 func WithPreconditions(pre Preconditions) withPreconditionsOption
@@ -83,7 +83,7 @@ WithPreconditions uploads an object only if the specified preconditions are met.
 To upload only over an unchanged revision, use (\*Bucket).UploadIfMatch.
 
 ### WithRange
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L81" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L81" />
 
 ```go
 func WithRange(offset, length int64) withRangeOption
@@ -94,7 +94,7 @@ WithRange downloads only the specified byte range of the object instead of the e
 offset is the zero-based index of the first byte to read, and length is the number of bytes to read. A negative length reads to the end of the object (see also WithRangeFrom).
 
 ### WithRangeFrom
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L87" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L87" />
 
 ```go
 func WithRangeFrom(offset int64) withRangeOption
@@ -103,7 +103,7 @@ func WithRangeFrom(offset int64) withRangeOption
 WithRangeFrom downloads the object starting at the given zero-based byte offset through to the end of the object.
 
 ### WithRangeLast
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L94" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L94" />
 
 ```go
 func WithRangeLast(n int64) withRangeOption
@@ -112,7 +112,7 @@ func WithRangeLast(n int64) withRangeOption
 WithRangeLast downloads only the last n bytes of the object, or the entire object if it is smaller than n bytes. Use (\*Reader).Size to determine the object's full size. A non-positive n fails with ErrInvalidArgument.
 
 ### WithTTL
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L66" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L66" />
 
 ```go
 func WithTTL(TTL time.Duration) withTTLOption
@@ -121,7 +121,7 @@ func WithTTL(TTL time.Duration) withTTLOption
 WithTTL sets the lifetime of a signed URL. The maximum value is seven days; the default is one hour.
 
 ### WithUploadAttrs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L225" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L225" />
 
 ```go
 func WithUploadAttrs(attrs UploadAttrs) withUploadAttrsOption
@@ -130,7 +130,7 @@ func WithUploadAttrs(attrs UploadAttrs) withUploadAttrsOption
 WithUploadAttrs sets additional object attributes during upload.
 
 ### WithVersion
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L20" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L20" />
 
 ```go
 func WithVersion(version string) withVersionOption
@@ -141,7 +141,7 @@ WithVersion specifies that the operation should be performed against the provide
 ## Types
 
 ### AttrsOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L300" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L300" />
 
 ```go
 type AttrsOption interface {
@@ -153,7 +153,7 @@ type AttrsOption interface {
 AttrsOption describes available options for the Attrs operation.
 
 ### AttrsUpdater
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L185" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L185" />
 
 ```go
 type AttrsUpdater interface {
@@ -178,7 +178,7 @@ var ref = objects.BucketRef[objects.AttrsUpdater](MyBucket)
 The returned reference can be passed freely within the service without Encore's static analysis restrictions that apply to MyBucket.
 
 ### Attrser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L148" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L148" />
 
 ```go
 type Attrser interface {
@@ -203,7 +203,7 @@ var ref = objects.BucketRef[objects.Attrser](MyBucket)
 The returned reference can be passed freely within the service without Encore's static analysis restrictions that apply to MyBucket.
 
 ### Bucket
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L18" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L18" />
 
 ```go
 type Bucket struct {
@@ -216,7 +216,7 @@ Bucket represents an object storage bucket containing a set of files.
 See NewBucket for more information on how to declare a Bucket.
 
 #### Named
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/objects.go#L13" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/objects.go#L13" />
 
 ```go
 func Named(name string) *Bucket
@@ -227,7 +227,7 @@ Named returns a handle to an existing object storage bucket with the given name.
 The name must be a string literal constant for static analysis.
 
 #### NewBucket
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/objects.go#L6" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/objects.go#L6" />
 
 ```go
 func NewBucket(name string, cfg BucketConfig) *Bucket
@@ -238,7 +238,7 @@ NewBucket declares a new object storage bucket.
 See [https://encore.dev/docs/primitives/object-storage](https://encore.dev/docs/primitives/object-storage) for more information.
 
 #### Bucket.Attrs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L859" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L859" />
 
 ```go
 func (b *Bucket) Attrs(ctx context.Context, object string, options ...AttrsOption) (*ObjectAttrs, error)
@@ -247,7 +247,7 @@ func (b *Bucket) Attrs(ctx context.Context, object string, options ...AttrsOptio
 Attrs returns the attributes of an object in the bucket. If the object does not exist, it returns ErrObjectNotFound.
 
 #### Bucket.Download
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L323" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L323" />
 
 ```go
 func (b *Bucket) Download(ctx context.Context, object string, options ...DownloadOption) *Reader
@@ -262,7 +262,7 @@ Use WithRange, WithRangeFrom, or WithRangeLast to download only part of an objec
 The caller must close the returned \*Reader. Closing it before reaching the end cancels the remaining download.
 
 #### Bucket.Exists
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L935" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L935" />
 
 ```go
 func (b *Bucket) Exists(ctx context.Context, object string, options ...ExistsOption) (bool, error)
@@ -271,7 +271,7 @@ func (b *Bucket) Exists(ctx context.Context, object string, options ...ExistsOpt
 Exists reports whether an object exists in the bucket.
 
 #### Bucket.ExtendRetention
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L818" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L818" />
 
 ```go
 func (b *Bucket) ExtendRetention(ctx context.Context, object string, until time.Time, options ...ExtendRetentionOption) (*ObjectAttrs, error)
@@ -282,7 +282,7 @@ ExtendRetention extends an object's retention period to at least until and retur
 Retention can only be extended; passing a time earlier than the object's current retain-until time returns ErrInvalidArgument. Accepts WithVersion.
 
 #### Bucket.List
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L662" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L662" />
 
 ```go
 func (b *Bucket) List(ctx context.Context, query *Query, options ...ListOption) iter.Seq2[*ListEntry, error]
@@ -291,7 +291,7 @@ func (b *Bucket) List(ctx context.Context, query *Query, options ...ListOption) 
 List lists objects in the bucket.
 
 #### Bucket.ListVersions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L696" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L696" />
 
 ```go
 func (b *Bucket) ListVersions(ctx context.Context, query *Query, options ...ListOption) iter.Seq2[*ObjectVersion, error]
@@ -302,7 +302,7 @@ ListVersions lists the stored versions of objects in the bucket, ordered by name
 An unversioned bucket lists one latest version per object. Removed objects have no latest version.
 
 #### Bucket.PublicURL
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L202" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L202" />
 
 ```go
 func (b *Bucket) PublicURL(object string, options ...PublicURLOption) *url.URL
@@ -313,7 +313,7 @@ PublicURL returns the public URL for accessing an object in the bucket.
 It panics if the bucket is not public. Encore's static analysis prevents calling PublicURL on non-public buckets.
 
 #### Bucket.Remove
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L724" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L724" />
 
 ```go
 func (b *Bucket) Remove(ctx context.Context, object string, options ...RemoveOption) error
@@ -326,7 +326,7 @@ To remove an object only if it has not changed, use RemoveIfMatch.
 Within a retention period, Remove returns ErrObjectRetained on GCP, Encore Cloud, and Cloudflare R2. On AWS it succeeds while the retained version remains underneath.
 
 #### Bucket.RemoveIfMatch
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L751" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L751" />
 
 ```go
 func (b *Bucket) RemoveIfMatch(ctx context.Context, object string, rev Revision) error
@@ -337,7 +337,7 @@ RemoveIfMatch removes the current version of an object only if its revision stil
 Cloudflare R2 does not support conditional deletes and returns ErrInvalidArgument. On AWS, conditional deletes also require read access to the object, which Encore automatically grants to services that call RemoveIfMatch.
 
 #### Bucket.SignedDownloadURL
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L912" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L912" />
 
 ```go
 func (b *Bucket) SignedDownloadURL(ctx context.Context, object string, options ...DownloadURLOption) (*SignedDownloadURL, error)
@@ -348,7 +348,7 @@ SignedDownloadURL generates a pre-signed URL for downloading an object from the 
 Anyone with the URL can read the specified object without additional authentication until the URL expires.
 
 #### Bucket.SignedUploadURL
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L886" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L886" />
 
 ```go
 func (b *Bucket) SignedUploadURL(ctx context.Context, object string, options ...UploadURLOption) (*SignedUploadURL, error)
@@ -359,7 +359,7 @@ SignedUploadURL generates a pre-signed URL for uploading an object to the bucket
 Anyone with the URL can write to the specified object without additional authentication until the URL expires.
 
 #### Bucket.UpdateAttrs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L784" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L784" />
 
 ```go
 func (b *Bucket) UpdateAttrs(ctx context.Context, object string, attrs UpdateAttrs, options ...UpdateAttrsOption) (*ObjectAttrs, error)
@@ -372,7 +372,7 @@ It accepts WithVersion and WithIfMatch (to update only if the object still match
 On S3, updating attributes copies the object onto itself, which creates a new version in a versioned bucket (reflected in the returned attributes) and resets the object's age for lifecycle rules.
 
 #### Bucket.Upload
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L159" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L159" />
 
 ```go
 func (b *Bucket) Upload(ctx context.Context, object string, options ...UploadOption) *Writer
@@ -383,7 +383,7 @@ Upload starts uploading an object to the bucket.
 The returned writer must be closed without error for the upload to complete. To abort the upload, call (\*Writer).Abort or cancel ctx. After Close returns nil, (\*Writer).Attrs returns the uploaded object's attributes.
 
 #### Bucket.UploadIfMatch
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L189" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L189" />
 
 ```go
 func (b *Bucket) UploadIfMatch(ctx context.Context, object string, rev Revision, options ...UploadOption) *Writer
@@ -396,7 +396,7 @@ If the object has changed or no longer exists, Close returns ErrPreconditionFail
 On AWS, conditional writes also require read access to the object, which Encore automatically grants to services that call UploadIfMatch.
 
 ### BucketConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L24" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L24" />
 
 ```go
 type BucketConfig struct {
@@ -445,7 +445,7 @@ type BucketConfig struct {
 BucketConfig is the configuration for a Bucket.
 
 ### BucketPerms
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L12" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L12" />
 
 ```go
 type BucketPerms interface {
@@ -456,7 +456,7 @@ type BucketPerms interface {
 BucketPerms is the type constraint for all permission-declaring interfaces that can be used with BucketRef.
 
 ### DownloadOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L11" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L11" />
 
 ```go
 type DownloadOption interface {
@@ -468,7 +468,7 @@ type DownloadOption interface {
 DownloadOption describes available options for the Download operation.
 
 ### DownloadURLOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L324" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L324" />
 
 ```go
 type DownloadURLOption interface {
@@ -480,7 +480,7 @@ type DownloadURLOption interface {
 DownloadURLOption describes available options for the SignedDownloadURL operation.
 
 ### Downloader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L76" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L76" />
 
 ```go
 type Downloader interface {
@@ -502,7 +502,7 @@ var ref = objects.BucketRef[objects.Downloader](MyBucket)
 The returned reference can be passed freely within the service without Encore's static analysis restrictions that apply to MyBucket.
 
 ### ExistsOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L336" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L336" />
 
 ```go
 type ExistsOption interface {
@@ -514,7 +514,7 @@ type ExistsOption interface {
 ExistsOption describes available options for the Exists operation.
 
 ### ExtendRetentionOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L266" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L266" />
 
 ```go
 type ExtendRetentionOption interface {
@@ -526,7 +526,7 @@ type ExtendRetentionOption interface {
 ExtendRetentionOption describes available options for ExtendRetention: WithVersion.
 
 ### IfMatchRemover
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L228" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L228" />
 
 ```go
 type IfMatchRemover interface {
@@ -550,7 +550,7 @@ var ref = objects.BucketRef[objects.IfMatchRemover](MyBucket)
 The returned reference can be passed freely within the service without Encore's static analysis restrictions that apply to MyBucket.
 
 ### IfMatchUploader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L208" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L208" />
 
 ```go
 type IfMatchUploader interface {
@@ -574,7 +574,7 @@ var ref = objects.BucketRef[objects.IfMatchUploader](MyBucket)
 The returned reference can be passed freely within the service without Encore's static analysis restrictions that apply to MyBucket.
 
 ### LifecycleRule
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L111" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L111" />
 
 ```go
 type LifecycleRule struct {
@@ -613,7 +613,7 @@ LifecycleRule specifies an optional prefix filter and one or more lifecycle acti
 Day and version counts must be whole numbers between 1 and 36500, and a bucket may have at most 100 rules. Providers apply rules asynchronously, typically within a day.
 
 ### ListEntry
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L591" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L591" />
 
 ```go
 type ListEntry struct {
@@ -635,7 +635,7 @@ type ListEntry struct {
 ListEntry describes an object or common prefix returned by List.
 
 ### ListOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L278" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L278" />
 
 ```go
 type ListOption interface {
@@ -647,7 +647,7 @@ type ListOption interface {
 ListOption describes available options for the List operation.
 
 ### Lister
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L111" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L111" />
 
 ```go
 type Lister interface {
@@ -672,7 +672,7 @@ var ref = objects.BucketRef[objects.Lister](MyBucket)
 The returned reference can be passed freely within the service without Encore's static analysis restrictions that apply to MyBucket.
 
 ### ObjectAttrs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L524" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L524" />
 
 ```go
 type ObjectAttrs struct {
@@ -716,7 +716,7 @@ type ObjectAttrs struct {
 ObjectAttrs describes the attributes of an object.
 
 #### ObjectAttrs.Revision
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L563" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L563" />
 
 ```go
 func (a *ObjectAttrs) Revision() Revision
@@ -725,7 +725,7 @@ func (a *ObjectAttrs) Revision() Revision
 Revision returns the Revision for these attributes, for use with UploadIfMatch, RemoveIfMatch, and WithIfMatch. Returns the zero Revision if a is nil.
 
 ### ObjectVersion
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L617" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L617" />
 
 ```go
 type ObjectVersion struct {
@@ -753,7 +753,7 @@ type ObjectVersion struct {
 ObjectVersion describes a stored version of an object returned by ListVersions.
 
 ### Preconditions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L133" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L133" />
 
 ```go
 type Preconditions struct {
@@ -765,7 +765,7 @@ type Preconditions struct {
 Preconditions defines the available preconditions for an upload.
 
 ### PublicURLOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L348" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L348" />
 
 ```go
 type PublicURLOption interface {
@@ -777,7 +777,7 @@ type PublicURLOption interface {
 PublicURLOption describes available options for the PublicURL operation.
 
 ### PublicURLer
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L168" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L168" />
 
 ```go
 type PublicURLer interface {
@@ -799,7 +799,7 @@ var ref = objects.BucketRef[objects.PublicURLer](MyBucket)
 The returned reference can be passed freely within the service without Encore's static analysis restrictions that apply to MyBucket.
 
 ### Query
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L466" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L466" />
 
 ```go
 type Query struct {
@@ -820,7 +820,7 @@ type Query struct {
 Query describes the set of objects to query for using List.
 
 ### ReadWriter
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L18" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L18" />
 
 ```go
 type ReadWriter interface {
@@ -840,7 +840,7 @@ type ReadWriter interface {
 ReadWriter is a convenience permission interface that combines all read-write permissions.
 
 ### Reader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L356" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L356" />
 
 ```go
 type Reader struct {
@@ -860,7 +860,7 @@ Reader reads an object being downloaded from a bucket.
 Its methods block until the provider responds to the download request. Like any io.Reader, a Reader is not safe for concurrent use by multiple goroutines.
 
 #### Reader.Close
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L441" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L441" />
 
 ```go
 func (r *Reader) Close() error
@@ -869,7 +869,7 @@ func (r *Reader) Close() error
 Close closes the reader and releases its resources. If called before the provider responds, it waits for the response and then cancels the download. Close returns nil after reading to EOF, or the read error if reading failed.
 
 #### Reader.ContentType
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L399" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L399" />
 
 ```go
 func (r *Reader) ContentType() string
@@ -878,7 +878,7 @@ func (r *Reader) ContentType() string
 ContentType returns the content type of the object, if it has one.
 
 #### Reader.Err
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L420" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L420" />
 
 ```go
 func (r *Reader) Err() error
@@ -887,7 +887,7 @@ func (r *Reader) Err() error
 Err returns any error encountered while opening or reading the object. If called before the first Read, it waits for the provider's response so callers can check whether the object exists without reading.
 
 #### Reader.LastModified
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L409" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L409" />
 
 ```go
 func (r *Reader) LastModified() time.Time
@@ -896,7 +896,7 @@ func (r *Reader) LastModified() time.Time
 LastModified returns when the object was last modified, as reported by the download response. Returns the zero time if unknown or if the download failed.
 
 #### Reader.Read
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L426" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L426" />
 
 ```go
 func (r *Reader) Read(p []byte) (int, error)
@@ -905,7 +905,7 @@ func (r *Reader) Read(p []byte) (int, error)
 Read reads data from the object being downloaded.
 
 #### Reader.Revision
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L380" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L380" />
 
 ```go
 func (r *Reader) Revision() Revision
@@ -916,7 +916,7 @@ Revision returns the revision of the object being read, which can be passed to U
 Returns the zero Revision if the download failed.
 
 #### Reader.Size
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L390" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L390" />
 
 ```go
 func (r *Reader) Size() int64
@@ -925,7 +925,7 @@ func (r *Reader) Size() int64
 Size returns the total size of the object in bytes, even when reading a byte range. Returns 0 if the download failed.
 
 ### RemoveOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L288" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L288" />
 
 ```go
 type RemoveOption interface {
@@ -937,7 +937,7 @@ type RemoveOption interface {
 RemoveOption describes available options for Remove: WithVersion.
 
 ### Remover
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L131" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L131" />
 
 ```go
 type Remover interface {
@@ -959,7 +959,7 @@ var ref = objects.BucketRef[objects.Remover](MyBucket)
 The returned reference can be passed freely within the service without Encore's static analysis restrictions that apply to MyBucket.
 
 ### Retention
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L142" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L142" />
 
 ```go
 type Retention struct {
@@ -972,7 +972,7 @@ type Retention struct {
 Retention configures a bucket's retention period.
 
 ### Revision
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L498" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L498" />
 
 ```go
 type Revision struct {
@@ -987,7 +987,7 @@ Revision identifies a specific revision of an object for conditional operations 
 Revisions are opaque because providers identify them differently. Compare two revisions with Equal; the zero Revision represents no revision.
 
 #### Revision.Equal
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L513" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L513" />
 
 ```go
 func (r Revision) Equal(other Revision) bool
@@ -996,7 +996,7 @@ func (r Revision) Equal(other Revision) bool
 Equal reports whether r and other identify the same revision of an object. The zero Revision equals only itself.
 
 #### Revision.IsZero
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L507" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L507" />
 
 ```go
 func (r Revision) IsZero() bool
@@ -1005,7 +1005,7 @@ func (r Revision) IsZero() bool
 IsZero reports whether r is the zero Revision.
 
 ### SignedDownloadURL
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L656" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L656" />
 
 ```go
 type SignedDownloadURL struct {
@@ -1017,7 +1017,7 @@ type SignedDownloadURL struct {
 SignedDownloadURL holds a signed URL for downloading an object directly from storage.
 
 ### SignedDownloader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L93" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L93" />
 
 ```go
 type SignedDownloader interface {
@@ -1040,7 +1040,7 @@ var ref = objects.BucketRef[objects.SignedDownloader](MyBucket)
 The returned reference can be passed freely within the service without Encore's static analysis restrictions that apply to MyBucket.
 
 ### SignedUploadURL
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L650" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L650" />
 
 ```go
 type SignedUploadURL struct {
@@ -1052,7 +1052,7 @@ type SignedUploadURL struct {
 SignedUploadURL holds a signed URL for uploading an object directly to storage.
 
 ### SignedUploader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L58" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L58" />
 
 ```go
 type SignedUploader interface {
@@ -1075,7 +1075,7 @@ var ref = objects.BucketRef[objects.SignedUploader](MyBucket)
 The returned reference can be passed freely within the service without Encore's static analysis restrictions that apply to MyBucket.
 
 ### StorageClass
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L71" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L71" />
 
 ```go
 type StorageClass string
@@ -1108,7 +1108,7 @@ const (
 ```
 
 ### UpdateAttrs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L764" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L764" />
 
 ```go
 type UpdateAttrs struct {
@@ -1126,7 +1126,7 @@ type UpdateAttrs struct {
 UpdateAttrs specifies the attribute changes to apply in (\*Bucket).UpdateAttrs.
 
 ### UpdateAttrsOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L251" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L251" />
 
 ```go
 type UpdateAttrsOption interface {
@@ -1138,7 +1138,7 @@ type UpdateAttrsOption interface {
 UpdateAttrsOption describes available options for UpdateAttrs: WithVersion and WithIfMatch.
 
 ### UploadAttrs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L184" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L184" />
 
 ```go
 type UploadAttrs struct {
@@ -1174,7 +1174,7 @@ type UploadAttrs struct {
 UploadAttrs specifies additional object attributes to set during upload.
 
 ### UploadOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L118" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L118" />
 
 ```go
 type UploadOption interface {
@@ -1185,7 +1185,7 @@ type UploadOption interface {
 UploadOption describes available options for the Upload operation.
 
 ### UploadURLOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/options.go#L312" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/options.go#L312" />
 
 ```go
 type UploadURLOption interface {
@@ -1197,7 +1197,7 @@ type UploadURLOption interface {
 UploadURLOption describes available options for the SignedUploadURL operation.
 
 ### Uploader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/refs.go#L41" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/refs.go#L41" />
 
 ```go
 type Uploader interface {
@@ -1219,7 +1219,7 @@ var ref = objects.BucketRef[objects.Uploader](MyBucket)
 The returned reference can be passed freely within the service without Encore's static analysis restrictions that apply to MyBucket.
 
 ### Writer
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L215" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L215" />
 
 ```go
 type Writer struct {
@@ -1236,7 +1236,7 @@ type Writer struct {
 Writer is the writer for an object being uploaded to a bucket.
 
 #### Writer.Abort
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L238" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L238" />
 
 ```go
 func (w *Writer) Abort(err error)
@@ -1245,7 +1245,7 @@ func (w *Writer) Abort(err error)
 Abort aborts the upload.
 
 #### Writer.Attrs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L264" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L264" />
 
 ```go
 func (w *Writer) Attrs() *ObjectAttrs
@@ -1256,7 +1256,7 @@ Attrs returns the attributes of the uploaded object (including its version, ETag
 For providers whose upload response omits some attributes (such as S3 and R2), missing fields are populated from the upload request: LastModified reflects the local completion time, and ContentType is empty if none was set. Call (\*Bucket).Attrs to read the stored attributes from the provider.
 
 #### Writer.Close
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L247" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L247" />
 
 ```go
 func (w *Writer) Close() error
@@ -1265,7 +1265,7 @@ func (w *Writer) Close() error
 Close closes the upload, completing it if no errors occurred.
 
 #### Writer.Write
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/storage/objects/bucket.go#L232" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/objects/bucket.go#L232" />
 
 ```go
 func (w *Writer) Write(p []byte) (int, error)

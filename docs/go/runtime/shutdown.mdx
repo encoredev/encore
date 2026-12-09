@@ -29,7 +29,7 @@ Outside Encore (such as under plain "go run"), no signals are intercepted, [Star
 ## Variables
 
 ### ErrTimeout, ErrFailed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L84" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L84" />
 
 ```go
 var (
@@ -43,7 +43,7 @@ var (
 ## Functions
 
 ### Begin
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L183" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L183" />
 
 ```go
 func Begin(reason error)
@@ -52,7 +52,7 @@ func Begin(reason error)
 Begin starts graceful shutdown programmatically without waiting for a signal (for example, when an HTTP server fails). If reason is non-nil, it is logged. Only the first trigger—whether a signal or a call to Begin—has an effect.
 
 ### Cleanup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L152" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L152" />
 
 ```go
 func Cleanup() <-chan struct{}
@@ -61,7 +61,7 @@ func Cleanup() <-chan struct{}
 Cleanup returns a channel that is closed once draining ends—either because all drain hooks and Pub/Sub handlers finished, the drain deadline expired, or [ForceCleanup](#forcecleanup) was called. Encore closes infrastructure connections at this point, making it the right time to close your own application clients.
 
 ### DrainContext
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L163" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L163" />
 
 ```go
 func DrainContext() context.Context
@@ -70,7 +70,7 @@ func DrainContext() context.Context
 DrainContext returns a context that is canceled when the drain period ends (at the same time [Cleanup](#cleanup) closes). It is never canceled before shutdown begins. Pass it to drain operations such as http.Server.Shutdown; Pub/Sub handlers also receive a context derived from it.
 
 ### Exit
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L254" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L254" />
 
 ```go
 func Exit()
@@ -88,7 +88,7 @@ func main() {
 If main panics, Exit prints the panic and stack trace just as Go would, completes graceful shutdown, and exits with status code 2.
 
 ### ForceCleanup
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L200" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L200" />
 
 ```go
 func ForceCleanup()
@@ -97,7 +97,7 @@ func ForceCleanup()
 ForceCleanup stops waiting for remaining drain hooks and in-flight Pub/Sub handlers and moves immediately to infrastructure cleanup. Use this when the application cannot wait longer (for instance, ahead of an external deadline). Running handlers are not forcibly terminated. A second SIGTERM or SIGINT has the same effect. ForceCleanup does nothing if shutdown has not started.
 
 ### IgnoreSignals
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L212" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L212" />
 
 ```go
 func IgnoreSignals()
@@ -106,7 +106,7 @@ func IgnoreSignals()
 IgnoreSignals stops Encore from triggering graceful shutdown on SIGTERM and SIGINT, leaving signal handling to the application. Call [Begin](#begin) manually when you are ready to shut down (for example, after a custom grace period). If you do not install your own signal handler with signal.Notify, SIGTERM and SIGINT revert to their default OS behavior and terminate the process immediately.
 
 ### OnShutdown
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L132" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L132" />
 
 ```go
 func OnShutdown(fn func(ctx context.Context) error)
@@ -123,7 +123,7 @@ Encore waits for all registered drain functions to return before closing infrast
 Do not call [Finish](#finish), [Exit](#exit), or [Wait](#wait) inside fn, as they wait for fn itself and would deadlock until the drain deadline expires.
 
 ### Started
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L140" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L140" />
 
 ```go
 func Started() <-chan struct{}
@@ -134,7 +134,7 @@ Started returns a channel that is closed when graceful shutdown begins.
 ## Types
 
 ### Phase
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L103" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L103" />
 
 ```go
 type Phase int
@@ -159,7 +159,7 @@ const (
 ```
 
 #### CurrentPhase
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L172" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L172" />
 
 ```go
 func CurrentPhase() Phase
@@ -168,7 +168,7 @@ func CurrentPhase() Phase
 CurrentPhase returns the current shutdown phase, for example to fail readiness checks once shutdown has begun.
 
 ### Result
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L51" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L51" />
 
 ```go
 type Result int
@@ -189,7 +189,7 @@ const (
 ```
 
 #### Finish
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L236" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L236" />
 
 ```go
 func Finish() Result
@@ -204,7 +204,7 @@ os.Exit(shutdown.Finish().Code())
 Consider using [Exit](#exit) instead, which also recovers and reports panics.
 
 #### Wait
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L221" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L221" />
 
 ```go
 func Wait() Result
@@ -213,7 +213,7 @@ func Wait() Result
 Wait blocks until graceful shutdown finishes and returns the outcome. It does not start shutdown or exit the process. Outside Encore, Wait returns [Success](#result) immediately.
 
 #### Result.Code
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L64" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L64" />
 
 ```go
 func (r Result) Code() int
@@ -222,7 +222,7 @@ func (r Result) Code() int
 Code returns the process exit code for r: 0 for [Success](#result), and 1 otherwise.
 
 #### Result.Err
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L73" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L73" />
 
 ```go
 func (r Result) Err() error
@@ -231,7 +231,7 @@ func (r Result) Err() error
 Err is the outcome as an error: nil for [Success](#result), else [ErrTimeout](#errtimeout-errfailed) or [ErrFailed](#errtimeout-errfailed).
 
 #### Result.String
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/shutdown/shutdown.go#L91" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/shutdown/shutdown.go#L91" />
 
 ```go
 func (r Result) String() string

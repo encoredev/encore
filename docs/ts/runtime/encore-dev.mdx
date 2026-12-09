@@ -7,7 +7,7 @@ toc: true
 
 <!-- symbol-start: MeterProvider -->
 ### MeterProvider
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/otel/meter.ts#L43" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/otel/meter.ts#L43" />
 
 One meter per instrumentation scope; one collector for every
 observable instrument of the thread.
@@ -19,7 +19,7 @@ observable instrument of the thread.
 #### Methods
 
 ##### getMeter()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/otel/meter.ts#L51" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/otel/meter.ts#L51" />
 
 ```ts
 getMeter(
@@ -67,7 +67,7 @@ Meter A Meter with the given name and version
 
 <!-- symbol-start: RunOptions -->
 ### RunOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L78" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/run.ts#L78" />
 
 Options for [run](#run).
 
@@ -99,7 +99,7 @@ instrumentation, and to register Encore's OpenTelemetry globals as
 
 <!-- symbol-start: StartOptions -->
 ### StartOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L66" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/run.ts#L66" />
 
 Options for [start](#start).
 
@@ -125,7 +125,7 @@ registered none. Defaults to `true`.
 
 <!-- symbol-start: TracerProvider -->
 ### TracerProvider
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/otel/provider.ts#L9" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/otel/provider.ts#L9" />
 
 One tracer per instrumentation scope.
 
@@ -136,7 +136,7 @@ One tracer per instrumentation scope.
 #### Methods
 
 ##### getTracer()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/otel/provider.ts#L17" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/otel/provider.ts#L17" />
 
 `getTracer(name, version?): Tracer`
 
@@ -167,7 +167,7 @@ one each time it is asked for.
 
 <!-- symbol-start: App -->
 ### App
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L63" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/run.ts#L63" />
 
 ```ts
 type App = 
@@ -193,7 +193,7 @@ a function of its own as `{fetch: handler}`.
 
 <!-- symbol-start: FetchHandler -->
 ### FetchHandler
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L34" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/run.ts#L34" />
 
 `type FetchHandler = (request) => Response | PromiseLike<Response>`
 
@@ -215,7 +215,7 @@ Standard Web Fetch request handler (e.g. Hono, Elysia, or Web Request/Response).
 
 <!-- symbol-start: NodeHandler -->
 ### NodeHandler
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L48" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/run.ts#L48" />
 
 `type NodeHandler = (request, response) => void`
 
@@ -242,7 +242,7 @@ A Node HTTP/1.1 and HTTP/2 (h2c) request handler, such as one returned by
 
 <!-- symbol-start: NodeRequest -->
 ### NodeRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L39" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/run.ts#L39" />
 
 `type NodeRequest = IncomingMessage | Http2ServerRequest`
 
@@ -254,7 +254,7 @@ An incoming Node HTTP/1.1 or HTTP/2 request.
 
 <!-- symbol-start: NodeResponse -->
 ### NodeResponse
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L42" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/run.ts#L42" />
 
 `type NodeResponse = ServerResponse | Http2ServerResponse`
 
@@ -266,7 +266,7 @@ A Node HTTP/1.1 or HTTP/2 response.
 
 <!-- symbol-start: listenAddr() -->
 ### listenAddr()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/listen_addr.ts#L7" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/listen_addr.ts#L7" />
 
 `function listenAddr(): string`
 
@@ -285,7 +285,7 @@ Reads `ENCORE_LISTEN_ADDR` when set by Encore, otherwise `0.0.0.0:PORT`
 
 <!-- symbol-start: meterProvider() -->
 ### meterProvider()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/meter.ts#L12" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/meter.ts#L12" />
 
 `function meterProvider(): MeterProvider`
 
@@ -303,7 +303,7 @@ through it; pass it to an instrumentation, or register it with
 
 <!-- symbol-start: run() -->
 ### run()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L137" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/run.ts#L137" />
 
 `function run(app?, opts?): Promise<void>`
 
@@ -346,7 +346,7 @@ to stop the service.
 
 <!-- symbol-start: start() -->
 ### start()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/run.ts#L106" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/run.ts#L106" />
 
 `function start(opts?): Promise<void>`
 
@@ -380,7 +380,7 @@ and calling `start()` again later starts subscriptions on the second call.
 
 <!-- symbol-start: tracerProvider() -->
 ### tracerProvider()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/otel.ts#L18" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/otel.ts#L18" />
 
 `function tracerProvider(): TracerProvider`
 

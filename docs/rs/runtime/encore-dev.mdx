@@ -56,7 +56,7 @@ A service is a directory containing an `encore.service.json` (`{ "name": ..., "l
 ## Structs
 
 ### Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/error.rs#L30" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/error.rs#L30" />
 
 ```rust
 pub struct Error {
@@ -106,7 +106,7 @@ pub fn unauthenticated(message: impl Into<String>) -> Self
 ```
 
 ### Builder
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L88" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L88" />
 
 ```rust
 pub struct Builder { /* private fields */ }
@@ -208,7 +208,7 @@ or any `tower_service::Service`) on [`listen_addr`](#listen_addr) over HTTP/1.1 
 `h2c` until graceful shutdown completes.
 
 ### Incoming
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/server.rs#L27" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/server.rs#L27" />
 
 ```rust
 pub struct Incoming(/* private field */);
@@ -226,7 +226,7 @@ Implements `Body`, `Debug`.
 ## Enums
 
 ### ErrCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/error.rs#L9" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/error.rs#L9" />
 
 ```rust
 pub enum ErrCode {
@@ -256,7 +256,7 @@ Implements `Clone`, `Copy`, `Debug`, `Eq`, `From<ErrCode>`, `PartialEq`.
 ## Functions
 
 ### builder
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L253" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L253" />
 
 ```rust
 pub fn builder() -> Builder
@@ -265,7 +265,7 @@ pub fn builder() -> Builder
 Returns a [`Builder`](#builder) for customizing [`run`](#run), [`run_worker`](#run_worker), or [`start`](#start).
 
 ### initialize
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L310" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L310" />
 
 ```rust
 pub fn initialize()
@@ -279,7 +279,7 @@ Prefer [`start`](#start) for new code (or `encore::builder().without_logging().w
 if you manage telemetry yourself).
 
 ### listen_addr
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L261" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L261" />
 
 ```rust
 pub fn listen_addr() -> String
@@ -291,7 +291,7 @@ Reads `ENCORE_LISTEN_ADDR` when set by Encore, otherwise `0.0.0.0:PORT`
 (defaulting `PORT` to `8080`).
 
 ### run
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L286" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L286" />
 
 ```rust
 pub async fn run<S, ResBody>(service: S) -> Result<(), crate::Error>
@@ -315,7 +315,7 @@ registers them.
 Use [`builder`](#builder-1) to opt out of individual subsystems.
 
 ### run_blocking
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L326" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L326" />
 
 ```rust
 pub fn run_blocking()
@@ -329,7 +329,7 @@ infrastructure and exits.
 Prefer [`run_worker`](#run_worker) for async services.
 
 ### run_worker
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L301" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L301" />
 
 ```rust
 pub async fn run_worker() -> Result<(), crate::Error>
@@ -341,7 +341,7 @@ signals, and Pub/Sub subscriptions, and drains cleanly on shutdown.
 Use [`builder`](#builder-1) to opt out of individual subsystems.
 
 ### start
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L272" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L272" />
 
 ```rust
 pub fn start() -> Result<(), crate::Error>
@@ -356,7 +356,7 @@ Use [`builder`](#builder-1) to opt out of individual subsystems (for example,
 `encore::builder().without_logging().start()`).
 
 ### tokio_handle
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/runtime.rs#L317" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L317" />
 
 ```rust
 pub fn tokio_handle() -> tokio::runtime::Handle
@@ -368,7 +368,7 @@ need to spawn background infrastructure tasks onto it.
 ## Macros
 
 ### test
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore-macros/src/lib.rs#L90" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore-macros/src/lib.rs#L90" />
 
 ```rust
 #[encore::test]
@@ -392,7 +392,7 @@ async fn handles_concurrent_requests() {
 See `encore::test`.
 
 ### Schema
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore-macros/src/lib.rs#L247" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore-macros/src/lib.rs#L247" />
 
 ```rust
 #[derive(Schema)]
@@ -415,7 +415,7 @@ struct Signup {
 See `encore::Schema`.
 
 ### fixture
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/fixture.rs#L283" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/fixture.rs#L283" />
 
 ```rust
 macro_rules! fixture {

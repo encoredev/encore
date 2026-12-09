@@ -16,7 +16,7 @@ See [https://encore.dev/docs/develop/errors](https://encore.dev/docs/develop/err
 ## Functions
 
 ### Convert
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L113" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L113" />
 
 ```go
 func Convert(err error) error
@@ -25,14 +25,14 @@ func Convert(err error) error
 Convert converts err to an \*Error. If err is already an \*Error, Convert returns it unchanged. If err is nil, Convert returns nil. If err wraps an \*Error, the result takes its code, details, and metadata, and the message sent to clients is the wrapped \*Error's; err's own text is kept for Error() and logging but not sent. For any other error, the error code is inferred using [Code](#code) and clients get no message.
 
 ### DropStackFrame
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/errs_internal.go#L54" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/errs_internal.go#L54" />
 
 ```go
 func DropStackFrame(err error) error
 ```
 
 ### HTTPError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L250" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L250" />
 
 ```go
 func HTTPError(w http.ResponseWriter, err error)
@@ -47,7 +47,7 @@ If err is nil, it writes:
 ```
 
 ### HTTPErrorWithCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/errs_internal.go#L155" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/errs_internal.go#L155" />
 
 ```go
 func HTTPErrorWithCode(w http.ResponseWriter, err error, code int)
@@ -64,7 +64,7 @@ If err is nil, it writes:
 ```
 
 ### HTTPStatus
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/errs_internal.go#L140" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/errs_internal.go#L140" />
 
 ```go
 func HTTPStatus(err error) int
@@ -73,7 +73,7 @@ func HTTPStatus(err error) int
 HTTPStatus returns the HTTP status code for err based on its error code (see [ErrCode.HTTPStatus](#errcodehttpstatus)), or 200 if err is nil.
 
 ### PublicMessage
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/errs_internal.go#L47" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/errs_internal.go#L47" />
 
 ```go
 func PublicMessage(err error) string
@@ -82,7 +82,7 @@ func PublicMessage(err error) string
 PublicMessage returns err's message as its client is told it: an \*Error's, without the text of any other error it wraps. For Encore's internal use.
 
 ### RoundTrip
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/errs_internal.go#L70" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/errs_internal.go#L70" />
 
 ```go
 func RoundTrip(err error) error
@@ -91,14 +91,14 @@ func RoundTrip(err error) error
 RoundTrip copies an error, returning an equivalent error suitable for replicating across RPC boundaries.
 
 ### Stack
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/errs_internal.go#L38" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/errs_internal.go#L38" />
 
 ```go
 func Stack(err error) stack.Stack
 ```
 
 ### Wrap
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L67" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L67" />
 
 ```go
 func Wrap(err error, msg string, metaPairs ...interface{}) error
@@ -109,7 +109,7 @@ Wrap wraps err with a message and optional metadata key-value pairs. If err is n
 If err is or wraps an \*Error, its code, details, and stack trace are preserved. Otherwise, the code is inferred using [Code](#code) (for example, from a database error's SQLSTATE).
 
 ### WrapCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L89" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L89" />
 
 ```go
 func WrapCode(err error, code ErrCode, msg string, metaPairs ...interface{}) error
@@ -120,7 +120,7 @@ WrapCode is like [Wrap](#wrap), but sets the error code explicitly. If err is ni
 ## Types
 
 ### Builder
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/builder.go#L13" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/builder.go#L13" />
 
 ```go
 type Builder struct {
@@ -133,7 +133,7 @@ A Builder allows for gradual construction of an error. The zero value is ready f
 Use Err() to construct the error.
 
 #### B
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/builder.go#L27" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/builder.go#L27" />
 
 ```go
 func B() *Builder
@@ -142,7 +142,7 @@ func B() *Builder
 B is a shorthand for creating a new Builder.
 
 #### Builder.Cause
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/builder.go#L62" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/builder.go#L62" />
 
 ```go
 func (b *Builder) Cause(err error) *Builder
@@ -151,7 +151,7 @@ func (b *Builder) Cause(err error) *Builder
 Cause sets the underlying error cause.
 
 #### Builder.Code
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/builder.go#L30" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/builder.go#L30" />
 
 ```go
 func (b *Builder) Code(c ErrCode) *Builder
@@ -160,7 +160,7 @@ func (b *Builder) Code(c ErrCode) *Builder
 Code sets the error code.
 
 #### Builder.Details
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/builder.go#L55" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/builder.go#L55" />
 
 ```go
 func (b *Builder) Details(det ErrDetails) *Builder
@@ -169,7 +169,7 @@ func (b *Builder) Details(det ErrDetails) *Builder
 Details sets the details.
 
 #### Builder.Err
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/builder.go#L87" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/builder.go#L87" />
 
 ```go
 func (b *Builder) Err() error
@@ -182,7 +182,7 @@ If Code has not been set or has been set to OK, the Code is set to Unknown.
 If Msg has not been set and Cause is nil, the Msg is set to "unknown error".
 
 #### Builder.Meta
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/builder.go#L49" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/builder.go#L49" />
 
 ```go
 func (b *Builder) Meta(metaPairs ...interface{}) *Builder
@@ -191,7 +191,7 @@ func (b *Builder) Meta(metaPairs ...interface{}) *Builder
 Meta appends metadata key-value pairs.
 
 #### Builder.Msg
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/builder.go#L37" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/builder.go#L37" />
 
 ```go
 func (b *Builder) Msg(msg string) *Builder
@@ -200,7 +200,7 @@ func (b *Builder) Msg(msg string) *Builder
 Msg sets the error message.
 
 #### Builder.Msgf
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/builder.go#L43" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/builder.go#L43" />
 
 ```go
 func (b *Builder) Msgf(format string, args ...interface{}) *Builder
@@ -209,7 +209,7 @@ func (b *Builder) Msgf(format string, args ...interface{}) *Builder
 Msgf is like Msg but uses fmt.Sprintf to construct the message.
 
 #### Builder.Stack
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/errs_internal.go#L62" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/errs_internal.go#L62" />
 
 ```go
 func (b *Builder) Stack(s stack.Stack) *Builder
@@ -218,7 +218,7 @@ func (b *Builder) Stack(s stack.Stack) *Builder
 Stack sets the stack trace of the error being built.
 
 ### ErrCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/codes.go#L4" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/codes.go#L4" />
 
 ```go
 type ErrCode int
@@ -366,7 +366,7 @@ const (
 ```
 
 #### Code
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L147" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L147" />
 
 ```go
 func Code(err error) ErrCode
@@ -375,14 +375,14 @@ func Code(err error) ErrCode
 Code returns the error code for err. If err is nil, it returns OK. If err is not an \*Error, it maps well-known errors (such as context errors, sql.ErrNoRows, and database SQLSTATE errors; see the package documentation) and returns Unknown otherwise.
 
 #### HTTPStatusToCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/errs_internal.go#L31" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/errs_internal.go#L31" />
 
 ```go
 func HTTPStatusToCode(status int) ErrCode
 ```
 
 #### ErrCode.HTTPStatus
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/codes.go#L154" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/codes.go#L154" />
 
 ```go
 func (c ErrCode) HTTPStatus() int
@@ -391,14 +391,14 @@ func (c ErrCode) HTTPStatus() int
 HTTPStatus returns the HTTP status code corresponding to c, or 500 if c is unrecognized.
 
 #### ErrCode.MarshalJSON
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/codes.go#L162" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/codes.go#L162" />
 
 ```go
 func (c ErrCode) MarshalJSON() ([]byte, error)
 ```
 
 #### ErrCode.String
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/codes.go#L146" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/codes.go#L146" />
 
 ```go
 func (c ErrCode) String() string
@@ -407,7 +407,7 @@ func (c ErrCode) String() string
 String returns the string representation of c.
 
 ### ErrDetails
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/details.go#L9" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/details.go#L9" />
 
 ```go
 type ErrDetails interface {
@@ -420,7 +420,7 @@ ErrDetails is a marker interface for telling Encore the type is used for reporti
 We require a marker method (as opposed to using interface&#123;&#125;) to facilitate static analysis and to ensure the type can be properly serialized across the network.
 
 #### Details
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L172" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L172" />
 
 ```go
 func Details(err error) ErrDetails
@@ -429,7 +429,7 @@ func Details(err error) ErrDetails
 Details returns the structured details attached to err, or nil if err is nil or has no details.
 
 ### Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L39" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L39" />
 
 ```go
 type Error struct {
@@ -456,7 +456,7 @@ Details is returned to external clients. Meta is only exposed to internal servic
 Internally, Error captures an underlying error (for printing and use with errors.Is/errors.As) along with stack trace information. To preserve accurate stack traces, convert non-\*Error values into \*Error as close to the root cause as possible using [Wrap](#wrap) or [WrapCode](#wrapcode).
 
 #### Error.Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L181" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L181" />
 
 ```go
 func (e *Error) Error() string
@@ -465,7 +465,7 @@ func (e *Error) Error() string
 Error returns the error code and message.
 
 #### Error.ErrorMessage
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L190" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L190" />
 
 ```go
 func (e *Error) ErrorMessage() string
@@ -474,7 +474,7 @@ func (e *Error) ErrorMessage() string
 ErrorMessage returns the error message, joining this error's message with messages from any underlying errors.
 
 #### Error.MarshalJSONTo
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L276" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L276" />
 
 ```go
 func (e *Error) MarshalJSONTo(enc *jsontext.Encoder) error
@@ -483,7 +483,7 @@ func (e *Error) MarshalJSONTo(enc *jsontext.Encoder) error
 MarshalJSONTo encodes the external JSON representation of e: its code name, client-safe message (from e and any wrapped \*Error values, excluding non-\*Error text), and user-defined details. Meta is omitted because it is intended only for internal service-to-service calls.
 
 #### Error.Unwrap
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L240" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L240" />
 
 ```go
 func (e *Error) Unwrap() error
@@ -492,7 +492,7 @@ func (e *Error) Unwrap() error
 Unwrap returns the underlying error, if any.
 
 ### Metadata
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L59" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L59" />
 
 ```go
 type Metadata map[string]interface{}
@@ -501,7 +501,7 @@ type Metadata map[string]interface{}
 Metadata holds structured key-value pairs attached to an error. Metadata is propagated between internal services but is not exposed to external clients.
 
 #### Meta
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go-api/errs/error.go#L162" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/error.go#L162" />
 
 ```go
 func Meta(err error) Metadata

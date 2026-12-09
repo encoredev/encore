@@ -93,7 +93,7 @@ call site.
 ## Structs
 
 ### Field
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/reqctx.rs#L147" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/reqctx.rs#L147" />
 
 ```rust
 pub struct Field<T> { /* private fields */ }
@@ -281,7 +281,7 @@ Returns the same errors as [`context`](#fieldcontext) before `fut` runs.
 ## Enums
 
 ### SizeError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/reqctx.rs#L109" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/reqctx.rs#L109" />
 
 ```rust
 pub enum SizeError {
@@ -309,7 +309,7 @@ The value of a field carried on Pub/Sub messages encodes to more than
 The fields would encode to more than `MAX_SIZE`.
 
 ### Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/reqctx.rs#L118" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/reqctx.rs#L118" />
 
 ```rust
 #[non_exhaustive]
@@ -336,7 +336,7 @@ The encoded value (or total context size) exceeds the allowed limit; see
 ## Functions
 
 ### extract
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/reqctx.rs#L332" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/reqctx.rs#L332" />
 
 ```rust
 pub fn extract(
@@ -350,7 +350,7 @@ replacing the value `cx` had for that field. Fields `cx` has and `headers`
 do not carry are kept.
 
 ### inject
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/reqctx.rs#L342" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/reqctx.rs#L342" />
 
 ```rust
 pub fn inject(cx: &crate::opentelemetry::Context, headers: &mut http::HeaderMap)

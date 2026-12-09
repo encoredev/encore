@@ -92,7 +92,7 @@ func user(ctx context.Context, id string) (*http.Response, error) {
 ## Functions
 
 ### Transport
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L153" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L153" />
 
 ```go
 func Transport(base http.RoundTripper) http.RoundTripper
@@ -105,7 +105,7 @@ For requests targeting an Encore service origin (any origin returned by [sdk.enc
 When base is directly an [\*otelhttp.Transport](https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp#Transport), it owns client tracing; Transport still handles Encore Request Context and trace propagation. Other custom transports should not add tracing if Encore owns the client span.
 
 ### UnlessNotFound
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L147" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L147" />
 
 ```go
 func UnlessNotFound[T any](v T, err error) (T, error)
@@ -126,7 +126,7 @@ if product == nil {
 ## Types
 
 ### CallError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L70" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L70" />
 
 ```go
 type CallError struct {
@@ -159,7 +159,7 @@ type CallError struct {
 CallError represents a failed call to another service, whether due to an error response or a transport/client failure.
 
 #### NewCallError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L98" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L98" />
 
 ```go
 func NewCallError(code ErrCode, message string) *CallError
@@ -168,7 +168,7 @@ func NewCallError(code ErrCode, message string) *CallError
 NewCallError creates a [\*CallError](#callerror) with the given code, message, and the corresponding HTTP status—useful when mocking service calls in tests.
 
 #### CallError.Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L103" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L103" />
 
 ```go
 func (e *CallError) Error() string
@@ -177,7 +177,7 @@ func (e *CallError) Error() string
 Error formats the error as "&lt;code>: &lt;message>" (for example, "not\_found: no such product").
 
 #### CallError.Unwrap
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L108" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L108" />
 
 ```go
 func (e *CallError) Unwrap() error
@@ -186,7 +186,7 @@ func (e *CallError) Unwrap() error
 Unwrap returns [CallError.Err](#callerror).
 
 ### CallOption
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L157" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L157" />
 
 ```go
 type CallOption func(*clientcall.Options)
@@ -195,7 +195,7 @@ type CallOption func(*clientcall.Options)
 CallOption configures a single call made through a generated service client (see [WithHeader](#withheader), [WithTimeout](#withtimeout), and [WithResponseInfo](#withresponseinfo)).
 
 #### WithHeader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L221" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L221" />
 
 ```go
 func WithHeader(name, value string) CallOption
@@ -204,7 +204,7 @@ func WithHeader(name, value string) CallOption
 WithHeader sets an HTTP header for a single call, overriding any header of the same name configured on the client.
 
 #### WithResponseInfo
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L193" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L193" />
 
 ```go
 func WithResponseInfo(info *ResponseInfo) CallOption
@@ -215,7 +215,7 @@ WithResponseInfo populates info with the response's HTTP status code, headers, a
 If info is nil, this option has no effect. Reusing the same ResponseInfo across sequential calls resets its fields at the start of each call; do not share a single ResponseInfo across concurrent calls.
 
 #### WithTimeout
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L235" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L235" />
 
 ```go
 func WithTimeout(d time.Duration) CallOption
@@ -224,7 +224,7 @@ func WithTimeout(d time.Duration) CallOption
 WithTimeout sets a timeout for a single call, overriding the client's Timeout (while still respecting any earlier deadline on ctx). A duration of zero or less disables the client's Timeout so only ctx's deadline applies. For gRPC streaming calls, the timeout covers the entire stream lifetime; for the streams of Encore's API framework, it limits connecting alone.
 
 ### ClientSettings
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L245" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L245" />
 
 ```go
 type ClientSettings struct {
@@ -250,7 +250,7 @@ type ClientSettings struct {
 ClientSettings holds configuration for a generated service client. Each generated client's Client type aliases or embeds ClientSettings, so the zero value uses sensible defaults and copying is cheap.
 
 ### ErrCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L13" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L13" />
 
 ```go
 type ErrCode string
@@ -282,7 +282,7 @@ const (
 ```
 
 #### Code
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L126" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L126" />
 
 ```go
 func Code(err error) ErrCode
@@ -291,7 +291,7 @@ func Code(err error) ErrCode
 Code extracts the [ErrCode](#errcode) from err: [OK](#errcode) for nil, the error's code if err unwraps to a [\*CallError](#callerror), and [Unknown](#errcode) for any other error.
 
 #### ErrCode.HTTPStatus
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L58" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L58" />
 
 ```go
 func (c ErrCode) HTTPStatus() int
@@ -300,7 +300,7 @@ func (c ErrCode) HTTPStatus() int
 HTTPStatus returns the HTTP status code corresponding to c, or 500 for unrecognized codes.
 
 #### ErrCode.String
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L66" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L66" />
 
 ```go
 func (c ErrCode) String() string
@@ -309,7 +309,7 @@ func (c ErrCode) String() string
 String returns the snake\_case code string (for example, "not\_found").
 
 ### GraphQLError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L111" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L111" />
 
 ```go
 type GraphQLError struct {
@@ -323,7 +323,7 @@ type GraphQLError struct {
 GraphQLError represents a single error entry in a GraphQL response.
 
 ### GraphQLLocation
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L119" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L119" />
 
 ```go
 type GraphQLLocation struct {
@@ -335,7 +335,7 @@ type GraphQLLocation struct {
 GraphQLLocation identifies a line and column in a GraphQL document.
 
 ### ResponseInfo
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L167" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L167" />
 
 ```go
 type ResponseInfo struct {
@@ -355,7 +355,7 @@ ResponseInfo holds response metadata captured from a service call when passed to
 For unary HTTP, GraphQL, and gRPC calls, Status, Header, and Trailer are populated before the call returns (including on error responses). For streaming calls, Status and Header are populated once the server sends response headers, and Trailer is populated once the stream ends. Status is 0 when no response was received.
 
 #### ResponseInfo.Cookies
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/calls.go#L180" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L180" />
 
 ```go
 func (r *ResponseInfo) Cookies() []*http.Cookie
@@ -364,7 +364,7 @@ func (r *ResponseInfo) Cookies() []*http.Cookie
 Cookies parses and returns the cookies set in the Set-Cookie headers of [ResponseInfo.Header](#responseinfo).
 
 ### ServiceClient
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L288" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L288" />
 
 ```go
 type ServiceClient struct {
@@ -375,7 +375,7 @@ type ServiceClient struct {
 ServiceClient is an HTTP client for calling a single Encore service. Requests are sent through [Transport](#transport) to propagate trace and Request Context headers. ServiceClient is safe for concurrent use, and all ServiceClients share a single connection pool.
 
 #### NewServiceClient
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L303" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L303" />
 
 ```go
 func NewServiceClient(name string) *ServiceClient
@@ -388,7 +388,7 @@ var billing = clients.NewServiceClient("billing")
 ```
 
 #### ServiceClient.BaseURL
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L312" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L312" />
 
 ```go
 func (c *ServiceClient) BaseURL() string
@@ -397,7 +397,7 @@ func (c *ServiceClient) BaseURL() string
 BaseURL returns the target service's base URL without a trailing slash.
 
 #### ServiceClient.Delete
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L352" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L352" />
 
 ```go
 func (c *ServiceClient) Delete(ctx context.Context, path string) (*http.Response, error)
@@ -406,7 +406,7 @@ func (c *ServiceClient) Delete(ctx context.Context, path string) (*http.Response
 Delete sends a DELETE request to path on the target service.
 
 #### ServiceClient.Do
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L337" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L337" />
 
 ```go
 func (c *ServiceClient) Do(req *http.Request) (*http.Response, error)
@@ -415,7 +415,7 @@ func (c *ServiceClient) Do(req *http.Request) (*http.Response, error)
 Do sends req using the client's underlying [http.Client](https://pkg.go.dev/net/http#Client).
 
 #### ServiceClient.Get
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L342" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L342" />
 
 ```go
 func (c *ServiceClient) Get(ctx context.Context, path string) (*http.Response, error)
@@ -424,7 +424,7 @@ func (c *ServiceClient) Get(ctx context.Context, path string) (*http.Response, e
 Get sends a GET request to path on the target service.
 
 #### ServiceClient.HTTPClient
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L321" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L321" />
 
 ```go
 func (c *ServiceClient) HTTPClient() *http.Client
@@ -437,7 +437,7 @@ var typed = billingclient.New(billing.BaseURL(), billingclient.WithHTTPClient(bi
 ```
 
 #### ServiceClient.Head
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L347" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L347" />
 
 ```go
 func (c *ServiceClient) Head(ctx context.Context, path string) (*http.Response, error)
@@ -446,7 +446,7 @@ func (c *ServiceClient) Head(ctx context.Context, path string) (*http.Response, 
 Head sends a HEAD request to path on the target service.
 
 #### ServiceClient.NewRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L329" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L329" />
 
 ```go
 func (c *ServiceClient) NewRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error)
@@ -455,7 +455,7 @@ func (c *ServiceClient) NewRequest(ctx context.Context, method, path string, bod
 NewRequest creates an [\*http.Request](https://pkg.go.dev/net/http#Request) for path relative to the service's base URL, ready to send with [ServiceClient.Do](#serviceclientdo). Leading slashes are normalized so "/invoices" and "invoices" produce the same URL; absolute URLs are used as given.
 
 #### ServiceClient.Patch
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L372" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L372" />
 
 ```go
 func (c *ServiceClient) Patch(ctx context.Context, path, contentType string, body io.Reader) (*http.Response, error)
@@ -464,7 +464,7 @@ func (c *ServiceClient) Patch(ctx context.Context, path, contentType string, bod
 Patch sends a PATCH request with the given contentType and body to path on the target service.
 
 #### ServiceClient.Post
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L360" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L360" />
 
 ```go
 func (c *ServiceClient) Post(ctx context.Context, path, contentType string, body io.Reader) (*http.Response, error)
@@ -477,7 +477,7 @@ resp, err := billing.Post(ctx, "/invoices", "application/json", bytes.NewReader(
 ```
 
 #### ServiceClient.Put
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/clients/clients.go#L366" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L366" />
 
 ```go
 func (c *ServiceClient) Put(ctx context.Context, path, contentType string, body io.Reader) (*http.Response, error)

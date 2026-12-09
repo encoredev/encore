@@ -52,7 +52,7 @@ rather than as a `Map`.
 ## Classes
 
 ### Cursor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L235" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/clickhouse/__init__.py#L235" />
 
 ```python
 class Cursor:
@@ -142,7 +142,7 @@ Closing an unstarted cursor executes nothing. Repeated calls are
 no-ops.
 
 ### Database
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L567" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/clickhouse/__init__.py#L567" />
 
 ```python
 class Database(DatabaseRef):
@@ -253,7 +253,7 @@ Return an admin reference for this service.
   to run DDL and schema changes).
 
 ### DatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L399" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/clickhouse/__init__.py#L399" />
 
 ```python
 class DatabaseRef:
@@ -438,7 +438,7 @@ await db.insert(
   invalid, the server is unreachable, or the insert fails.
 
 ### ErrorKind
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L80" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/clickhouse/__init__.py#L80" />
 
 ```python
 class ErrorKind(str, Enum)
@@ -457,7 +457,7 @@ Category of a ClickHouse operation failure.
 - `TOO_MANY_ROWS` = `'too_many_rows'`: [`Cursor.one()`](/py/runtime/storage-clickhouse#cursorone) matched more than one row.
 
 ### ExecResult
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L217" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/clickhouse/__init__.py#L217" />
 
 ```python
 class ExecResult:
@@ -481,7 +481,7 @@ Execution statistics returned by ClickHouse for a statement or insert.
   empty for an empty insert that sent no request.
 
 ### Typed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L176" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/clickhouse/__init__.py#L176" />
 
 ```python
 class Typed:
@@ -528,7 +528,7 @@ await db.exec(
 ## Exceptions
 
 ### DatabaseError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L99" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/clickhouse/__init__.py#L99" />
 
 ```python
 class DatabaseError(EncoreError):
@@ -577,7 +577,7 @@ Initialize a [`DatabaseError`](/py/runtime/storage-clickhouse#databaseerror) (no
 - `name` (`str | None`): Optional ClickHouse server exception name.
 
 ### NoRowsError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L147" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/clickhouse/__init__.py#L147" />
 
 ```python
 class NoRowsError(DatabaseError, LookupError):
@@ -599,7 +599,7 @@ Initialize a [`NoRowsError`](/py/runtime/storage-clickhouse#norowserror).
 - `message` (`str`): Human-readable error message.
 
 ### TooManyRowsError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L164" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/clickhouse/__init__.py#L164" />
 
 ```python
 class TooManyRowsError(DatabaseError):
@@ -619,7 +619,7 @@ Initialize a [`TooManyRowsError`](/py/runtime/storage-clickhouse#toomanyrowserro
 ## Attributes
 
 ### Row
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/clickhouse/__init__.py#L71" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/clickhouse/__init__.py#L71" />
 
 ```python
 Row = dict[str, Any]

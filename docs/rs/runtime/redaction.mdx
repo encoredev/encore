@@ -8,7 +8,7 @@ Redact telemetry copies using the service's deployed policy.
 ## Structs
 
 ### RequestUrl
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_telemetry/src/redaction/mod.rs#L305" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_telemetry/src/redaction/mod.rs#L305" />
 
 ```rust
 pub struct RequestUrl {
@@ -21,7 +21,7 @@ pub struct RequestUrl {
 Implements `Debug`, `Eq`, `PartialEq`.
 
 ### TopicRedactor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_telemetry/src/redaction/mod.rs#L441" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_telemetry/src/redaction/mod.rs#L441" />
 
 ```rust
 pub struct TopicRedactor<'a> { /* private fields */ }
@@ -44,7 +44,7 @@ pub fn delivery(&self, subscription: &str, bytes: &[u8]) -> Payload
 Redact using only the named subscription's delivery policy.
 
 ### Redactor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L34" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/redaction.rs#L34" />
 
 ```rust
 pub struct Redactor<'a>(/* private field */);
@@ -69,7 +69,7 @@ pub fn topic(&self, name: &str) -> TopicRedactor<'_>
 ```
 
 ### HttpInput
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L50" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/redaction.rs#L50" />
 
 ```rust
 pub struct HttpInput<'a> {
@@ -79,7 +79,7 @@ pub struct HttpInput<'a> {
 ```
 
 ### HttpOutput
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L55" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/redaction.rs#L55" />
 
 ```rust
 pub struct HttpOutput {
@@ -89,7 +89,7 @@ pub struct HttpOutput {
 ```
 
 ### HttpRedactor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L60" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/redaction.rs#L60" />
 
 ```rust
 pub struct HttpRedactor<'a>(/* private field */);
@@ -114,7 +114,7 @@ pub fn response(&self, input: HttpInput<'_>) -> Result<HttpOutput, &'static str>
 ```
 
 ### GrpcInput
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L93" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/redaction.rs#L93" />
 
 ```rust
 pub struct GrpcInput<'a> {
@@ -124,7 +124,7 @@ pub struct GrpcInput<'a> {
 ```
 
 ### GrpcResponseInput
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L98" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/redaction.rs#L98" />
 
 ```rust
 pub struct GrpcResponseInput<'a> {
@@ -135,7 +135,7 @@ pub struct GrpcResponseInput<'a> {
 ```
 
 ### GrpcOutput
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L104" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/redaction.rs#L104" />
 
 ```rust
 pub struct GrpcOutput {
@@ -145,7 +145,7 @@ pub struct GrpcOutput {
 ```
 
 ### GrpcResponse
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L109" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/redaction.rs#L109" />
 
 ```rust
 pub struct GrpcResponse {
@@ -156,7 +156,7 @@ pub struct GrpcResponse {
 ```
 
 ### GrpcRedactor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L115" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/redaction.rs#L115" />
 
 ```rust
 pub struct GrpcRedactor<'a>(/* private field */);
@@ -177,7 +177,7 @@ pub fn response(&self, input: GrpcResponseInput<'_>) -> Result<GrpcResponse, &'s
 ## Enums
 
 ### Payload
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_telemetry/src/redaction/wire.rs#L86" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_telemetry/src/redaction/wire.rs#L86" />
 
 ```rust
 pub enum Payload {
@@ -204,7 +204,7 @@ Its recorded copy, and whether the body had more.
 Why its payload event carries no content.
 
 ### WithholdReason
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_telemetry/src/redaction/wire.rs#L55" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_telemetry/src/redaction/wire.rs#L55" />
 
 ```rust
 pub enum WithholdReason {
@@ -229,7 +229,7 @@ pub fn as_str(self) -> &'static str
 ## Functions
 
 ### redactor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L30" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/redaction.rs#L30" />
 
 ```rust
 pub fn redactor() -> Redactor<'static>
@@ -253,7 +253,7 @@ let safe = http.request(HttpInput {
 ## Type Aliases
 
 ### HeaderPairs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L12" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/redaction.rs#L12" />
 
 ```rust
 pub type HeaderPairs<'a> = &'a [(&'a str, &'a str)];
@@ -263,7 +263,7 @@ Original header or metadata names and values. Binary gRPC metadata uses its
 base64 wire representation.
 
 ### Headers
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/redaction.rs#L14" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/redaction.rs#L14" />
 
 ```rust
 pub type Headers = Vec<(String, String)>;

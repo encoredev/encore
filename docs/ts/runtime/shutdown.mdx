@@ -59,7 +59,7 @@ stay open until the application closes them or the process exits.
 
 <!-- symbol-start: ShutdownError -->
 ### ShutdownError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L22" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L22" />
 
 Thrown when Encore's resource cleanup fails or a shutdown API is called invalidly.
 
@@ -147,7 +147,7 @@ Thrown when Encore's resource cleanup fails or a shutdown API is called invalidl
 
 <!-- symbol-start: ShutdownContext -->
 ### ShutdownContext
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L37" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L37" />
 
 Context passed to an [onShutdown](#onshutdown) callback.
 
@@ -173,7 +173,7 @@ expired or because cleanup was forced), even if the callback is still running.
 
 <!-- symbol-start: ShutdownHold -->
 ### ShutdownHold
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L32" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L32" />
 
 A hold that delays Encore resource cleanup until [release](#release) is called
 or the shutdown deadline expires. Calling `release()` more than once is a
@@ -187,7 +187,7 @@ end of a scope.
 #### Methods
 
 ##### release()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L33" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L33" />
 
 `release(): void`
 
@@ -201,7 +201,7 @@ end of a scope.
 
 <!-- symbol-start: ShutdownCallback -->
 ### ShutdownCallback
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L48" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L48" />
 
 `type ShutdownCallback = (ctx) => void | Promise<void>`
 
@@ -224,7 +224,7 @@ returned promise to settle (up to the shutdown deadline).
 
 <!-- symbol-start: ShutdownPhase -->
 ### ShutdownPhase
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L12" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L12" />
 
 `type ShutdownPhase = "not-started" | "started" | "cleanup" | "completed"`
 
@@ -242,7 +242,7 @@ Current phase of Encore's graceful shutdown:
 
 <!-- symbol-start: ShutdownResult -->
 ### ShutdownResult
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L19" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L19" />
 
 `type ShutdownResult = "success" | "timeout"`
 
@@ -256,7 +256,7 @@ rejects with [ShutdownError](#shutdownerror).
 
 <!-- symbol-start: signal -->
 ### signal
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L109" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L109" />
 
 `const signal: AbortSignal = startAbort.signal`
 
@@ -269,7 +269,7 @@ messages, and your application should stop accepting new work as well.
 
 <!-- symbol-start: begin() -->
 ### begin()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L194" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L194" />
 
 `function begin(): void`
 
@@ -289,7 +289,7 @@ automatically.
 
 <!-- symbol-start: cleanup() -->
 ### cleanup()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L222" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L222" />
 
 `function cleanup(): Promise<void>`
 
@@ -307,7 +307,7 @@ does not keep the event loop alive.
 
 <!-- symbol-start: completed() -->
 ### completed()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L229" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L229" />
 
 `function completed(): Promise<ShutdownResult>`
 
@@ -325,7 +325,7 @@ shutdown has begun, awaiting this keeps the event loop alive.
 
 <!-- symbol-start: finish() -->
 ### finish()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L245" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L245" />
 
 `function finish(): Promise<ShutdownResult>`
 
@@ -343,7 +343,7 @@ Leaves exiting the process to the caller.
 
 <!-- symbol-start: forceCleanup() -->
 ### forceCleanup()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L254" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L254" />
 
 `function forceCleanup(): void`
 
@@ -361,7 +361,7 @@ resources.
 
 <!-- symbol-start: hold() -->
 ### hold()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L138" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L138" />
 
 `function hold(): ShutdownHold`
 
@@ -380,7 +380,7 @@ warning.
 
 <!-- symbol-start: onShutdown() -->
 ### onShutdown()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L171" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L171" />
 
 `function onShutdown(callback): Disposable`
 
@@ -404,7 +404,7 @@ the returned handle unregisters the callback.
 
 <!-- symbol-start: phase() -->
 ### phase()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L209" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L209" />
 
 `function phase(): ShutdownPhase`
 
@@ -420,7 +420,7 @@ Returns the current shutdown phase.
 
 <!-- symbol-start: started() -->
 ### started()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L215" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L215" />
 
 `function started(): Promise<void>`
 
@@ -437,7 +437,7 @@ this promise does not keep the event loop alive.
 
 <!-- symbol-start: waitUntil() -->
 ### waitUntil()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L159" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L159" />
 
 `function waitUntil(work): void`
 
@@ -459,7 +459,7 @@ Delays resource cleanup until `work` settles. Any rejection is logged.
 
 <!-- symbol-start: watchSignals() -->
 ### watchSignals()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/runtime/shutdown.ts#L267" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/runtime/shutdown.ts#L267" />
 
 `function watchSignals(): void`
 

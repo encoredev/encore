@@ -8,7 +8,7 @@ Redact telemetry copies using this service's deployed policy.
 ## Classes
 
 ### GrpcExchange
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/redaction/__init__.py#L56" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/redaction/__init__.py#L56" />
 
 ```python
 class GrpcExchange:
@@ -41,7 +41,7 @@ trailers: list[tuple[str, str]]
 ```
 
 ### HttpExchange
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/redaction/__init__.py#L48" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/redaction/__init__.py#L48" />
 
 ```python
 class HttpExchange:
@@ -63,7 +63,7 @@ body: Optional[Payload]
 ```
 
 ### Payload
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/redaction/__init__.py#L36" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/redaction/__init__.py#L36" />
 
 ```python
 class Payload:
@@ -98,7 +98,7 @@ withheld: Optional[str] = None
 ```
 
 ### Redactor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/redaction/__init__.py#L191" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/redaction/__init__.py#L191" />
 
 ```python
 class Redactor
@@ -131,7 +131,7 @@ def topic(self, name: str) -> _Topic
 Select the policy for a Pub/Sub topic name.
 
 ### RequestUrl
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/redaction/__init__.py#L27" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/redaction/__init__.py#L27" />
 
 ```python
 class RequestUrl:
@@ -166,7 +166,7 @@ query: Optional[str]
 ## Functions
 
 ### redactor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/redaction/__init__.py#L223" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/redaction/__init__.py#L223" />
 
 ```python
 def redactor() -> Redactor

@@ -70,7 +70,7 @@ immediately when setting the value rather than failing downstream.
 
 <!-- symbol-start: Field -->
 ### Field
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L116" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/reqctx/mod.ts#L116" />
 
 A typed Request Context field holding a JSON-serializable value of type `T`.
 
@@ -88,7 +88,7 @@ deserializers.
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L128" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/reqctx/mod.ts#L128" />
 
 `new Field<T>(name, cfg?): Field<T>`
 
@@ -125,7 +125,7 @@ The name this field was declared with.
 #### Methods
 
 ##### context()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L192" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/reqctx/mod.ts#L192" />
 
 `context(value, ctx?): Context`
 
@@ -148,7 +148,7 @@ same errors as [Field.with](#with).
 `Context`
 
 ##### contextWithout()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L213" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/reqctx/mod.ts#L213" />
 
 `contextWithout(ctx?): Context`
 
@@ -165,7 +165,7 @@ Returns a copy of `ctx` (or the active context) with this field removed.
 `Context`
 
 ##### get()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L157" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/reqctx/mod.ts#L157" />
 
 `get(ctx?): T | undefined`
 
@@ -186,7 +186,7 @@ mutate. Invalid JSON values are treated as unset and logged once.
 `T` \| `undefined`
 
 ##### toString()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L218" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/reqctx/mod.ts#L218" />
 
 `toString(): string`
 
@@ -197,7 +197,7 @@ Returns `Field("name")`.
 `string`
 
 ##### with()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L178" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/reqctx/mod.ts#L178" />
 
 `with<R>(value, fn): R`
 
@@ -236,7 +236,7 @@ or 1 KiB when `pubsub` is enabled) or pushes total request fields past
 8 KiB.
 
 ##### without()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L183" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/reqctx/mod.ts#L183" />
 
 `without<R>(fn): R`
 
@@ -259,7 +259,7 @@ Runs `fn` with this field cleared from the active context.
 `R`
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L141" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/reqctx/mod.ts#L141" />
 
 `static named<T>(name): Field<T>`
 
@@ -289,7 +289,7 @@ field inherits the declaration's `pubsub` and `trace` settings.
 
 <!-- symbol-start: Propagator -->
 ### Propagator
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L419" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/reqfields.ts#L419" />
 
 An OpenTelemetry propagator that extracts the fields a request carries into
 its context, and injects none. The propagator `run` and `start` register
@@ -327,7 +327,7 @@ with `reqctx.inject`.
 #### Methods
 
 ##### extract()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L424" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/reqfields.ts#L424" />
 
 ```ts
 extract(
@@ -362,7 +362,7 @@ it. The fields `ctx` has and `carrier` does not carry are kept.
 `TextMapPropagator.extract`
 
 ##### fields()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L440" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/reqfields.ts#L440" />
 
 `fields(): string[]`
 
@@ -377,7 +377,7 @@ None: [inject](#inject) sets nothing.
 `TextMapPropagator.fields`
 
 ##### inject()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L437" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/reqfields.ts#L437" />
 
 `inject(): void`
 
@@ -397,7 +397,7 @@ Injects nothing: see the class's documentation.
 
 <!-- symbol-start: FieldConfig -->
 ### FieldConfig
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L86" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/reqctx/mod.ts#L86" />
 
 Propagation and metadata options for a [Field](#field). Boolean and tag values
 must be literals so Encore's parser can inspect them statically.
@@ -435,14 +435,14 @@ tenant IDs — never enable this for secrets.
 
 <!-- symbol-start: HeadersLike -->
 ### HeadersLike
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L246" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/reqfields.ts#L246" />
 
 A fetch `Headers`, or anything with its methods.
 
 #### Methods
 
 ##### delete()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L249" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/reqfields.ts#L249" />
 
 `delete(name): void`
 
@@ -457,7 +457,7 @@ A fetch `Headers`, or anything with its methods.
 `void`
 
 ##### forEach()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L250" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/reqfields.ts#L250" />
 
 `forEach(fn): void`
 
@@ -472,7 +472,7 @@ A fetch `Headers`, or anything with its methods.
 `void`
 
 ##### get()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L247" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/reqfields.ts#L247" />
 
 `get(name): string | null`
 
@@ -487,7 +487,7 @@ A fetch `Headers`, or anything with its methods.
 `string` \| `null`
 
 ##### set()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L248" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/reqfields.ts#L248" />
 
 `set(name, value): void`
 
@@ -511,7 +511,7 @@ A fetch `Headers`, or anything with its methods.
 
 <!-- symbol-start: HeaderSink -->
 ### HeaderSink
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L260" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/reqfields.ts#L260" />
 
 ```ts
 type HeaderSink = 
@@ -527,7 +527,7 @@ An outbound request's headers: a fetch `Headers`, or a plain record.
 
 <!-- symbol-start: HeaderSource -->
 ### HeaderSource
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/internal/reqfields.ts#L255" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/internal/reqfields.ts#L255" />
 
 ```ts
 type HeaderSource = 
@@ -544,7 +544,7 @@ a plain record.
 
 <!-- symbol-start: extract() -->
 ### extract()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L231" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/reqctx/mod.ts#L231" />
 
 `function extract(headers, ctx?): Context`
 
@@ -575,7 +575,7 @@ present.
 
 <!-- symbol-start: inject() -->
 ### inject()
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/reqctx/mod.ts#L248" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/reqctx/mod.ts#L248" />
 
 `function inject(headers, ctx?): void`
 

@@ -12,7 +12,7 @@ commands do not decode stored values.
 ## Classes
 
 ### Bitfield
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/bitmap.py#L71" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/bitmap.py#L71" />
 
 ```python
 class Bitfield(BitfieldRo):
@@ -53,7 +53,7 @@ Modes: `"wrap"` (wrap around, default), `"sat"` (clamp to min/max),
 or `"fail"` (skip the write and return `None`).
 
 ### BitfieldRo
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/bitmap.py#L23" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/bitmap.py#L23" />
 
 ```python
 class BitfieldRo:
@@ -102,7 +102,7 @@ def queue(self) -> Any
 Queue these operations as one command on the pipeline or transaction and return a `Queued`.
 
 ### Interface
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/bitmap.py#L190" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/bitmap.py#L190" />
 
 ```python
 class Interface(ReadOnlyInterface):
@@ -167,7 +167,7 @@ Set a bit, extending the string with zero bytes if needed.
 - `EncoreError`: Redis rejects the command or the request fails.
 
 ### ReadOnlyInterface
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/redis/bitmap.py#L101" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/redis/bitmap.py#L101" />
 
 ```python
 class ReadOnlyInterface(CommandInterface):

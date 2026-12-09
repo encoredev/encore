@@ -42,7 +42,7 @@ immediately with both headers set.
 ## Classes
 
 ### Job
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/cron/__init__.py#L62" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/cron/__init__.py#L62" />
 
 ```python
 class Job:
@@ -145,7 +145,7 @@ def run_in(self) -> RunIn
 The declared schedule environments (overridable locally by developers).
 
 ### RunIn
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/cron/__init__.py#L48" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/cron/__init__.py#L48" />
 
 ```python
 class RunIn(TypedDict)
@@ -170,7 +170,7 @@ to `False`; developers can override this locally in either direction.
 ## Attributes
 
 ### IDEMPOTENCY_KEY_HEADER
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/cron/__init__.py#L41" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/cron/__init__.py#L41" />
 
 ```python
 IDEMPOTENCY_KEY_HEADER = "x-encore-cron-execution"
@@ -179,7 +179,7 @@ IDEMPOTENCY_KEY_HEADER = "x-encore-cron-execution"
 Header carrying the execution's idempotency key (preserved across retries).
 
 ### TRIGGER_HEADER
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/cron/__init__.py#L44" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/cron/__init__.py#L44" />
 
 ```python
 TRIGGER_HEADER = "x-encore-cron-trigger"

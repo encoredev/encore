@@ -217,7 +217,7 @@ or when the stream is dropped.
 ## Structs
 
 ### Param
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/param.rs#L37" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/param.rs#L37" />
 
 ```rust
 pub struct Param(/* private field */);
@@ -268,7 +268,7 @@ pub fn value(&self) -> &Value
 The value the parameter is sent as.
 
 ### Column
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_clickhouse/src/client.rs#L178" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_clickhouse/src/client.rs#L178" />
 
 ```rust
 pub struct Column {
@@ -287,7 +287,7 @@ Implements `Clone`, `Debug`, `PartialEq`.
 The type's name as the server gave it.
 
 ### Database
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L246" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/mod.rs#L246" />
 
 ```rust
 pub struct Database { /* private fields */ }
@@ -435,7 +435,7 @@ with write access for use with external ClickHouse clients. See
 [`DatabaseRef::connection_string`](#databaserefconnection_string).
 
 ### DatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L407" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/mod.rs#L407" />
 
 ```rust
 pub struct DatabaseRef { /* private fields */ }
@@ -536,7 +536,7 @@ higher level's credentials. In that case, `readonly` is not embedded in
 the URL—configure it on your client if you want read-only enforcement.
 
 ### Query
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L497" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/mod.rs#L497" />
 
 ```rust
 #[must_use = "a query does nothing until a `fetch` method runs it"]
@@ -625,7 +625,7 @@ Runs the query and returns at most one row decoded as `T`.
 Returns [`Error::TooManyRows`](#errortoomanyrows) if more than one row is returned.
 
 ### Exec
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L595" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/mod.rs#L595" />
 
 ```rust
 #[must_use = "a statement does nothing until it is awaited"]
@@ -663,7 +663,7 @@ pub fn query_id(self, id: impl Into<String>) -> Self
 See [`Query::query_id`](#queryquery_id).
 
 ### Insert
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L647" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/mod.rs#L647" />
 
 ```rust
 #[must_use = "an insert does nothing until it is awaited"]
@@ -698,7 +698,7 @@ Runs the insert with the ClickHouse setting `name` set to `value`,
 such as `async_insert`. An unknown setting is the server's error.
 
 ### ExecResult
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L749" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/mod.rs#L749" />
 
 ```rust
 #[non_exhaustive]
@@ -731,7 +731,7 @@ The rows it read.
 Its id on the server.
 
 ### Row
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L773" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/mod.rs#L773" />
 
 ```rust
 pub struct Row { /* private fields */ }
@@ -814,7 +814,7 @@ pub fn deserialize<T: DeserializeOwned>(&self) -> Result<T, Error>
 Deserializes the entire row into `T`. See [Reading rows](/rs/runtime/storage-clickhouse).
 
 ### RowStream
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L915" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/mod.rs#L915" />
 
 ```rust
 pub struct RowStream<T = Row> { /* private fields */ }
@@ -860,7 +860,7 @@ The next row, or `None` after the last.
 ## Enums
 
 ### Type
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_clickhouse/src/types.rs#L14" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_clickhouse/src/types.rs#L14" />
 
 ```rust
 pub enum Type {
@@ -954,7 +954,7 @@ pub fn is_nullable(&self) -> bool
 Whether the type is `Nullable(...)`.
 
 ### Value
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_clickhouse/src/value.rs#L14" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_clickhouse/src/value.rs#L14" />
 
 ```rust
 pub enum Value {
@@ -1115,7 +1115,7 @@ timestamps as calendar text and 64-bit and wider integers as strings
 when they don't fit a double exactly.
 
 ### Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L1013" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/mod.rs#L1013" />
 
 ```rust
 #[non_exhaustive]
@@ -1178,7 +1178,7 @@ ClickHouse's exception code, for a [`Error::Server`](#errorserver).
 ## Traits
 
 ### ArrayElement
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/param.rs#L62" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/param.rs#L62" />
 
 ```rust
 pub trait ArrayElement: Into<Param> {}
@@ -1191,7 +1191,7 @@ sent as raw bytes. For an array of `UInt8`, pass `Vec<u16>` or
 `Value::Array`.
 
 ### ColumnIndex
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L840" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/mod.rs#L840" />
 
 ```rust
 pub trait ColumnIndex: private::SealedIndex {}
@@ -1200,7 +1200,7 @@ pub trait ColumnIndex: private::SealedIndex {}
 A column of a [`Row`](#row): its name (`&str`) or its position (`usize`).
 
 ### FromRow
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/clickhouse/mod.rs#L867" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/clickhouse/mod.rs#L867" />
 
 ```rust
 pub trait FromRow: Sized + Send + 'static + private::SealedRow {}

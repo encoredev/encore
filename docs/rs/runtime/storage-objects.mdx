@@ -147,7 +147,7 @@ async fn on_upload(key: &str) -> Result<(), encore::Error> {
 ## Structs
 
 ### ListEntry
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/objects/mod.rs#L698" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L698" />
 
 ```rust
 pub struct ListEntry {
@@ -179,7 +179,7 @@ Whether the entry is a common prefix of a delimited listing rather
 than an object. A prefix has no size and an empty etag.
 
 ### ObjectAttrs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/objects/mod.rs#L668" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L668" />
 
 ```rust
 pub struct ObjectAttrs {
@@ -227,7 +227,7 @@ pub fn revision(&self) -> Revision
 This revision of the object, for an `if_match` precondition.
 
 ### ObjectVersion
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/objects/mod.rs#L727" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L727" />
 
 ```rust
 pub struct ObjectVersion {
@@ -256,7 +256,7 @@ Whether this is the live version. A removed object has no latest
 version.
 
 ### Revision
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/objects/mod.rs#L628" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L628" />
 
 ```rust
 pub struct Revision { /* private fields */ }
@@ -275,7 +275,7 @@ revision, wherever each came from.
 Implements `Clone`, `Debug`, `Eq`, `PartialEq`.
 
 ### Download
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L266" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L266" />
 
 ```rust
 pub struct Download { /* private fields */ }
@@ -393,7 +393,7 @@ Converts the download body into an `AsyncRead`, suitable for parsers,
 decompressors, or `tokio::io::copy`.
 
 ### ListIterator
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L380" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L380" />
 
 ```rust
 pub struct ListIterator { /* private fields */ }
@@ -415,7 +415,7 @@ pub async fn next(&mut self) -> Option<Result<ListEntry, Error>>
 Returns the next object entry, or `None` when the listing is complete.
 
 ### VersionIterator
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L406" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L406" />
 
 ```rust
 pub struct VersionIterator { /* private fields */ }
@@ -438,7 +438,7 @@ pub async fn next(&mut self) -> Option<Result<ObjectVersion, Error>>
 Returns the next object version, or `None` when the listing is complete.
 
 ### UploadBody
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L458" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L458" />
 
 ```rust
 pub struct UploadBody(/* private field */);
@@ -493,7 +493,7 @@ Converts the upload body into an `AsyncRead`, useful when implementing
 a fake [`Uploader`](#uploader) in tests.
 
 ### SignedUploadUrl
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L535" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L535" />
 
 ```rust
 pub struct SignedUploadUrl {
@@ -507,7 +507,7 @@ by [`Bucket::signed_upload_url`](#bucketsigned_upload_url).
 Implements `Clone`, `Debug`, `Eq`, `PartialEq`.
 
 ### SignedDownloadUrl
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L542" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L542" />
 
 ```rust
 pub struct SignedDownloadUrl {
@@ -521,7 +521,7 @@ returned by [`Bucket::signed_download_url`](#bucketsigned_download_url).
 Implements `Clone`, `Debug`, `Eq`, `PartialEq`.
 
 ### LifecycleRule
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L568" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L568" />
 
 ```rust
 pub struct LifecycleRule { /* private fields */ }
@@ -619,7 +619,7 @@ For versioned buckets: retains at least the `count` newest noncurrent
 versions of each object, deleting older noncurrent versions.
 
 ### Retention
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L649" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L649" />
 
 ```rust
 pub struct Retention { /* private fields */ }
@@ -641,7 +641,7 @@ Retains each object for `days` days after it is written.
 `days` must be an integer literal between 1 and 36500.
 
 ### Bucket
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L665" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L665" />
 
 ```rust
 pub struct Bucket { /* private fields */ }
@@ -1066,7 +1066,7 @@ Only available for buckets declared with [`Bucket::public`](#bucketpublic); retu
 [`Error::InvalidArgument`](#errorinvalidargument) for private buckets.
 
 ### UploadRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1246" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1246" />
 
 ```rust
 pub struct UploadRequest<'a, T: ?Sized = Bucket> {
@@ -1177,7 +1177,7 @@ Fails with [`Error::PreconditionFailed`](#errorpreconditionfailed) if an object 
 already exists.
 
 ### UploadIfMatchRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1318" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1318" />
 
 ```rust
 pub struct UploadIfMatchRequest<'a, T: ?Sized = Bucket> {
@@ -1284,7 +1284,7 @@ Retains the object until at least `until` in a bucket declared with
 [`Bucket::object_retention`](#bucketobject_retention).
 
 ### UpdateAttrsRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1391" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1391" />
 
 ```rust
 pub struct UpdateAttrsRequest<'a, T: ?Sized = Bucket> {
@@ -1376,7 +1376,7 @@ Updates attributes only if the object still matches `revision`, failing
 with [`Error::PreconditionFailed`](#errorpreconditionfailed) otherwise.
 
 ### ExtendRetentionRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1480" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1480" />
 
 ```rust
 pub struct ExtendRetentionRequest<'a, T: ?Sized = Bucket> {
@@ -1404,7 +1404,7 @@ Targets a specific `version` of the object in a versioned bucket
 instead of the current version.
 
 ### DownloadRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1518" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1518" />
 
 ```rust
 pub struct DownloadRequest<'a, T: ?Sized = Bucket> {
@@ -1460,7 +1460,7 @@ Passing `0` returns [`Error::InvalidArgument`](#errorinvalidargument). Use [`Dow
 to determine the total size of the object.
 
 ### AttrsRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1578" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1578" />
 
 ```rust
 pub struct AttrsRequest<'a, T: ?Sized = Bucket> {
@@ -1487,7 +1487,7 @@ Targets a specific `version` of the object in a versioned bucket
 instead of the current version.
 
 ### ExistsRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1608" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1608" />
 
 ```rust
 pub struct ExistsRequest<'a, T: ?Sized = Bucket> {
@@ -1514,7 +1514,7 @@ Targets a specific `version` of the object in a versioned bucket
 instead of the current version.
 
 ### RemoveRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1638" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1638" />
 
 ```rust
 pub struct RemoveRequest<'a, T: ?Sized = Bucket> {
@@ -1541,7 +1541,7 @@ Targets a specific `version` of the object in a versioned bucket
 instead of the current version.
 
 ### ListRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1669" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1669" />
 
 ```rust
 pub struct ListRequest<'a, T: ?Sized = Bucket> {
@@ -1589,7 +1589,7 @@ Groups object names after the prefix up to the first occurrence of
 `delimiter`, like a directory listing. See [`Bucket::list`](#bucketlist).
 
 ### ListVersionsRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1726" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1726" />
 
 ```rust
 pub struct ListVersionsRequest<'a, T: ?Sized = Bucket> {
@@ -1625,7 +1625,7 @@ impl<'a, T: ?Sized> ListVersionsRequest<'a, T> {
 At most `limit` versions.
 
 ### SignedUploadUrlRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1774" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1774" />
 
 ```rust
 pub struct SignedUploadUrlRequest<'a, T: ?Sized = Bucket> {
@@ -1652,7 +1652,7 @@ Sets how long the signed URL remains valid (defaults to 1 hour; maximum
 7 days).
 
 ### SignedDownloadUrlRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1816" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1816" />
 
 ```rust
 pub struct SignedDownloadUrlRequest<'a, T: ?Sized = Bucket> {
@@ -1679,7 +1679,7 @@ Sets how long the signed URL remains valid (defaults to 1 hour; maximum
 7 days).
 
 ### BucketRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2073" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2073" />
 
 ```rust
 pub struct BucketRef<P> { /* private fields */ }
@@ -1894,7 +1894,7 @@ See [`Bucket::public_url`](#bucketpublic_url).
 ## Enums
 
 ### ByteRange
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/objects/mod.rs#L795" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L795" />
 
 ```rust
 pub enum ByteRange {
@@ -1952,7 +1952,7 @@ pub fn header_value(&self) -> String
 The RFC 9110 `Range` header value describing this range.
 
 ### StorageClass
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/objects/mod.rs#L593" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L593" />
 
 ```rust
 pub enum StorageClass {
@@ -1985,7 +1985,7 @@ The provider moves objects between classes by how often they are read
 (GCS Autoclass, S3 Intelligent-Tiering). A bucket's class only.
 
 ### Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L171" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L171" />
 
 ```rust
 #[non_exhaustive]
@@ -2035,7 +2035,7 @@ Any other failure, such as being unable to reach the storage provider.
 ## Traits
 
 ### BucketPerms
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L1959" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L1959" />
 
 ```rust
 pub trait BucketPerms: sealed::Sealed {}
@@ -2047,7 +2047,7 @@ of them granting the union of their permissions.
 This trait is sealed.
 
 ### Uploader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2212" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2212" />
 
 ```rust
 pub trait Uploader: Send + Sync {
@@ -2082,7 +2082,7 @@ fn run_upload(
 Runs the upload [`upload`](#uploaderupload) made, when it is awaited.
 
 ### IfMatchUploader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2227" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2227" />
 
 ```rust
 pub trait IfMatchUploader: Send + Sync {
@@ -2128,7 +2128,7 @@ Runs the upload [`upload_if_match`](#ifmatchuploaderupload_if_match) made, when
 it is awaited.
 
 ### SignedUploader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2248" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2248" />
 
 ```rust
 pub trait SignedUploader: Send + Sync {
@@ -2164,7 +2164,7 @@ Runs the request [`signed_upload_url`](#signeduploadersigned_upload_url) made,
 when it is awaited.
 
 ### Downloader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2264" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2264" />
 
 ```rust
 pub trait Downloader: Send + Sync {
@@ -2200,7 +2200,7 @@ Runs the download [`download`](#downloaderdownload) made, when it is
 awaited. A fake answers with [`Download::of`](#downloadof).
 
 ### SignedDownloader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2280" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2280" />
 
 ```rust
 pub trait SignedDownloader: Send + Sync {
@@ -2236,7 +2236,7 @@ Runs the request [`signed_download_url`](#signeddownloadersigned_download_url)
 made, when it is awaited.
 
 ### Attrser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2296" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2296" />
 
 ```rust
 pub trait Attrser: Send + Sync {
@@ -2295,7 +2295,7 @@ fn run_attrs(
 Runs the request [`attrs`](#attrserattrs) made, when it is awaited.
 
 ### Lister
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2322" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2322" />
 
 ```rust
 pub trait Lister: Send + Sync {
@@ -2355,7 +2355,7 @@ Runs the listing [`list_versions`](#listerlist_versions) made, when it
 is awaited.
 
 ### Remover
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2348" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2348" />
 
 ```rust
 pub trait Remover: Send + Sync {
@@ -2389,7 +2389,7 @@ fn run_remove(
 Runs the removal [`remove`](#removerremove) made, when it is awaited.
 
 ### IfMatchRemover
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2363" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2363" />
 
 ```rust
 pub trait IfMatchRemover: Send + Sync {
@@ -2417,7 +2417,7 @@ fn remove_if_match(
 See [`Bucket::remove_if_match`](#bucketremove_if_match).
 
 ### PublicUrler
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2374" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2374" />
 
 ```rust
 pub trait PublicUrler: Send + Sync {
@@ -2437,7 +2437,7 @@ fn public_url(&self, key: &str) -> Result<String, Error>;
 See [`Bucket::public_url`](#bucketpublic_url).
 
 ### AttrsUpdater
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2381" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2381" />
 
 ```rust
 pub trait AttrsUpdater: Send + Sync {
@@ -2498,7 +2498,7 @@ Runs the extension [`extend_retention`](#attrsupdaterextend_retention) made,
 when it is awaited.
 
 ### ReadWriter
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/objects.rs#L2409" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/objects.rs#L2409" />
 
 ```rust
 pub trait ReadWriter: Uploader + IfMatchUploader + SignedUploader + Downloader + SignedDownloader + Attrser + Lister + Remover + IfMatchRemover + AttrsUpdater {}

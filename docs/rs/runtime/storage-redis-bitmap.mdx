@@ -8,7 +8,7 @@ Commands on the bits of a string.
 ## Structs
 
 ### Bitfield
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1307" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L1307" />
 
 ```rust
 pub struct Bitfield<'a> { /* private fields */ }
@@ -64,7 +64,7 @@ Runs the operations, replying one value per `get`, `set` and
 `incr_by`, in order: `None` for one an [`Overflow::Fail`](#overflowfail) stopped.
 
 ### BitfieldRo
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1323" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L1323" />
 
 ```rust
 pub struct BitfieldRo<'a> { /* private fields */ }
@@ -90,7 +90,7 @@ pub async fn invoke(self) -> Result<Vec<Option<i64>>, Error>
 Runs the reads, replying one value per `get`, in order.
 
 ### QueuedBitfield
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1338" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L1338" />
 
 ```rust
 pub struct QueuedBitfield<'a> { /* private fields */ }
@@ -143,7 +143,7 @@ pub fn queue(self)
 Queues the operations, as one command.
 
 ### QueuedBitfieldRo
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1353" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L1353" />
 
 ```rust
 pub struct QueuedBitfieldRo<'a> { /* private fields */ }
@@ -169,7 +169,7 @@ pub fn queue(self)
 Queues the reads, as one command.
 
 ### Commands
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L380" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L380" />
 
 ```rust
 pub struct Commands<'a> { /* private fields */ }
@@ -295,7 +295,7 @@ pub fn bitfield_ro(&self, key: impl ToRedisArgs) -> BitfieldRo<'a>
 [`Commands::bitfield`](#commandsbitfield) that only reads.
 
 ### ReadCommands
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L380" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L380" />
 
 ```rust
 pub struct ReadCommands<'a> { /* private fields */ }
@@ -352,7 +352,7 @@ Integers of any width up to 64 bits, read at any bit offset of the
 string: add the reads, then [`BitfieldRo::invoke`](#bitfieldroinvoke).
 
 ### Queue
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L380" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L380" />
 
 ```rust
 pub struct Queue<'a> { /* private fields */ }
@@ -457,7 +457,7 @@ Queues a [`BitfieldRo`](#bitfieldro).
 ## Enums
 
 ### BitOffset
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1212" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L1212" />
 
 ```rust
 pub enum BitOffset {
@@ -472,7 +472,7 @@ type's width (`#2` of a `u8` is bit 16).
 Implements `Clone`, `Copy`, `Debug`, `Display`, `Eq`, `From<u64>`, `PartialEq`.
 
 ### Overflow
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/redis/commands.rs#L1235" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/redis/commands.rs#L1235" />
 
 ```rust
 pub enum Overflow {

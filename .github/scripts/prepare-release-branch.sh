@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Called from the v2 checkout with all origin branches and tags fetched.
+# Called from a checkout of main, Encore v2's upstream, with all origin
+# branches and tags fetched.
 set -euo pipefail
 
 number='(0|[1-9][0-9]*)'
@@ -25,8 +26,8 @@ else
 fi
 if git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
   git switch -c "$branch" "origin/$branch"
-  git merge --no-edit origin/v2
+  git merge --no-edit origin/main
 else
-  git switch --no-track -c "$branch" origin/v2
+  git switch --no-track -c "$branch" origin/main
 fi
 cargo xtask prepare-release "${args[@]}"

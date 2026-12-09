@@ -68,7 +68,7 @@ directory.
 ## Structs
 
 ### Deliveries
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L366" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L366" />
 
 ```rust
 pub struct Deliveries<'a>(/* private field */);
@@ -95,7 +95,7 @@ pub fn subscription(self, name: impl Into<String>) -> Self
 Only those to the subscription `name`.
 
 ### Event
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L180" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L180" />
 
 ```rust
 pub struct Event {
@@ -110,7 +110,7 @@ An event of a span.
 Implements `Clone`, `Debug`, `Serialize`.
 
 ### Link
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L188" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L188" />
 
 ```rust
 pub struct Link {
@@ -124,7 +124,7 @@ A link to another span.
 Implements `Clone`, `Debug`, `Serialize`.
 
 ### Log
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L378" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L378" />
 
 ```rust
 pub struct Log {
@@ -152,7 +152,7 @@ Implements `Clone`, `Debug`, `Serialize`.
 The name of the event it is, for one that is no line.
 
 ### LostContext
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L54" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L54" />
 
 ```rust
 pub struct LostContext {
@@ -199,7 +199,7 @@ pub fn explain(&self) -> String
 What it is, and what it means for the test.
 
 ### Publishes
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L358" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L358" />
 
 ```rust
 pub struct Publishes<'a>(/* private field */);
@@ -218,7 +218,7 @@ pub fn topic(self, name: impl Into<String>) -> Self
 Only those to the topic `name`.
 
 ### Queries
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L350" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L350" />
 
 ```rust
 pub struct Queries<'a>(/* private field */);
@@ -237,7 +237,7 @@ pub fn database(self, name: impl Into<String>) -> Self
 Only those run on the database `name`.
 
 ### Requests
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L336" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L336" />
 
 ```rust
 pub struct Requests<'a>(/* private field */);
@@ -274,7 +274,7 @@ Only those made by the service `name`, or by the test itself for
 `test`.
 
 ### Span
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L130" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L130" />
 
 ```rust
 pub struct Span {
@@ -327,7 +327,7 @@ pub fn duration_nanos(&self) -> u64
 How long it took.
 
 ### Telemetry
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L30" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L30" />
 
 ```rust
 pub struct Telemetry {
@@ -506,7 +506,7 @@ the spans and lines, with [`render`](#telemetryrender),
 [`shape`](#telemetryshape) and [`errors`](#telemetryerrors) worked out.
 
 ### SettleOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L128" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L128" />
 
 ```rust
 pub struct SettleOptions { /* private fields */ }
@@ -533,7 +533,7 @@ pub fn timeout(self, timeout: Duration) -> Self
 Waits for at most `timeout`, rather than 30 seconds.
 
 ### TelemetryOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L252" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L252" />
 
 ```rust
 pub struct TelemetryOptions { /* private fields */ }
@@ -572,7 +572,7 @@ Waits for the app to settle for at most `timeout`, rather than 30
 seconds.
 
 ### BrowserOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L302" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L302" />
 
 ```rust
 pub struct BrowserOptions { /* private fields */ }
@@ -618,7 +618,7 @@ pub fn window(self, width: u32, height: u32) -> Self
 The size of the browser's window, in CSS pixels: 1280×800 without it.
 
 ### Browser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L341" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L341" />
 
 ```rust
 pub struct Browser { /* private fields */ }
@@ -694,7 +694,7 @@ result as the step's error.
 ## Enums
 
 ### Kind
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L161" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L161" />
 
 ```rust
 pub enum Kind {
@@ -711,7 +711,7 @@ A span's kind.
 Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`, `Serialize`.
 
 ### Status
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L172" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L172" />
 
 ```rust
 pub enum Status {
@@ -726,7 +726,7 @@ A span's status.
 Implements `Clone`, `Copy`, `Debug`, `Eq`, `PartialEq`, `Serialize`.
 
 ### What
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/crates/encore_sdk_core/src/system_test/telemetry.rs#L196" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/system_test/telemetry.rs#L196" />
 
 ```rust
 pub enum What {
@@ -775,7 +775,7 @@ request.
 Any other span (custom application spans, cache commands, connections).
 
 ### Record
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L291" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L291" />
 
 ```rust
 pub enum Record {
@@ -804,7 +804,7 @@ Never: nothing is recorded.
 ## Functions
 
 ### settled
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L112" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L112" />
 
 ```rust
 pub async fn settled() -> Result<(), crate::error::Error>
@@ -831,7 +831,7 @@ system::settled().await?;        // billing has handled it
 ```
 
 ### settled_with
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L122" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L122" />
 
 ```rust
 pub async fn settled_with(options: SettleOptions) -> Result<(), crate::error::Error>
@@ -845,7 +845,7 @@ system::settled_with(SettleOptions::new().timeout(Duration::from_secs(5))).await
 ```
 
 ### url
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L175" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L175" />
 
 ```rust
 pub fn url(name: &str) -> Result<String, crate::error::Error>
@@ -859,7 +859,7 @@ SDK and generated clients propagate test context automatically; for custom
 clients, attach the headers returned by [`headers`](#headers).
 
 ### headers
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L200" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L200" />
 
 ```rust
 pub fn headers() -> Result<Vec<(String, String)>, crate::error::Error>
@@ -877,7 +877,7 @@ for (name, value) in system::headers()? {
 ```
 
 ### telemetry
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L226" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L226" />
 
 ```rust
 pub async fn telemetry() -> Result<Telemetry, crate::error::Error>
@@ -900,7 +900,7 @@ assert_eq!(recorded.errors(), Vec::<String>::new());
 and [`Telemetry::shape`](#telemetryshape) strips run-specific values for snapshot testing.
 
 ### telemetry_with
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L236" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L236" />
 
 ```rust
 pub async fn telemetry_with(options: TelemetryOptions) -> Result<Telemetry, crate::error::Error>
@@ -914,7 +914,7 @@ let now = system::telemetry_with(TelemetryOptions::new().settle(false)).await?;
 ```
 
 ### browser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L379" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L379" />
 
 ```rust
 pub async fn browser() -> Result<Browser, crate::error::Error>
@@ -948,7 +948,7 @@ let page = chromium.new_page(browser.url("web")?).await?;
 ```
 
 ### browser_with
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/testing/system.rs#L385" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/system.rs#L385" />
 
 ```rust
 pub async fn browser_with(options: BrowserOptions) -> Result<Browser, crate::error::Error>

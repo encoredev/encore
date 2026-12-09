@@ -26,7 +26,7 @@ to depend on `encore`. Blanket implementations cover every type supported by
 ## Traits
 
 ### ToSql
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/types.rs#L26" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/types.rs#L26" />
 
 ```rust
 pub trait ToSql: fmt::Debug {
@@ -99,7 +99,7 @@ fn encode_format(&self, _ty: &Type) -> Format { ... }
 The format the value is encoded in.
 
 ### BorrowToSql
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/types.rs#L135" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/types.rs#L135" />
 
 ```rust
 pub trait BorrowToSql: sealed::Sealed {
@@ -119,7 +119,7 @@ fn borrow_to_sql(&self) -> &dyn ToSql;
 The parameter as a `ToSql` trait object.
 
 ### FromSql
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/types.rs#L213" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/types.rs#L213" />
 
 ```rust
 pub trait FromSql<'a>: Sized {
@@ -178,7 +178,7 @@ fn accepts(ty: &Type) -> bool;
 Whether the type can be created from the Postgres type `ty`.
 
 ### FromSqlOwned
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/rs/encore/src/storage/postgres/types.rs#L257" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/types.rs#L257" />
 
 ```rust
 pub trait FromSqlOwned: for<'a> FromSql<'a> {}

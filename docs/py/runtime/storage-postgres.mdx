@@ -36,7 +36,7 @@ parses.
 ## Classes
 
 ### Connection
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L846" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L846" />
 
 ```python
 class Connection(Queryable):
@@ -116,7 +116,7 @@ Repeated calls have no effect after the connection is closed. Close any
 active cursor and finish any transaction before closing the connection.
 
 ### Cursor
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L263" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L263" />
 
 ```python
 class Cursor:
@@ -216,7 +216,7 @@ Closing an unstarted query does not execute SQL. Repeated closes have
 no effect. Wait for any active read or helper to finish before closing.
 
 ### Database
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L639" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L639" />
 
 ```python
 class Database:
@@ -457,7 +457,7 @@ Create an awaitable that acquires a pooled connection.
   reached.
 
 ### DatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L519" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L519" />
 
 ```python
 class DatabaseRef(Queryable):
@@ -593,7 +593,7 @@ Create an awaitable that acquires a pooled connection.
   reached.
 
 ### ErrorCode
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L112" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L112" />
 
 ```python
 class ErrorCode(str, Enum)
@@ -624,7 +624,7 @@ says what. The values are the codes as every Encore SDK spells them.
 - `CONNECTION_FAILURE` = `'connection_failure'`: The database could not be reached, or the connection was lost (class 08).
 
 ### ExecResult
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L74" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L74" />
 
 ```python
 class ExecResult:
@@ -638,7 +638,7 @@ An immutable result of a completed SQL statement.
 - `rows_affected` (`int`): The number of rows affected, as reported by Postgres.
 
 ### Interval
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L85" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L85" />
 
 ```python
 class Interval:
@@ -668,7 +668,7 @@ await db.exec(
 - `microseconds` (`int`): Whole microseconds, within a 64-bit integer.
 
 ### Queryable
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L459" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L459" />
 
 ```python
 class Queryable:
@@ -745,7 +745,7 @@ Execute a statement and discard any returned rows.
   type Postgres can't take, or its handle is busy or closed.
 
 ### Transaction
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L939" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L939" />
 
 ```python
 class Transaction(Queryable):
@@ -813,7 +813,7 @@ consumes the transaction handle.
 ## Exceptions
 
 ### DatabaseError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L152" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L152" />
 
 ```python
 class DatabaseError(EncoreError):
@@ -897,7 +897,7 @@ Make an error; the runtime makes them for what a database reports.
 - `constraint_name` (`str | None`): The constraint the error is about, if any.
 
 ### NoRowsError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L251" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L251" />
 
 ```python
 class NoRowsError(EncoreError, LookupError)
@@ -909,7 +909,7 @@ Use first() for a query that may match none. A NoRowsError is an
 EncoreError, and a LookupError as a missing key is.
 
 ### TooManyRowsError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L259" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L259" />
 
 ```python
 class TooManyRowsError(EncoreError)
@@ -920,7 +920,7 @@ Cursor.one() found more than one row.
 ## Attributes
 
 ### IsolationLevel
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L64" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L64" />
 
 ```python
 IsolationLevel = Literal["read_committed", "repeatable_read", "serializable"]
@@ -934,7 +934,7 @@ first statement. "serializable" also fails one of two transactions that could
 not have run one after the other, with SERIALIZATION_FAILURE; retry it.
 
 ### Row
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/postgres/__init__.py#L61" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L61" />
 
 ```python
 Row = dict[str, Any]

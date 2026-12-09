@@ -43,7 +43,7 @@ archive = uploads.ref(Archiver)
 ## Classes
 
 ### Attrser
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L1189" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L1189" />
 
 ```python
 class Attrser(Protocol)
@@ -68,7 +68,7 @@ async def exists(self, name: str, *, version: str | None = None) -> bool
 See Bucket.exists.
 
 ### AttrsUpdater
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L1237" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L1237" />
 
 ```python
 class AttrsUpdater(Protocol)
@@ -111,7 +111,7 @@ async def extend_retention(
 See Bucket.extend_retention.
 
 ### Bucket
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L480" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L480" />
 
 ```python
 class Bucket:
@@ -693,7 +693,7 @@ Return an object's public URL.
 - [`ObjectsError`](/py/runtime/storage-objects#objectserror): The bucket is private or URL construction fails.
 
 ### Download
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L197" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L197" />
 
 ```python
 class Download:
@@ -754,7 +754,7 @@ async def aclose(self) -> None
 Drop what has not been read, which cancels the transfer.
 
 ### Downloader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L1165" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L1165" />
 
 ```python
 class Downloader(Protocol)
@@ -779,7 +779,7 @@ async def download(
 See Bucket.download.
 
 ### IfMatchRemover
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L1287" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L1287" />
 
 ```python
 class IfMatchRemover(Protocol)
@@ -798,7 +798,7 @@ async def remove_if_match(self, name: str, revision: Revision | ObjectAttrs) -> 
 See Bucket.remove_if_match.
 
 ### IfMatchUploader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L1264" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L1264" />
 
 ```python
 class IfMatchUploader(Protocol)
@@ -829,7 +829,7 @@ async def upload_if_match(
 See Bucket.upload_if_match.
 
 ### LifecycleRule
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L309" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L309" />
 
 ```python
 class LifecycleRule:
@@ -882,7 +882,7 @@ Declare a lifecycle rule; Encore checks it when it parses the app.
 - `keep_noncurrent_versions` (`int | None`): The newest noncurrent versions to keep.
 
 ### ListEntry
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L175" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L175" />
 
 ```python
 class ListEntry:
@@ -910,7 +910,7 @@ An object, or a common prefix, returned by a bucket listing.
   it; None for a prefix, or if unknown.
 
 ### Lister
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L1201" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L1201" />
 
 ```python
 class Lister(Protocol)
@@ -946,7 +946,7 @@ def list_versions(
 See Bucket.list_versions.
 
 ### ObjectAttrs
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L114" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L114" />
 
 ```python
 class ObjectAttrs:
@@ -1000,7 +1000,7 @@ This revision of the object, as a value of its own.
 Equal to the revision of a download that reads the same bytes.
 
 ### ObjectVersion
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L287" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L287" />
 
 ```python
 class ObjectVersion:
@@ -1028,7 +1028,7 @@ One stored version of an object, as list_versions() returns it.
 - `last_modified` (`datetime | None`): When the version was written (UTC), if known.
 
 ### PublicUrler
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L1229" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L1229" />
 
 ```python
 class PublicUrler(Protocol)
@@ -1045,7 +1045,7 @@ def public_url(self, name: str) -> str
 See Bucket.public_url.
 
 ### ReadWriter
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L1300" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L1300" />
 
 ```python
 class ReadWriter(Uploader, SignedUploader, Downloader, SignedDownloader, Attrser, Lister, Remover, AttrsUpdater, IfMatchUploader, IfMatchRemover, Protocol)
@@ -1054,7 +1054,7 @@ class ReadWriter(Uploader, SignedUploader, Downloader, SignedDownloader, Attrser
 Every permission but PublicUrler.
 
 ### Remover
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L1221" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L1221" />
 
 ```python
 class Remover(Protocol)
@@ -1071,7 +1071,7 @@ async def remove(self, name: str, *, version: str | None = None) -> None
 See Bucket.remove.
 
 ### Retention
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L370" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L370" />
 
 ```python
 class Retention:
@@ -1089,7 +1089,7 @@ and the version written stays underneath until its retention ends.
 - `days` (`int`): How long each object is kept after it was written.
 
 ### Revision
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L73" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L73" />
 
 ```python
 class Revision:
@@ -1113,7 +1113,7 @@ a member of a set.
 Not for apps: a revision comes from attributes or a download.
 
 ### SignedDownloader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L1181" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L1181" />
 
 ```python
 class SignedDownloader(Protocol)
@@ -1130,7 +1130,7 @@ async def signed_download_url(self, name: str, *, ttl: int = 3600) -> str
 See Bucket.signed_download_url.
 
 ### SignedUploader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L1157" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L1157" />
 
 ```python
 class SignedUploader(Protocol)
@@ -1147,7 +1147,7 @@ async def signed_upload_url(self, name: str, *, ttl: int = 3600) -> str
 See Bucket.signed_upload_url.
 
 ### Uploader
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L1121" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L1121" />
 
 ```python
 class Uploader(Protocol)
@@ -1198,35 +1198,35 @@ See Bucket.upload_stream.
 ## Exceptions
 
 ### InvalidArgument
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L57" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L57" />
 
 ```python
 class InvalidArgument(ObjectsError)
 ```
 
 ### ObjectNotFound
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L55" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L55" />
 
 ```python
 class ObjectNotFound(ObjectsError)
 ```
 
 ### ObjectRetained
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L58" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L58" />
 
 ```python
 class ObjectRetained(ObjectsError)
 ```
 
 ### ObjectsError
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L54" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L54" />
 
 ```python
 class ObjectsError(EncoreError)
 ```
 
 ### PreconditionFailed
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L56" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L56" />
 
 ```python
 class PreconditionFailed(ObjectsError)
@@ -1235,7 +1235,7 @@ class PreconditionFailed(ObjectsError)
 ## Attributes
 
 ### BucketStorageClass
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L66" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L66" />
 
 ```python
 BucketStorageClass = Literal["standard", "infrequent", "cold", "auto"]
@@ -1245,7 +1245,7 @@ A bucket's storage class: an object's, or `auto`, where the provider moves
 objects between classes by how often they are read.
 
 ### StorageClass
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/py/infra/encore/storage/objects/__init__.py#L62" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/objects/__init__.py#L62" />
 
 ```python
 StorageClass = Literal["standard", "infrequent", "cold"]
