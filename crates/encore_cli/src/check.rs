@@ -144,6 +144,7 @@ fn render_complete(c: &SpecComplete) -> i32 {
 /// Parses a check spec (see the module docs for the format). `source` names
 /// the input in error messages.
 fn parse_spec(input: &str, source: &str) -> Result<Vec<SpecCommand>, String> {
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut commands = Vec::new();
     for (idx, raw) in input.lines().enumerate() {
         let line_no = idx + 1;
@@ -305,6 +306,12 @@ mod tests {
         assert_eq!(cmds.len(), 2);
         assert_eq!(curl(&cmds[0]), ("/ping", vec![]));
         assert_eq!(curl(&cmds[1]), ("/hello/world", vec!["-i"]));
+    }
+
+    #[test]
+    fn accepts_a_leading_utf8_bom() {
+        let cmds = parse_spec("\u{feff}curl /notes -d '\u{feff}body'\r\n", "<stdin>").unwrap();
+        assert_eq!(curl(&cmds[0]), ("/notes", vec!["-d", "\u{feff}body"]));
     }
 
     #[test]
