@@ -23,6 +23,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use encore_lib::components::{Entry, Manifest, Platform};
 use encore_lib::paths::RootError;
@@ -72,12 +73,18 @@ const UNSET: &[&str] = &["ENCORE_RUNTIMES_PATH", "ENCORE_RUNTIME_LIB"];
 
 /// Where the Encore v1 daemon serves its dashboard: not on 127.0.0.1:9400, its
 /// default, which is this CLI's daemon's. The two daemons run side by side, on
-/// sockets of their own, and Encore v1's would wait for the port for as long as
-/// this one has it. Set on the `encore` started here, and so on the daemon it
-/// starts; whatever `ENCORE_DEVDASH_LISTEN_ADDR` says is this daemon's (it
-/// reads it too). The other ports Encore v1's daemon listens on (9500 to 9900)
-/// are none of this daemon's.
+/// sockets of their own, and whichever of them finds the port taken gives up
+/// on it after a few seconds and exits. Set on the `encore` started here, and
+/// so on the daemon it starts; whatever `ENCORE_DEVDASH_LISTEN_ADDR` says is
+/// this daemon's (it reads it too). A v1 daemon started otherwise, as one an
+/// Encore v1 installed before this one left running, takes the port, and this
+/// daemon stops it (see [`stop_daemon`]). The other ports Encore v1's daemon
+/// listens on (9500 to 9900) are none of this daemon's.
 const DASHBOARD_ADDR: &str = "127.0.0.1:9401";
+
+/// How long a v1 daemon has to answer on its socket for [`stop_daemon`] to
+/// stop it.
+const DAEMON_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Runs the command line on Encore v1, and doesn't return, when it is one of
 /// Encore v1's commands for an app, run in an Encore v1 app. Returns when it
@@ -310,6 +317,48 @@ fn executable(dir: &Path) -> PathBuf {
         .join(format!("encore{}", std::env::consts::EXE_SUFFIX))
 }
 
+/// Where Encore v1's daemon listens: `encore/encored.sock` in the platform
+/// cache directory, where Go's `os.UserCacheDir` and `dirs::cache_dir` agree
+/// it is. `ENCORE_HOME`, which Encore v1 doesn't read, doesn't move it.
+fn daemon_socket() -> Option<PathBuf> {
+    dirs::cache_dir().map(|dir| dir.join("encore").join("encored.sock"))
+}
+
+/// Stops the Encore v1 daemon, if one is running, as Encore v1 itself does:
+/// by removing its socket, which it watches, exiting once the socket is gone.
+/// Returns whether there was one to stop.
+///
+/// For this daemon's dashboard, whose port a v1 daemon started without
+/// [`DASHBOARD_ADDR`] has: one an Encore v1 installed before this one left
+/// running. Encore v1 starts its daemon again when one of its commands needs
+/// it, and when that is through this CLI, on [`DASHBOARD_ADDR`].
+pub async fn stop_daemon() -> bool {
+    match daemon_socket() {
+        Some(socket) => stop_daemon_at(&socket).await,
+        None => false,
+    }
+}
+
+/// [`stop_daemon`], for the daemon listening on `socket`. A socket nothing
+/// answers on is left: no daemon holds anything for it, and Encore v1 removes
+/// it when it next starts one.
+async fn stop_daemon_at(socket: &Path) -> bool {
+    let connect = encore_os::ipc::UnixStream::connect(socket);
+    if !matches!(
+        tokio::time::timeout(DAEMON_CONNECT_TIMEOUT, connect).await,
+        Ok(Ok(_))
+    ) {
+        return false;
+    }
+    match std::fs::remove_file(socket) {
+        Ok(()) => true,
+        Err(err) => {
+            tracing::warn!(socket = %socket.display(), "could not stop the Encore v1 daemon: {err}");
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,5 +511,30 @@ mod tests {
             .get(COMPONENT)
             .expect("components.toml pins Encore v1");
         assert!(entry.version.starts_with("1."), "{}", entry.version);
+    }
+
+    #[tokio::test]
+    async fn a_running_v1_daemon_is_stopped_by_removing_its_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("encored.sock");
+        let _daemon = encore_os::ipc::UnixListener::bind(&socket).unwrap();
+
+        assert!(stop_daemon_at(&socket).await);
+        assert!(!socket.exists());
+    }
+
+    #[tokio::test]
+    async fn a_socket_no_v1_daemon_answers_on_is_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("encored.sock");
+        // Dropping a listener doesn't unlink its socket: a daemon that was
+        // killed leaves it so.
+        drop(encore_os::ipc::UnixListener::bind(&socket).unwrap());
+
+        assert!(!stop_daemon_at(&socket).await);
+        assert!(socket.exists());
+
+        let missing = dir.path().join("missing.sock");
+        assert!(!stop_daemon_at(&missing).await);
     }
 }

@@ -85,8 +85,8 @@ use pb::daemon_server::{Daemon, DaemonServer};
 
 /// The default port for the daemon's database proxy. Falls back to an
 /// OS-assigned port when it is already in use. Not 9500, which the Encore v1
-/// daemon's proxy listens on (and waits for, if it is taken): the two run side
-/// by side (see `crate::v1`).
+/// daemon's proxy listens on (and exits over, if it stays taken): the two run
+/// side by side (see `crate::v1`).
 const DEFAULT_DB_PROXY_PORT: u16 = 9501;
 
 pub use crate::version::VERSION;
