@@ -2137,7 +2137,9 @@ fn run_version() -> anyhow::Result<()> {
             .map_err(|err| api_error("Host.Version", err))?;
         anyhow::Ok(resp.into_owned().version)
     })?;
-    println!("{version}");
+    // As the release is tagged. `encore --version` keeps the bare version:
+    // released CLIs' `encore version update` reads it from the new executable.
+    println!("v{version}");
     Ok(())
 }
 
