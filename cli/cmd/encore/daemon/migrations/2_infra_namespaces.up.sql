@@ -8,5 +8,6 @@ CREATE TABLE IF NOT EXISTS namespace (
     UNIQUE (app_id, name)
 );
 
--- Ensure there's a single active namespace per app.
-CREATE UNIQUE INDEX active_namespace ON namespace (app_id) WHERE active = true;
+-- Ensure there's a single active namespace per app. IF NOT EXISTS because
+-- Encore v2's daemon, which shares this database, creates it too.
+CREATE UNIQUE INDEX IF NOT EXISTS active_namespace ON namespace (app_id) WHERE active = true;

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -45,6 +46,80 @@ func TestEncoreDBStoresConcurrentTraceUploads(t *testing.T) {
 	}
 	if stored != writers*uploads {
 		t.Errorf("%d complete spans stored, want %d", stored, writers*uploads)
+	}
+}
+
+// encoreV2Schema is what Encore v2's daemon creates in the encore.db it shares
+// with this daemon, before this daemon has ever run: this daemon's app and
+// namespace tables, recorded in a version table of its own.
+const encoreV2Schema = `
+CREATE TABLE encore_schema_migrations (version INTEGER NOT NULL, dirty BOOLEAN NOT NULL);
+CREATE TABLE IF NOT EXISTS app (
+    root TEXT PRIMARY KEY,
+    local_id TEXT NOT NULL,
+    platform_id TEXT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS namespace (
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    active BOOL NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMP NOT NULL,
+    last_active_at TIMESTAMP NULL,
+    UNIQUE (app_id, name)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS active_namespace ON namespace (app_id) WHERE active = true;
+`
+
+// The daemon starts on an encore.db Encore v2's daemon created first, as on a
+// CI machine that installs Encore v2 to run an Encore v1 app's commands.
+func TestEncoreDBOpensDatabaseCreatedByEncoreV2(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "encore.db")
+	execSQL(t, path, encoreV2Schema)
+	openEncoreDB(t, path)
+}
+
+// The daemon starts on an encore.db an earlier daemon failed to migrate after
+// Encore v2's daemon created it: its first migration applied, its namespace
+// migration rolled back and left dirty.
+func TestEncoreDBRecoversFromFailedMigrationOnEncoreV2Database(t *testing.T) {
+	first, err := dbMigrations.ReadFile("migrations/1_initial_schema.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "encore.db")
+	execSQL(t, path, encoreV2Schema+string(first)+`
+CREATE TABLE schema_migrations (version uint64, dirty bool);
+CREATE UNIQUE INDEX version_unique ON schema_migrations (version);
+INSERT INTO schema_migrations (version, dirty) VALUES (2, true);
+`)
+	openEncoreDB(t, path)
+}
+
+// openEncoreDB opens the encore.db at path as the daemon does, migrating it,
+// and checks the namespace table works.
+func openEncoreDB(t *testing.T, path string) {
+	t.Helper()
+	db, err := (&Daemon{}).openEncoreDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(`INSERT INTO namespace (id, app_id, name, active, created_at) VALUES ('1', 'app', 'default', true, '2026-01-01')`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func execSQL(t *testing.T, path, query string) {
+	t.Helper()
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(query); err != nil {
+		t.Fatal(err)
 	}
 }
 
