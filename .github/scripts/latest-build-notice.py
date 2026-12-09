@@ -54,7 +54,7 @@ def last_result(root, run, last_attempt):
 
 def notice(root, number, attempt, failed):
     # Runs are listed newest first. Attempts keep their original run number.
-    path = f"{root}/workflows/latest-v2.yml/runs?branch=v2"
+    path = f"{root}/workflows/latest-v2.yml/runs?branch=main"
     for run in pages(path, "workflow_runs"):
         current = run["run_number"] == number
         if failed and run["run_number"] <= number:

@@ -155,7 +155,7 @@ The caller owns GitHub/S3 publication and downstream deployment. See
 `releaser/docs/releases-v2.md` for sequencing, credentials, private-workflow
 access, and the IaC grant required before enabling the moved pipeline.
 
-Rolling builds run through `latest-v2.yml` on pushes to `v2` or manual
+Rolling builds run through `latest-v2.yml` on pushes to `main` or manual
 runs on that branch. They reuse `dist.yml` with version
 `v<CLI base version>-dev.<run number>` and upload the four distribution archives
 and the npm tarballs to `gs://encore-releases2/latest-v2/<source SHA>/`. Their
@@ -172,10 +172,11 @@ After every upload succeeds, `latest-v2/COMMIT` is updated with the source SHA.
 Consumers should read that pointer once, then fetch artifacts from that SHA's
 folder. These builds do not publish numbered releases or deploy packages.
 
-Encore v2 is the `v2` branch of encoredev/encore, whose `main` is Encore v1
-with workflows of its own, among them `latest-release.yml`, which uploads v1's
-rolling builds from the `latest` environment. The upload job here runs in the
-`latest-v2` environment instead: configure it to allow only the `v2` branch,
+Encore v2 is the `main` branch of encoredev/encore (`sync-v2.yml` keeps a `v2`
+branch at it for tooling that still checks out `v2`). Encore v1 is the `v1`
+branch, with workflows of its own, among them `latest-release.yml`, which
+uploads v1's rolling builds from the `latest` environment. The upload job here
+runs in the `latest-v2` environment instead: configure it to allow only `main`,
 apply the `../iac` grants (for the `encore` repository: `LatestV2Releases` in
 that environment, `ReadEncoreGo`, `ReadDevdash`, `ReadPostgres` and
 `ReadClickhouse`; `ReadLatestV2Releases` for platform), and expose the

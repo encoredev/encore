@@ -2,9 +2,8 @@ name: CI
 
 on:
   push:
-    # main is Encore v1's, whose own workflows run there.
     branches:
-      - v2
+      - main
   # PRs to any branch, so a PR stacked on another one is checked too.
   pull_request:
 

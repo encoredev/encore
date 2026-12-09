@@ -1,9 +1,9 @@
 # Tell the docs site (encoredev/www) that an SDK API reference changed.
 #
-# The site fetches docs/<lang>/runtime/ from v2 when it builds, and checks for
-# new commits there every hour (its refresh-runtime-docs.yml). This sends that
-# workflow a `runtime-docs-updated` repository_dispatch event on a push to v2
-# that changes a reference, so the site redeploys and reindexes search now
+# The site fetches docs/<lang>/runtime/ from v2, which sync-v2.yml keeps at
+# main, when it builds, and checks for new commits there every hour (its
+# refresh-runtime-docs.yml). This sends that workflow a `runtime-docs-updated`
+# repository_dispatch event on a push to main that changes a reference, so the site redeploys and reindexes search now
 # rather than within the hour.
 #
 # Setup: the repository secret WWW_DISPATCH_TOKEN, a fine-grained personal
@@ -16,7 +16,7 @@ name: Runtime docs dispatch
 on:
   push:
     branches:
-      - v2
+      - main
     paths:
       - "docs/*/runtime/**"
 
