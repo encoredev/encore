@@ -1787,7 +1787,7 @@ fn render_parse_diagnostics(
 }
 
 /// Formats a diagnostic referencing a `.env` file using only path, line/column,
-/// error code, and message — never quoting the file's text.
+/// error code, and a sanitized message — never quoting the file's text.
 fn render_dotenv_diagnostic(
     d: &encore_parser::ir::Diagnostic,
     files: &[encore_parser::FileInput],
@@ -1796,7 +1796,14 @@ fn render_dotenv_diagnostic(
         encore_parser::ir::Severity::Error => "error",
         encore_parser::ir::Severity::Warning => "warning",
     };
-    let mut out = format!("{level}[{}]: {}", d.code.as_str(), d.message);
+    // `InvalidDotEnv` messages from `encore_lib::dotenv::parse_entries` can
+    // echo the offending line (e.g. `=secret` or a line missing `=`).
+    let message = if d.code == encore_parser::ir::ErrorCode::InvalidDotEnv {
+        "invalid dotenv syntax"
+    } else {
+        d.message.as_str()
+    };
+    let mut out = format!("{level}[{}]: {message}", d.code.as_str());
     if let Some(range) = &d.range
         && let Some(file) = files.get(range.file_id as usize)
     {
@@ -2087,49 +2094,55 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
 
     #[test]
     fn redacts_malformed_dotenv_diagnostics() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::write(root.join("encore.app.json"), r#"{"id": ""}"#).unwrap();
         let secret = "sk_live_super_secret_token_987654";
-        std::fs::write(root.join(".env"), format!("API_TOKEN=\"{secret}\n")).unwrap();
-        std::fs::create_dir_all(root.join("svc")).unwrap();
-        std::fs::write(
-            root.join("svc/encore.service.json"),
-            r#"{"name": "svc", "lang": "go"}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            root.join("svc/go.mod"),
-            "module example.com/svc\n\ngo 1.24\n",
-        )
-        .unwrap();
+        for content in [
+            format!("API_TOKEN=\"{secret}\n"),
+            format!("={secret}\n"),
+            format!("{secret}\n"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            std::fs::write(root.join("encore.app.json"), r#"{"id": ""}"#).unwrap();
+            std::fs::write(root.join(".env"), &content).unwrap();
+            std::fs::create_dir_all(root.join("svc")).unwrap();
+            std::fs::write(
+                root.join("svc/encore.service.json"),
+                r#"{"name": "svc", "lang": "go"}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                root.join("svc/go.mod"),
+                "module example.com/svc\n\ngo 1.24\n",
+            )
+            .unwrap();
 
-        let outcome = evaluate(&CheckParams {
-            app_root: root.to_path_buf(),
-            env_type: None,
-            env_name: None,
-            services: None,
-            platform: None,
-            build_config: None,
-            group_by_base_image: false,
-            build_env: None,
-            gateway_urls: GatewayUrls::default(),
-            color: false,
-        });
-        assert!(!outcome.report.valid);
-        let text = render_report(&outcome.report, "build check", false);
-        let json = serde_json::to_string(&outcome.report).unwrap();
-        assert!(
-            text.contains(".env:1:1"),
-            "expected file:line:col in output:\n{text}"
-        );
-        assert!(
-            !text.contains(secret),
-            "secret leaked into text output:\n{text}"
-        );
-        assert!(
-            !json.contains(secret),
-            "secret leaked into JSON output:\n{json}"
-        );
+            let outcome = evaluate(&CheckParams {
+                app_root: root.to_path_buf(),
+                env_type: None,
+                env_name: None,
+                services: None,
+                platform: None,
+                build_config: None,
+                group_by_base_image: false,
+                build_env: None,
+                gateway_urls: GatewayUrls::default(),
+                color: false,
+            });
+            assert!(!outcome.report.valid, "for content {content:?}");
+            let text = render_report(&outcome.report, "build check", false);
+            let json = serde_json::to_string(&outcome.report).unwrap();
+            assert!(
+                text.contains(".env:1:1"),
+                "expected file:line:col in output for {content:?}:\n{text}"
+            );
+            assert!(
+                !text.contains(secret),
+                "secret leaked into text output for {content:?}:\n{text}"
+            );
+            assert!(
+                !json.contains(secret),
+                "secret leaked into JSON output for {content:?}:\n{json}"
+            );
+        }
     }
 }
