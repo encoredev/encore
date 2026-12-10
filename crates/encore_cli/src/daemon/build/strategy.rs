@@ -1671,7 +1671,7 @@ async fn have_uv(env: &super::BuildEnv) -> bool {
 }
 
 /// Detects the Python entry module, relative to the service root.
-fn detect_python_entry(root: &Path) -> Option<String> {
+pub(super) fn detect_python_entry(root: &Path) -> Option<String> {
     ["main.py", "app.py", "__main__.py", "src/main.py"]
         .into_iter()
         .find(|c| root.join(c).exists())
