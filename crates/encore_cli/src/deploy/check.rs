@@ -423,19 +423,32 @@ fn check_git_sync(repo_root: &Path, app_slug: &str, platform: &dyn Platform, rep
         return;
     };
     let range = format!("{remote_name}/{branch}..{branch}");
-    if let Ok(count_str) = crate::git::run(repo_root, &["rev-list", "--count", &range])
-        && let Ok(ahead) = count_str.parse::<usize>()
-        && ahead > 0
-    {
-        let noun = if ahead == 1 { "commit" } else { "commits" };
-        report.warn(
-            "git",
-            format!(
-                "you have {ahead} unpushed {noun} on {branch} — they will not be deployed until pushed to {dest_label}"
-            ),
-            None,
-            None,
-        );
+    match crate::git::run(repo_root, &["rev-list", "--count", &range]) {
+        Ok(count_str) => {
+            if let Ok(ahead) = count_str.parse::<usize>()
+                && ahead > 0
+            {
+                let noun = if ahead == 1 { "commit" } else { "commits" };
+                report.warn(
+                    "git",
+                    format!(
+                        "you have {ahead} unpushed {noun} on {branch} — they will not be deployed until pushed to {dest_label}"
+                    ),
+                    None,
+                    None,
+                );
+            }
+        }
+        Err(_) => {
+            report.warn(
+                "git",
+                format!(
+                    "branch {branch} has no remote tracking branch on {dest_label} — local commits will not be deployed until you push it"
+                ),
+                None,
+                Some(format!("push {branch} to {dest_label} before deploying")),
+            );
+        }
     }
 }
 
@@ -801,5 +814,49 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
         let mut ok_report = Report::new();
         check_app_root_relpath(&app_dir, repo, "backend", &mut ok_report);
         assert!(ok_report.valid);
+    }
+
+    #[test]
+    fn warns_when_local_branch_has_no_remote_tracking_ref() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        crate::git::run(repo, &["init", "-b", "feature"]).unwrap();
+        crate::git::run(repo, &["config", "user.email", "test@example.com"]).unwrap();
+        crate::git::run(repo, &["config", "user.name", "Test"]).unwrap();
+        crate::git::run(
+            repo,
+            &["remote", "add", "origin", "git@github.com:org/repo.git"],
+        )
+        .unwrap();
+        std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+        crate::git::run(repo, &["add", "README.md"]).unwrap();
+        crate::git::run(repo, &["commit", "-m", "initial"]).unwrap();
+
+        let platform = FakePlatform {
+            app: None,
+            env: std::cell::RefCell::new(None),
+            env_names: vec![],
+            secrets: vec![],
+            github: GitHubLink {
+                linked: true,
+                owner: "org".to_string(),
+                name: "repo".to_string(),
+                ..Default::default()
+            },
+        };
+
+        let mut report = Report::new();
+        check_git_sync(repo, "shop-1234", &platform, &mut report);
+        assert!(report.valid);
+        assert!(
+            report.findings.iter().any(|f| {
+                f.severity == Severity::Warning
+                    && f.category == "git"
+                    && f.message.contains("feature")
+                    && f.message.contains("no remote tracking branch")
+            }),
+            "findings: {:?}",
+            report.findings
+        );
     }
 }
