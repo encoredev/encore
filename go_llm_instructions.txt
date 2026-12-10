@@ -333,7 +333,7 @@ For a custom `http.Client`, set `Transport: clients.Transport(nil)`. Look up
 URLs with `sdk.encore.dev/v2/env`: `env.Service("billing").URL`,
 `env.Frontend("web").URL`, and `env.Gateway("api").URL` (a `*url.URL`; gateways
 and frontends also have `Origins`); app metadata is `env.AppMeta()`. Pass names
-as string literals directly to these calls (ENC0038). For a goroutine that
+as inline string literals (ENC0038). For a goroutine that
 outlives the request, pass `context.WithoutCancel(ctx)`. Each service in
 `"clients"` gets a package per API at `<service dir>/encore_gen/clients/<service><api>`:
 
@@ -349,8 +349,8 @@ Translate a `*clients.CallError` before returning it; its code is the upstream c
 
 Declare each field once (kebab-case name); elsewhere use `reqctx.Named[User]("user")`.
 Read with `u, ok := CurrentUser.Get(r.Context())`; set for downstream calls with
-`ctx = CurrentUser.With(ctx, u)`. `PubSub: true` carries it to subscribers, so set it
-only when they need the value and keep the value small (an id, a few claims);
+`ctx = CurrentUser.With(ctx, u)`. `PubSub: true` carries it to subscribers; set it
+only when they need it, and keep values small (an id, a few claims);
 never set `Trace: true` on secrets. To authenticate at the edge, give a service
 `"gateway": {}` in its manifest (no `api` or cron jobs) and end its `main` with
 `gateway.Serve(authenticate)` (`sdk.encore.dev/v2/gateway`):
@@ -391,7 +391,7 @@ cross-service flows in a system test: a directory with `encore.systest.json`
 ### Encore API Framework
 
 A Go service can instead declare `"type": "encore-api"` and one package-level
-`api.Service[S]` (or `api.Stateless`) tree anywhere under its directory
+`api.Service[S]` (or `api.Stateless`) tree under its directory
 (`framework.encore.dev/v2/api`), binding typed handlers with `api.Handler`,
 `api.NoReq`, `api.NoResp`, `api.Void`, `api.Raw`, or `api.HandleStream*` (and
 `api.Func*` for stateless functions). Request fields bind with `path:"id"`,
@@ -400,7 +400,8 @@ runs after decoding. Return `&errs.Error{Code: errs.NotFound, Message: "..."}`
 (`framework.encore.dev/v2/errs`); other errors become 500. Route options
 (`Expose`, key-value `Tags`, `Sensitive`, `BodyLimit`, `Use`) inherit down
 `Service -> Group -> Route`; subpackage groups compose with `api.Sub`.
-`BodyLimit` is 2 MiB by default, raw routes included (413 above it); large
-uploads need more or `api.NoBodyLimit`. In `main`, call `encore.Run(API.Bind(svc))`
-(middleware via `srv.Use`/`srv.UseFor`). Callers use the generated package
+`BodyLimit` is 2 MiB by default, raw routes too (uploads: raise it or
+`api.NoBodyLimit`). An oversized `Content-Length` gets 413; else a raw handler
+must reject the read's `*http.MaxBytesError`. In `main`, call
+`encore.Run(API.Bind(svc))` (middleware via `srv.Use`/`srv.UseFor`). Callers use
 `<service>api`.
