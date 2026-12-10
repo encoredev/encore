@@ -2094,12 +2094,15 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
 
     #[test]
     fn redacts_malformed_dotenv_diagnostics() {
-        let secret = "sk_live_super_secret_token_987654";
-        for content in [
-            format!("API_TOKEN=\"{secret}\n"),
-            format!("={secret}\n"),
-            format!("{secret}\n"),
-        ] {
+        let sentinel = "sk_live_super_secret_token_987654";
+        for (idx, content) in [
+            format!("API_TOKEN=\"{sentinel}\n"),
+            format!("={sentinel}\n"),
+            format!("{sentinel}\n"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
             std::fs::write(root.join("encore.app.json"), r#"{"id": ""}"#).unwrap();
@@ -2128,20 +2131,20 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
                 gateway_urls: GatewayUrls::default(),
                 color: false,
             });
-            assert!(!outcome.report.valid, "for content {content:?}");
+            assert!(!outcome.report.valid, "case #{idx} should fail");
             let text = render_report(&outcome.report, "build check", false);
             let json = serde_json::to_string(&outcome.report).unwrap();
             assert!(
                 text.contains(".env:1:1"),
-                "expected file:line:col in output for {content:?}:\n{text}"
+                "case #{idx}: expected file:line:col in output:\n{text}"
             );
             assert!(
-                !text.contains(secret),
-                "secret leaked into text output for {content:?}:\n{text}"
+                !text.contains(sentinel),
+                "case #{idx}: dotenv value leaked into text output"
             );
             assert!(
-                !json.contains(secret),
-                "secret leaked into JSON output for {content:?}:\n{json}"
+                !json.contains(sentinel),
+                "case #{idx}: dotenv value leaked into JSON output"
             );
         }
     }

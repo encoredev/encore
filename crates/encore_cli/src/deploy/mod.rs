@@ -34,7 +34,7 @@ pub enum DeployCommands {
     ///
     /// Runs `encore build check` for the target environment and verifies Encore
     /// Platform prerequisites (environment state, app root path, cloud secrets
-    /// coverage, and git sync) without compiling or running tests.
+    /// coverage, and uncommitted changes) without compiling or running tests.
     Check(check::Check),
 
     /// Deploy to a cloud environment
