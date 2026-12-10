@@ -214,7 +214,7 @@ make its tracer provider and propagator OpenTelemetry's globals (see below).
 A service can declare `"type": "encore-api"` in `encore.service.json` and export
 typed endpoints with `api` from `@encore.dev/framework` (installed beside
 `@encore.dev/sdk`). Encore generates the entry point; `encore run` runs it with
-Bun, so Bun must be installed.
+Bun, so install Bun.
 
     import { api, APIError, type Header, type Query, type Min } from "@encore.dev/framework";
     interface GetParams { id: number; locale?: Header<"Accept-Language">; limit?: Query<number> & Min<1> }
@@ -384,7 +384,7 @@ Its entry imports the subscriptions it consumes (each with `worker: "fulfil"`)
 and calls `await run()`, or `await start()` and a loop under
 `using _ = shutdown.hold()` that stops on `shutdown.signal`; not the main server.
 
-Add the runner adapter so each test gets isolated resources: Vitest
+Add the runner adapter so tests get isolated resources: Vitest
 `test.setupFiles: ["@encore.dev/sdk/testing/vitest"]`, Jest `setupFilesAfterEnv`
 or Bun `[test] preload` with `testing/jest` or `testing/bun`, or
 `import "@encore.dev/sdk/testing/node"` atop each `node:test` file. Using a
