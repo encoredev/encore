@@ -209,7 +209,7 @@ make its tracer provider and propagator OpenTelemetry's globals (see below).
 
 ## Go
 
-Use the module `sdk.encore.dev/v2` and the Go version declared in the app's `go.mod`.
+Use the module `sdk.encore.dev/v2` and the Go version in the app's `go.mod`.
 Keep `net/http` or the application's chosen router. A Go service needs no build
 or run settings: Encore builds and runs the `main` package in the service
 directory, or the one named by `"package"` (e.g. `"package":"./cmd/api"`). Run `gofmt`.
@@ -299,7 +299,7 @@ Names are kebab-case literals. The payload is `msg.Data`; deduplicate on
 `msg.ID` or a business key. Return nil only once the work is done; an error or
 panic retries with `MinBackoff`/`MaxBackoff`, then dead-letters the message
 (redeliver locally with `encore pubsub release <topic> <sub>`). Other options:
-`AckDeadline`, `MaxConcurrency`, `Worker`. Filters read attributes, never `Data`.
+`AckDeadline`, `MaxConcurrency`, `Worker`. `Filter` is CEL over `attrs`, never `Data`.
 For ordering use `NewOrderedTopic[T]` and `Publish(ctx, msg, orderingKey)`.
 Pass helpers `pubsub.TopicRef[pubsub.Publisher[T]](Orders)`; other services use
 `pubsub.Named[T]("orders-placed")`.
@@ -333,7 +333,7 @@ For a custom `http.Client`, set `Transport: clients.Transport(nil)`. Look up
 URLs with `sdk.encore.dev/v2/env`: `env.Service("billing").URL`,
 `env.Frontend("web").URL`, and `env.Gateway("api").URL` (a `*url.URL`; gateways
 and frontends also have `Origins`); app metadata is `env.AppMeta()`. Pass names
-as string literals directly to these calls (ENC0038). For a goroutine that
+as inline string literals (ENC0038). For a goroutine that
 outlives the request, pass `context.WithoutCancel(ctx)`. Each service in
 `"clients"` gets a package per API at `<service dir>/encore_gen/clients/<service><api>`:
 
@@ -349,8 +349,8 @@ Translate a `*clients.CallError` before returning it; its code is the upstream c
 
 Declare each field once (kebab-case name); elsewhere use `reqctx.Named[User]("user")`.
 Read with `u, ok := CurrentUser.Get(r.Context())`; set for downstream calls with
-`ctx = CurrentUser.With(ctx, u)`. `PubSub: true` carries it to subscribers, so set it
-only when they need the value and keep the value small (an id, a few claims);
+`ctx = CurrentUser.With(ctx, u)`. `PubSub: true` carries it to subscribers; set it
+only when they need it, and keep values small (an id, a few claims);
 never set `Trace: true` on secrets. To authenticate at the edge, give a service
 `"gateway": {}` in its manifest (no `api` or cron jobs) and end its `main` with
 `gateway.Serve(authenticate)` (`sdk.encore.dev/v2/gateway`):
@@ -368,7 +368,7 @@ never set `Trace: true` on secrets. To authenticate at the edge, give a service
     }
 
 Other hooks: `OnResponse`, `OnComplete` (async, for logging and metering).
-Middleware sees only public gateway traffic, so services still check `ok`.
+Services still check `ok`: service calls skip middleware.
 
 ### Workers and tests
 
@@ -378,10 +378,9 @@ on its subscriptions; its `main` imports their package and calls `encore.Run(nil
 or runs a loop as above. Cron jobs can't target a worker; publish a message instead.
 
 Start each test with `ctx := encoretest.Begin(t)` (`sdk.encore.dev/v2/encoretest`)
-and pass `ctx` everywhere: the test gets its own migrated databases, Redis, and
-buckets, so `t.Parallel()` is safe. Publishing only records messages; check
-`encoretest.Published(ctx, Orders)` and run handlers with
-`encoretest.Deliver(ctx, SendReceipt)`. Override values with
+and pass `ctx` everywhere; it isolates resources, so `t.Parallel()` is safe.
+Publishing only records messages; check `encoretest.Published(ctx, Orders)` and
+run handlers with `encoretest.Deliver(ctx, SendReceipt)`. Override values with
 `encoretest.SetSecret(t, key, "x")` and `encoretest.SetConfig(t, settings, v)`;
 seed data with `encoretest.NewFixture` and `encoretest.WithFixture`. Unit tests
 get 501 from other services; fake them with `clients.NewCallError`. Put
@@ -391,16 +390,18 @@ cross-service flows in a system test: a directory with `encore.systest.json`
 
 ### Encore API Framework
 
-A Go service can instead declare `"type": "encore-api"` and declare a single
-package-level `api.Service[S]` (or `api.Stateless`) tree anywhere in the
-service's directory subtree (`framework.encore.dev/v2/api`), binding typed
-handlers with `api.Handler`, `api.NoReq`, `api.NoResp`, `api.Void`, `api.Raw`,
-or `api.HandleStream*` (and `api.Func*` for stateless functions). Request fields
-bind with `path:"id"`, `query:"q"`, `header:"X"`, and `cookie:"c"` tags; a
-request's `Validate() error` runs after decoding. Return
-`&errs.Error{Code: errs.NotFound, Message: "..."}` (`framework.encore.dev/v2/errs`);
-other errors become 500. Route options (`Expose`, key-value `Tags`, `Sensitive`,
-`BodyLimit`, `Use`) inherit down `Service -> Group -> Route`, and subpackage
-groups compose with `api.Sub`. In `main`, call `encore.Run(API.Bind(svc))` (or
-attach global/targeted middleware with `srv.Use` / `srv.UseFor`). Callers use
-the generated package `<service>api`.
+A Go service can instead declare `"type": "encore-api"` and one package-level
+`api.Service[S]` (or `api.Stateless`) tree under its directory
+(`framework.encore.dev/v2/api`), binding typed handlers with `api.Handler`,
+`api.NoReq`, `api.NoResp`, `api.Void`, `api.Raw`, or `api.HandleStream*` (and
+`api.Func*` for stateless functions). Request fields bind with `path:"id"`,
+`query:"q"`, `header:"X"`, and `cookie:"c"` tags; a request's `Validate() error`
+runs after decoding. Return `&errs.Error{Code: errs.NotFound, Message: "..."}`
+(`framework.encore.dev/v2/errs`); other errors become 500. Route options
+(`Expose`, key-value `Tags`, `Sensitive`, `BodyLimit`, `Use`) inherit down
+`Service -> Group -> Route`; subpackage groups compose with `api.Sub`.
+`BodyLimit` is 2 MiB by default, raw routes too (uploads: raise it or
+`api.NoBodyLimit`). An oversized `Content-Length` gets 413; else a raw handler
+must reject the read's `*http.MaxBytesError`. In `main`, call
+`encore.Run(API.Bind(svc))` (middleware via `srv.Use`/`srv.UseFor`). Callers use
+`<service>api`.
