@@ -443,10 +443,12 @@ fn check_git_sync(repo_root: &Path, app_slug: &str, platform: &dyn Platform, rep
             report.warn(
                 "git",
                 format!(
-                    "branch {branch} has no remote tracking branch on {dest_label} — local commits will not be deployed until you push it"
+                    "cannot verify whether branch {branch} is pushed to {dest_label} (no local remote-tracking ref {remote_name}/{branch})"
                 ),
                 None,
-                Some(format!("push {branch} to {dest_label} before deploying")),
+                Some(format!(
+                    "run `git fetch {remote_name}` or push {branch} to {dest_label} before deploying"
+                )),
             );
         }
     }
@@ -853,7 +855,8 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
                 f.severity == Severity::Warning
                     && f.category == "git"
                     && f.message.contains("feature")
-                    && f.message.contains("no remote tracking branch")
+                    && f.message
+                        .contains("no local remote-tracking ref origin/feature")
             }),
             "findings: {:?}",
             report.findings
