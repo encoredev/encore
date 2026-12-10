@@ -112,6 +112,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -147,16 +148,18 @@ func init() {
 // does not inject trace context, including across redirects. Explicit trace
 // headers are left alone by Transport.
 //
-// When base is directly an [*otelhttp.Transport], it owns client tracing;
-// Transport still handles Encore Request Context and trace propagation. Other
-// custom transports should not add tracing if Encore owns the client span.
+// When base is returned directly by [otelhttp.NewTransport], it owns client
+// tracing; Transport still handles Encore Request Context and trace propagation.
+// Other custom transports should not add tracing if Encore owns the client span.
 func Transport(base http.RoundTripper) http.RoundTripper {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	_, tracedByBase := base.(*otelhttp.Transport)
-	return &transport{base: base, tracedByBase: tracedByBase}
+	return &transport{base: base, tracedByBase: reflect.TypeOf(base) == otelHTTPTransportType}
 }
+
+// Derive the concrete type because otelhttp does not always export it.
+var otelHTTPTransportType = reflect.TypeOf(otelhttp.NewTransport(nil))
 
 type transport struct {
 	base         http.RoundTripper
