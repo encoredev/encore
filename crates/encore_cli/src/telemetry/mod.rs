@@ -20,6 +20,7 @@
 
 mod command;
 mod config;
+mod driver;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -92,6 +93,16 @@ pub(crate) fn send_sync(event: &str, properties: Properties) {
     flush();
 }
 
+/// Whether this install has sent the once-event `event` (see [`send_once`]),
+/// or is sending it.
+///
+/// Reads the file, so not for a request's path.
+pub(crate) fn sent(event: &str) -> bool {
+    global()
+        .and_then(|client| client.telemetry.store.peek())
+        .is_some_and(|config| config.sent_events.contains_key(event))
+}
+
 /// Whether events are sent: telemetry is on and there is somewhere to keep
 /// its state.
 ///
@@ -137,11 +148,16 @@ pub(crate) fn prime() {
     }
 }
 
-/// Settles the environment's overrides and shows the first-run notice.
+/// Settles the environment's overrides, notes who runs the process (see
+/// [`driver`]) and shows the first-run notice.
 ///
 /// Called once, before the command runs. `notice` is false for the commands
 /// whose output is not a place for it.
 pub(crate) fn startup(notice: bool) {
+    let _ = DRIVER.set(
+        driver::Driver::detect(|name| std::env::var(name).ok(), crate::term::interactive())
+            .properties(),
+    );
     let Some(client) = global() else {
         return;
     };
@@ -151,6 +167,10 @@ pub(crate) fn startup(notice: bool) {
     // Before anything asks, so that the first answer is the file's.
     client.refresh();
 }
+
+/// Who runs this process, as every event it sends says: set by [`startup`],
+/// which only the client commands run, so the daemon's events go without.
+static DRIVER: OnceLock<Properties> = OnceLock::new();
 
 /// The process's telemetry, or `None` when there is nowhere to keep it.
 ///
@@ -185,6 +205,12 @@ fn enqueue(event: &str, properties: Properties, once: bool) {
     // the background thread at all.
     if !client.enabled() {
         return;
+    }
+    let mut properties = properties;
+    for (key, value) in DRIVER.get().into_iter().flatten() {
+        properties
+            .entry(key.clone())
+            .or_insert_with(|| value.clone());
     }
     client.enqueue(Event {
         name: event.to_owned(),

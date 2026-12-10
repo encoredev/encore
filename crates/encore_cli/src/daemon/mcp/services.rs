@@ -80,6 +80,22 @@ impl Tools {
     /// dependencies, and says what it adds: its infrastructure, and the
     /// secrets to set.
     pub(super) async fn service_create(&self, args: &Map<String, Value>) -> Result<String, String> {
+        let mut noted = crate::service::Noted {
+            picked_by: Some("template"),
+            ..Default::default()
+        };
+        let result = self.create_service(args, &mut noted).await;
+        crate::telemetry::send("service.create", noted.properties("mcp"));
+        result
+    }
+
+    /// [`service_create`](Self::service_create), noting in `noted` what the
+    /// `service.create` event says about it.
+    async fn create_service(
+        &self,
+        args: &Map<String, Value>,
+        noted: &mut crate::service::Noted,
+    ) -> Result<String, String> {
         let app_root = PathBuf::from(self.app_root()?);
         let name = text(args, "name").ok_or("`name` is required: the new service's name")?;
         let template = text(args, "template")
@@ -110,6 +126,7 @@ impl Tools {
         let created = catalog::write(fetched, &app_root, &name, &dir, &sdk)
             .map_err(|err| format!("{err:#}"))?;
         let installed = setup::install(&created.dir, &sdk, install).await;
+        noted.created(&created, installed.as_ref());
 
         // The checkout's parse takes the new files in now, not once its
         // watcher sees them, so the parse below and the next `status` have

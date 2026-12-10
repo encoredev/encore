@@ -22,6 +22,7 @@ use tonic::Status;
 
 use super::codec;
 use super::state::StateDoc;
+use super::usage::Usage;
 use crate::daemon::pb::RunMessage;
 use crate::daemon::run;
 use crate::daemon::trace::TraceStore;
@@ -56,10 +57,13 @@ pub struct Hub {
 impl Hub {
     /// Starts a hub reading `output`, the output of a run of the checkout
     /// `workspace`, into `store`.
+    /// `usage` notes what the run tells product telemetry (see [`Usage`]):
+    /// `None` for a run that tells it nothing.
     pub fn spawn(
         store: TraceStore,
         workspace: String,
         output: mpsc::Receiver<Result<RunMessage, Status>>,
+        usage: Option<Usage>,
     ) -> Arc<Self> {
         let mut state = StateDoc::default();
         state.cursor = store.cursor();
@@ -72,7 +76,7 @@ impl Hub {
             refresh: broadcast::Sender::new(REFRESH_BUFFER),
             done: CancellationToken::new(),
         });
-        tokio::spawn(pump(hub.clone(), output));
+        tokio::spawn(pump(hub.clone(), output, usage));
         hub
     }
 
@@ -128,7 +132,11 @@ impl Hub {
 }
 
 /// Reads the run's output until it ends.
-async fn pump(hub: Arc<Hub>, mut output: mpsc::Receiver<Result<RunMessage, Status>>) {
+async fn pump(
+    hub: Arc<Hub>,
+    mut output: mpsc::Receiver<Result<RunMessage, Status>>,
+    mut usage: Option<Usage>,
+) {
     // Attributes each message to its entry, so that a request and everything
     // it caused can be read back with one query.
     let mut correlator = Correlator::new();
@@ -155,6 +163,12 @@ async fn pump(hub: Arc<Hub>, mut output: mpsc::Receiver<Result<RunMessage, Statu
             if run::is_fence(&msg) {
                 fences += 1;
                 continue;
+            }
+            if let Some(report) = usage
+                .as_mut()
+                .and_then(|usage| usage.observe(&msg, super::usage::ran_before))
+            {
+                report.send();
             }
             let refresh = match &projected {
                 Some(projected) => projected.is_refresh(&msg),
@@ -274,7 +288,7 @@ mod tests {
     async fn what_a_run_reports_is_stored_and_folded() {
         let store = TraceStore::in_memory().await.unwrap();
         let (tx, rx) = mpsc::channel(8);
-        let hub = Hub::spawn(store.clone(), "default".into(), rx);
+        let hub = Hub::spawn(store.clone(), "default".into(), rx, None);
 
         tx.send(at(
             1,
@@ -318,7 +332,7 @@ mod tests {
     async fn a_fence_is_passed_once_what_came_before_it_is_folded() {
         let store = TraceStore::in_memory().await.unwrap();
         let (tx, rx) = mpsc::channel(8);
-        let hub = Hub::spawn(store.clone(), "default".into(), rx);
+        let hub = Hub::spawn(store.clone(), "default".into(), rx, None);
 
         // Queued with nothing in between for the hub to run in, so read as
         // one batch, which is written to the store before it is folded.
@@ -358,7 +372,7 @@ mod tests {
     async fn fold_one_batch(known: Msg, batch: Vec<Msg>) -> (Arc<Hub>, usize) {
         let store = TraceStore::in_memory().await.unwrap();
         let (tx, rx) = mpsc::channel(8);
-        let hub = Hub::spawn(store.clone(), "default".into(), rx);
+        let hub = Hub::spawn(store.clone(), "default".into(), rx, None);
         hub.state.lock().unwrap().apply(&at(0, known).unwrap());
         // Queued with nothing in between for the hub to run in, so read as
         // one batch.
@@ -414,7 +428,7 @@ mod tests {
     async fn a_refresh_reaches_whoever_is_watching_and_nobody_else() {
         let store = TraceStore::in_memory().await.unwrap();
         let (tx, rx) = mpsc::channel(8);
-        let hub = Hub::spawn(store.clone(), "default".into(), rx);
+        let hub = Hub::spawn(store.clone(), "default".into(), rx, None);
         let mut watching = hub.refreshes();
 
         let stats = pb::RunStats {

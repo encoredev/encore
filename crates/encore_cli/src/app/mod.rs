@@ -16,6 +16,7 @@ pub(crate) mod examples;
 pub mod gitignore;
 pub(crate) mod llm_rules;
 mod prompt;
+mod stack;
 pub(crate) mod template;
 
 use std::path::{Component, Path, PathBuf};
@@ -248,12 +249,10 @@ pub fn run(cmd: AppCommands) -> Result<()> {
     let cwd = std::env::current_dir().context("get current directory")?;
     let ask = prompt::asking();
     let settings = settings_for(&cwd);
-    let creating = matches!(&cmd, AppCommands::New { .. });
     let templates = examples::PlatformTemplates::default();
-    let result = execute_with(&cwd, cmd, ask.as_ref(), &settings, &templates);
-    if creating {
-        report_create(result.is_ok());
-    }
+    let mut created = Created::default();
+    let result = execute_noting(&cwd, cmd, ask.as_ref(), &settings, &templates, &mut created);
+    crate::telemetry::send_sync("app.create", created.properties("cli", result.is_ok()));
     match result {
         Ok(outcome) => {
             println!("{}", outcome.report);
@@ -294,13 +293,18 @@ pub(crate) fn bootstrap_local(dir: &Path, new_name: Option<String>) -> Result<Ou
     };
     // Silent and without --template, so no template is listed or fetched.
     let templates = examples::PlatformTemplates::default();
-    Ok(execute_with(
+    let mut created = Created::default();
+    let result = execute_noting(
         dir,
         cmd,
         &prompt::Silent,
         &settings_for(dir),
         &templates,
-    )?)
+        &mut created,
+    );
+    // From the daemon, which keeps running: no need to wait for it.
+    crate::telemetry::send("app.create", created.properties("mcp", result.is_ok()));
+    Ok(result?)
 }
 
 /// Bootstrap may write only inside the selected directory.
@@ -329,14 +333,69 @@ fn is_link(meta: &std::fs::Metadata) -> bool {
     }
 }
 
-/// Reports app creation synchronously before the process exits.
-fn report_create(created: bool) {
-    let serde_json::Value::Object(properties) = serde_json::json!({
-        "error": !created,
-    }) else {
-        unreachable!("an object literal");
-    };
-    crate::telemetry::send_sync("app.create", properties);
+/// What the `app.create` event says about an `encore app new` or `init`,
+/// noted as the command goes, so that a failure partway still says how far it
+/// got.
+///
+/// Named as in the Go CLI's event where it has the same thing (`template`,
+/// `lang`, `error`), so one query covers both.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Created {
+    /// `template` or `empty` for `new`, `init` for `init`; unset when the
+    /// command failed before it was known.
+    source: Option<&'static str>,
+    /// The template's id.
+    template: Option<String>,
+    /// The template's languages, or those found in the directory `init`
+    /// adopted; the main one first for a template.
+    langs: Vec<String>,
+    /// The web frameworks found in the directory `init` adopted (see
+    /// [`stack`]).
+    frameworks: Vec<String>,
+    /// Whether the app went into a directory already under version control:
+    /// an existing repository, as opposed to one the command started.
+    in_repository: bool,
+    /// Whether `init` found an Encore app there already, and did nothing.
+    already_an_app: bool,
+    /// Whether `--attach` linked it to an app on Encore Cloud.
+    attach: bool,
+    /// The agent instruction files written, by the flag, the setting or the
+    /// picker.
+    llm_rules: Vec<&'static str>,
+}
+
+impl Created {
+    fn note_llm_rules(&mut self, tools: &[LlmRules]) {
+        self.llm_rules = tools.iter().map(|tool| tool.as_str()).collect();
+    }
+
+    /// The event's properties: `via` is `cli` or `mcp`, and `ok` whether the
+    /// command succeeded.
+    fn properties(&self, via: &str, ok: bool) -> crate::telemetry::Properties {
+        let serde_json::Value::Object(properties) = serde_json::json!({
+            "source": self.source,
+            "template": self.template,
+            "lang": self.langs.first(),
+            "langs": self.langs,
+            "frameworks": self.frameworks,
+            "in_repository": self.in_repository,
+            "already_an_app": self.already_an_app,
+            "attach": self.attach,
+            "llm_rules": self.llm_rules,
+            "via": via,
+            "error": !ok,
+        }) else {
+            unreachable!("an object literal");
+        };
+        properties
+    }
+}
+
+/// Whether `dir` is in a repository already, of any version control system.
+fn under_version_control(dir: &Path) -> bool {
+    git::VCS_MARKERS
+        .iter()
+        .any(|marker| git::has_ancestor(dir, marker))
 }
 
 /// The settings the saved preferences are read from: the app's when `cwd` is
@@ -353,11 +412,8 @@ fn settings_for(cwd: &Path) -> ResolvedSettings {
         })
 }
 
-/// Performs the subcommand, returning what to print on success.
-///
-/// Takes the working directory and the settings rather than reading either, so
-/// the whole of this is reachable from a test without touching the process's own
-/// cwd or the machine's settings files.
+/// [`execute_noting`], for the tests that don't look at what it noted.
+#[cfg(test)]
 fn execute_with(
     cwd: &Path,
     cmd: AppCommands,
@@ -365,27 +421,54 @@ fn execute_with(
     settings: &ResolvedSettings,
     templates: &dyn AppTemplates,
 ) -> Result<Outcome, AppError> {
+    execute_noting(cwd, cmd, ask, settings, templates, &mut Created::default())
+}
+
+/// Performs the subcommand, returning what to print on success, and noting in
+/// `created` what telemetry is told about it.
+///
+/// Takes the working directory and the settings rather than reading either, so
+/// the whole of this is reachable from a test without touching the process's own
+/// cwd or the machine's settings files.
+fn execute_noting(
+    cwd: &Path,
+    cmd: AppCommands,
+    ask: &dyn Ask,
+    settings: &ResolvedSettings,
+    templates: &dyn AppTemplates,
+    created: &mut Created,
+) -> Result<Outcome, AppError> {
     match cmd {
         AppCommands::Init {
             dir,
             llm_rules,
             attach,
         } => {
+            created.source = Some("init");
+            created.attach = attach.is_some();
             let (path, mut outcome) = match resolve_init(cwd, dir.as_deref())? {
                 InitTarget::Initialised(path) => {
+                    created.already_an_app = true;
                     let mut outcome =
                         Outcome::new(format!("{} is already an Encore app", path.display()));
                     // A plain init stays a no-op; explicit rules work for existing apps.
                     if !llm_rules.is_empty() {
                         let (tools, _) = resolve_llm_rules(&llm_rules, settings, ask)?;
+                        created.note_llm_rules(&tools);
                         add_llm_rules(&path, &tools, &mut outcome);
                     }
                     (path, outcome)
                 }
                 InitTarget::Fresh(path) => {
+                    // Before `init` makes it a repository, and adds files.
+                    created.in_repository = under_version_control(&path);
+                    let stack = stack::detect(&path);
+                    created.langs = stack.langs.iter().map(|s| s.to_string()).collect();
+                    created.frameworks = stack.frameworks.iter().map(|s| s.to_string()).collect();
                     // Resolved before anything is written, so a typo in the flag
                     // fails before the directory has been changed.
                     let (tools, remember) = resolve_llm_rules(&llm_rules, settings, ask)?;
+                    created.note_llm_rules(&tools);
                     let mut outcome = init(&path, &tools)?;
                     remember_llm_rules(remember, &tools, &mut outcome);
                     (path, outcome)
@@ -405,6 +488,8 @@ fn execute_with(
             // Refused before anything is asked: questions followed by
             // "you cannot do this here" wastes the answers and the user's time.
             ensure_not_nested(cwd)?;
+            created.attach = attach.is_some();
+            created.in_repository = under_version_control(cwd);
 
             let name = match name {
                 Some(name) => name,
@@ -413,7 +498,16 @@ fn execute_with(
             let target = resolve_new(cwd, Some(&name))?;
             // Fetched before anything is written, so a failure leaves nothing behind.
             let template = resolve_start(template, ask, templates)?;
+            match &template {
+                Some(fetched) => {
+                    created.source = Some("template");
+                    created.template = Some(fetched.template.id.clone());
+                    created.langs = fetched.template.langs.clone();
+                }
+                None => created.source = Some("empty"),
+            }
             let (tools, remember) = resolve_llm_rules(&llm_rules, settings, ask)?;
+            created.note_llm_rules(&tools);
 
             let mut outcome = new(&target, &name, &tools, attach.as_deref(), template.as_ref())?;
             remember_llm_rules(remember, &tools, &mut outcome);
@@ -2448,5 +2542,113 @@ mod tests {
             !tmp.path().join("encore.app.json").exists(),
             "the manifest must not land beside the target"
         );
+    }
+
+    /// What `execute` notes for the `app.create` event.
+    fn noted(cwd: &Path, cmd: AppCommands, templates: &Fake) -> (bool, Created) {
+        let mut created = Created::default();
+        let result = execute_noting(
+            cwd,
+            cmd,
+            &prompt::Silent,
+            &no_settings(),
+            templates,
+            &mut created,
+        );
+        (result.is_ok(), created)
+    }
+
+    #[test]
+    fn notes_the_template_an_app_starts_from() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cmd = AppCommands::New {
+            name: Some("shop".to_string()),
+            template: Some("hello".to_string()),
+            llm_rules: vec!["agentsmd".to_string()],
+            attach: None,
+        };
+        let (ok, created) = noted(tmp.path(), cmd, &hello_template());
+        assert!(ok);
+        assert_eq!(created.source, Some("template"));
+        assert_eq!(created.template.as_deref(), Some("hello"));
+        assert_eq!(created.langs, ["typescript"]);
+        assert_eq!(created.llm_rules, ["agentsmd"]);
+        assert!(!created.in_repository);
+
+        let properties = created.properties("cli", ok);
+        assert_eq!(properties["source"], "template");
+        assert_eq!(properties["lang"], "typescript");
+        assert_eq!(properties["via"], "cli");
+        assert_eq!(properties["error"], false);
+        // The app's name is the user's, and is not sent.
+        assert!(!serde_json::to_string(&properties).unwrap().contains("shop"));
+    }
+
+    #[test]
+    fn notes_an_empty_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cmd = AppCommands::New {
+            name: Some("shop".to_string()),
+            template: None,
+            llm_rules: Vec::new(),
+            attach: None,
+        };
+        let (_, created) = noted(tmp.path(), cmd, &Fake::default());
+        assert_eq!(created.source, Some("empty"));
+        assert_eq!(created.template, None);
+    }
+
+    #[test]
+    fn notes_a_template_that_would_not_fetch_as_a_failure_without_its_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let templates = Fake {
+            fail_fetch: true,
+            ..hello_template()
+        };
+        let cmd = AppCommands::New {
+            name: Some("shop".to_string()),
+            template: Some("anything someone typed".to_string()),
+            llm_rules: Vec::new(),
+            attach: None,
+        };
+        let (ok, created) = noted(tmp.path(), cmd, &templates);
+        assert!(!ok);
+        assert_eq!(created.source, None);
+        assert_eq!(created.template, None);
+        assert_eq!(created.properties("cli", ok)["error"], true);
+    }
+
+    #[test]
+    fn notes_what_an_existing_repository_is_written_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join(".git")).unwrap();
+        std::fs::write(
+            tmp.path().join("package.json"),
+            r#"{"dependencies":{"hono":"4"}}"#,
+        )
+        .unwrap();
+        std::fs::write(tmp.path().join("tsconfig.json"), "{}").unwrap();
+        let cmd = AppCommands::Init {
+            dir: None,
+            llm_rules: Vec::new(),
+            attach: None,
+        };
+        let (ok, created) = noted(tmp.path(), cmd, &Fake::default());
+        assert!(ok);
+        assert_eq!(created.source, Some("init"));
+        assert!(created.in_repository);
+        assert_eq!(created.langs, ["typescript"]);
+        assert_eq!(created.frameworks, ["hono"]);
+        assert!(!created.already_an_app);
+
+        // Again: it is an app now, and nothing is done.
+        let cmd = AppCommands::Init {
+            dir: None,
+            llm_rules: Vec::new(),
+            attach: None,
+        };
+        let (ok, created) = noted(tmp.path(), cmd, &Fake::default());
+        assert!(ok);
+        assert!(created.already_an_app);
     }
 }

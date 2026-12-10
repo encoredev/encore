@@ -4048,6 +4048,9 @@ async fn drive(mut run: Run, mut ctrl_rx: mpsc::Receiver<Control>) {
     let code = match orchestrate(&mut run, &mut ctrl_rx).await {
         Ok(()) => 0,
         Err(err) => {
+            if !run.mode.is_test() {
+                crate::daemon::workspace::session_failed(&err);
+            }
             out.error(format!("run failed: {err}")).await;
             1
         }

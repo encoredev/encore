@@ -2910,6 +2910,7 @@ fn run_test(
     // current directory (the escape hatch).
     if !args.is_empty() && service_set.is_none() {
         let (program, rest) = args.split_first().expect("args is non-empty");
+        report_first_test_run(None, None);
         return exec_with_env(
             program,
             rest,
@@ -2974,9 +2975,11 @@ fn run_test(
         [t] if reporting.is_none() && t.hooks.after.is_none() && t.failed.is_none() => {
             let before = test_hooks::run(t, test_hooks::Which::Before, test_hooks::Output::Inherit);
             if let Err(code) = runtime()?.block_on(before) {
+                report_first_test_run(Some(1), Some(false));
                 exit(code);
             }
             let (program, rest) = t.command.split_first().expect("command is non-empty");
+            report_first_test_run(Some(1), None);
             return exec_with_env(
                 program,
                 rest,
@@ -3051,10 +3054,32 @@ fn run_test(
     }
     // The last failure's exit code, as the services finished.
     let worst = exit_codes.iter().rev().map(|&(_, c)| c).find(|&c| c != 0);
+    report_first_test_run(Some(targets.len()), Some(worst.is_none()));
     if let Some(code) = worst {
         exit(code);
     }
     Ok(())
+}
+
+/// Reports the first `encore test` this install runs, once: how many services
+/// and suites it tested (unknown for an explicit command), and whether they
+/// passed — unknown when the test runner is about to replace this process,
+/// which leaves nothing to learn the outcome.
+///
+/// Waits for it to be sent, since what comes next may be an exec; but only the
+/// first time, so it costs later runs a read of the telemetry file.
+fn report_first_test_run(targets: Option<usize>, passed: Option<bool>) {
+    if telemetry::sent("first_test_run") {
+        return;
+    }
+    let serde_json::Value::Object(properties) = serde_json::json!({
+        "targets": targets,
+        "passed": passed,
+    }) else {
+        unreachable!("an object literal");
+    };
+    telemetry::send_once("first_test_run", properties);
+    telemetry::flush();
 }
 
 /// The exit code a finished command's status stands for, the shell's way: a
