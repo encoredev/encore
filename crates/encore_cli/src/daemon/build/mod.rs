@@ -41,6 +41,7 @@ use super::pb::{
 
 mod build_env_file;
 mod buildx;
+pub(crate) mod check;
 mod frontends;
 pub(crate) mod hooks;
 mod image_bins;
