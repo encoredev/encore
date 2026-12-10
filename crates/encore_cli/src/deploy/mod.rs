@@ -11,6 +11,7 @@
 //! included. A deploy is named by its id, with or without the `roll_` prefix,
 //! or by its dashboard URL, which carries the app too.
 
+mod check;
 mod follow;
 mod inert;
 mod list;
@@ -29,6 +30,13 @@ use crate::report::{Hint, no_such_env};
 /// The `encore deploy` subcommands, in the order `--help` lists them.
 #[derive(Subcommand)]
 pub enum DeployCommands {
+    /// Check deployment readiness for a cloud environment
+    ///
+    /// Runs `encore build check` for the target environment and verifies Encore
+    /// Platform prerequisites (environment state, app root path, cloud secrets
+    /// coverage, and git sync) without compiling or running tests.
+    Check(check::Check),
+
     /// Deploy to a cloud environment
     ///
     /// Trigger a rollout of a commit or branch to a cloud environment.
@@ -63,6 +71,13 @@ pub enum DeployCommands {
 pub fn run(cmd: DeployCommands) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
     let result = match cmd {
+        DeployCommands::Check(args) => {
+            let code = check::run(args)?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            return Ok(());
+        }
         DeployCommands::New(args) => return new::run(args),
         DeployCommands::List(args) => list::run(&cwd, &args),
         DeployCommands::Logs(args) => logs::run(&cwd, &args),

@@ -202,7 +202,7 @@ impl Hint for GenerateError {
             Self::OutputPerImage(_) => Some("for example: --output 'infra.{image}.json'"),
             Self::NoApp(_) => Some("run this command inside the app's repository"),
             Self::Configs { .. } => {
-                Some("fix the config files or validate them with `encore config validate`")
+                Some("fix the config files or check them with `encore config check`")
             }
             Self::EnvType(_) | Self::Write { .. } => None,
         }
