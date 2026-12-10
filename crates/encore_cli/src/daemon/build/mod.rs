@@ -1587,7 +1587,7 @@ async fn build_image(job: ImageJob, cx: &TaskCx, root: &BuildTx) -> Outcome {
         let hooks = service_hooks(name, spec, None, &env, &tx, &cx.cancel);
         if let Err(e) = hooks.run(hooks::Hook::Prebuild, &spec.hooks).await {
             let reason = format!("build failed: {e}");
-            tx.errline(reason.clone()).await;
+            tx.errline(format!("error: {reason}")).await;
             tx.state(BuildStatus::Failed, Some(reason)).await;
             return Outcome::Failed;
         }
@@ -1630,7 +1630,7 @@ async fn build_image(job: ImageJob, cx: &TaskCx, root: &BuildTx) -> Outcome {
             }
             Err(e) => {
                 let reason = format!("buildx build failed: {e}");
-                tx.errline(reason.clone()).await;
+                tx.errline(format!("error: {reason}")).await;
                 tx.state(BuildStatus::Failed, Some(reason)).await;
                 Outcome::Failed
             }
@@ -1772,7 +1772,7 @@ async fn build_image(job: ImageJob, cx: &TaskCx, root: &BuildTx) -> Outcome {
             Outcome::Delivered(delivered)
         }
         Err(reason) => {
-            tx.errline(reason.clone()).await;
+            tx.errline(format!("error: {reason}")).await;
             for (name, _) in &members {
                 root.service(name)
                     .state(BuildStatus::Failed, Some(reason.clone()))
@@ -1796,7 +1796,7 @@ async fn stage(
 ) -> Result<strategy::BuildOutput, String> {
     if let Err(e) = reset_dir(dest).await {
         let reason = format!("failed to prepare output directory {}: {e}", dest.display());
-        tx.errline(reason.clone()).await;
+        tx.errline(format!("error: {reason}")).await;
         return Err(reason);
     }
     let env = cx
@@ -1843,7 +1843,7 @@ async fn stage(
         Ok(output) => Ok(output),
         Err(e) => {
             let reason = format!("build failed: {e}");
-            tx.errline(reason.clone()).await;
+            tx.errline(format!("error: {reason}")).await;
             Err(reason)
         }
     }
@@ -2525,10 +2525,13 @@ mod tests {
         assert!(!serving.exists(), "a failed build leaves no serving rules");
 
         std::fs::write(&decl, config(r#""/404.html""#)).unwrap();
-        let (output, code) = drain_with_reasons(start(dist(), CancellationToken::new())).await;
+        // Printed, not only its state's reason, which the plain UI skips.
+        let (output, code) = drain(start(dist(), CancellationToken::new())).await;
         assert_eq!(code, Some(1), "output was:\n{output}");
         assert!(
-            output.contains("\"not_found\" file \"404.html\" was not found in the build output"),
+            output.contains(
+                "error: \"not_found\" file \"404.html\" was not found in the build output"
+            ),
             "{output}"
         );
     }
@@ -3075,7 +3078,7 @@ mod tests {
         assert!(output.contains("prebuild broke"), "{output}");
         assert!(
             output.contains(
-                "build failed: the build.before hook of service \"users\" failed: \
+                "error: build failed: the build.before hook of service \"users\" failed: \
                  `cp installed.txt seen.txt && echo prebuild broke >&2 && exit 7` exited with code 7"
             ),
             "{output}"
@@ -3227,5 +3230,93 @@ mod tests {
                 .any(|r| r.contains("the build.before hook of frontend \"web\" failed: `exit 5`")),
             "{reasons:?}"
         );
+    }
+
+    /// A service whose build gives its image nothing to start fails packaging
+    /// with a line that starts with `error: `, as the CLI's other errors do: a
+    /// deployer such as Encore Cloud takes the first line naming an error or a
+    /// failure as the build's cause. The service's state gives the bare
+    /// reason.
+    #[tokio::test]
+    async fn an_image_with_no_start_command_fails_with_an_error_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = ServiceBuild {
+            hooks: Default::default(),
+            build: encore_parser::ir::BuildConfig::Custom(encore_parser::ir::CustomCmd {
+                cmd: ["sh", "-c", r#"echo built > "$ENCORE_OUTPUT_DIR/server""#]
+                    .map(String::from)
+                    .into(),
+                ..Default::default()
+            }),
+            lang: encore_parser::ir::ServiceLang::Go,
+            root_dir: dir.path().to_path_buf(),
+            docker: None,
+            ts_entry: None,
+            bun: false,
+            routes: Vec::new(),
+            hosts_gateway: false,
+            named: Default::default(),
+            workers: Vec::new(),
+            main: true,
+            python_entry: None,
+            args: Vec::new(),
+        };
+        let cx = TaskCx {
+            sem: Arc::new(Semaphore::new(1)),
+            platform: Arc::new("linux/amd64".to_string()),
+            integrations: Default::default(),
+            app_root: dir.path().to_path_buf(),
+            release: dir.path().join("dist/release"),
+            env: BuildEnv::default(),
+            dotenv: Default::default(),
+            app_has_sql: false,
+            metrics: Default::default(),
+            reqctx_fields: Default::default(),
+            app_configs: Default::default(),
+            gateways_with_code: Default::default(),
+            gateway_cors: Default::default(),
+            gateway_paths: Default::default(),
+            gateway_csrf: Default::default(),
+            worker_subscriptions: Default::default(),
+            topics: Default::default(),
+            cancel: CancellationToken::new(),
+        };
+        let job = ImageJob {
+            image: images::Image {
+                name: "web".into(),
+                members: vec!["web".into()],
+            },
+            members: vec![("web".into(), spec)],
+            step: PackageStep::Oci {
+                out_dir: dir.path().join("dist/images/web"),
+                tag: None,
+                native: true,
+            },
+            labels: Default::default(),
+            // Packaging fails before it reads the binaries.
+            bins: Arc::new(packaging::EncoreBins {
+                supervisor: dir.path().join("supervisor"),
+                infra_proxy: None,
+            }),
+        };
+        // Roomy enough that the build never waits on a reader.
+        let (tx, mut rx) = mpsc::channel(1024);
+        let outcome = build_image(job, &cx, &BuildTx::root(tx)).await;
+        assert!(matches!(outcome, Outcome::Failed));
+
+        let (mut stderr, mut reasons) = (String::new(), Vec::new());
+        while let Some(item) = rx.recv().await {
+            match item.unwrap().msg {
+                Some(build_message::Msg::Output(out)) => {
+                    stderr.push_str(&String::from_utf8_lossy(&out.stderr))
+                }
+                Some(build_message::Msg::ServiceState(state)) => reasons.extend(state.detail),
+                _ => {}
+            }
+        }
+        let why = "service \"web\": this build has no default start command; \
+                   set \"start\": [\"...\"] in encore.service.json";
+        assert_eq!(stderr, format!("error: {why}\n"));
+        assert_eq!(reasons, [why]);
     }
 }

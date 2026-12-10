@@ -247,7 +247,9 @@ pub(super) async fn build(
             Some(built)
         }
         Err(e) => {
-            tx.state(BuildStatus::Failed, Some(e.to_string())).await;
+            let reason = e.to_string();
+            tx.errline(format!("error: {reason}")).await;
+            tx.state(BuildStatus::Failed, Some(reason)).await;
             None
         }
     }
