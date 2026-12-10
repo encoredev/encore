@@ -2525,10 +2525,13 @@ mod tests {
         assert!(!serving.exists(), "a failed build leaves no serving rules");
 
         std::fs::write(&decl, config(r#""/404.html""#)).unwrap();
-        let (output, code) = drain_with_reasons(start(dist(), CancellationToken::new())).await;
+        // Printed, not only its state's reason, which the plain UI skips.
+        let (output, code) = drain(start(dist(), CancellationToken::new())).await;
         assert_eq!(code, Some(1), "output was:\n{output}");
         assert!(
-            output.contains("\"not_found\" file \"404.html\" was not found in the build output"),
+            output.contains(
+                "error: \"not_found\" file \"404.html\" was not found in the build output"
+            ),
             "{output}"
         );
     }
