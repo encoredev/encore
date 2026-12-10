@@ -8,7 +8,7 @@
 //! - `app_root_relpath` parity between the platform and this git checkout.
 //! - Cloud secrets coverage for the target environment (and `local` secrets
 //!   used by platform tests unless `--skip-tests` is passed).
-//! - Git sync status (uncommitted changes and unpushed commits).
+//! - Uncommitted changes in the git working tree.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -17,7 +17,7 @@ use clap::Args;
 use encore_lib::manifest::AppManifest;
 use encore_lib::paths::find_app_root;
 use encore_platform::PlatformError;
-use encore_platform::app::{self as cloud_app, App, GitHubLink};
+use encore_platform::app::{self as cloud_app, App};
 use encore_platform::env::{self as cloud_env, Listed as CloudEnv};
 use encore_platform::secrets::{
     self as cloud_secrets, EnvType as SecretEnvType, SecretKey, Selector,
@@ -28,7 +28,6 @@ use super::DeployError;
 use super::new::Format;
 use crate::daemon::build::GatewayUrls;
 use crate::daemon::build::check::{self as build_check, CheckParams, Report, render_report};
-use crate::platform::remote::{self, NAME as ENCORE_REMOTE, ORIGIN};
 use crate::session::Session;
 
 /// The arguments `encore deploy check` takes.
@@ -59,7 +58,6 @@ trait Platform {
     fn env(&self, app: &str, env: &str) -> Result<CloudEnv, PlatformError>;
     fn envs(&self, app: &str) -> Result<Vec<String>, PlatformError>;
     fn secrets(&self, app: &str) -> Result<Vec<SecretKey>, PlatformError>;
-    fn github_link(&self, app: &str) -> Result<GitHubLink, PlatformError>;
 }
 
 impl Platform for Session {
@@ -81,11 +79,6 @@ impl Platform for Session {
     fn secrets(&self, app: &str) -> Result<Vec<SecretKey>, PlatformError> {
         self.runtime
             .block_on(cloud_secrets::list(&self.client, &self.token, app, &[]))
-    }
-
-    fn github_link(&self, app: &str) -> Result<GitHubLink, PlatformError> {
-        self.runtime
-            .block_on(cloud_app::github_link(&self.client, &self.token, app))
     }
 }
 
@@ -242,9 +235,9 @@ fn evaluate(
         &mut report,
     );
 
-    // 5. Check git working-tree & remote push state.
+    // 5. Check git working tree for uncommitted changes.
     if same_checkout && let Some(repo) = repo_root.as_deref() {
-        check_git_sync(repo, app_slug, platform, &mut report);
+        check_git_dirty(repo, &mut report);
     }
 
     Ok((env.name, config_env_type.map(str::to_string), report))
@@ -395,9 +388,9 @@ fn covers_env(sk: &SecretKey, env: &CloudEnv, env_type: Option<SecretEnvType>) -
     })
 }
 
-/// Warns about uncommitted changes or unpushed commits that Encore Platform
+/// Warns about uncommitted changes to tracked files that Encore Platform
 /// won't see during a deploy.
-fn check_git_sync(repo_root: &Path, app_slug: &str, platform: &dyn Platform, report: &mut Report) {
+fn check_git_dirty(repo_root: &Path, report: &mut Report) {
     let dirty = crate::git::run(
         repo_root,
         &["status", "--porcelain", "--untracked-files=no"],
@@ -410,69 +403,6 @@ fn check_git_sync(repo_root: &Path, app_slug: &str, platform: &dyn Platform, rep
             None,
             None,
         );
-    }
-
-    let Ok(branch) = crate::git::run(repo_root, &["rev-parse", "--abbrev-ref", "HEAD"]) else {
-        return;
-    };
-    if branch.is_empty() || branch == "HEAD" {
-        return;
-    }
-
-    let Some((remote_name, dest_label)) = deploy_remote(repo_root, app_slug, platform) else {
-        return;
-    };
-    let range = format!("{remote_name}/{branch}..{branch}");
-    match crate::git::run(repo_root, &["rev-list", "--count", &range]) {
-        Ok(count_str) => {
-            if let Ok(ahead) = count_str.parse::<usize>()
-                && ahead > 0
-            {
-                let noun = if ahead == 1 { "commit" } else { "commits" };
-                report.warn(
-                    "git",
-                    format!(
-                        "you have {ahead} unpushed {noun} on {branch} — they will not be deployed until pushed to {dest_label}"
-                    ),
-                    None,
-                    None,
-                );
-            }
-        }
-        Err(_) => {
-            report.warn(
-                "git",
-                format!(
-                    "cannot verify whether branch {branch} is pushed to {dest_label} (no local remote-tracking ref {remote_name}/{branch})"
-                ),
-                None,
-                Some(format!(
-                    "run `git fetch {remote_name}` or push {branch} to {dest_label} before deploying"
-                )),
-            );
-        }
-    }
-}
-
-fn deploy_remote(
-    repo_root: &Path,
-    app_slug: &str,
-    platform: &dyn Platform,
-) -> Option<(&'static str, &'static str)> {
-    let has_encore = matches!(
-        remote::existing(repo_root),
-        Ok(remote::Existing::Encore { ref app_id, .. }) if app_id == app_slug
-    );
-    let has_origin = crate::git::remotes(repo_root)
-        .ok()
-        .is_some_and(|rs| rs.iter().any(|(name, _)| name == ORIGIN));
-
-    match platform.github_link(app_slug) {
-        Ok(link) if link.linked && has_origin => Some((ORIGIN, "GitHub")),
-        Ok(_) if has_encore => Some((ENCORE_REMOTE, "Encore Cloud")),
-        Err(_) if has_encore => Some((ENCORE_REMOTE, "Encore Cloud")),
-        Err(_) if has_origin => Some((ORIGIN, "GitHub")),
-        _ => None,
     }
 }
 
@@ -489,7 +419,6 @@ mod tests {
         env: std::cell::RefCell<Option<Result<CloudEnv, PlatformError>>>,
         env_names: Vec<String>,
         secrets: Vec<SecretKey>,
-        github: GitHubLink,
     }
 
     impl Platform for FakePlatform {
@@ -507,10 +436,6 @@ mod tests {
 
         fn secrets(&self, _app: &str) -> Result<Vec<SecretKey>, PlatformError> {
             Ok(self.secrets.clone())
-        }
-
-        fn github_link(&self, _app: &str) -> Result<GitHubLink, PlatformError> {
-            Ok(self.github.clone())
         }
     }
 
@@ -606,7 +531,6 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
                     ],
                 ),
             ],
-            github: GitHubLink::default(),
         };
 
         let args = Check {
@@ -644,7 +568,6 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
             env: std::cell::RefCell::new(Some(Ok(prod_env()))),
             env_names: vec!["production".to_string()],
             secrets: vec![],
-            github: GitHubLink::default(),
         };
 
         let args = Check {
@@ -727,7 +650,6 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
                     }],
                 ),
             ],
-            github: GitHubLink::default(),
         };
 
         let args = Check {
@@ -768,7 +690,6 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
             })))),
             env_names: vec!["staging".to_string(), "production".to_string()],
             secrets: vec![],
-            github: GitHubLink::default(),
         };
 
         let args = Check {
@@ -819,47 +740,37 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
     }
 
     #[test]
-    fn warns_when_local_branch_has_no_remote_tracking_ref() {
+    fn warns_only_on_uncommitted_changes_without_requiring_any_remote() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         crate::git::run(repo, &["init", "-b", "feature"]).unwrap();
         crate::git::run(repo, &["config", "user.email", "test@example.com"]).unwrap();
         crate::git::run(repo, &["config", "user.name", "Test"]).unwrap();
-        crate::git::run(
-            repo,
-            &["remote", "add", "origin", "git@github.com:org/repo.git"],
-        )
-        .unwrap();
         std::fs::write(repo.join("README.md"), "hello\n").unwrap();
         crate::git::run(repo, &["add", "README.md"]).unwrap();
         crate::git::run(repo, &["commit", "-m", "initial"]).unwrap();
 
-        let platform = FakePlatform {
-            app: None,
-            env: std::cell::RefCell::new(None),
-            env_names: vec![],
-            secrets: vec![],
-            github: GitHubLink {
-                linked: true,
-                owner: "org".to_string(),
-                name: "repo".to_string(),
-                ..Default::default()
-            },
-        };
+        let mut clean_report = Report::new();
+        check_git_dirty(repo, &mut clean_report);
+        assert!(clean_report.valid);
+        assert_eq!(
+            clean_report.warnings, 0,
+            "findings: {:?}",
+            clean_report.findings
+        );
 
-        let mut report = Report::new();
-        check_git_sync(repo, "shop-1234", &platform, &mut report);
-        assert!(report.valid);
+        std::fs::write(repo.join("README.md"), "modified\n").unwrap();
+        let mut dirty_report = Report::new();
+        check_git_dirty(repo, &mut dirty_report);
+        assert!(dirty_report.valid);
         assert!(
-            report.findings.iter().any(|f| {
+            dirty_report.findings.iter().any(|f| {
                 f.severity == Severity::Warning
                     && f.category == "git"
-                    && f.message.contains("feature")
-                    && f.message
-                        .contains("no local remote-tracking ref origin/feature")
+                    && f.message.contains("uncommitted changes")
             }),
             "findings: {:?}",
-            report.findings
+            dirty_report.findings
         );
     }
 }
