@@ -299,7 +299,7 @@ Names are kebab-case literals. The payload is `msg.Data`; deduplicate on
 `msg.ID` or a business key. Return nil only once the work is done; an error or
 panic retries with `MinBackoff`/`MaxBackoff`, then dead-letters the message
 (redeliver locally with `encore pubsub release <topic> <sub>`). Other options:
-`AckDeadline`, `MaxConcurrency`, `Worker`. Filters read attributes, never `Data`.
+`AckDeadline`, `MaxConcurrency`, `Worker`. `Filter` is CEL over `attrs`, never `Data`.
 For ordering use `NewOrderedTopic[T]` and `Publish(ctx, msg, orderingKey)`.
 Pass helpers `pubsub.TopicRef[pubsub.Publisher[T]](Orders)`; other services use
 `pubsub.Named[T]("orders-placed")`.
@@ -368,7 +368,7 @@ never set `Trace: true` on secrets. To authenticate at the edge, give a service
     }
 
 Other hooks: `OnResponse`, `OnComplete` (async, for logging and metering).
-Middleware sees only public gateway traffic, so services still check `ok`.
+Services still check `ok`: service calls skip middleware.
 
 ### Workers and tests
 

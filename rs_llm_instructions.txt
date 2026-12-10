@@ -297,9 +297,10 @@ PublishOptions}`. Derive `Serialize, Deserialize` on the event:
 retries with backoff. `msg` has `id`, `data`, `attributes`, and
 `delivery_attempt`. Publish with `SIGNUPS.publish(&event).await?` (returns the message
 ID), or `publish_with(&event, PublishOptions::new().attribute("source", "import"))`
-to set filter attributes. An `OrderedTopic` takes a non-empty key:
-`publish(&event, &key)`. A subscription declared in a library target starts only
-in a binary that links its module (`use my_crate::subscriptions as _;`).
+to set filter attributes. A filter is a CEL subset over `attrs` (`==`, `!=`,
+`in [...]`, `.startsWith()`, `has()`, `&&`, `||`, `!`). An `OrderedTopic` takes
+a non-empty key: `publish(&event, &key)`. A subscription declared in a library
+target starts only in a binary that links its module (`use my_crate::subscriptions as _;`).
 
 A worker is another `[[bin]]` of the package: `"workers":{"mailer":{"bin":"mailer",
 "instances":"one"}}`; share code through `src/lib.rs`. Chain `.worker("mailer")`
