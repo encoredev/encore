@@ -1,23 +1,22 @@
 package stack
 
 import (
+	"runtime"
 	"testing"
 )
+
+func TestBuildStartsAtTheCaller(t *testing.T) {
+	s := Build(2)
+	f, _ := runtime.CallersFrames(s.Frames).Next()
+	if want := "stack.TestBuildStartsAtTheCaller"; f.Function[len(f.Function)-len(want):] != want {
+		t.Errorf("first frame %s, want %s", f.Function, want)
+	}
+}
 
 func BenchmarkBuild(b *testing.B) {
 	sum := 0
 	for b.Loop() {
-		n := __encore_foo()
-		sum += n
+		sum += len(Build(2).Frames)
 	}
 	b.Log(sum)
-}
-
-func __encore_foo() int {
-	return userCode()
-}
-
-func userCode() int {
-	s := Build(2)
-	return len(s.Frames)
 }

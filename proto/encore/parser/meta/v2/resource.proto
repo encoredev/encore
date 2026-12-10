@@ -227,7 +227,10 @@ message PubSubTopic {
 message PubSubTopicDef {
   source.v1.SpanRef defined_at = 1;
   optional string doc = 2; // The documentation for the topic
-  repeated schema.v2.ScrubPath scrub_payload = 3 [deprecated = true];
+  // 3 was scrub_payload, paths to redact: the runtime's redaction policy
+  // (encore.runtime.v1) holds them instead.
+  reserved 3;
+  reserved "scrub_payload";
   // The id of the innermost domain whose directory holds the declaration.
   // Empty when none does.
   string domain = 4;
@@ -378,7 +381,10 @@ message PubSubSubscriptionDef {
   string service_name = 1; // The service that owns this subscription
   source.v1.SpanRef defined_at = 2;
   optional string doc = 3; // The documentation for the subscription
-  repeated schema.v2.ScrubPath scrub_payload = 4; // Paths to scrub in the message payload
+  // 4 was scrub_payload, paths to redact: the runtime's redaction policy
+  // (encore.runtime.v1) holds them instead.
+  reserved 4;
+  reserved "scrub_payload";
   // The Worker of the owning service that consumes the subscription. Unset:
   // the service's main process does.
   optional string worker = 5;

@@ -141,8 +141,10 @@ message EndpointDef {
   bool sensitive = 3;
   repeated string tags = 4;
   bool allow_unauthenticated = 5;
-  repeated schema.v2.ScrubPath scrub_request = 7;
-  repeated schema.v2.ScrubPath scrub_response = 8;
+  // 7 and 8 were scrub_request and scrub_response, paths to redact: the
+  // runtime's redaction policy (encore.runtime.v1) holds them instead.
+  reserved 7, 8;
+  reserved "scrub_request", "scrub_response";
 
   // The maximum size of the request body in bytes.
   // If not set, no limits are applied.

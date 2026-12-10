@@ -43,7 +43,6 @@ members = [
     "crates/encore_nsq",
     "crates/encore_parser",
     "crates/encore_policy",
-    "crates/encore_pgproto",
     "crates/encore_redis_commands",
     "crates/encore_platform",
     "crates/encore_procmgr",

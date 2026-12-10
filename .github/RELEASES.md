@@ -19,8 +19,7 @@ start a fresh run with the prepared SHA.
 This repository retains `.github/workflows/dist.yml`, a reusable build-only
 workflow. Its caller supplies the exact source SHA, release metadata, and a source
 checkout token. The archives bundle no Go toolchain: Go services build with the
-`go` on `PATH`. `dist.yml` still accepts, and ignores, an `encore_go_version`
-input until releaser stops passing it. The workflow builds and verifies
+`go` on `PATH`. The workflow builds and verifies
 four archives and uploads them as artifacts to the caller's workflow run.
 One additional job builds and verifies the `@encore.dev/sdk` and
 `@encore.dev/framework` (the TypeScript API Framework) npm tarballs from that same

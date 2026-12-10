@@ -488,9 +488,6 @@ pub struct PubSubTopicDef {
     /// The documentation for the topic
     #[prost(string, optional, tag = "2")]
     pub doc: ::core::option::Option<::prost::alloc::string::String>,
-    #[deprecated]
-    #[prost(message, repeated, tag = "3")]
-    pub scrub_payload: ::prost::alloc::vec::Vec<super::super::schema::v2::ScrubPath>,
     /// The id of the innermost domain whose directory holds the declaration.
     /// Empty when none does.
     #[prost(string, tag = "4")]
@@ -736,9 +733,6 @@ pub struct PubSubSubscriptionDef {
     /// The documentation for the subscription
     #[prost(string, optional, tag = "3")]
     pub doc: ::core::option::Option<::prost::alloc::string::String>,
-    /// Paths to scrub in the message payload
-    #[prost(message, repeated, tag = "4")]
-    pub scrub_payload: ::prost::alloc::vec::Vec<super::super::schema::v2::ScrubPath>,
     /// The Worker of the owning service that consumes the subscription. Unset:
     /// the service's main process does.
     #[prost(string, optional, tag = "5")]

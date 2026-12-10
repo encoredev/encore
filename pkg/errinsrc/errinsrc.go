@@ -2,15 +2,9 @@ package errinsrc
 
 import (
 	"fmt"
-	"go/ast"
-	"go/token"
 	"strings"
 
 	"github.com/pkg/errors"
-
-	encerrors "encr.dev/pkg/errors"
-	"encr.dev/pkg/option"
-	"encr.dev/pkg/paths"
 
 	. "encr.dev/pkg/errinsrc/internal"
 )
@@ -59,59 +53,6 @@ func New(params ErrParams, alwaysIncludeStack bool) *ErrInSrc {
 	}
 }
 
-// FromTemplate returns a new ErrInSrc using the [errs.Template] as a template
-func FromTemplate(template encerrors.Template, fileset *token.FileSet, fileReaders ...paths.FileReader) *ErrInSrc {
-	// Setup the parameters
-	params := ErrParams{
-		Code:    template.Code,
-		Title:   template.Title,
-		Summary: template.Summary,
-		Detail:  template.Detail,
-		Cause:   template.Cause,
-	}
-
-	// Read the locations
-	for _, tmplLoc := range template.Locations {
-		var location option.Option[*SrcLocation]
-		switch tmplLoc.Kind {
-		case encerrors.LocFile:
-			params.Summary += "\n\nIn file: " + tmplLoc.Filepath
-			continue
-		case encerrors.LocGoNode:
-			location = FromGoASTNode(fileset, tmplLoc.GoNode, fileReaders...)
-		case encerrors.LocGoPos:
-			location = FromGoTokenPos(fileset, tmplLoc.GoStartPos, tmplLoc.GoEndPos, fileReaders...)
-		case encerrors.LocGoPositions:
-			location = FromGoTokenPositions(tmplLoc.GoStartPosition, tmplLoc.GoEndPosition, fileReaders...)
-		default:
-			panic(fmt.Sprintf("unknown location kind: %v", tmplLoc.Kind))
-		}
-
-		loc, ok := location.Get()
-		if !ok {
-			continue
-		}
-
-		switch tmplLoc.LocType {
-		case encerrors.LocError:
-			loc.Type = LocError
-		case encerrors.LocWarning:
-			loc.Type = LocWarning
-		case encerrors.LocHelp:
-			loc.Type = LocHelp
-		default:
-			panic(fmt.Sprintf("unknown location type: %v", tmplLoc.LocType))
-		}
-
-		loc.Text = tmplLoc.Text
-
-		params.Locations = append(params.Locations, loc)
-	}
-
-	// Create the error
-	return New(params, template.AlwaysIncludeStack)
-}
-
 // TerminalWidth is the width of the terminal in columns that we're rendering to.
 //
 // We default to 100 characters, but the CLI overrides this when it renders errors.
@@ -152,12 +93,6 @@ func (e *ErrInSrc) As(target any) bool {
 		return true
 	}
 	return false
-}
-
-// Bailout is a helper function which will abort the current process
-// and report the error
-func (e *ErrInSrc) Bailout() {
-	panic(Bailout{List: List{e}})
 }
 
 func (e *ErrInSrc) Title() string {
@@ -207,22 +142,4 @@ func (e *ErrInSrc) Error() string {
 	}
 
 	return b.String()
-}
-
-func (e *ErrInSrc) OnSameLine(other *ErrInSrc) bool {
-	for _, loc := range e.Params.Locations {
-		for _, otherLoc := range other.Params.Locations {
-			if loc.Start.Line >= otherLoc.Start.Line && loc.End.Line <= otherLoc.End.Line {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// WithGoNode adds a Go AST node to the error
-func (e *ErrInSrc) WithGoNode(fileset *token.FileSet, node ast.Node, fileReaders ...paths.FileReader) {
-	if val, ok := FromGoASTNode(fileset, node, fileReaders...).Get(); ok {
-		e.Params.Locations = append(e.Params.Locations, val)
-	}
 }

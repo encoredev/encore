@@ -20,7 +20,6 @@ encore-apimodel = { path = "../encore_apimodel" }
 # The analysis is a salsa query over the semantic layer's own inputs; its
 # results are plain data that `encore_parser`'s graph stores.
 salsa = "0.27.0"
-serde = { version = "1.0.188", features = ["derive"] }
 
 [dev-dependencies]
 insta = { version = "1.38.0", features = ["yaml"] }

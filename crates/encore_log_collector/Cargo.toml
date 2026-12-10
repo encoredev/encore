@@ -17,7 +17,6 @@ encore-runtimecfg = { path = "../encore_runtimecfg" }
 # OTLP log records, their export to destinations, and the log format.
 encore-telemetry = { path = "../encore_telemetry", features = ["runtime-config", "log-format"] }
 serde_json = "1.0"
-thiserror = "1.0"
 tokio = { version = "1.38", features = [
     "io-std",
     "io-util",

@@ -440,19 +440,6 @@ message EncorePlatform {
   optional EncoreCloudProvider encore_cloud = 2;
 }
 
-message RateLimiter {
-  oneof kind {
-    TokenBucket token_bucket = 1;
-  }
-
-  message TokenBucket {
-    // The rate (in events per per second) to allow.
-    double rate = 1;
-    // The burst size to allow.
-    uint32 burst = 2;
-  }
-}
-
 message EncoreCloudProvider {
   // The unique resource id for this provider.
   string rid = 1;

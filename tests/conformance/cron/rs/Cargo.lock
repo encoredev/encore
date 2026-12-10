@@ -2295,7 +2295,6 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "encore-dev",
- "serde",
  "serde_json",
  "tokio",
 ]

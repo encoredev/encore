@@ -30,7 +30,6 @@ serde = { version = "1.0.188", features = ["derive"] }
 
 # Internal failures are typed errors; user-facing problems are diagnostics on
 # the consumer's side, never errors here.
-thiserror = "1.0.64"
 
 [dev-dependencies]
 insta = { version = "1.38.0", features = ["yaml"] }

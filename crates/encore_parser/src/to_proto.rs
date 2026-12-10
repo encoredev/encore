@@ -260,7 +260,6 @@ pub fn app_metadata_to_proto(
                             doc,
                             domain,
                             tags,
-                            ..Default::default()
                         }),
                         delivery_guarantee: delivery_guarantee(t.delivery_guarantee) as i32,
                         ordered: t.ordered,
@@ -287,7 +286,6 @@ pub fn app_metadata_to_proto(
                     worker: s.worker.clone(),
                     domain,
                     tags,
-                    ..Default::default()
                 };
                 r.pubsub_subscriptions.insert(
                     key,

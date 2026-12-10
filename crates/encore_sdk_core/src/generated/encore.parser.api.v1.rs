@@ -192,10 +192,6 @@ pub struct EndpointDef {
     pub tags: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     #[prost(bool, tag = "5")]
     pub allow_unauthenticated: bool,
-    #[prost(message, repeated, tag = "7")]
-    pub scrub_request: ::prost::alloc::vec::Vec<super::super::schema::v2::ScrubPath>,
-    #[prost(message, repeated, tag = "8")]
-    pub scrub_response: ::prost::alloc::vec::Vec<super::super::schema::v2::ScrubPath>,
     /// The maximum size of the request body in bytes.
     /// If not set, no limits are applied.
     #[prost(uint64, optional, tag = "9")]

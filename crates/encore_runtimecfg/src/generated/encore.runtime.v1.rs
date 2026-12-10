@@ -2665,36 +2665,6 @@ pub struct EncorePlatform {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[serde(default, deny_unknown_fields)]
-#[derive(Clone, Copy, PartialEq, ::prost::Message)]
-pub struct RateLimiter {
-    #[prost(oneof = "rate_limiter::Kind", tags = "1")]
-    pub kind: ::core::option::Option<rate_limiter::Kind>,
-}
-/// Nested message and enum types in `RateLimiter`.
-pub mod rate_limiter {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    #[serde(default, deny_unknown_fields)]
-    #[derive(Clone, Copy, PartialEq, ::prost::Message)]
-    pub struct TokenBucket {
-        /// The rate (in events per per second) to allow.
-        #[prost(double, tag = "1")]
-        pub rate: f64,
-        /// The burst size to allow.
-        #[prost(uint32, tag = "2")]
-        pub burst: u32,
-    }
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    #[derive(Clone, Copy, PartialEq, ::prost::Oneof)]
-    pub enum Kind {
-        #[prost(message, tag = "1")]
-        TokenBucket(TokenBucket),
-    }
-}
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[serde(default, deny_unknown_fields)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct EncoreCloudProvider {
     /// The unique resource id for this provider.

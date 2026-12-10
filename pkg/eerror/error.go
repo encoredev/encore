@@ -49,36 +49,6 @@ func Wrap(cause error, module string, msg string, meta map[string]any) error {
 	}
 }
 
-func WithMeta(err error, meta map[string]any) error {
-	loopErr := err
-	for loopErr != nil {
-		if e, ok := loopErr.(*Error); ok {
-			for key, value := range meta {
-				e.Meta[key] = value
-			}
-			return loopErr
-		}
-
-		switch e := loopErr.(type) {
-		case interface{ Unwrap() error }:
-			loopErr = e.Unwrap()
-		case interface{ Cause() error }:
-			loopErr = e.Cause()
-		default:
-			loopErr = nil
-		}
-	}
-
-	// if here we didn't find an *Error to add the metadata to, so we'll put on in
-	return &Error{
-		Module:  "",
-		Message: err.Error(),
-		Meta:    meta,
-		Stack:   getStack(),
-		cause:   err,
-	}
-}
-
 // Error returns a simple string of the error
 func (e *Error) Error() string {
 	if e.cause != nil {
@@ -117,39 +87,6 @@ func (e *Error) StackTrace() errors.StackTrace {
 // to be implemented by types used with Event/Context's Object methods.
 func (e *Error) MarshalZerologObject(evt *zerolog.Event) {
 	LogWithMeta(evt, e)
-}
-
-// BottomStackTraceFrom returns the deepest stack trace from the given error
-func BottomStackTraceFrom(err error) (rtn errors.StackTrace) {
-	count := 0
-
-	for err != nil && count < 100 {
-		count++
-
-		// If we're an error set our return data
-		if e, ok := err.(interface{ StackTrace() errors.StackTrace }); ok {
-			rtn = e.StackTrace()
-		}
-
-		// Recurse
-		switch typed := err.(type) {
-		case interface{ Unwrap() error }:
-			err = typed.Unwrap()
-
-		case interface{ Unwrap() []error }:
-			errs := typed.Unwrap()
-			if len(errs) > 0 {
-				err = errs[0]
-			} else {
-				err = nil
-			}
-
-		case interface{ Cause() error }:
-			err = typed.Cause()
-		}
-	}
-
-	return
 }
 
 // MetaFrom will return the merged metadata from any eerror.Error objects in the errors

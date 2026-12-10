@@ -10,8 +10,6 @@
 /.vscode
 /.zed
 
-# Build artifact that must be placed alongside go files for Windows
-*.syso
 *.pyc
 
 # JetBrains
@@ -21,12 +19,6 @@
 
 # MacOS
 .DS_Store
-
-runtimes/supervisor-encore
-
-runtimes/supervisor-encore-linux-amd64
-
-encore-runtime.node-linux-amd64
 
 # User secrets for `encore run`, and for `encore test`. Plaintext by design,
 # and per-developer — never committed.

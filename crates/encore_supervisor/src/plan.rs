@@ -179,7 +179,6 @@ pub const STRIPPED_ENV: &[&str] = &[
     encore_runtimecfg::INFRA_CONFIG_PATH_ENV,
     encore_runtimecfg::RUNTIME_CONFIG_PATH_ENV,
     encore_runtimecfg::RUNTIME_CONFIG_ENV,
-    "ENCORE_PROCESS_CONFIG",
     spec::SPEC_PATH_ENV,
     crate::log::LOG_DIR_ENV,
     PORT_ENV,
