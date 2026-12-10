@@ -456,7 +456,10 @@ pub fn evaluate(params: &CheckParams) -> CheckOutcome {
 
     summary.parse_complete = rendered.error_count == 0;
     if rendered.error_count > 0 {
-        let mut detail = rendered.diagnostics.join("\n");
+        // Render diagnostics without quoting `.env` / `.env.local` source lines
+        // so malformed entries containing secrets never leak into CLI/JSON logs.
+        let mut detail =
+            render_parse_diagnostics(&out.diagnostics, &files, &app_root, params.color).join("\n");
         if let Some(footer) = &rendered.footer {
             detail.push_str(footer);
         }
@@ -499,8 +502,24 @@ pub fn evaluate(params: &CheckParams) -> CheckOutcome {
         &mut report,
     );
 
-    // 4. Policies (same engine as `encore policy check`).
-    check_policies(&out.policy, files, &app_root, params.color, &mut report);
+    // 4. Policies (same engine as `encore policy check`), stripping dotenv
+    //    file contents so policy snippets never quote `.env` values.
+    let policy_files: Vec<encore_parser::FileInput> = files
+        .into_iter()
+        .map(|mut f| {
+            if f.role == encore_parser::FileRole::DotEnv {
+                f.text.clear();
+            }
+            f
+        })
+        .collect();
+    check_policies(
+        &out.policy,
+        policy_files,
+        &app_root,
+        params.color,
+        &mut report,
+    );
 
     // 5. App configs (hard error on invalid deploy targets).
     check_configs(
@@ -1729,6 +1748,83 @@ fn display_rel(path: &Path, app_root: &Path) -> String {
         .to_string()
 }
 
+/// Renders parser diagnostics, omitting source snippets for `.env` / `.env.local`
+/// files so secret-bearing lines cannot leak into terminal or JSON output.
+fn render_parse_diagnostics(
+    diagnostics: &[encore_parser::ir::Diagnostic],
+    files: &[encore_parser::FileInput],
+    app_root: &Path,
+    color: bool,
+) -> Vec<String> {
+    let display_files = parser::relative_files(files.to_vec(), app_root);
+    let renderer = if color {
+        DiagnosticRenderer::styled()
+    } else {
+        DiagnosticRenderer::plain()
+    };
+    let touches_dotenv = |d: &encore_parser::ir::Diagnostic| {
+        let is_dotenv = |fid: u32| {
+            display_files
+                .get(fid as usize)
+                .is_some_and(|f| f.role == encore_parser::FileRole::DotEnv)
+        };
+        d.range.as_ref().is_some_and(|r| is_dotenv(r.file_id))
+            || d.related
+                .iter()
+                .any(|n| n.range.as_ref().is_some_and(|r| is_dotenv(r.file_id)))
+    };
+
+    diagnostics
+        .iter()
+        .map(|d| {
+            if touches_dotenv(d) {
+                render_dotenv_diagnostic(d, &display_files)
+            } else {
+                renderer.render(d, &display_files)
+            }
+        })
+        .collect()
+}
+
+/// Formats a diagnostic referencing a `.env` file using only path, line/column,
+/// error code, and message — never quoting the file's text.
+fn render_dotenv_diagnostic(
+    d: &encore_parser::ir::Diagnostic,
+    files: &[encore_parser::FileInput],
+) -> String {
+    let level = match d.severity {
+        encore_parser::ir::Severity::Error => "error",
+        encore_parser::ir::Severity::Warning => "warning",
+    };
+    let mut out = format!("{level}[{}]: {}", d.code.as_str(), d.message);
+    if let Some(range) = &d.range
+        && let Some(file) = files.get(range.file_id as usize)
+    {
+        let (line, col) = line_col(&file.text, range.lo as usize);
+        out.push_str(&format!("\n --> {}:{line}:{col}", file.path));
+    }
+    out
+}
+
+/// 1-based `(line, column)` of byte offset `offset` in `text`.
+fn line_col(text: &str, offset: usize) -> (usize, usize) {
+    let mut end = offset.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut line = 1usize;
+    let mut col = 1usize;
+    for ch in text[..end].chars() {
+        if ch == '\n' {
+            line += 1;
+            col = 1;
+        } else {
+            col += 1;
+        }
+    }
+    (line, col)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1986,6 +2082,54 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
             }),
             "findings: {:?}",
             outcome.report.findings
+        );
+    }
+
+    #[test]
+    fn redacts_malformed_dotenv_diagnostics() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("encore.app.json"), r#"{"id": ""}"#).unwrap();
+        let secret = "sk_live_super_secret_token_987654";
+        std::fs::write(root.join(".env"), format!("API_TOKEN=\"{secret}\n")).unwrap();
+        std::fs::create_dir_all(root.join("svc")).unwrap();
+        std::fs::write(
+            root.join("svc/encore.service.json"),
+            r#"{"name": "svc", "lang": "go"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("svc/go.mod"),
+            "module example.com/svc\n\ngo 1.24\n",
+        )
+        .unwrap();
+
+        let outcome = evaluate(&CheckParams {
+            app_root: root.to_path_buf(),
+            env_type: None,
+            env_name: None,
+            services: None,
+            platform: None,
+            build_config: None,
+            group_by_base_image: false,
+            build_env: None,
+            gateway_urls: GatewayUrls::default(),
+            color: false,
+        });
+        assert!(!outcome.report.valid);
+        let text = render_report(&outcome.report, "build check", false);
+        let json = serde_json::to_string(&outcome.report).unwrap();
+        assert!(
+            text.contains(".env:1:1"),
+            "expected file:line:col in output:\n{text}"
+        );
+        assert!(
+            !text.contains(secret),
+            "secret leaked into text output:\n{text}"
+        );
+        assert!(
+            !json.contains(secret),
+            "secret leaked into JSON output:\n{json}"
         );
     }
 }
