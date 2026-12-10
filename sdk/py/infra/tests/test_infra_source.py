@@ -35,6 +35,9 @@ class Iterator:
     async def next(self) -> None:
         return None
 
+    async def next_batch(self) -> None:
+        return None
+
     async def mark_done(self) -> None:
         pass
 

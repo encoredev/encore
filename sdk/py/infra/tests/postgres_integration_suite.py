@@ -131,6 +131,46 @@ async def test_failed_query_in_a_stream_is_a_database_error(db_state):
     assert caught.value.sql_state == "22012"
 
 
+async def test_rows_in_many_batches_come_out_whole_and_in_order(db_state):
+    db, _ = db_state
+    # Far more rows than one batch holds.
+    rows = await db.query(
+        "SELECT x AS id, 'row ' || x AS name FROM generate_series(1, 5000) AS x"
+    ).all()
+    assert len(rows) == 5000
+    assert all(r == {"id": i + 1, "name": f"row {i + 1}"} for i, r in enumerate(rows))
+    assert await db.query("SELECT 1 AS id WHERE false").all() == []
+    assert await db.query("SELECT 7 AS id").all() == [{"id": 7}]
+
+
+async def test_an_error_in_the_middle_of_a_result_comes_after_the_rows_before_it(
+    db_state,
+):
+    db, _ = db_state
+    got = []
+    with pytest.raises(DatabaseError) as caught:
+        async for row in db.query(
+            "SELECT x, 1 / (3000 - x) AS y FROM generate_series(1, 5000) AS x"
+        ):
+            got.append(row["x"])
+    assert caught.value.sql_state == "22012"
+    assert got == list(range(1, 3000))
+    # The connection is free again.
+    assert await db.query("SELECT 1 AS id").one() == {"id": 1}
+
+
+async def test_leaving_a_stream_early_frees_the_connection(db_state):
+    db, _ = db_state
+    seen = 0
+    async with db.query("SELECT x FROM generate_series(1, 5000) AS x") as rows:
+        async for _ in rows:
+            seen += 1
+            if seen == 10:
+                break
+    assert seen == 10
+    assert await db.query("SELECT 2 AS id").one() == {"id": 2}
+
+
 async def test_a_callers_mistake_is_not_a_database_error(db_state):
     db, _ = db_state
     with pytest.raises(EncoreError, match="parameters") as caught:

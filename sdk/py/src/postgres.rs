@@ -13,9 +13,10 @@ use encore_sdk_core::postgres::{
 };
 use encore_sdk_core::telemetry::opentelemetry::trace::FutureExt as _;
 use encore_sdk_core::test_scope::TestScope;
+use futures::FutureExt as _;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyList};
 use tokio::sync::{Mutex, OnceCell, OwnedMutexGuard};
 
 use crate::aio::future_into_py;
@@ -171,28 +172,19 @@ impl Target {
                     .await
                     .map_err(|e| pg_to_pyerr(e.into()))?;
                 let cursor = conn.query_raw(sql, values).await.map_err(pg_to_pyerr)?;
-                Ok(QueryState {
-                    cursor,
-                    _owner: CursorOwner::Pool(conn),
-                })
+                Ok(QueryState::new(cursor, CursorOwner::Pool(conn)))
             }
             Self::Connection(handle) => {
                 let lease = handle.clone().try_lock_owned().map_err(|_| busy())?;
                 let conn = lease.as_ref().ok_or_else(closed)?;
                 let cursor = conn.query_raw(sql, values).await.map_err(pg_to_pyerr)?;
-                Ok(QueryState {
-                    cursor,
-                    _owner: CursorOwner::Connection(lease),
-                })
+                Ok(QueryState::new(cursor, CursorOwner::Connection(lease)))
             }
             Self::Transaction(handle) => {
                 let lease = handle.clone().try_lock_owned().map_err(|_| busy())?;
                 let tx = &lease.as_ref().ok_or_else(closed)?.tx;
                 let cursor = tx.query_raw(sql, values).await.map_err(pg_to_pyerr)?;
-                Ok(QueryState {
-                    cursor,
-                    _owner: CursorOwner::Transaction(lease),
-                })
+                Ok(QueryState::new(cursor, CursorOwner::Transaction(lease)))
             }
         }
     }
@@ -571,7 +563,28 @@ enum CursorOwner {
 struct QueryState {
     cursor: Cursor,
     _owner: CursorOwner,
+    /// An error `next_batch` found after the rows it returned, raised by the
+    /// next call so those rows are not lost.
+    pending: Option<PyErr>,
+    /// `next_batch` read to the end of the rows. The next call finishes the
+    /// cursor, once the rows it returned have been taken, so the connection
+    /// stays busy until then, as when the rows are read one at a time.
+    ended: bool,
 }
+
+impl QueryState {
+    fn new(cursor: Cursor, owner: CursorOwner) -> Self {
+        Self {
+            cursor,
+            _owner: owner,
+            pending: None,
+            ended: false,
+        }
+    }
+}
+
+/// How many rows one `next_batch` returns when not told.
+const DEFAULT_BATCH: usize = 1024;
 
 /// A streaming query result that retains its connection or transaction.
 ///
@@ -624,6 +637,85 @@ impl PostgresCursor {
         })
     }
 
+    /// Fetch the next rows asynchronously.
+    ///
+    /// Waits for the first row and takes the ones that have already arrived
+    /// after it, up to max, so a row costs no round trip of its own and a large
+    /// result still streams. Requires that no other read is active.
+    ///
+    /// Args:
+    ///     max: The most rows to fetch. Defaults to 1024.
+    ///
+    /// Returns:
+    ///     An awaitable that produces a list of dictionaries of column names to
+    ///     decoded Python values, or None when the cursor is exhausted or closed.
+    ///     Exhaustion releases the borrowed connection or transaction.
+    ///
+    /// Raises:
+    ///     DatabaseError: The database fails the query, or the connection is
+    ///         lost. Raised after any rows read before the failure.
+    ///     EncoreError: Decoding a row fails, or another read is active.
+    #[pyo3(signature = (max = None) -> "typing.Awaitable[typing.Optional[list[dict[str, typing.Any]]]]")]
+    fn next_batch<'py>(&self, py: Python<'py>, max: Option<usize>) -> PyResult<Bound<'py, PyAny>> {
+        let state = self.state.clone();
+        let max = max.unwrap_or(DEFAULT_BATCH).max(1);
+        future_into_py(py, async move {
+            let mut guard = state.try_lock().map_err(|_| busy())?;
+            let Some(query) = guard.as_mut() else {
+                return Ok(None);
+            };
+            if let Some(err) = query.pending.take() {
+                guard.take();
+                return Err(err);
+            }
+            if query.ended {
+                guard.take();
+                return Ok(None);
+            }
+            let first = match query.cursor.next().await {
+                Some(Ok(row)) => row,
+                Some(Err(err)) => {
+                    guard.take();
+                    return Err(pg_to_pyerr(err.into()));
+                }
+                None => {
+                    guard.take();
+                    return Ok(None);
+                }
+            };
+            let mut batch = Vec::new();
+            let mut next = Some(first);
+            while let Some(row) = next.take() {
+                match row.values() {
+                    Ok(values) => batch.push(values),
+                    Err(err) => {
+                        // Rows before this one are returned first.
+                        if batch.is_empty() {
+                            guard.take();
+                            return Err(to_pyerr(err));
+                        }
+                        query.pending = Some(to_pyerr(err));
+                        break;
+                    }
+                }
+                if batch.len() >= max {
+                    break;
+                }
+                // The rows already received. Dropping a pending `next` loses
+                // nothing: the row stream only yields a row once it is ready.
+                match query.cursor.next().now_or_never() {
+                    Some(Some(Ok(row))) => next = Some(row),
+                    Some(Some(Err(err))) => {
+                        query.pending = Some(pg_to_pyerr(err.into()));
+                    }
+                    Some(None) => query.ended = true,
+                    None => {}
+                }
+            }
+            Ok(Some(QueryBatch(batch)))
+        })
+    }
+
     /// Release the cursor's connection or transaction borrow.
     ///
     /// Returns:
@@ -673,6 +765,23 @@ fn to_row_values(params: &[Bound<'_, PyAny>]) -> PyResult<Vec<RowValue>> {
 }
 
 struct QueryRow(HashMap<String, RowValue>);
+
+/// A list of rows, each a dictionary of column names to values.
+struct QueryBatch(Vec<HashMap<String, RowValue>>);
+
+impl<'py> IntoPyObject<'py> for QueryBatch {
+    type Target = PyList;
+    type Output = Bound<'py, PyList>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
+        let list = PyList::empty(py);
+        for row in self.0 {
+            list.append(QueryRow(row).into_pyobject(py)?)?;
+        }
+        Ok(list)
+    }
+}
 
 impl<'py> IntoPyObject<'py> for QueryRow {
     type Target = PyAny;

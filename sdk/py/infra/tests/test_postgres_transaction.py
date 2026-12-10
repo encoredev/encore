@@ -24,14 +24,25 @@ def handle(stub: object) -> _native.PostgresHandle:
 
 
 class StubCursor:
-    def __init__(self, rows):
-        self.rows = iter(rows)
+    """Stands in for the native cursor.
+
+    `batch` is the most rows one next_batch returns, as when rows arrive in
+    pieces; None: all that are left.
+    """
+
+    def __init__(self, rows, batch=None):
+        self.rows = list(rows)
+        self.batch = batch
         self.closed = False
         self.reads = 0
 
-    async def next(self):
+    async def next_batch(self, max=None):
         self.reads += 1
-        return next(self.rows, None)
+        if not self.rows:
+            return None
+        n = min(x for x in (self.batch, max, len(self.rows)) if x is not None)
+        out, self.rows = self.rows[:n], self.rows[n:]
+        return out
 
     async def close(self):
         self.closed = True
@@ -161,7 +172,7 @@ async def test_an_unknown_isolation_level_is_refused_before_beginning(monkeypatc
 
 
 async def test_query_streams_lazily_and_closes_on_early_exit():
-    cursor = StubCursor([{"n": 1}, {"n": 2}])
+    cursor = StubCursor([{"n": 1}, {"n": 2}], batch=1)
 
     class Native(StubTx):
         async def query(self, sql, params, source=None):
@@ -183,7 +194,7 @@ async def test_query_streams_lazily_and_closes_on_early_exit():
 async def test_query_one_rejects_multiple_rows_and_closes_cursor():
     from encore import EncoreError
 
-    cursor = StubCursor([{"n": 1}, {"n": 2}, {"n": 3}])
+    cursor = StubCursor([{"n": 1}, {"n": 2}, {"n": 3}], batch=1)
 
     class Native(StubTx):
         async def query(self, sql, params, source=None):
@@ -210,7 +221,7 @@ async def test_query_one_rejects_no_rows_and_closes_cursor():
 
 
 async def test_query_first_reads_only_the_first_row_and_closes_cursor():
-    cursor = StubCursor([{"n": 1}, {"n": 2}, {"n": 3}])
+    cursor = StubCursor([{"n": 1}, {"n": 2}, {"n": 3}], batch=1)
 
     class Native(StubTx):
         async def query(self, sql, params, source=None):
@@ -218,6 +229,37 @@ async def test_query_first_reads_only_the_first_row_and_closes_cursor():
 
     assert await Transaction(handle(Native())).query("SELECT n").first() == {"n": 1}
     assert cursor.reads == 1
+    assert cursor.closed
+
+
+async def test_query_rows_in_several_batches_come_out_whole_and_in_order():
+    rows = [{"n": n} for n in range(5)]
+    cursor = StubCursor(rows, batch=2)
+
+    class Native(StubTx):
+        async def query(self, sql, params, source=None):
+            return cursor
+
+    assert await Transaction(handle(Native())).query("SELECT n").all() == rows
+    # 3 batches (2 + 2 + 1 rows), then the end.
+    assert cursor.reads == 4
+    assert cursor.closed
+
+
+async def test_query_early_exit_in_the_middle_of_a_batch_closes_the_cursor():
+    cursor = StubCursor([{"n": n} for n in range(5)])
+
+    class Native(StubTx):
+        async def query(self, sql, params, source=None):
+            return cursor
+
+    seen = []
+    async with Transaction(handle(Native())).query("SELECT n") as rows:
+        async for row in rows:
+            seen.append(row)
+            if len(seen) == 3:
+                break
+    assert seen == [{"n": 0}, {"n": 1}, {"n": 2}]
     assert cursor.closed
 
 
@@ -377,7 +419,7 @@ async def test_helper_failure_closes_cursor_and_prevents_reuse(
     from encore import EncoreError
 
     query, cursor, native = query_result
-    cursor.next = AsyncMock(side_effect=error("read failed"))
+    cursor.next_batch = AsyncMock(side_effect=error("read failed"))
     with pytest.raises(error, match="read failed"):
         await getattr(query, helper)()
     assert cursor.closed
@@ -396,14 +438,14 @@ async def test_active_helper_prevents_another_consumer(query_result):
     query, cursor, native = query_result
     reading = asyncio.Event()
     release = asyncio.Event()
-    next_row = cursor.next
+    next_row = cursor.next_batch
 
     async def blocked_read():
         reading.set()
         await release.wait()
         return await next_row()
 
-    cursor.next = AsyncMock(side_effect=blocked_read)
+    cursor.next_batch = AsyncMock(side_effect=blocked_read)
     async with AsyncExitStack() as cleanup:
         pending = asyncio.create_task(query.all())
         cleanup.push_async_callback(cancel_task, pending)
