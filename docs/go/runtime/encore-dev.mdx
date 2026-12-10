@@ -26,7 +26,7 @@ For more information, visit [https://encore.dev/docs](https://encore.dev/docs).
 ## Functions
 
 ### ListenAddr
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L159" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L162" />
 
 ```go
 func ListenAddr() string
@@ -35,7 +35,7 @@ func ListenAddr() string
 ListenAddr returns the TCP address the service should listen on: ENCORE\_LISTEN\_ADDR when set by Encore, otherwise ":" + PORT, or ":8080".
 
 ### Run
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L54" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L57" />
 
 ```go
 func Run(h http.Handler, opts ...Option) error
@@ -53,7 +53,7 @@ func main() {
 }
 ```
 
-With a handler, it serves h where Encore assigns the service, ENCORE\_LISTEN\_ADDR (outside Encore on the port PORT names, or 8080), over HTTP/1.1 and unencrypted HTTP/2 (h2c). Each request has its trace and Request Context in its context, and a server span named after the route it matched, as [tracing.Middleware](/go/runtime/tracing#middleware) records it. With nil, as for a service that only handles Pub/Sub messages, it runs the rest.
+With a handler, it serves h where Encore assigns the service, ENCORE\_LISTEN\_ADDR (outside Encore on the port PORT names, or 8080), over HTTP/1.1 and unencrypted HTTP/2 (h2c). Each request has its trace and Request Context in its context, and a server span named after the route it matched, as [tracing.Middleware](/go/runtime/tracing#middleware) records it. With nil, it runs the rest without a server, as in a worker: a process declared under "workers" in encore.service.json. A service's main process must serve, since encore run waits for it to accept connections. A service that only handles Pub/Sub messages sets "api": false and consumes them in a worker.
 
 It listens, starts the runtime and the service's subscriptions as [Start](#start) does, and serves. On SIGTERM or SIGINT, or [shutdown.Begin](/go/runtime/shutdown#begin), the server takes no new requests, and Encore closes the infrastructure only once the requests in flight are answered and the app's other drains have returned (see [sdk.encore.dev/v2/shutdown](/go/runtime/shutdown)), or the time to drain is over. A second signal stops waiting for them. Run then returns [shutdown.ErrTimeout](/go/runtime/shutdown#errtimeout-errfailed) or [shutdown.ErrFailed](/go/runtime/shutdown#errtimeout-errfailed) if the shutdown did not complete in time or its cleanup failed.
 
@@ -90,7 +90,7 @@ Start is idempotent per subsystem: calling Start with [WithoutSubscriptions](#wi
 ## Types
 
 ### Option
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L170" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L173" />
 
 ```go
 type Option func(*runConfig)
@@ -99,7 +99,7 @@ type Option func(*runConfig)
 Option configures [Run](#run) and [Start](#start).
 
 #### WithServer
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L228" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L231" />
 
 ```go
 func WithServer(fn func(*http.Server)) Option
@@ -108,7 +108,7 @@ func WithServer(fn func(*http.Server)) Option
 WithServer has fn configure the http.Server Run serves, before it serves: its timeouts, ErrorLog or ConnContext, say. Its Addr and Handler are Run's, and are set after fn.
 
 #### WithoutLogging
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L197" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L200" />
 
 ```go
 func WithoutLogging() Option
@@ -117,7 +117,7 @@ func WithoutLogging() Option
 WithoutLogging leaves slog's default logger unchanged instead of installing Encore's structured log handler.
 
 #### WithoutSignals
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L214" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L217" />
 
 ```go
 func WithoutSignals() Option
@@ -126,7 +126,7 @@ func WithoutSignals() Option
 WithoutSignals stops [Run](#run) from installing SIGTERM and SIGINT handlers, leaving signal handling to the application. Trigger graceful shutdown manually with [shutdown.Begin](/go/runtime/shutdown#begin).
 
 #### WithoutSubscriptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L221" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L224" />
 
 ```go
 func WithoutSubscriptions() Option
@@ -135,7 +135,7 @@ func WithoutSubscriptions() Option
 WithoutSubscriptions initializes the runtime without starting Pub/Sub subscriptions. Call [Start](#start) again later once the service is ready to consume messages.
 
 #### WithoutTracing
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L207" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/serve.go#L210" />
 
 ```go
 func WithoutTracing() Option

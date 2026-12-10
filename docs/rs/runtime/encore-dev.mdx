@@ -188,8 +188,10 @@ opts out with [`without_tracing`](#builderwithout_tracing).
 pub async fn run_worker(self) -> Result<(), Error>
 ```
 
-Runs a worker-only service (no HTTP server) until graceful shutdown
+Runs a worker (a process with no HTTP server) until graceful shutdown
 completes, draining Pub/Sub and infrastructure before returning.
+
+See [`run_worker`](#run_worker) for where to call it.
 
 #### Builder::run
 
@@ -256,7 +258,7 @@ Implements `Clone`, `Copy`, `Debug`, `Eq`, `From<ErrCode>`, `PartialEq`.
 ## Functions
 
 ### builder
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L253" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L255" />
 
 ```rust
 pub fn builder() -> Builder
@@ -265,7 +267,7 @@ pub fn builder() -> Builder
 Returns a [`Builder`](#builder) for customizing [`run`](#run), [`run_worker`](#run_worker), or [`start`](#start).
 
 ### initialize
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L310" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L317" />
 
 ```rust
 pub fn initialize()
@@ -279,7 +281,7 @@ Prefer [`start`](#start) for new code (or `encore::builder().without_logging().w
 if you manage telemetry yourself).
 
 ### listen_addr
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L261" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L263" />
 
 ```rust
 pub fn listen_addr() -> String
@@ -291,7 +293,7 @@ Reads `ENCORE_LISTEN_ADDR` when set by Encore, otherwise `0.0.0.0:PORT`
 (defaulting `PORT` to `8080`).
 
 ### run
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L286" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L288" />
 
 ```rust
 pub async fn run<S, ResBody>(service: S) -> Result<(), crate::Error>
@@ -315,7 +317,7 @@ registers them.
 Use [`builder`](#builder-1) to opt out of individual subsystems.
 
 ### run_blocking
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L326" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L333" />
 
 ```rust
 pub fn run_blocking()
@@ -329,19 +331,24 @@ infrastructure and exits.
 Prefer [`run_worker`](#run_worker) for async services.
 
 ### run_worker
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L301" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L308" />
 
 ```rust
 pub async fn run_worker() -> Result<(), crate::Error>
 ```
 
-Runs a worker-only service (no HTTP server), wiring logging, tracing,
+Runs a worker (a process with no HTTP server), wiring logging, tracing,
 signals, and Pub/Sub subscriptions, and drains cleanly on shutdown.
+
+Call it from a worker's `main`: a binary declared under `"workers"` in
+`encore.service.json`. A service's main process must serve, as [`run`](#run) does,
+since `encore run` waits for it to accept connections. A service that only
+handles Pub/Sub messages sets `"api": false` and consumes them in a worker.
 
 Use [`builder`](#builder-1) to opt out of individual subsystems.
 
 ### start
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L272" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L274" />
 
 ```rust
 pub fn start() -> Result<(), crate::Error>
@@ -356,7 +363,7 @@ Use [`builder`](#builder-1) to opt out of individual subsystems (for example,
 `encore::builder().without_logging().start()`).
 
 ### tokio_handle
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L317" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/runtime.rs#L324" />
 
 ```rust
 pub fn tokio_handle() -> tokio::runtime::Handle
