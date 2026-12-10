@@ -167,8 +167,10 @@ impl Builder {
         Ok(())
     }
 
-    /// Runs a worker-only service (no HTTP server) until graceful shutdown
+    /// Runs a worker (a process with no HTTP server) until graceful shutdown
     /// completes, draining Pub/Sub and infrastructure before returning.
+    ///
+    /// See [`run_worker`](crate::run_worker) for where to call it.
     pub async fn run_worker(self) -> Result<(), Error> {
         init_telemetry(self.logging, self.tracing);
         core();
@@ -294,8 +296,13 @@ where
     builder().run(service).await
 }
 
-/// Runs a worker-only service (no HTTP server), wiring logging, tracing,
+/// Runs a worker (a process with no HTTP server), wiring logging, tracing,
 /// signals, and Pub/Sub subscriptions, and drains cleanly on shutdown.
+///
+/// Call it from a worker's `main`: a binary declared under `"workers"` in
+/// `encore.service.json`. A service's main process must serve, as [`run`] does,
+/// since `encore run` waits for it to accept connections. A service that only
+/// handles Pub/Sub messages sets `"api": false` and consumes them in a worker.
 ///
 /// Use [`builder`] to opt out of individual subsystems.
 pub async fn run_worker() -> Result<(), Error> {

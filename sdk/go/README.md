@@ -26,8 +26,10 @@ a server span named after the `ServeMux` pattern the request matched, or the
 route a handler named with `tracing.SetRoute`. On SIGTERM or SIGINT
 the server drains its in-flight requests before Encore closes the
 infrastructure, and `Run` returns so `main`'s deferred calls and cleanup run.
-`encore.Run(nil)` runs a service with no HTTP, such as one that only handles
-Pub/Sub messages. `encore.WithServer` configures the `http.Server`;
+`encore.Run(nil)` runs a worker, a process with no HTTP server. A service's
+main process must serve, since `encore run` waits for it to accept
+connections, so a service that only handles Pub/Sub messages sets
+`"api": false` and consumes them in a worker. `encore.WithServer` configures the `http.Server`;
 `encore.WithoutTracing` leaves tracing to the handler.
 
 ## Telemetry

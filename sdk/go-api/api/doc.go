@@ -18,7 +18,7 @@
 // anywhere in the service's directory subtree (in package main, the root
 // package, or a dedicated subpackage such as users/api):
 //
-//	type Service struct{ DB *postgres.Database }
+//	type Service struct{ DB postgres.DatabaseRef }
 //
 //	var API = api.Service[*Service]{
 //		Routes: api.Routes[*Service]{
@@ -34,12 +34,21 @@
 //		},
 //	}
 //
+//	func (s *Service) Get(ctx context.Context, p *GetParams) (*User, error)       { ... }
+//	func (s *Service) Create(ctx context.Context, p *CreateParams) (*User, error) { ... }
+//
+// The service holds a [sdk.encore.dev/v2/storage/postgres.DatabaseRef], not a
+// *postgres.Database: Encore grants the service only the privileges it can
+// see used, so a database can't be stored in a struct (ENC0034). Create the
+// handle, such as db.Write() or db.Read(), where the service is constructed.
+//
 // In main, construct the service, bind it to the API tree, and serve it with
 // [sdk.encore.dev/v2.Run]:
 //
+//	var db = postgres.NewDatabase("users", postgres.DatabaseConfig{Migrations: "./migrations"})
+//
 //	func main() {
-//		svc := newService()
-//		srv := users.API.Bind(svc)
+//		srv := users.API.Bind(&users.Service{DB: db.Write()})
 //		if err := encore.Run(srv); err != nil {
 //			log.Fatal(err)
 //		}
