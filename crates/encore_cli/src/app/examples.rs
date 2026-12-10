@@ -30,6 +30,16 @@ pub enum Start {
     Template(String),
 }
 
+/// The template asked for does not exist. Typed, so the caller can tell it
+/// from a fetch that failed and list the templates there are.
+#[derive(Debug, thiserror::Error)]
+#[error("there is no template {id:?}{}", .root.as_ref().map(|r| format!(" in {}", r.display())).unwrap_or_default())]
+pub struct NoSuchTemplate {
+    pub id: String,
+    /// The local directory it was looked for in ([`LOCAL_APP_TEMPLATES_ENV`]).
+    pub root: Option<PathBuf>,
+}
+
 /// Where the app templates come from.
 pub trait AppTemplates {
     /// Every template, by id. Empty when the platform offers none, including
@@ -105,7 +115,11 @@ impl AppTemplates for PlatformTemplates {
         conn.runtime
             .block_on(app_templates::fetch(&conn.client, conn.token.as_ref(), id))
             .map_err(|err| match err.code() {
-                Some("template_not_found") => anyhow::anyhow!("there is no template {id:?}"),
+                Some("template_not_found") => NoSuchTemplate {
+                    id: id.to_owned(),
+                    root: None,
+                }
+                .into(),
                 _ => anyhow::Error::new(err).context(format!("fetch the template {id:?}")),
             })
     }
@@ -128,6 +142,7 @@ mod local {
     use anyhow::{Context, bail};
     use encore_platform::app_templates::{AppTemplate, FetchedAppTemplate};
 
+    use super::NoSuchTemplate;
     use crate::service::catalog::local::collect;
 
     pub fn list(root: &Path) -> anyhow::Result<Vec<AppTemplate>> {
@@ -179,7 +194,11 @@ mod local {
         }
         let dir = root.join(id);
         if !dir.join("meta.json").is_file() {
-            bail!("there is no template {id:?} in {}", root.display());
+            return Err(NoSuchTemplate {
+                id: id.to_owned(),
+                root: Some(root.to_owned()),
+            }
+            .into());
         }
         let mut files = Vec::new();
         collect(&dir, &dir, &mut files)?;
@@ -274,6 +293,17 @@ pub fn label(template: &AppTemplate) -> String {
     format!("{} ({})", template.title, langs.join(", "))
 }
 
+/// One line per template, its ID and then its [`label`], for naming the
+/// templates in a message.
+pub fn listing(templates: &[AppTemplate]) -> String {
+    let width = templates.iter().map(|t| t.id.len()).max().unwrap_or(0);
+    templates
+        .iter()
+        .map(|t| format!("  {:<width$}  {}", t.id, label(t)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn lang_name(lang: &str) -> &str {
     match lang {
         "go" => "Go",
@@ -287,7 +317,6 @@ fn lang_name(lang: &str) -> &str {
 #[cfg(test)]
 pub(super) mod test_double {
     use super::*;
-    use anyhow::Context;
     use encore_platform::service_templates::TemplateFile;
 
     /// Templates held in memory.
@@ -346,7 +375,10 @@ pub(super) mod test_double {
                 .iter()
                 .find(|t| t.id == id)
                 .cloned()
-                .with_context(|| format!("there is no template {id:?}"))?;
+                .ok_or_else(|| NoSuchTemplate {
+                    id: id.to_owned(),
+                    root: None,
+                })?;
             Ok(FetchedAppTemplate {
                 template,
                 files: self.files.clone(),
