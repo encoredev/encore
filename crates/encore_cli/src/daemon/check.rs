@@ -22,6 +22,10 @@
 //! database that fails to start fails the check, naming it, before any command
 //! runs. Services outside the set still start on demand when the first
 //! request routes to them, exactly as in a run.
+//!
+//! The spec's commands go to the app's gateway. An app that declares none
+//! fails a check with commands as soon as the run says so; a spec-less check
+//! of it only waits for its services.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -51,6 +55,11 @@ pub type CheckStream = Pin<Box<dyn Stream<Item = Result<CheckMessage, Status>> +
 
 /// How long to wait for the app to become ready when the request doesn't say.
 const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Why a check with commands fails on an app that declares no gateway.
+const NO_GATEWAY: &str = "the app has no gateway, and `encore check` sends its commands to one. \
+Add an `encore.gateway.json` such as `{ \"name\": \"api\" }` to the app, and expose the \
+endpoints the spec calls on it (`api.expose` in each service's `encore.service.json`)";
 
 /// The pause between readiness probes of the gateway's socket.
 const PROBE_INTERVAL: Duration = Duration::from_millis(50);
@@ -188,6 +197,7 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
 
     let mut obs = RunObserver {
         tx: tx.clone(),
+        gateways_known: false,
         gateway_url: None,
         exit_code: None,
     };
@@ -210,6 +220,16 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
         loop {
             if obs.exit_code.is_some() {
                 break Some("the app failed to start (see the output above)".to_string());
+            }
+            if obs.gateways_known && obs.gateway_url.is_none() {
+                // The app declares no gateway, so none will come up. The
+                // spec's commands go to a gateway: say so now rather than
+                // waiting out the timeout. A spec-less check sends nothing,
+                // so it only needs the services up.
+                if commands.is_empty() {
+                    break None;
+                }
+                break Some(NO_GATEWAY.to_string());
             }
             if let Some(url) = obs.gateway_url.clone() {
                 // The gateways are advertised; wait for the socket to accept.
@@ -294,10 +314,9 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
         shutdown_run(&control, &mut stream, &mut obs).await;
         return;
     }
-    let url = obs
-        .gateway_url
-        .clone()
-        .expect("readiness implies a gateway URL");
+    // Empty only for a spec-less check of an app with no gateway, which runs
+    // no command.
+    let url = obs.gateway_url.clone().unwrap_or_default();
     obs.status(format!("check: the app is ready ({})", services.describe()))
         .await;
 
@@ -498,6 +517,9 @@ async fn send_complete(
 /// ending.
 struct RunObserver {
     tx: mpsc::Sender<Result<CheckMessage, Status>>,
+    /// Whether the run has said what gateways the app has (it does once,
+    /// after the parse, with none for an app that declares none).
+    gateways_known: bool,
     /// The default gateway's base URL, once the gateways are up.
     gateway_url: Option<String>,
     /// The run's exit code, once it has ended.
@@ -543,6 +565,7 @@ impl RunObserver {
             Some(run_message::Msg::Gateways(gw)) => {
                 // The URL the spec's commands target: the app's only gateway,
                 // else its first.
+                self.gateways_known = true;
                 self.gateway_url = gw
                     .urls
                     .get(&gw.default_gateway)

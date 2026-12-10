@@ -291,6 +291,10 @@ enum Commands {
     ///   curl <path> [args...]    # path must start with '/'; the remaining
     ///                            # tokens are passed to curl verbatim.
     ///
+    /// Commands are sent to the app's gateway, so checking them needs one
+    /// (an encore.gateway.json) that exposes the endpoints they call. Without
+    /// a gateway, only an empty spec passes.
+    ///
     /// A response with a status of 400 or above fails its command (curl
     /// --fail-with-body: exit 22, the body still shown). Pass --no-fail where
     /// an error status is what you expect; -f, --fail and --fail-with-body
