@@ -38,23 +38,36 @@ use crate::telemetry::Properties;
 /// are not tracked: only one needs to be.
 const MAX_TRACKED: usize = 256;
 
-/// An event to send: its name, its properties and whether it is sent once per
-/// install.
+/// An event to send: its name, its properties and how it is sent.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Report {
     pub event: &'static str,
     pub properties: Properties,
-    pub once: bool,
+    pub sending: Sending,
+}
+
+/// How a [`Report`] is sent.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Sending {
+    /// Once per install.
+    Once,
+    /// Every time, saying whether this install has had a service run before
+    /// (`ran_before`), which is read as the event goes rather than here.
+    RanBefore,
 }
 
 impl Report {
     pub(crate) fn send(self) {
-        if self.once {
-            crate::telemetry::send_once(self.event, self.properties);
-        } else {
-            crate::telemetry::send(self.event, self.properties);
+        match self.sending {
+            Sending::Once => crate::telemetry::send_once(self.event, self.properties),
+            Sending::RanBefore => send_ran_before(self.event, self.properties),
         }
     }
+}
+
+/// Sends `event` with `ran_before`: whether `first_run_ok` has been sent.
+fn send_ran_before(event: &str, properties: Properties) {
+    crate::telemetry::send_noting_sent(event, properties, "ran_before", "first_run_ok");
 }
 
 /// What one session has reported, so that each thing is reported once.
@@ -78,14 +91,9 @@ impl Usage {
         }
     }
 
-    /// What `msg` gives to report, if anything. `ran_before` says whether this
-    /// install has had a service run before; it is only asked when there is a
-    /// problem to report.
-    pub(crate) fn observe(
-        &mut self,
-        msg: &RunMessage,
-        ran_before: impl FnOnce() -> bool,
-    ) -> Option<Report> {
+    /// What `msg` gives to report, if anything. Touches nothing but `self`:
+    /// it runs for every message of a session, on the way to the user.
+    pub(crate) fn observe(&mut self, msg: &RunMessage) -> Option<Report> {
         match msg.msg.as_ref()? {
             Msg::ServiceState(state)
                 if !self.ran && !state.frontend && state.state() == RunUnitState::Active =>
@@ -96,7 +104,7 @@ impl Usage {
                 Some(Report {
                     event: "first_run_ok",
                     properties,
-                    once: true,
+                    sending: Sending::Once,
                 })
             }
             Msg::RequestStarted(started)
@@ -120,7 +128,7 @@ impl Usage {
                 Some(Report {
                     event: "first_request_served",
                     properties,
-                    once: true,
+                    sending: Sending::Once,
                 })
             }
             Msg::Problem(problem) if self.problems.insert(problem.kind) => {
@@ -142,11 +150,10 @@ impl Usage {
                 );
                 properties.insert("attempts".to_owned(), problem.attempts.into());
                 properties.insert("previous_build".to_owned(), problem.previous_build.into());
-                properties.insert("ran_before".to_owned(), ran_before().into());
                 Some(Report {
                     event: "run.problem",
                     properties,
-                    once: false,
+                    sending: Sending::RanBefore,
                 })
             }
             _ => None,
@@ -186,11 +193,6 @@ fn resource_kind(kind: RunResourceKind) -> Option<&'static str> {
     })
 }
 
-/// Whether this install has had a service run before.
-pub(crate) fn ran_before() -> bool {
-    crate::telemetry::sent("first_run_ok")
-}
-
 /// Reports a run that ended before it could do anything: what
 /// [`Usage::observe`] reports as a problem, for the errors that end the run
 /// instead of being one of its problems. Only whether it was a port already in
@@ -214,8 +216,7 @@ fn session_problem(reason: &str) {
     let mut properties = Properties::new();
     properties.insert("kind".to_owned(), "session".into());
     properties.insert("reason".to_owned(), Value::from(reason));
-    properties.insert("ran_before".to_owned(), ran_before().into());
-    crate::telemetry::send("run.problem", properties);
+    send_ran_before("run.problem", properties);
 }
 
 #[cfg(test)]
@@ -282,24 +283,23 @@ mod tests {
     #[test]
     fn the_first_backend_service_up_is_the_first_run() {
         let mut usage = Usage::new(None);
-        let never = || unreachable!("only asked for a problem");
         assert_eq!(
-            event(usage.observe(&service(RunUnitState::Starting, false), never)),
+            event(usage.observe(&service(RunUnitState::Starting, false))),
             None
         );
         assert_eq!(
-            event(usage.observe(&service(RunUnitState::Active, true), never)),
+            event(usage.observe(&service(RunUnitState::Active, true))),
             None
         );
         let report = usage
-            .observe(&service(RunUnitState::Active, false), never)
+            .observe(&service(RunUnitState::Active, false))
             .unwrap();
         assert_eq!(report.event, "first_run_ok");
-        assert!(report.once);
+        assert_eq!(report.sending, Sending::Once);
         assert_eq!(report.properties["lang"], "typescript");
         // Once a session, not on every restart.
         assert_eq!(
-            event(usage.observe(&service(RunUnitState::Active, false), never)),
+            event(usage.observe(&service(RunUnitState::Active, false))),
             None
         );
     }
@@ -308,34 +308,30 @@ mod tests {
     fn only_an_http_request_answered_well_is_served() {
         use RunRequestSource::{Cron, Http};
         let mut usage = Usage::new(None);
-        let never = || unreachable!("only asked for a problem");
         // A cron job's run, and a test's request.
-        usage.observe(&started(1, Cron, ""), never);
-        usage.observe(&started(2, Http, "test-1"), never);
-        assert_eq!(event(usage.observe(&ended(1, 200), never)), None);
-        assert_eq!(event(usage.observe(&ended(2, 200), never)), None);
+        usage.observe(&started(1, Cron, ""));
+        usage.observe(&started(2, Http, "test-1"));
+        assert_eq!(event(usage.observe(&ended(1, 200))), None);
+        assert_eq!(event(usage.observe(&ended(2, 200))), None);
         // Failed.
-        usage.observe(&started(3, Http, ""), never);
-        assert_eq!(event(usage.observe(&ended(3, 500), never)), None);
-        usage.observe(&started(4, Http, ""), never);
-        let report = usage.observe(&ended(4, 404), never).unwrap();
+        usage.observe(&started(3, Http, ""));
+        assert_eq!(event(usage.observe(&ended(3, 500))), None);
+        usage.observe(&started(4, Http, ""));
+        let report = usage.observe(&ended(4, 404)).unwrap();
         assert_eq!(report.event, "first_request_served");
         assert_eq!(report.properties["status"], 404);
-        usage.observe(&started(5, Http, ""), never);
-        assert_eq!(event(usage.observe(&ended(5, 200), never)), None);
+        usage.observe(&started(5, Http, ""));
+        assert_eq!(event(usage.observe(&ended(5, 200))), None);
     }
 
     #[test]
     fn a_problem_says_its_kind_once_a_session_and_nothing_of_its_text() {
         let mut usage = Usage::new(Some("app_123".to_owned()));
-        let report = usage
-            .observe(&problem(RunProblemKind::Build), || true)
-            .unwrap();
+        let report = usage.observe(&problem(RunProblemKind::Build)).unwrap();
         assert_eq!(report.event, "run.problem");
-        assert!(!report.once);
+        assert_eq!(report.sending, Sending::RanBefore);
         assert_eq!(report.properties["kind"], "build");
         assert_eq!(report.properties["resource"], "service");
-        assert_eq!(report.properties["ran_before"], true);
         assert_eq!(report.properties["$groups"], json!({ "app": "app_123" }));
         let sent = serde_json::to_string(&report.properties).unwrap();
         assert!(
@@ -343,12 +339,9 @@ mod tests {
             "{sent}"
         );
 
+        assert_eq!(event(usage.observe(&problem(RunProblemKind::Build))), None);
         assert_eq!(
-            event(usage.observe(&problem(RunProblemKind::Build), || true)),
-            None
-        );
-        assert_eq!(
-            event(usage.observe(&problem(RunProblemKind::PostgresMigration), || false)),
+            event(usage.observe(&problem(RunProblemKind::PostgresMigration))),
             Some("run.problem")
         );
     }
@@ -356,9 +349,7 @@ mod tests {
     #[test]
     fn an_app_not_linked_has_no_group() {
         let mut usage = Usage::new(None);
-        let report = usage
-            .observe(&problem(RunProblemKind::Parse), || false)
-            .unwrap();
+        let report = usage.observe(&problem(RunProblemKind::Parse)).unwrap();
         assert!(!report.properties.contains_key("$groups"));
     }
 }

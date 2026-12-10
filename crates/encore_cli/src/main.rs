@@ -412,6 +412,14 @@ enum Commands {
         #[arg(long)]
         console: Vec<u32>,
     },
+    /// Internal: sends the telemetry events a client command handed it, so
+    /// that the command need not wait for them. Started by the CLI; not
+    /// intended to be invoked directly.
+    #[command(name = "telemetry-courier", hide = true)]
+    TelemetryCourier {
+        /// The events, as JSON.
+        events: String,
+    },
     /// Explain an Encore error code
     ///
     /// Prints a detailed offline explanation for an Encore error code (e.g.
@@ -1772,6 +1780,10 @@ fn run_cli() -> anyhow::Result<()> {
         Commands::ServeStub => runtime()?.block_on(crate::daemon::run::serve_stub()),
         Commands::DaemonGuard { dir } => run_daemon_guard(&dir),
         Commands::CtrlBreak { pid, console } => run_ctrl_break(pid, console),
+        Commands::TelemetryCourier { events } => {
+            telemetry::run_courier(&events);
+            Ok(())
+        }
         Commands::Explain { code, lang } => run_explain(&code, lang),
         Commands::App(cmd) => app::run(cmd),
         Commands::LlmRules(cmd) => app::llm_rules::run(cmd),
@@ -1882,6 +1894,8 @@ fn start_telemetry(command: &Commands) {
         | Commands::CargoBuild { .. }
         | Commands::DaemonGuard { .. }
         | Commands::CtrlBreak { .. }
+        // Started by a command that has done this already.
+        | Commands::TelemetryCourier { .. }
         | Commands::Completion(_)
         // Replaced by Encore v1 before an event would be sent.
         | Commands::V1 { .. } => {}
@@ -1927,7 +1941,10 @@ fn restore_default_sigpipe(command: &Commands) {
 fn wants_default_sigpipe(command: &Commands) -> bool {
     !matches!(
         command,
-        Commands::Daemon { .. } | Commands::ServeStub | Commands::GoTestReport { .. }
+        Commands::Daemon { .. }
+            | Commands::ServeStub
+            | Commands::GoTestReport { .. }
+            | Commands::TelemetryCourier { .. }
     )
 }
 
@@ -3066,8 +3083,9 @@ fn run_test(
 /// passed — unknown when the test runner is about to replace this process,
 /// which leaves nothing to learn the outcome.
 ///
-/// Waits for it to be sent, since what comes next may be an exec; but only the
-/// first time, so it costs later runs a read of the telemetry file.
+/// Seen on its way at once, since what comes next may be an exec: handed to a
+/// process of its own, so the tests never wait for it. Not at all once this
+/// install has sent it, as the telemetry file said when the command started.
 fn report_first_test_run(targets: Option<usize>, passed: Option<bool>) {
     if telemetry::sent("first_test_run") {
         return;

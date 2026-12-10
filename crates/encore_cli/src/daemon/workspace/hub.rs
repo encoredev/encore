@@ -164,9 +164,9 @@ async fn pump(
                 fences += 1;
                 continue;
             }
-            if let Some(report) = usage
-                .as_mut()
-                .and_then(|usage| usage.observe(&msg, super::usage::ran_before))
+            // Asked of a snapshot, without touching the file system.
+            if let Some(usage) = usage.as_mut().filter(|_| crate::telemetry::enabled())
+                && let Some(report) = usage.observe(&msg)
             {
                 report.send();
             }

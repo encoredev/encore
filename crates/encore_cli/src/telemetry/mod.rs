@@ -8,8 +8,10 @@
 //! Two rules shape everything here:
 //!
 //! * **Telemetry never costs a command anything.** Every failure is logged at
-//!   debug level and dropped. Events are sent from a background thread, and
-//!   waiting for them — at exit, or for [`send_sync`] — is bounded.
+//!   debug level and dropped. A client command never waits for the network:
+//!   it keeps its events and, on its way out, hands them to a detached
+//!   process of its own to send (see [`courier`]). The daemon, which keeps
+//!   running, sends from a background thread.
 //! * **The file is the truth.** It is read again for every event rather than
 //!   held in memory, so `encore telemetry disable`, a logout's new id, or the
 //!   Go CLI changing it take effect in a running daemon with nothing to notify.
@@ -20,8 +22,9 @@
 
 mod command;
 mod config;
-mod driver;
+mod courier;
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +36,7 @@ use encore_platform::{CredentialStore, PlatformClient, Secret};
 
 pub(crate) use command::{TelemetryArgs, run};
 use config::{Config, Empty, Overrides, Store};
+pub(crate) use courier::run as run_courier;
 
 /// Free-form event properties, as the platform takes them.
 pub(crate) type Properties = serde_json::Map<String, serde_json::Value>;
@@ -74,33 +78,48 @@ const MAX_FAILURE_PAUSE: Duration = Duration::from_secs(60 * 60);
 
 /// Reports `event` in the background.
 pub(crate) fn send(event: &str, properties: Properties) {
-    enqueue(event, properties, false);
+    enqueue(Event::new(event, properties, false));
 }
 
 /// Reports `event` in the background, unless this install already has.
 ///
 /// A failed send forgets the event again, so it is retried the next time.
 pub(crate) fn send_once(event: &str, properties: Properties) {
-    enqueue(event, properties, true);
+    enqueue(Event::new(event, properties, true));
 }
 
-/// Reports `event` and waits, briefly, for it to be delivered.
+/// Reports `event` in the background, with `property` saying whether this
+/// install has sent the once-event `earlier` (see [`send_once`]).
+///
+/// That is read as the event goes, with the rest of the file, so that the
+/// caller never waits on the file system for it.
+pub(crate) fn send_noting_sent(event: &str, properties: Properties, property: &str, earlier: &str) {
+    let mut event = Event::new(event, properties, false);
+    event.noting_sent = Some(NotingSent {
+        property: property.to_owned(),
+        earlier: earlier.to_owned(),
+    });
+    enqueue(event);
+}
+
+/// Reports `event` and sees it on its way at once, rather than at the
+/// [`flush`] on the way out of the process.
 ///
 /// For events that a process exit right after would otherwise lose, where the
-/// caller cannot rely on reaching [`flush`].
+/// caller cannot rely on reaching [`flush`]: before an exec, say.
 pub(crate) fn send_sync(event: &str, properties: Properties) {
-    enqueue(event, properties, false);
+    enqueue(Event::new(event, properties, false));
     flush();
 }
 
-/// Whether this install has sent the once-event `event` (see [`send_once`]),
-/// or is sending it.
+/// Whether this install had sent the once-event `event` (see [`send_once`])
+/// when this client command started, as [`startup`] read it.
 ///
-/// Reads the file, so not for a request's path.
+/// Touches nothing: false in the daemon, which does not run [`startup`].
 pub(crate) fn sent(event: &str) -> bool {
-    global()
-        .and_then(|client| client.telemetry.store.peek())
-        .is_some_and(|config| config.sent_events.contains_key(event))
+    STARTED
+        .get()
+        .is_some_and(|started| started.sent.contains(event))
 }
 
 /// Whether events are sent: telemetry is on and there is somewhere to keep
@@ -113,11 +132,22 @@ pub(crate) fn enabled() -> bool {
     global().is_some_and(|client| client.enabled())
 }
 
-/// Waits, briefly, for the events sent so far to be delivered.
+/// Sees the events sent so far on their way.
 ///
-/// Returns at once when there are none, so calling it on every exit path costs
-/// the commands that sent nothing nothing.
+/// A client command hands them to a detached process to send (see
+/// [`courier`]) and returns at once; anything else waits, briefly, for them to
+/// be delivered. Returns at once when there are none, so calling it on every
+/// exit path costs the commands that sent nothing nothing.
 pub(crate) fn flush() {
+    if let Some(started) = STARTED.get()
+        && started.hand_off
+    {
+        let events = std::mem::take(&mut *started.events.lock().unwrap_or_else(|e| e.into_inner()));
+        if !events.is_empty() {
+            courier::hand_off(&events);
+        }
+        return;
+    }
     if let Some(client) = global() {
         client.flush();
     }
@@ -148,29 +178,42 @@ pub(crate) fn prime() {
     }
 }
 
-/// Settles the environment's overrides, notes who runs the process (see
-/// [`driver`]) and shows the first-run notice.
+/// Settles the environment's overrides and shows the first-run notice.
 ///
 /// Called once, before the command runs. `notice` is false for the commands
 /// whose output is not a place for it.
 pub(crate) fn startup(notice: bool) {
-    let _ = DRIVER.set(
-        driver::Driver::detect(|name| std::env::var(name).ok(), crate::term::interactive())
-            .properties(),
-    );
     let Some(client) = global() else {
         return;
     };
-    if client.telemetry.startup(notice) {
+    let (show, config) = client.telemetry.startup(notice);
+    if show {
         command::print_notice();
     }
+    let _ = STARTED.set(Started {
+        // In debug mode the events are sent from this process, so that what
+        // is sent is printed where it can be seen.
+        hand_off: !config.effective_debug(client.telemetry.overrides),
+        sent: config.sent_events.into_keys().collect(),
+        events: Mutex::new(Vec::new()),
+    });
     // Before anything asks, so that the first answer is the file's.
     client.refresh();
 }
 
-/// Who runs this process, as every event it sends says: set by [`startup`],
-/// which only the client commands run, so the daemon's events go without.
-static DRIVER: OnceLock<Properties> = OnceLock::new();
+/// What a client command's process holds for telemetry: set by [`startup`],
+/// which only the client commands run.
+struct Started {
+    /// Whether events are handed to a detached process at [`flush`] (see
+    /// [`courier`]) rather than sent from this one.
+    hand_off: bool,
+    /// The once-events this install had sent when the command started.
+    sent: BTreeSet<String>,
+    /// The events waiting to be handed off.
+    events: Mutex<Vec<Event>>,
+}
+
+static STARTED: OnceLock<Started> = OnceLock::new();
 
 /// The process's telemetry, or `None` when there is nowhere to keep it.
 ///
@@ -197,34 +240,55 @@ fn global() -> Option<&'static Arc<Client>> {
         .as_ref()
 }
 
-fn enqueue(event: &str, properties: Properties, once: bool) {
+fn enqueue(event: Event) {
     let Some(client) = global() else {
         return;
     };
     // Checked here as well as at delivery, so a disabled install never starts
-    // the background thread at all.
+    // the background thread, or a process to hand off to, at all.
     if !client.enabled() {
         return;
     }
-    let mut properties = properties;
-    for (key, value) in DRIVER.get().into_iter().flatten() {
-        properties
-            .entry(key.clone())
-            .or_insert_with(|| value.clone());
+    if let Some(started) = STARTED.get()
+        && started.hand_off
+    {
+        let mut events = started.events.lock().unwrap_or_else(|e| e.into_inner());
+        if events.len() < MAX_PENDING {
+            events.push(event);
+        }
+        return;
     }
-    client.enqueue(Event {
-        name: event.to_owned(),
-        properties,
-        once,
-    });
+    client.enqueue(event);
 }
 
-/// One event waiting to be sent.
-#[derive(Debug, Clone)]
+/// One event waiting to be sent. Serialized to be handed to the
+/// [`courier`].
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Event {
     name: String,
     properties: Properties,
     once: bool,
+    /// A property to set, as the event goes, to whether a once-event was sent
+    /// before: see [`send_noting_sent`].
+    #[serde(default)]
+    noting_sent: Option<NotingSent>,
+}
+
+impl Event {
+    fn new(name: &str, properties: Properties, once: bool) -> Self {
+        Event {
+            name: name.to_owned(),
+            properties,
+            once,
+            noting_sent: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct NotingSent {
+    property: String,
+    earlier: String,
 }
 
 /// Where events go. A trait so the tests can stand in for the platform.
@@ -304,7 +368,7 @@ impl Telemetry {
     ///
     /// Shown only when events would be sent: a file that says enabled but has
     /// no id sends nothing, and neither does the disable variable.
-    fn startup(&self, notice: bool) -> bool {
+    fn startup(&self, notice: bool) -> (bool, Config) {
         let overrides = self.overrides;
         let config = self.update(|config| config.apply_overrides(overrides));
         let show = notice && config.effective_enabled(overrides) && !config.shown_warning;
@@ -314,7 +378,7 @@ impl Telemetry {
                 true
             });
         }
-        show
+        (show, config)
     }
 
     /// Changes the stored configuration, saving it if `change` says it changed.
@@ -340,6 +404,10 @@ impl Telemetry {
         }
 
         let mut properties = event.properties.clone();
+        if let Some(noting) = &event.noting_sent {
+            let sent = config.sent_events.contains_key(&noting.earlier);
+            properties.insert(noting.property.clone(), serde_json::Value::Bool(sent));
+        }
         // The Go CLI reports under the same event names and the same id, so
         // this is what tells the two apart. Set last, so no caller — the dev
         // dash included — can report an event as not from v2.
@@ -364,13 +432,20 @@ impl Telemetry {
         result
     }
 
-    /// Records a once-event as sent, reporting whether it was not already.
+    /// Records a once-event as sent, reporting whether it was not already and
+    /// telemetry is still on.
     ///
     /// Recorded *before* sending, so of two processes racing to send it only
     /// one does; [`release`](Self::release) undoes it if the send fails.
+    /// Whether telemetry is on is asked again here, under the file's lock: a
+    /// `telemetry disable` may have come while this waited for it.
     fn claim(&self, event: &str) -> bool {
+        let overrides = self.overrides;
         let mut claimed = false;
         self.update(|config| {
+            if !config.effective_enabled(overrides) {
+                return false;
+            }
             claimed = config
                 .sent_events
                 .insert(event.to_owned(), Empty {})
@@ -403,7 +478,9 @@ fn log_debug(message: &Message) {
     if tracing::dispatcher::has_been_set() {
         tracing::info!("[telemetry] {json}");
     } else {
-        eprintln!("[telemetry] {json}");
+        // Not `eprintln!`, which panics when stderr is gone.
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "[telemetry] {json}");
     }
 }
 
@@ -693,14 +770,65 @@ mod tests {
     }
 
     fn event(name: &str, once: bool) -> Event {
-        Event {
-            name: name.to_owned(),
-            properties: serde_json::json!({"response": true})
+        Event::new(
+            name,
+            serde_json::json!({"response": true})
                 .as_object()
                 .unwrap()
                 .clone(),
             once,
-        }
+        )
+    }
+
+    #[tokio::test]
+    async fn notes_as_it_sends_whether_an_earlier_once_event_was_sent() {
+        let f = fixture(Overrides::default());
+        let mut problem = event("run.problem", false);
+        problem.noting_sent = Some(NotingSent {
+            property: "ran_before".to_owned(),
+            earlier: "first_run_ok".to_owned(),
+        });
+
+        f.telemetry.deliver(&problem).await.unwrap();
+        f.telemetry
+            .deliver(&event("first_run_ok", true))
+            .await
+            .unwrap();
+        f.telemetry.deliver(&problem).await.unwrap();
+
+        let sent = f.transport.sent.lock().unwrap();
+        assert_eq!(sent[0].properties["ran_before"], false);
+        assert_eq!(sent[2].properties["ran_before"], true);
+    }
+
+    #[tokio::test]
+    async fn a_once_event_is_not_claimed_once_telemetry_is_off() {
+        let f = fixture(Overrides::default());
+        // As `telemetry disable` would, while the event waited for the lock.
+        f.telemetry.update(|config| config.set_enabled(false));
+
+        assert!(!f.telemetry.claim("first_test_run"));
+        assert!(
+            !f.telemetry
+                .store
+                .load()
+                .sent_events
+                .contains_key("first_test_run")
+        );
+    }
+
+    #[test]
+    fn an_event_survives_the_hand_off() {
+        let mut sent = event("run.problem", false);
+        sent.noting_sent = Some(NotingSent {
+            property: "ran_before".to_owned(),
+            earlier: "first_run_ok".to_owned(),
+        });
+        let json = serde_json::to_string(&vec![sent]).unwrap();
+        let got: Vec<Event> = serde_json::from_str(&json).unwrap();
+        assert_eq!(got[0].name, "run.problem");
+        assert_eq!(got[0].properties["response"], true);
+        assert_eq!(got[0].noting_sent.as_ref().unwrap().earlier, "first_run_ok");
     }
 
     #[tokio::test]
@@ -849,8 +977,8 @@ mod tests {
     #[test]
     fn the_notice_is_shown_once_and_only_when_events_would_be_sent() {
         let f = fixture(Overrides::default());
-        assert!(f.telemetry.startup(true));
-        assert!(!f.telemetry.startup(true));
+        assert!(f.telemetry.startup(true).0);
+        assert!(!f.telemetry.startup(true).0);
 
         // Enabled, but with no id to report under.
         let f = fixture(Overrides::default());
@@ -858,14 +986,14 @@ mod tests {
             config.anon_id.clear();
             true
         });
-        assert!(!f.telemetry.startup(true));
+        assert!(!f.telemetry.startup(true).0);
         assert!(!f.telemetry.store.load().shown_warning);
 
         let f = fixture(Overrides {
             disabled: true,
             ..Default::default()
         });
-        assert!(!f.telemetry.startup(true));
+        assert!(!f.telemetry.startup(true).0);
     }
 
     #[test]

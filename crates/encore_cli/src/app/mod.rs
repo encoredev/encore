@@ -16,7 +16,6 @@ pub(crate) mod examples;
 pub mod gitignore;
 pub(crate) mod llm_rules;
 mod prompt;
-mod stack;
 pub(crate) mod template;
 
 use std::path::{Component, Path, PathBuf};
@@ -346,12 +345,10 @@ struct Created {
     source: Option<&'static str>,
     /// The template's id.
     template: Option<String>,
-    /// The template's languages, or those found in the directory `init`
-    /// adopted; the main one first for a template.
+    /// The template's languages, the main one first. Nothing for `init`: what
+    /// an existing repository is written in would take reading its files,
+    /// which telemetry promises not to do.
     langs: Vec<String>,
-    /// The web frameworks found in the directory `init` adopted (see
-    /// [`stack`]).
-    frameworks: Vec<String>,
     /// Whether the app went into a directory already under version control:
     /// an existing repository, as opposed to one the command started.
     in_repository: bool,
@@ -377,7 +374,6 @@ impl Created {
             "template": self.template,
             "lang": self.langs.first(),
             "langs": self.langs,
-            "frameworks": self.frameworks,
             "in_repository": self.in_repository,
             "already_an_app": self.already_an_app,
             "attach": self.attach,
@@ -462,9 +458,6 @@ fn execute_noting(
                 InitTarget::Fresh(path) => {
                     // Before `init` makes it a repository, and adds files.
                     created.in_repository = under_version_control(&path);
-                    let stack = stack::detect(&path);
-                    created.langs = stack.langs.iter().map(|s| s.to_string()).collect();
-                    created.frameworks = stack.frameworks.iter().map(|s| s.to_string()).collect();
                     // Resolved before anything is written, so a typo in the flag
                     // fails before the directory has been changed.
                     let (tools, remember) = resolve_llm_rules(&llm_rules, settings, ask)?;
@@ -2619,7 +2612,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_what_an_existing_repository_is_written_in() {
+    fn notes_an_existing_repository_without_reading_it() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir(tmp.path().join(".git")).unwrap();
         std::fs::write(
@@ -2637,8 +2630,12 @@ mod tests {
         assert!(ok);
         assert_eq!(created.source, Some("init"));
         assert!(created.in_repository);
-        assert_eq!(created.langs, ["typescript"]);
-        assert_eq!(created.frameworks, ["hono"]);
+        assert!(created.langs.is_empty());
+        let sent = serde_json::to_string(&created.properties("cli", ok)).unwrap();
+        assert!(
+            !sent.contains("hono") && !sent.contains("typescript"),
+            "{sent}"
+        );
         assert!(!created.already_an_app);
 
         // Again: it is an app now, and nothing is done.
