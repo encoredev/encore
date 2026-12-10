@@ -92,7 +92,7 @@ func user(ctx context.Context, id string) (*http.Response, error) {
 ## Functions
 
 ### Transport
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L153" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L154" />
 
 ```go
 func Transport(base http.RoundTripper) http.RoundTripper
@@ -102,7 +102,7 @@ Transport wraps base (defaulting to [http.DefaultTransport](https://pkg.go.dev/n
 
 For requests targeting an Encore service origin (any origin returned by [sdk.encore.dev/v2/env.Service](/go/runtime/env#service) or [NewServiceClient](#newserviceclient) in this process), Transport sets Request Context headers from the request's context and, if no nonempty traceparent header is set, injects trace context. With a sampled parent, it creates an Encore CLIENT span for an HTTP call, ending it at response headers or on transport failure. The span records HTTP attributes, not the destination service name. For requests to other hosts, Transport strips Request Context headers and does not inject trace context, including across redirects. Explicit trace headers are left alone by Transport.
 
-When base is directly an [\*otelhttp.Transport](https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp#Transport), it owns client tracing; Transport still handles Encore Request Context and trace propagation. Other custom transports should not add tracing if Encore owns the client span.
+When base is returned directly by [otelhttp.NewTransport](https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp#NewTransport), it owns client tracing; Transport still handles Encore Request Context and trace propagation. Other custom transports should not add tracing if Encore owns the client span.
 
 ### UnlessNotFound
 <SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/calls.go#L147" />
@@ -364,7 +364,7 @@ func (r *ResponseInfo) Cookies() []*http.Cookie
 Cookies parses and returns the cookies set in the Set-Cookie headers of [ResponseInfo.Header](#responseinfo).
 
 ### ServiceClient
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L288" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L291" />
 
 ```go
 type ServiceClient struct {
@@ -375,7 +375,7 @@ type ServiceClient struct {
 ServiceClient is an HTTP client for calling a single Encore service. Requests are sent through [Transport](#transport) to propagate trace and Request Context headers. ServiceClient is safe for concurrent use, and all ServiceClients share a single connection pool.
 
 #### NewServiceClient
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L303" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L306" />
 
 ```go
 func NewServiceClient(name string) *ServiceClient
@@ -388,7 +388,7 @@ var billing = clients.NewServiceClient("billing")
 ```
 
 #### ServiceClient.BaseURL
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L312" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L315" />
 
 ```go
 func (c *ServiceClient) BaseURL() string
@@ -397,7 +397,7 @@ func (c *ServiceClient) BaseURL() string
 BaseURL returns the target service's base URL without a trailing slash.
 
 #### ServiceClient.Delete
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L352" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L355" />
 
 ```go
 func (c *ServiceClient) Delete(ctx context.Context, path string) (*http.Response, error)
@@ -406,7 +406,7 @@ func (c *ServiceClient) Delete(ctx context.Context, path string) (*http.Response
 Delete sends a DELETE request to path on the target service.
 
 #### ServiceClient.Do
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L337" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L340" />
 
 ```go
 func (c *ServiceClient) Do(req *http.Request) (*http.Response, error)
@@ -415,7 +415,7 @@ func (c *ServiceClient) Do(req *http.Request) (*http.Response, error)
 Do sends req using the client's underlying [http.Client](https://pkg.go.dev/net/http#Client).
 
 #### ServiceClient.Get
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L342" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L345" />
 
 ```go
 func (c *ServiceClient) Get(ctx context.Context, path string) (*http.Response, error)
@@ -424,7 +424,7 @@ func (c *ServiceClient) Get(ctx context.Context, path string) (*http.Response, e
 Get sends a GET request to path on the target service.
 
 #### ServiceClient.HTTPClient
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L321" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L324" />
 
 ```go
 func (c *ServiceClient) HTTPClient() *http.Client
@@ -437,7 +437,7 @@ var typed = billingclient.New(billing.BaseURL(), billingclient.WithHTTPClient(bi
 ```
 
 #### ServiceClient.Head
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L347" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L350" />
 
 ```go
 func (c *ServiceClient) Head(ctx context.Context, path string) (*http.Response, error)
@@ -446,7 +446,7 @@ func (c *ServiceClient) Head(ctx context.Context, path string) (*http.Response, 
 Head sends a HEAD request to path on the target service.
 
 #### ServiceClient.NewRequest
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L329" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L332" />
 
 ```go
 func (c *ServiceClient) NewRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error)
@@ -455,7 +455,7 @@ func (c *ServiceClient) NewRequest(ctx context.Context, method, path string, bod
 NewRequest creates an [\*http.Request](https://pkg.go.dev/net/http#Request) for path relative to the service's base URL, ready to send with [ServiceClient.Do](#serviceclientdo). Leading slashes are normalized so "/invoices" and "invoices" produce the same URL; absolute URLs are used as given.
 
 #### ServiceClient.Patch
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L372" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L375" />
 
 ```go
 func (c *ServiceClient) Patch(ctx context.Context, path, contentType string, body io.Reader) (*http.Response, error)
@@ -464,7 +464,7 @@ func (c *ServiceClient) Patch(ctx context.Context, path, contentType string, bod
 Patch sends a PATCH request with the given contentType and body to path on the target service.
 
 #### ServiceClient.Post
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L360" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L363" />
 
 ```go
 func (c *ServiceClient) Post(ctx context.Context, path, contentType string, body io.Reader) (*http.Response, error)
@@ -477,7 +477,7 @@ resp, err := billing.Post(ctx, "/invoices", "application/json", bytes.NewReader(
 ```
 
 #### ServiceClient.Put
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L366" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/clients/clients.go#L369" />
 
 ```go
 func (c *ServiceClient) Put(ctx context.Context, path, contentType string, body io.Reader) (*http.Response, error)
