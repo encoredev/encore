@@ -283,9 +283,9 @@ func groupNodes(paths []Path) []node {
 
 			var equal bool
 			if e.CaseSensitive {
-				equal = strings.EqualFold(e.FieldName, c.FieldName)
-			} else {
 				equal = e.FieldName == c.FieldName
+			} else {
+				equal = strings.EqualFold(e.FieldName, c.FieldName)
 			}
 			if equal {
 				return idx

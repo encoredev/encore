@@ -69,6 +69,24 @@ func Test_groupNodes(t *testing.T) {
 		},
 
 		{
+			name: "case_sensitive_paths_differing_in_case_stay_separate",
+			paths: []Path{
+				{cf("a")},
+				{cf("A")},
+			},
+			want: []node{ncf("a", scr), ncf("A", scr)},
+		},
+
+		{
+			name: "case_insensitive_paths_differing_in_case_merge",
+			paths: []Path{
+				{f("a"), f("b")},
+				{f("A"), f("c")},
+			},
+			want: []node{nf("a", nf("b", scr), nf("c", scr))},
+		},
+
+		{
 			name: "complex",
 			paths: []Path{
 				{f("a"), f("b"), f("c")},
