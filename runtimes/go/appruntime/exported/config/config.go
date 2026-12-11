@@ -94,6 +94,21 @@ type Runtime struct {
 	// Log configuration to set for the application.
 	// If empty it defaults to "trace".
 	LogConfig string `json:"log_config"`
+
+	// EgressReadiness, if set, holds back the container's readiness until it
+	// can reach the network outside it. Nil means no such check.
+	EgressReadiness *EgressReadiness `json:"egress_readiness,omitempty"`
+}
+
+// EgressReadiness configures a check that the container can open a TCP
+// connection outside it, which healthz fails until it can.
+type EgressReadiness struct {
+	// Targets are "host:port" addresses; one accepting a connection is enough.
+	Targets []string `json:"targets"`
+
+	// GiveUpAfter is how long after startup the check stops waiting and
+	// reports healthy anyway. Zero means a default of 90 seconds.
+	GiveUpAfter time.Duration `json:"give_up_after,omitempty"`
 }
 
 // GracefulShutdownTimings defines the timings for the graceful shutdown process.

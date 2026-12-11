@@ -430,6 +430,7 @@ impl Runtime {
             hosted_gateway_rids: deployment.hosted_gateways,
             svc_auth_methods: deployment.auth_methods,
             deploy_id: deployment.deploy_id,
+            egress_readiness: deployment.egress_readiness,
             platform: &encore_platform,
             secrets: &secrets,
             service_discovery,

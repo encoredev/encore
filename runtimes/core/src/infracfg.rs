@@ -629,6 +629,7 @@ pub fn map_infra_to_runtime(infra: InfraConfig) -> RuntimeConfig {
         observability,
         service_discovery,
         graceful_shutdown,
+        egress_readiness: None,
         metrics: infra
             .used_metrics
             .unwrap_or_default()

@@ -313,9 +313,12 @@ type Deployment struct {
 	// Graceful shutdown behavior.
 	GracefulShutdown *GracefulShutdown `protobuf:"bytes,9,opt,name=graceful_shutdown,json=gracefulShutdown,proto3" json:"graceful_shutdown,omitempty"`
 	// The metrics used by this deployment.
-	Metrics       []*Metric `protobuf:"bytes,10,rep,name=metrics,proto3" json:"metrics,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Metrics []*Metric `protobuf:"bytes,10,rep,name=metrics,proto3" json:"metrics,omitempty"`
+	// Holds back the container's readiness until it can reach the network
+	// outside it. Absent: readiness does not wait on egress.
+	EgressReadiness *EgressReadiness `protobuf:"bytes,17,opt,name=egress_readiness,json=egressReadiness,proto3" json:"egress_readiness,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Deployment) Reset() {
@@ -414,6 +417,13 @@ func (x *Deployment) GetGracefulShutdown() *GracefulShutdown {
 func (x *Deployment) GetMetrics() []*Metric {
 	if x != nil {
 		return x.Metrics
+	}
+	return nil
+}
+
+func (x *Deployment) GetEgressReadiness() *EgressReadiness {
+	if x != nil {
+		return x.EgressReadiness
 	}
 	return nil
 }
@@ -996,6 +1006,67 @@ func (x *ServiceDiscovery) GetServices() map[string]*ServiceDiscovery_Location {
 	return nil
 }
 
+// EgressReadiness is a check, made once as a container starts, that it can
+// reach the network outside it: for a network whose egress works only some
+// time after an instance starts, such as Cloud Run's Direct VPC egress through
+// Cloud NAT. Healthz reports unavailable until a TCP connection to one of the
+// targets succeeds, or until give_up_after has passed since the container
+// started, whichever comes first, and then stops checking: an unreachable
+// target delays a container's readiness, and never prevents it.
+type EgressReadiness struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The "host:port" addresses to connect to. One connecting is enough.
+	Targets []string `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
+	// How long after the container starts to stop waiting and report ready.
+	GiveUpAfter   *durationpb.Duration `protobuf:"bytes,2,opt,name=give_up_after,json=giveUpAfter,proto3" json:"give_up_after,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EgressReadiness) Reset() {
+	*x = EgressReadiness{}
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EgressReadiness) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EgressReadiness) ProtoMessage() {}
+
+func (x *EgressReadiness) ProtoReflect() protoreflect.Message {
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EgressReadiness.ProtoReflect.Descriptor instead.
+func (*EgressReadiness) Descriptor() ([]byte, []int) {
+	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *EgressReadiness) GetTargets() []string {
+	if x != nil {
+		return x.Targets
+	}
+	return nil
+}
+
+func (x *EgressReadiness) GetGiveUpAfter() *durationpb.Duration {
+	if x != nil {
+		return x.GiveUpAfter
+	}
+	return nil
+}
+
 // GracefulShutdown defines the graceful shutdown timings.
 type GracefulShutdown struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1020,7 +1091,7 @@ type GracefulShutdown struct {
 
 func (x *GracefulShutdown) Reset() {
 	*x = GracefulShutdown{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[11]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1032,7 +1103,7 @@ func (x *GracefulShutdown) String() string {
 func (*GracefulShutdown) ProtoMessage() {}
 
 func (x *GracefulShutdown) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[11]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1045,7 +1116,7 @@ func (x *GracefulShutdown) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GracefulShutdown.ProtoReflect.Descriptor instead.
 func (*GracefulShutdown) Descriptor() ([]byte, []int) {
-	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{11}
+	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GracefulShutdown) GetTotal() *durationpb.Duration {
@@ -1081,7 +1152,7 @@ type EncorePlatform struct {
 
 func (x *EncorePlatform) Reset() {
 	*x = EncorePlatform{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[12]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1093,7 +1164,7 @@ func (x *EncorePlatform) String() string {
 func (*EncorePlatform) ProtoMessage() {}
 
 func (x *EncorePlatform) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[12]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1106,7 +1177,7 @@ func (x *EncorePlatform) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EncorePlatform.ProtoReflect.Descriptor instead.
 func (*EncorePlatform) Descriptor() ([]byte, []int) {
-	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{12}
+	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *EncorePlatform) GetPlatformSigningKeys() []*EncoreAuthKey {
@@ -1135,7 +1206,7 @@ type RateLimiter struct {
 
 func (x *RateLimiter) Reset() {
 	*x = RateLimiter{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[13]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1147,7 +1218,7 @@ func (x *RateLimiter) String() string {
 func (*RateLimiter) ProtoMessage() {}
 
 func (x *RateLimiter) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[13]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1160,7 +1231,7 @@ func (x *RateLimiter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RateLimiter.ProtoReflect.Descriptor instead.
 func (*RateLimiter) Descriptor() ([]byte, []int) {
-	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{13}
+	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *RateLimiter) GetKind() isRateLimiter_Kind {
@@ -1202,7 +1273,7 @@ type EncoreCloudProvider struct {
 
 func (x *EncoreCloudProvider) Reset() {
 	*x = EncoreCloudProvider{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[14]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1214,7 +1285,7 @@ func (x *EncoreCloudProvider) String() string {
 func (*EncoreCloudProvider) ProtoMessage() {}
 
 func (x *EncoreCloudProvider) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[14]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1227,7 +1298,7 @@ func (x *EncoreCloudProvider) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EncoreCloudProvider.ProtoReflect.Descriptor instead.
 func (*EncoreCloudProvider) Descriptor() ([]byte, []int) {
-	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{14}
+	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *EncoreCloudProvider) GetRid() string {
@@ -1263,7 +1334,7 @@ type Metric struct {
 
 func (x *Metric) Reset() {
 	*x = Metric{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[15]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1275,7 +1346,7 @@ func (x *Metric) String() string {
 func (*Metric) ProtoMessage() {}
 
 func (x *Metric) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[15]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1288,7 +1359,7 @@ func (x *Metric) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Metric.ProtoReflect.Descriptor instead.
 func (*Metric) Descriptor() ([]byte, []int) {
-	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{15}
+	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Metric) GetEncoreName() string {
@@ -1313,7 +1384,7 @@ type ServiceAuth_NoopAuth struct {
 
 func (x *ServiceAuth_NoopAuth) Reset() {
 	*x = ServiceAuth_NoopAuth{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[16]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1325,7 +1396,7 @@ func (x *ServiceAuth_NoopAuth) String() string {
 func (*ServiceAuth_NoopAuth) ProtoMessage() {}
 
 func (x *ServiceAuth_NoopAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[16]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1350,7 +1421,7 @@ type ServiceAuth_EncoreAuth struct {
 
 func (x *ServiceAuth_EncoreAuth) Reset() {
 	*x = ServiceAuth_EncoreAuth{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[17]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1362,7 +1433,7 @@ func (x *ServiceAuth_EncoreAuth) String() string {
 func (*ServiceAuth_EncoreAuth) ProtoMessage() {}
 
 func (x *ServiceAuth_EncoreAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[17]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1405,7 +1476,7 @@ type TracingProvider_EncoreTracingProvider struct {
 
 func (x *TracingProvider_EncoreTracingProvider) Reset() {
 	*x = TracingProvider_EncoreTracingProvider{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[18]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1417,7 +1488,7 @@ func (x *TracingProvider_EncoreTracingProvider) String() string {
 func (*TracingProvider_EncoreTracingProvider) ProtoMessage() {}
 
 func (x *TracingProvider_EncoreTracingProvider) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[18]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1476,7 +1547,7 @@ type TracingProvider_SamplingConfig struct {
 
 func (x *TracingProvider_SamplingConfig) Reset() {
 	*x = TracingProvider_SamplingConfig{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[19]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1488,7 +1559,7 @@ func (x *TracingProvider_SamplingConfig) String() string {
 func (*TracingProvider_SamplingConfig) ProtoMessage() {}
 
 func (x *TracingProvider_SamplingConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[19]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1612,7 +1683,7 @@ type TracingProvider_SamplingConfig_Endpoint struct {
 
 func (x *TracingProvider_SamplingConfig_Endpoint) Reset() {
 	*x = TracingProvider_SamplingConfig_Endpoint{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[20]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1624,7 +1695,7 @@ func (x *TracingProvider_SamplingConfig_Endpoint) String() string {
 func (*TracingProvider_SamplingConfig_Endpoint) ProtoMessage() {}
 
 func (x *TracingProvider_SamplingConfig_Endpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[20]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1664,7 +1735,7 @@ type TracingProvider_SamplingConfig_PubSubSubscription struct {
 
 func (x *TracingProvider_SamplingConfig_PubSubSubscription) Reset() {
 	*x = TracingProvider_SamplingConfig_PubSubSubscription{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[21]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1676,7 +1747,7 @@ func (x *TracingProvider_SamplingConfig_PubSubSubscription) String() string {
 func (*TracingProvider_SamplingConfig_PubSubSubscription) ProtoMessage() {}
 
 func (x *TracingProvider_SamplingConfig_PubSubSubscription) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[21]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1725,7 +1796,7 @@ type MetricsProvider_GCPCloudMonitoring struct {
 
 func (x *MetricsProvider_GCPCloudMonitoring) Reset() {
 	*x = MetricsProvider_GCPCloudMonitoring{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[22]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1737,7 +1808,7 @@ func (x *MetricsProvider_GCPCloudMonitoring) String() string {
 func (*MetricsProvider_GCPCloudMonitoring) ProtoMessage() {}
 
 func (x *MetricsProvider_GCPCloudMonitoring) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[22]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1791,7 +1862,7 @@ type MetricsProvider_AWSCloudWatch struct {
 
 func (x *MetricsProvider_AWSCloudWatch) Reset() {
 	*x = MetricsProvider_AWSCloudWatch{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[23]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1803,7 +1874,7 @@ func (x *MetricsProvider_AWSCloudWatch) String() string {
 func (*MetricsProvider_AWSCloudWatch) ProtoMessage() {}
 
 func (x *MetricsProvider_AWSCloudWatch) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[23]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1836,7 +1907,7 @@ type MetricsProvider_PrometheusRemoteWrite struct {
 
 func (x *MetricsProvider_PrometheusRemoteWrite) Reset() {
 	*x = MetricsProvider_PrometheusRemoteWrite{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[24]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1848,7 +1919,7 @@ func (x *MetricsProvider_PrometheusRemoteWrite) String() string {
 func (*MetricsProvider_PrometheusRemoteWrite) ProtoMessage() {}
 
 func (x *MetricsProvider_PrometheusRemoteWrite) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[24]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1881,7 +1952,7 @@ type MetricsProvider_Datadog struct {
 
 func (x *MetricsProvider_Datadog) Reset() {
 	*x = MetricsProvider_Datadog{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[25]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1893,7 +1964,7 @@ func (x *MetricsProvider_Datadog) String() string {
 func (*MetricsProvider_Datadog) ProtoMessage() {}
 
 func (x *MetricsProvider_Datadog) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[25]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1935,7 +2006,7 @@ type ServiceDiscovery_Location struct {
 
 func (x *ServiceDiscovery_Location) Reset() {
 	*x = ServiceDiscovery_Location{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[29]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1947,7 +2018,7 @@ func (x *ServiceDiscovery_Location) String() string {
 func (*ServiceDiscovery_Location) ProtoMessage() {}
 
 func (x *ServiceDiscovery_Location) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[29]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1989,7 +2060,7 @@ type RateLimiter_TokenBucket struct {
 
 func (x *RateLimiter_TokenBucket) Reset() {
 	*x = RateLimiter_TokenBucket{}
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[30]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2001,7 +2072,7 @@ func (x *RateLimiter_TokenBucket) String() string {
 func (*RateLimiter_TokenBucket) ProtoMessage() {}
 
 func (x *RateLimiter_TokenBucket) ProtoReflect() protoreflect.Message {
-	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[30]
+	mi := &file_encore_runtime_v1_runtime_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2014,7 +2085,7 @@ func (x *RateLimiter_TokenBucket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RateLimiter_TokenBucket.ProtoReflect.Descriptor instead.
 func (*RateLimiter_TokenBucket) Descriptor() ([]byte, []int) {
-	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{13, 0}
+	return file_encore_runtime_v1_runtime_proto_rawDescGZIP(), []int{14, 0}
 }
 
 func (x *RateLimiter_TokenBucket) GetRate() float64 {
@@ -2063,7 +2134,7 @@ const file_encore_runtime_v1_runtime_proto_rawDesc = "" +
 	"\fCLOUD_ENCORE\x10\x02\x12\r\n" +
 	"\tCLOUD_AWS\x10\x03\x12\r\n" +
 	"\tCLOUD_GCP\x10\x04\x12\x0f\n" +
-	"\vCLOUD_AZURE\x10\x05\"\xef\x04\n" +
+	"\vCLOUD_AZURE\x10\x05\"\xbe\x05\n" +
 	"\n" +
 	"Deployment\x12\x1b\n" +
 	"\tdeploy_id\x18\x01 \x01(\tR\bdeployId\x12;\n" +
@@ -2077,7 +2148,8 @@ const file_encore_runtime_v1_runtime_proto_rawDesc = "" +
 	"\x11service_discovery\x18\b \x01(\v2#.encore.runtime.v1.ServiceDiscoveryR\x10serviceDiscovery\x12P\n" +
 	"\x11graceful_shutdown\x18\t \x01(\v2#.encore.runtime.v1.GracefulShutdownR\x10gracefulShutdown\x123\n" +
 	"\ametrics\x18\n" +
-	" \x03(\v2\x19.encore.runtime.v1.MetricR\ametrics\"\xc0\x01\n" +
+	" \x03(\v2\x19.encore.runtime.v1.MetricR\ametrics\x12M\n" +
+	"\x10egress_readiness\x18\x11 \x01(\v2\".encore.runtime.v1.EgressReadinessR\x0fegressReadiness\"\xc0\x01\n" +
 	"\rObservability\x12<\n" +
 	"\atracing\x18\x01 \x03(\v2\".encore.runtime.v1.TracingProviderR\atracing\x12<\n" +
 	"\ametrics\x18\x02 \x03(\v2\".encore.runtime.v1.MetricsProviderR\ametrics\x123\n" +
@@ -2167,7 +2239,10 @@ const file_encore_runtime_v1_runtime_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2,.encore.runtime.v1.ServiceDiscovery.LocationR\x05value:\x028\x01\x1ah\n" +
 	"\bLocation\x12\x19\n" +
 	"\bbase_url\x18\x01 \x01(\tR\abaseUrl\x12A\n" +
-	"\fauth_methods\x18\x02 \x03(\v2\x1e.encore.runtime.v1.ServiceAuthR\vauthMethods\"\xbc\x01\n" +
+	"\fauth_methods\x18\x02 \x03(\v2\x1e.encore.runtime.v1.ServiceAuthR\vauthMethods\"j\n" +
+	"\x0fEgressReadiness\x12\x18\n" +
+	"\atargets\x18\x01 \x03(\tR\atargets\x12=\n" +
+	"\rgive_up_after\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\vgiveUpAfter\"\xbc\x01\n" +
 	"\x10GracefulShutdown\x12/\n" +
 	"\x05total\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x05total\x12@\n" +
 	"\x0eshutdown_hooks\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\rshutdownHooks\x125\n" +
@@ -2205,7 +2280,7 @@ func file_encore_runtime_v1_runtime_proto_rawDescGZIP() []byte {
 }
 
 var file_encore_runtime_v1_runtime_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_encore_runtime_v1_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
+var file_encore_runtime_v1_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_encore_runtime_v1_runtime_proto_goTypes = []any{
 	(Environment_Type)(0),                                     // 0: encore.runtime.v1.Environment.Type
 	(Environment_Cloud)(0),                                    // 1: encore.runtime.v1.Environment.Cloud
@@ -2220,83 +2295,86 @@ var file_encore_runtime_v1_runtime_proto_goTypes = []any{
 	(*LogsProvider)(nil),                                      // 10: encore.runtime.v1.LogsProvider
 	(*EncoreAuthKey)(nil),                                     // 11: encore.runtime.v1.EncoreAuthKey
 	(*ServiceDiscovery)(nil),                                  // 12: encore.runtime.v1.ServiceDiscovery
-	(*GracefulShutdown)(nil),                                  // 13: encore.runtime.v1.GracefulShutdown
-	(*EncorePlatform)(nil),                                    // 14: encore.runtime.v1.EncorePlatform
-	(*RateLimiter)(nil),                                       // 15: encore.runtime.v1.RateLimiter
-	(*EncoreCloudProvider)(nil),                               // 16: encore.runtime.v1.EncoreCloudProvider
-	(*Metric)(nil),                                            // 17: encore.runtime.v1.Metric
-	(*ServiceAuth_NoopAuth)(nil),                              // 18: encore.runtime.v1.ServiceAuth.NoopAuth
-	(*ServiceAuth_EncoreAuth)(nil),                            // 19: encore.runtime.v1.ServiceAuth.EncoreAuth
-	(*TracingProvider_EncoreTracingProvider)(nil),             // 20: encore.runtime.v1.TracingProvider.EncoreTracingProvider
-	(*TracingProvider_SamplingConfig)(nil),                    // 21: encore.runtime.v1.TracingProvider.SamplingConfig
-	(*TracingProvider_SamplingConfig_Endpoint)(nil),           // 22: encore.runtime.v1.TracingProvider.SamplingConfig.Endpoint
-	(*TracingProvider_SamplingConfig_PubSubSubscription)(nil), // 23: encore.runtime.v1.TracingProvider.SamplingConfig.PubSubSubscription
-	(*MetricsProvider_GCPCloudMonitoring)(nil),                // 24: encore.runtime.v1.MetricsProvider.GCPCloudMonitoring
-	(*MetricsProvider_AWSCloudWatch)(nil),                     // 25: encore.runtime.v1.MetricsProvider.AWSCloudWatch
-	(*MetricsProvider_PrometheusRemoteWrite)(nil),             // 26: encore.runtime.v1.MetricsProvider.PrometheusRemoteWrite
-	(*MetricsProvider_Datadog)(nil),                           // 27: encore.runtime.v1.MetricsProvider.Datadog
-	nil,                                                       // 28: encore.runtime.v1.MetricsProvider.GCPCloudMonitoring.MonitoredResourceLabelsEntry
-	nil,                                                       // 29: encore.runtime.v1.MetricsProvider.GCPCloudMonitoring.MetricNamesEntry
-	nil,                                                       // 30: encore.runtime.v1.ServiceDiscovery.ServicesEntry
-	(*ServiceDiscovery_Location)(nil),                         // 31: encore.runtime.v1.ServiceDiscovery.Location
-	(*RateLimiter_TokenBucket)(nil),                           // 32: encore.runtime.v1.RateLimiter.TokenBucket
-	(*Infrastructure)(nil),                                    // 33: encore.runtime.v1.Infrastructure
-	(*timestamppb.Timestamp)(nil),                             // 34: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),                               // 35: google.protobuf.Duration
-	(*SecretData)(nil),                                        // 36: encore.runtime.v1.SecretData
-	(*emptypb.Empty)(nil),                                     // 37: google.protobuf.Empty
+	(*EgressReadiness)(nil),                                   // 13: encore.runtime.v1.EgressReadiness
+	(*GracefulShutdown)(nil),                                  // 14: encore.runtime.v1.GracefulShutdown
+	(*EncorePlatform)(nil),                                    // 15: encore.runtime.v1.EncorePlatform
+	(*RateLimiter)(nil),                                       // 16: encore.runtime.v1.RateLimiter
+	(*EncoreCloudProvider)(nil),                               // 17: encore.runtime.v1.EncoreCloudProvider
+	(*Metric)(nil),                                            // 18: encore.runtime.v1.Metric
+	(*ServiceAuth_NoopAuth)(nil),                              // 19: encore.runtime.v1.ServiceAuth.NoopAuth
+	(*ServiceAuth_EncoreAuth)(nil),                            // 20: encore.runtime.v1.ServiceAuth.EncoreAuth
+	(*TracingProvider_EncoreTracingProvider)(nil),             // 21: encore.runtime.v1.TracingProvider.EncoreTracingProvider
+	(*TracingProvider_SamplingConfig)(nil),                    // 22: encore.runtime.v1.TracingProvider.SamplingConfig
+	(*TracingProvider_SamplingConfig_Endpoint)(nil),           // 23: encore.runtime.v1.TracingProvider.SamplingConfig.Endpoint
+	(*TracingProvider_SamplingConfig_PubSubSubscription)(nil), // 24: encore.runtime.v1.TracingProvider.SamplingConfig.PubSubSubscription
+	(*MetricsProvider_GCPCloudMonitoring)(nil),                // 25: encore.runtime.v1.MetricsProvider.GCPCloudMonitoring
+	(*MetricsProvider_AWSCloudWatch)(nil),                     // 26: encore.runtime.v1.MetricsProvider.AWSCloudWatch
+	(*MetricsProvider_PrometheusRemoteWrite)(nil),             // 27: encore.runtime.v1.MetricsProvider.PrometheusRemoteWrite
+	(*MetricsProvider_Datadog)(nil),                           // 28: encore.runtime.v1.MetricsProvider.Datadog
+	nil,                                                       // 29: encore.runtime.v1.MetricsProvider.GCPCloudMonitoring.MonitoredResourceLabelsEntry
+	nil,                                                       // 30: encore.runtime.v1.MetricsProvider.GCPCloudMonitoring.MetricNamesEntry
+	nil,                                                       // 31: encore.runtime.v1.ServiceDiscovery.ServicesEntry
+	(*ServiceDiscovery_Location)(nil),                         // 32: encore.runtime.v1.ServiceDiscovery.Location
+	(*RateLimiter_TokenBucket)(nil),                           // 33: encore.runtime.v1.RateLimiter.TokenBucket
+	(*Infrastructure)(nil),                                    // 34: encore.runtime.v1.Infrastructure
+	(*timestamppb.Timestamp)(nil),                             // 35: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),                               // 36: google.protobuf.Duration
+	(*SecretData)(nil),                                        // 37: encore.runtime.v1.SecretData
+	(*emptypb.Empty)(nil),                                     // 38: google.protobuf.Empty
 }
 var file_encore_runtime_v1_runtime_proto_depIdxs = []int32{
 	3,  // 0: encore.runtime.v1.RuntimeConfig.environment:type_name -> encore.runtime.v1.Environment
-	33, // 1: encore.runtime.v1.RuntimeConfig.infra:type_name -> encore.runtime.v1.Infrastructure
+	34, // 1: encore.runtime.v1.RuntimeConfig.infra:type_name -> encore.runtime.v1.Infrastructure
 	4,  // 2: encore.runtime.v1.RuntimeConfig.deployment:type_name -> encore.runtime.v1.Deployment
-	14, // 3: encore.runtime.v1.RuntimeConfig.encore_platform:type_name -> encore.runtime.v1.EncorePlatform
+	15, // 3: encore.runtime.v1.RuntimeConfig.encore_platform:type_name -> encore.runtime.v1.EncorePlatform
 	0,  // 4: encore.runtime.v1.Environment.env_type:type_name -> encore.runtime.v1.Environment.Type
 	1,  // 5: encore.runtime.v1.Environment.cloud:type_name -> encore.runtime.v1.Environment.Cloud
-	34, // 6: encore.runtime.v1.Deployment.deployed_at:type_name -> google.protobuf.Timestamp
+	35, // 6: encore.runtime.v1.Deployment.deployed_at:type_name -> google.protobuf.Timestamp
 	6,  // 7: encore.runtime.v1.Deployment.hosted_services:type_name -> encore.runtime.v1.HostedService
 	7,  // 8: encore.runtime.v1.Deployment.auth_methods:type_name -> encore.runtime.v1.ServiceAuth
 	5,  // 9: encore.runtime.v1.Deployment.observability:type_name -> encore.runtime.v1.Observability
 	12, // 10: encore.runtime.v1.Deployment.service_discovery:type_name -> encore.runtime.v1.ServiceDiscovery
-	13, // 11: encore.runtime.v1.Deployment.graceful_shutdown:type_name -> encore.runtime.v1.GracefulShutdown
-	17, // 12: encore.runtime.v1.Deployment.metrics:type_name -> encore.runtime.v1.Metric
-	8,  // 13: encore.runtime.v1.Observability.tracing:type_name -> encore.runtime.v1.TracingProvider
-	9,  // 14: encore.runtime.v1.Observability.metrics:type_name -> encore.runtime.v1.MetricsProvider
-	10, // 15: encore.runtime.v1.Observability.logs:type_name -> encore.runtime.v1.LogsProvider
-	18, // 16: encore.runtime.v1.ServiceAuth.noop:type_name -> encore.runtime.v1.ServiceAuth.NoopAuth
-	19, // 17: encore.runtime.v1.ServiceAuth.encore_auth:type_name -> encore.runtime.v1.ServiceAuth.EncoreAuth
-	20, // 18: encore.runtime.v1.TracingProvider.encore:type_name -> encore.runtime.v1.TracingProvider.EncoreTracingProvider
-	35, // 19: encore.runtime.v1.MetricsProvider.collection_interval:type_name -> google.protobuf.Duration
-	24, // 20: encore.runtime.v1.MetricsProvider.encore_cloud:type_name -> encore.runtime.v1.MetricsProvider.GCPCloudMonitoring
-	24, // 21: encore.runtime.v1.MetricsProvider.gcp:type_name -> encore.runtime.v1.MetricsProvider.GCPCloudMonitoring
-	25, // 22: encore.runtime.v1.MetricsProvider.aws:type_name -> encore.runtime.v1.MetricsProvider.AWSCloudWatch
-	26, // 23: encore.runtime.v1.MetricsProvider.prom_remote_write:type_name -> encore.runtime.v1.MetricsProvider.PrometheusRemoteWrite
-	27, // 24: encore.runtime.v1.MetricsProvider.datadog:type_name -> encore.runtime.v1.MetricsProvider.Datadog
-	36, // 25: encore.runtime.v1.EncoreAuthKey.data:type_name -> encore.runtime.v1.SecretData
-	30, // 26: encore.runtime.v1.ServiceDiscovery.services:type_name -> encore.runtime.v1.ServiceDiscovery.ServicesEntry
-	35, // 27: encore.runtime.v1.GracefulShutdown.total:type_name -> google.protobuf.Duration
-	35, // 28: encore.runtime.v1.GracefulShutdown.shutdown_hooks:type_name -> google.protobuf.Duration
-	35, // 29: encore.runtime.v1.GracefulShutdown.handlers:type_name -> google.protobuf.Duration
-	11, // 30: encore.runtime.v1.EncorePlatform.platform_signing_keys:type_name -> encore.runtime.v1.EncoreAuthKey
-	16, // 31: encore.runtime.v1.EncorePlatform.encore_cloud:type_name -> encore.runtime.v1.EncoreCloudProvider
-	32, // 32: encore.runtime.v1.RateLimiter.token_bucket:type_name -> encore.runtime.v1.RateLimiter.TokenBucket
-	11, // 33: encore.runtime.v1.EncoreCloudProvider.auth_keys:type_name -> encore.runtime.v1.EncoreAuthKey
-	11, // 34: encore.runtime.v1.ServiceAuth.EncoreAuth.auth_keys:type_name -> encore.runtime.v1.EncoreAuthKey
-	21, // 35: encore.runtime.v1.TracingProvider.EncoreTracingProvider.sampling_config:type_name -> encore.runtime.v1.TracingProvider.SamplingConfig
-	37, // 36: encore.runtime.v1.TracingProvider.SamplingConfig.default:type_name -> google.protobuf.Empty
-	22, // 37: encore.runtime.v1.TracingProvider.SamplingConfig.endpoint:type_name -> encore.runtime.v1.TracingProvider.SamplingConfig.Endpoint
-	23, // 38: encore.runtime.v1.TracingProvider.SamplingConfig.pubsub_subscription:type_name -> encore.runtime.v1.TracingProvider.SamplingConfig.PubSubSubscription
-	28, // 39: encore.runtime.v1.MetricsProvider.GCPCloudMonitoring.monitored_resource_labels:type_name -> encore.runtime.v1.MetricsProvider.GCPCloudMonitoring.MonitoredResourceLabelsEntry
-	29, // 40: encore.runtime.v1.MetricsProvider.GCPCloudMonitoring.metric_names:type_name -> encore.runtime.v1.MetricsProvider.GCPCloudMonitoring.MetricNamesEntry
-	36, // 41: encore.runtime.v1.MetricsProvider.PrometheusRemoteWrite.remote_write_url:type_name -> encore.runtime.v1.SecretData
-	36, // 42: encore.runtime.v1.MetricsProvider.Datadog.api_key:type_name -> encore.runtime.v1.SecretData
-	31, // 43: encore.runtime.v1.ServiceDiscovery.ServicesEntry.value:type_name -> encore.runtime.v1.ServiceDiscovery.Location
-	7,  // 44: encore.runtime.v1.ServiceDiscovery.Location.auth_methods:type_name -> encore.runtime.v1.ServiceAuth
-	45, // [45:45] is the sub-list for method output_type
-	45, // [45:45] is the sub-list for method input_type
-	45, // [45:45] is the sub-list for extension type_name
-	45, // [45:45] is the sub-list for extension extendee
-	0,  // [0:45] is the sub-list for field type_name
+	14, // 11: encore.runtime.v1.Deployment.graceful_shutdown:type_name -> encore.runtime.v1.GracefulShutdown
+	18, // 12: encore.runtime.v1.Deployment.metrics:type_name -> encore.runtime.v1.Metric
+	13, // 13: encore.runtime.v1.Deployment.egress_readiness:type_name -> encore.runtime.v1.EgressReadiness
+	8,  // 14: encore.runtime.v1.Observability.tracing:type_name -> encore.runtime.v1.TracingProvider
+	9,  // 15: encore.runtime.v1.Observability.metrics:type_name -> encore.runtime.v1.MetricsProvider
+	10, // 16: encore.runtime.v1.Observability.logs:type_name -> encore.runtime.v1.LogsProvider
+	19, // 17: encore.runtime.v1.ServiceAuth.noop:type_name -> encore.runtime.v1.ServiceAuth.NoopAuth
+	20, // 18: encore.runtime.v1.ServiceAuth.encore_auth:type_name -> encore.runtime.v1.ServiceAuth.EncoreAuth
+	21, // 19: encore.runtime.v1.TracingProvider.encore:type_name -> encore.runtime.v1.TracingProvider.EncoreTracingProvider
+	36, // 20: encore.runtime.v1.MetricsProvider.collection_interval:type_name -> google.protobuf.Duration
+	25, // 21: encore.runtime.v1.MetricsProvider.encore_cloud:type_name -> encore.runtime.v1.MetricsProvider.GCPCloudMonitoring
+	25, // 22: encore.runtime.v1.MetricsProvider.gcp:type_name -> encore.runtime.v1.MetricsProvider.GCPCloudMonitoring
+	26, // 23: encore.runtime.v1.MetricsProvider.aws:type_name -> encore.runtime.v1.MetricsProvider.AWSCloudWatch
+	27, // 24: encore.runtime.v1.MetricsProvider.prom_remote_write:type_name -> encore.runtime.v1.MetricsProvider.PrometheusRemoteWrite
+	28, // 25: encore.runtime.v1.MetricsProvider.datadog:type_name -> encore.runtime.v1.MetricsProvider.Datadog
+	37, // 26: encore.runtime.v1.EncoreAuthKey.data:type_name -> encore.runtime.v1.SecretData
+	31, // 27: encore.runtime.v1.ServiceDiscovery.services:type_name -> encore.runtime.v1.ServiceDiscovery.ServicesEntry
+	36, // 28: encore.runtime.v1.EgressReadiness.give_up_after:type_name -> google.protobuf.Duration
+	36, // 29: encore.runtime.v1.GracefulShutdown.total:type_name -> google.protobuf.Duration
+	36, // 30: encore.runtime.v1.GracefulShutdown.shutdown_hooks:type_name -> google.protobuf.Duration
+	36, // 31: encore.runtime.v1.GracefulShutdown.handlers:type_name -> google.protobuf.Duration
+	11, // 32: encore.runtime.v1.EncorePlatform.platform_signing_keys:type_name -> encore.runtime.v1.EncoreAuthKey
+	17, // 33: encore.runtime.v1.EncorePlatform.encore_cloud:type_name -> encore.runtime.v1.EncoreCloudProvider
+	33, // 34: encore.runtime.v1.RateLimiter.token_bucket:type_name -> encore.runtime.v1.RateLimiter.TokenBucket
+	11, // 35: encore.runtime.v1.EncoreCloudProvider.auth_keys:type_name -> encore.runtime.v1.EncoreAuthKey
+	11, // 36: encore.runtime.v1.ServiceAuth.EncoreAuth.auth_keys:type_name -> encore.runtime.v1.EncoreAuthKey
+	22, // 37: encore.runtime.v1.TracingProvider.EncoreTracingProvider.sampling_config:type_name -> encore.runtime.v1.TracingProvider.SamplingConfig
+	38, // 38: encore.runtime.v1.TracingProvider.SamplingConfig.default:type_name -> google.protobuf.Empty
+	23, // 39: encore.runtime.v1.TracingProvider.SamplingConfig.endpoint:type_name -> encore.runtime.v1.TracingProvider.SamplingConfig.Endpoint
+	24, // 40: encore.runtime.v1.TracingProvider.SamplingConfig.pubsub_subscription:type_name -> encore.runtime.v1.TracingProvider.SamplingConfig.PubSubSubscription
+	29, // 41: encore.runtime.v1.MetricsProvider.GCPCloudMonitoring.monitored_resource_labels:type_name -> encore.runtime.v1.MetricsProvider.GCPCloudMonitoring.MonitoredResourceLabelsEntry
+	30, // 42: encore.runtime.v1.MetricsProvider.GCPCloudMonitoring.metric_names:type_name -> encore.runtime.v1.MetricsProvider.GCPCloudMonitoring.MetricNamesEntry
+	37, // 43: encore.runtime.v1.MetricsProvider.PrometheusRemoteWrite.remote_write_url:type_name -> encore.runtime.v1.SecretData
+	37, // 44: encore.runtime.v1.MetricsProvider.Datadog.api_key:type_name -> encore.runtime.v1.SecretData
+	32, // 45: encore.runtime.v1.ServiceDiscovery.ServicesEntry.value:type_name -> encore.runtime.v1.ServiceDiscovery.Location
+	7,  // 46: encore.runtime.v1.ServiceDiscovery.Location.auth_methods:type_name -> encore.runtime.v1.ServiceAuth
+	47, // [47:47] is the sub-list for method output_type
+	47, // [47:47] is the sub-list for method input_type
+	47, // [47:47] is the sub-list for extension type_name
+	47, // [47:47] is the sub-list for extension extendee
+	0,  // [0:47] is the sub-list for field type_name
 }
 
 func init() { file_encore_runtime_v1_runtime_proto_init() }
@@ -2322,12 +2400,12 @@ func file_encore_runtime_v1_runtime_proto_init() {
 		(*MetricsProvider_PromRemoteWrite)(nil),
 		(*MetricsProvider_Datadog_)(nil),
 	}
-	file_encore_runtime_v1_runtime_proto_msgTypes[12].OneofWrappers = []any{}
-	file_encore_runtime_v1_runtime_proto_msgTypes[13].OneofWrappers = []any{
+	file_encore_runtime_v1_runtime_proto_msgTypes[13].OneofWrappers = []any{}
+	file_encore_runtime_v1_runtime_proto_msgTypes[14].OneofWrappers = []any{
 		(*RateLimiter_TokenBucket_)(nil),
 	}
-	file_encore_runtime_v1_runtime_proto_msgTypes[18].OneofWrappers = []any{}
-	file_encore_runtime_v1_runtime_proto_msgTypes[19].OneofWrappers = []any{
+	file_encore_runtime_v1_runtime_proto_msgTypes[19].OneofWrappers = []any{}
+	file_encore_runtime_v1_runtime_proto_msgTypes[20].OneofWrappers = []any{
 		(*TracingProvider_SamplingConfig_Default)(nil),
 		(*TracingProvider_SamplingConfig_Service)(nil),
 		(*TracingProvider_SamplingConfig_Endpoint_)(nil),
@@ -2340,7 +2418,7 @@ func file_encore_runtime_v1_runtime_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_encore_runtime_v1_runtime_proto_rawDesc), len(file_encore_runtime_v1_runtime_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   31,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

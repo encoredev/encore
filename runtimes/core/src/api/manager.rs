@@ -33,6 +33,7 @@ pub struct ManagerConfig<'a> {
     pub hosted_gateway_rids: Vec<String>,
     pub svc_auth_methods: Vec<runtime::ServiceAuth>,
     pub deploy_id: String,
+    pub egress_readiness: Option<runtime::EgressReadiness>,
     pub platform: &'a runtime::EncorePlatform,
     pub secrets: &'a secrets::Manager,
     pub service_discovery: runtime::ServiceDiscovery,
@@ -107,6 +108,9 @@ impl ManagerConfig<'_> {
             app_slug: self.environment.app_slug.clone(),
             env_name: self.environment.env_name.clone(),
             shutting_down: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            egress: encore_routes::healthz::EgressCheck::from_config(
+                self.egress_readiness.as_ref(),
+            ),
         };
 
         let hosted_services = Hosted::from_iter(self.hosted_services.into_iter().map(|s| s.name));
@@ -395,6 +399,11 @@ impl Manager {
         // TODO handle multiple gateways
         let gateway = self.gateways.values().next().cloned();
         let testing = self.testing;
+
+        // Check the container's egress, which healthz waits on, if asked to.
+        if let Some(egress) = self.healthz.egress.clone() {
+            self.runtime.spawn(egress.run());
+        }
 
         // Wire up the healthz shutdown flag.
         let shutting_down = self.healthz.shutting_down.clone();
