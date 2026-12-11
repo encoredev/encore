@@ -259,9 +259,18 @@ func Foo(ctx context.Context, p *Params) error { return nil }
 	cmp := NewComputer(zerolog.New(os.Stdout))
 	res := cmp.Compute(reqType, 0)
 
-	// The omitted fields add no paths, so the visible Name
-	// isn't redacted because of Hidden.Name.
-	c.Assert(res.Payload, qt.HasLen, 0)
+	f := func(name string) scrub.PathEntry {
+		return scrub.PathEntry{Kind: scrub.ObjectField, FieldName: strconv.Quote(name)}
+	}
+
+	// The default encoders leave json:"-" fields out, but a custom MarshalJSON
+	// can still emit them, and then these paths are what redacts them.
+	// Also redacting the visible Name is the lesser problem.
+	c.Assert(res.Payload, qt.DeepEquals, []scrub.Path{
+		{f("Internal")},
+		{f("Token")},
+		{f("Name")},
+	})
 	c.Assert(res.Headers, qt.DeepEquals, []string{"X-Token"})
 }
 
