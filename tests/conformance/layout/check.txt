@@ -4,4 +4,4 @@
 
 # The service answers in the words of the app's shared code, which is outside
 # its directory, in a directory whose name has a space.
-curl /hello/grace -f -s
+curl gateway://api/hello/grace -f -s

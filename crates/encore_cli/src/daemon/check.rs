@@ -12,22 +12,22 @@
 //! orchestration here consumes the run's output stream itself, relaying it to
 //! the client while it waits for readiness and executes the spec's commands.
 //!
-//! Readiness is the run's `RunGateways` event (gateways only start after the
-//! first successful parse, with all infrastructure up) plus a socket probe of
-//! the app port the default gateway is reached by name on — its port is
-//! reserved before it is advertised, but the server binds it asynchronously,
-//! so the event alone doesn't mean connections are accepted yet — and then
-//! every service of the check's service set up, and
-//! every database those use ([`run::RunControl::ready`]). A service or
-//! database that fails to start fails the check, naming it, before any command
-//! runs. Services outside the set still start on demand when the first
-//! request routes to them, exactly as in a run.
+//! Readiness is the run's `RunGateways` event (emitted after the first
+//! successful parse, with infrastructure, the app port, and all declared
+//! gateways wired up) plus a socket probe of the app port (when commands will
+//! run) — its port is reserved before it is advertised, but the server binds
+//! it asynchronously, so the event alone doesn't mean connections are accepted
+//! yet — and then every service of the check's service set up, and every
+//! database those use ([`run::RunControl::ready`]). A service or database that
+//! fails to start fails the check, naming it, before any command runs.
+//! Services outside the set still start on demand when the first request
+//! routes to them, exactly as in a run.
 //!
-//! The spec's commands go to the app's gateway. An app that declares none
-//! fails a check with commands as soon as the run says so; a spec-less check
-//! of it only waits for its services.
+//! Each spec command targets a named gateway (`gateway://<name>/...`) or a
+//! named service (`service://<name>/...`, bypassing any gateway). Unknown
+//! targets fail the check as soon as the app is parsed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::Stdio;
@@ -45,7 +45,7 @@ use encore_lib::settings::listen;
 use super::infra::InfraManager;
 use super::pb::{
     CheckMessage, CommandOutput, CurlCommand, RunMessage, SpecCommand, SpecCommandResult,
-    SpecComplete, check_message, run_message, spec_command,
+    SpecComplete, check_message, curl_command, run_message, spec_command,
 };
 use super::run;
 use super::workspace::Registry;
@@ -56,12 +56,7 @@ pub type CheckStream = Pin<Box<dyn Stream<Item = Result<CheckMessage, Status>> +
 /// How long to wait for the app to become ready when the request doesn't say.
 const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Why a check with commands fails on an app that declares no gateway.
-const NO_GATEWAY: &str = "the app has no gateway, and `encore check` sends its commands to one. \
-Add an `encore.gateway.json` such as `{ \"name\": \"api\" }` to the app, and expose the \
-endpoints the spec calls on it (`api.expose` in each service's `encore.service.json`)";
-
-/// The pause between readiness probes of the gateway's socket.
+/// The pause between readiness probes of the app port's socket.
 const PROBE_INTERVAL: Duration = Duration::from_millis(50);
 
 /// The inputs to a check, resolved by the handler from the request and the
@@ -165,6 +160,13 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
     // The spec's commands run as a process of the app that is no service's:
     // in the client's environment, over what the app root's `.env` files set.
     let curl_env = crate::daemon::with_dotenv(env.as_deref(), revision.dotenv());
+    let declared_services: BTreeSet<String> = revision
+        .meta()
+        .data
+        .resources
+        .as_ref()
+        .map(|r| r.services.keys().cloned().collect())
+        .unwrap_or_default();
 
     let (mut stream, control) = run::start(run::StartParams {
         infra,
@@ -197,8 +199,9 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
 
     let mut obs = RunObserver {
         tx: tx.clone(),
+        proxy_url: None,
         gateways_known: false,
-        gateway_url: None,
+        gateway_urls: BTreeMap::new(),
         exit_code: None,
     };
 
@@ -208,10 +211,10 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
     ))
     .await;
 
-    // Boot: parse the app (which brings up infrastructure and the gateways)
-    // while relaying its output. The parse is polled concurrently with the
-    // stream — the run's output channel is bounded, so awaiting the parse
-    // without draining could deadlock a chatty startup.
+    // Boot: parse the app (which brings up infrastructure, the app port, and
+    // any gateways) while relaying its output. The parse is polled concurrently
+    // with the stream — the run's output channel is bounded, so awaiting the
+    // parse without draining could deadlock a chatty startup.
     let deadline = tokio::time::Instant::now() + ready_timeout;
     let failure = {
         let parse = control.parse();
@@ -221,19 +224,22 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
             if obs.exit_code.is_some() {
                 break Some("the app failed to start (see the output above)".to_string());
             }
-            if obs.gateways_known && obs.gateway_url.is_none() {
-                // The app declares no gateway, so none will come up. The
-                // spec's commands go to a gateway: say so now rather than
-                // waiting out the timeout. A spec-less check sends nothing,
-                // so it only needs the services up.
+            if obs.gateways_known {
+                if let Some(err) =
+                    validate_targets(&commands, &obs.gateway_urls, &declared_services)
+                {
+                    break Some(err);
+                }
                 if commands.is_empty() {
                     break None;
                 }
-                break Some(NO_GATEWAY.to_string());
-            }
-            if let Some(url) = obs.gateway_url.clone() {
-                // The gateways are advertised; wait for the socket to accept.
-                match wait_for_socket(&url, deadline, &mut stream, &mut obs, &shutdown).await {
+                let Some(proxy_url) = obs.proxy_url.clone() else {
+                    break Some("the app port is not available".to_string());
+                };
+                // The app port and gateways are advertised; wait for the app
+                // port socket to accept connections.
+                match wait_for_socket(&proxy_url, deadline, &mut stream, &mut obs, &shutdown).await
+                {
                     SocketWait::Ready => break None,
                     SocketWait::Failed(err) => break Some(err),
                     SocketWait::ClientGone => {
@@ -314,9 +320,8 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
         shutdown_run(&control, &mut stream, &mut obs).await;
         return;
     }
-    // Empty only for a spec-less check of an app with no gateway, which runs
-    // no command.
-    let url = obs.gateway_url.clone().unwrap_or_default();
+    let proxy_url = obs.proxy_url.clone().unwrap_or_default();
+    let gateway_urls = obs.gateway_urls.clone();
     obs.status(format!("check: the app is ready ({})", services.describe()))
         .await;
 
@@ -325,11 +330,16 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
     let mut succeeded: i32 = 0;
     let mut error = String::new();
     for (i, cmd) in commands.iter().enumerate() {
-        // Validated by the handler; nothing else can reach here.
+        // Validated by the handler and `validate_targets`; nothing else can
+        // reach here.
         let Some(spec_command::Cmd::Curl(curl)) = &cmd.cmd else {
             continue;
         };
-        let curl_fut = run_curl(&url, curl, curl_env.as_ref());
+        let Some(url) = resolve_curl_url(curl, &gateway_urls, &proxy_url) else {
+            error = format!("command {}: could not resolve target URL", i + 1);
+            break;
+        };
+        let curl_fut = run_curl(&url, &curl.args, curl_env.as_ref());
         tokio::pin!(curl_fut);
         let result = loop {
             tokio::select! {
@@ -425,10 +435,10 @@ enum SocketWait {
     ClientGone,
 }
 
-/// Probes the gateway at `url` until it accepts a TCP connection, relaying the
+/// Probes the app port at `url` until it accepts a TCP connection, relaying the
 /// run's output the whole time. Accepting is the readiness signal proper: the
 /// port was reserved before the URL was advertised and nothing else may bind
-/// it, so a successful connect means the gateway is serving.
+/// it, so a successful connect means the app port is serving.
 async fn wait_for_socket(
     url: &str,
     deadline: tokio::time::Instant,
@@ -436,8 +446,6 @@ async fn wait_for_socket(
     obs: &mut RunObserver,
     shutdown: &CancellationToken,
 ) -> SocketWait {
-    // A gateway by its name on the app port is the app port's, which is on
-    // loopback.
     let addr = match localhost_name(url) {
         Some((_, port)) => format!("127.0.0.1:{port}"),
         None => url.strip_prefix("http://").unwrap_or(url).to_string(),
@@ -456,7 +464,7 @@ async fn wait_for_socket(
             },
             _ = tokio::time::sleep_until(deadline) => {
                 return SocketWait::Failed(format!(
-                    "timed out waiting for the gateway at {addr} to accept connections"
+                    "timed out waiting for the app port at {addr} to accept connections"
                 ));
             }
             _ = shutdown.cancelled() => {
@@ -512,16 +520,18 @@ async fn send_complete(
         .await;
 }
 
-/// Relays a run's output stream to the check's client, remembering the two
-/// events the orchestration turns on: the gateways coming up and the run
-/// ending.
+/// Relays a run's output stream to the check's client, remembering the events
+/// the orchestration turns on: the app port starting, the gateways coming up,
+/// and the run ending.
 struct RunObserver {
     tx: mpsc::Sender<Result<CheckMessage, Status>>,
+    /// The app port's base URL (`http://127.0.0.1:<port>`), once started.
+    proxy_url: Option<String>,
     /// Whether the run has said what gateways the app has (it does once,
     /// after the parse, with none for an app that declares none).
     gateways_known: bool,
-    /// The default gateway's base URL, once the gateways are up.
-    gateway_url: Option<String>,
+    /// Every running gateway's base URL, by name.
+    gateway_urls: BTreeMap<String, String>,
     /// The run's exit code, once it has ended.
     exit_code: Option<i32>,
 }
@@ -562,15 +572,14 @@ impl RunObserver {
                 };
                 self.send_output(Vec::new(), text.into_bytes()).await;
             }
+            Some(run_message::Msg::Started(started)) => {
+                if !started.proxy_url.is_empty() {
+                    self.proxy_url = Some(started.proxy_url);
+                }
+            }
             Some(run_message::Msg::Gateways(gw)) => {
-                // The URL the spec's commands target: the app's only gateway,
-                // else its first.
                 self.gateways_known = true;
-                self.gateway_url = gw
-                    .urls
-                    .get(&gw.default_gateway)
-                    .or_else(|| gw.urls.values().next())
-                    .cloned();
+                self.gateway_urls = gw.urls.into_iter().collect();
             }
             Some(run_message::Msg::Exit(exit)) => self.exit_code = Some(exit.code),
             // Service/infra state and request events drive the run TUI; a
@@ -602,8 +611,80 @@ impl RunObserver {
     }
 }
 
+/// Checks that every gateway and service named by `commands` exists in the
+/// parsed app, returning a human-readable error for the first unknown target.
+fn validate_targets(
+    commands: &[SpecCommand],
+    gateways: &BTreeMap<String, String>,
+    services: &BTreeSet<String>,
+) -> Option<String> {
+    for cmd in commands {
+        let Some(spec_command::Cmd::Curl(curl)) = &cmd.cmd else {
+            continue;
+        };
+        match &curl.target {
+            Some(curl_command::Target::Gateway(name)) => {
+                if !gateways.contains_key(name) {
+                    return Some(if gateways.is_empty() {
+                        format!(
+                            "gateway {name:?} not found: the app declares no gateways \
+                             (use service://<name>/... to call a service directly, or add an encore.gateway.json)"
+                        )
+                    } else {
+                        let available: Vec<&str> = gateways.keys().map(String::as_str).collect();
+                        format!(
+                            "gateway {name:?} not found (available: {})",
+                            available.join(", ")
+                        )
+                    });
+                }
+            }
+            Some(curl_command::Target::Service(name)) => {
+                if !services.contains(name) {
+                    return Some(if services.is_empty() {
+                        format!("service {name:?} not found: the app declares no services")
+                    } else {
+                        let available: Vec<&str> = services.iter().map(String::as_str).collect();
+                        format!(
+                            "service {name:?} not found (available: {})",
+                            available.join(", ")
+                        )
+                    });
+                }
+            }
+            None => {
+                return Some("curl command has no gateway or service target".to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Builds the full request URL for `curl` from its target, the running
+/// gateways, and the app port's base URL.
+fn resolve_curl_url(
+    curl: &CurlCommand,
+    gateways: &BTreeMap<String, String>,
+    proxy_url: &str,
+) -> Option<String> {
+    match curl.target.as_ref()? {
+        curl_command::Target::Gateway(name) => {
+            let base = gateways.get(name)?;
+            Some(format!("{base}{}", curl.path))
+        }
+        curl_command::Target::Service(name) => {
+            if proxy_url.is_empty() {
+                return None;
+            }
+            // Path-prefix routing on the app port reaches the service directly
+            // and wins over any gateway hosted by that service of the same name.
+            Some(format!("{proxy_url}/{name}{}", curl.path))
+        }
+    }
+}
+
 /// The host and port of `url` when it is a name on the app port
-/// (`http://api.localhost:4000` → `("api.localhost", 4000)`).
+/// (`http://api.localhost:4000/ping` → `("api.localhost", 4000)`).
 fn localhost_name(url: &str) -> Option<(&str, u16)> {
     let authority = url.strip_prefix("http://")?.split('/').next()?;
     let (host, port) = authority.rsplit_once(':')?;
@@ -612,7 +693,7 @@ fn localhost_name(url: &str) -> Option<(&str, u16)> {
         .and(port.parse().ok().map(|port| (host, port)))
 }
 
-/// Runs one curl command against the app and returns its stdout, stderr, and
+/// Runs one curl command against `url` and returns its stdout, stderr, and
 /// exit code (-1 when curl could not be run at all). `-s` silences the
 /// progress meter; the URL is appended after the user-supplied args so they
 /// cannot redirect the request with a positional URL of their own.
@@ -624,18 +705,18 @@ fn localhost_name(url: &str) -> Option<(&str, u16)> {
 /// curl fails itself ([`chooses_failure`]): `--no-fail` expects an error
 /// status, and `-f -s --retry 30` polls quietly until the endpoint answers.
 async fn run_curl(
-    base_url: &str,
-    curl: &CurlCommand,
+    url: &str,
+    args: &[String],
     env: Option<&BTreeMap<String, String>>,
 ) -> (Vec<u8>, Vec<u8>, i32) {
-    if chooses_failure(&curl.args) {
-        return run_curl_with(base_url, curl, None, env).await;
+    if chooses_failure(args) {
+        return run_curl_with(url, args, None, env).await;
     }
-    let out = run_curl_with(base_url, curl, Some("--fail-with-body"), env).await;
+    let out = run_curl_with(url, args, Some("--fail-with-body"), env).await;
     // A curl older than 7.76 has no `--fail-with-body`, and refuses it before
     // making the request: `--fail` fails it the same, without the body.
     if out.2 == 2 && String::from_utf8_lossy(&out.1).contains("--fail-with-body") {
-        return run_curl_with(base_url, curl, Some("--fail"), env).await;
+        return run_curl_with(url, args, Some("--fail"), env).await;
     }
     out
 }
@@ -643,8 +724,8 @@ async fn run_curl(
 /// Runs curl as [`run_curl`] says, passing it `fail`, how it fails on an
 /// error status, if any.
 async fn run_curl_with(
-    base_url: &str,
-    curl: &CurlCommand,
+    url: &str,
+    args: &[String],
     fail: Option<&str>,
     env: Option<&BTreeMap<String, String>>,
 ) -> (Vec<u8>, Vec<u8>, i32) {
@@ -654,7 +735,7 @@ async fn run_curl_with(
     // attempt of `--retry` that fails would print its error.
     cmd.arg(if fail.is_some() { "-sS" } else { "-s" });
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    cmd.args(with_null_device(&curl.args, null));
+    cmd.args(with_null_device(args, null));
     // The check's own options go after the args, right before the URL: curl's
     // options are per transfer, and the args may start another one (a config
     // file naming a URL and then `next`), which these must apply to.
@@ -663,10 +744,10 @@ async fn run_curl_with(
     }
     // A name on the app port is on loopback, whether or not the system
     // resolves `*.localhost` for curl.
-    if let Some((host, port)) = localhost_name(base_url) {
+    if let Some((host, port)) = localhost_name(url) {
         cmd.arg("--resolve").arg(format!("{host}:{port}:127.0.0.1"));
     }
-    cmd.arg(format!("{base_url}{}", curl.path))
+    cmd.arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -949,7 +1030,12 @@ fn short_option_with_argument(arg: &str) -> Option<(String, &str)> {
 
 /// The human-readable rendering of a curl command, framing its result.
 fn curl_display(curl: &CurlCommand) -> String {
-    let mut parts = vec!["curl".to_string(), curl.path.clone()];
+    let target = match &curl.target {
+        Some(curl_command::Target::Gateway(name)) => format!("gateway://{name}{}", curl.path),
+        Some(curl_command::Target::Service(name)) => format!("service://{name}{}", curl.path),
+        None => curl.path.clone(),
+    };
+    let mut parts = vec!["curl".to_string(), target];
     parts.extend(curl.args.iter().cloned());
     parts.join(" ")
 }
@@ -1072,12 +1158,10 @@ mod tests {
                 .fallback(|| async { (axum::http::StatusCode::NOT_FOUND, "missing") });
             axum::serve(listener, app).await.unwrap();
         });
-        let curl = |args: &[&str]| CurlCommand {
-            path: "/events/e1".to_string(),
-            args: args.iter().map(|a| a.to_string()).collect(),
-        };
+        let url = format!("{base_url}/events/e1");
+        let args = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
 
-        let (stdout, stderr, code) = run_curl(&base_url, &curl(&[]), None).await;
+        let (stdout, stderr, code) = run_curl(&url, &args(&[]), None).await;
         assert_eq!(code, 22);
         assert_eq!(String::from_utf8_lossy(&stdout), "missing");
         assert!(
@@ -1094,10 +1178,84 @@ mod tests {
             "0",
             "--retry-all-errors",
         ];
-        let (stdout, stderr, code) = run_curl(&base_url, &curl(&polling), None).await;
+        let (stdout, stderr, code) = run_curl(&url, &args(&polling), None).await;
         assert_eq!(code, 22);
         assert!(stdout.is_empty(), "{stdout:?}");
         assert!(stderr.is_empty(), "{:?}", String::from_utf8_lossy(&stderr));
+    }
+
+    #[test]
+    fn resolves_and_validates_gateway_and_service_targets() {
+        let gateways = BTreeMap::from([
+            ("api".to_string(), "http://api.localhost:4000".to_string()),
+            (
+                "admin".to_string(),
+                "http://admin.localhost:4000".to_string(),
+            ),
+        ]);
+        let services = BTreeSet::from(["users".to_string(), "billing".to_string()]);
+        let proxy_url = "http://127.0.0.1:4000";
+
+        let gw_cmd = CurlCommand {
+            path: "/users".into(),
+            args: vec![],
+            target: Some(curl_command::Target::Gateway("api".into())),
+        };
+        let svc_cmd = CurlCommand {
+            path: "/internal/health".into(),
+            args: vec!["-i".into()],
+            target: Some(curl_command::Target::Service("users".into())),
+        };
+        assert_eq!(
+            resolve_curl_url(&gw_cmd, &gateways, proxy_url).as_deref(),
+            Some("http://api.localhost:4000/users")
+        );
+        assert_eq!(
+            resolve_curl_url(&svc_cmd, &gateways, proxy_url).as_deref(),
+            Some("http://127.0.0.1:4000/users/internal/health")
+        );
+        assert_eq!(curl_display(&gw_cmd), "curl gateway://api/users");
+        assert_eq!(
+            curl_display(&svc_cmd),
+            "curl service://users/internal/health -i"
+        );
+
+        let wrap = |c: CurlCommand| SpecCommand {
+            cmd: Some(spec_command::Cmd::Curl(c)),
+        };
+        assert_eq!(
+            validate_targets(
+                &[wrap(gw_cmd.clone()), wrap(svc_cmd.clone())],
+                &gateways,
+                &services
+            ),
+            None
+        );
+
+        let bad_gw = wrap(CurlCommand {
+            path: "/".into(),
+            args: vec![],
+            target: Some(curl_command::Target::Gateway("missing".into())),
+        });
+        assert_eq!(
+            validate_targets(std::slice::from_ref(&bad_gw), &gateways, &services).as_deref(),
+            Some("gateway \"missing\" not found (available: admin, api)")
+        );
+        assert!(
+            validate_targets(&[bad_gw], &BTreeMap::new(), &services)
+                .unwrap()
+                .contains("the app declares no gateways")
+        );
+
+        let bad_svc = wrap(CurlCommand {
+            path: "/".into(),
+            args: vec![],
+            target: Some(curl_command::Target::Service("missing".into())),
+        });
+        assert_eq!(
+            validate_targets(&[bad_svc], &gateways, &services).as_deref(),
+            Some("service \"missing\" not found (available: billing, users)")
+        );
     }
 
     /// A check reads the app from its checkout's parse, and opens no session

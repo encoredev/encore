@@ -1,14 +1,14 @@
-=== [1/5] curl / -f -s ===
+=== [1/5] curl gateway://api/ -f -s ===
 Hello, Encore!
 --- exit: 0 ---
-=== [2/5] curl /users/grace -f -s -X POST ===
+=== [2/5] curl gateway://api/users/grace -f -s -X POST ===
 added grace
 --- exit: 0 ---
-=== [3/5] curl /files/x.txt -f -s -X PUT -d hello ===
+=== [3/5] curl gateway://api/files/x.txt -f -s -X PUT -d hello ===
 stored x.txt (5 bytes)
 --- exit: 0 ---
-=== [4/5] curl /files/x.txt -f -s ===
+=== [4/5] curl gateway://api/files/x.txt -f -s ===
 hello
 --- exit: 0 ---
-=== [5/5] curl /files/x.txt -f -s -X DELETE ===
+=== [5/5] curl gateway://api/files/x.txt -f -s -X DELETE ===
 --- exit: 0 ---

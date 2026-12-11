@@ -1,4 +1,4 @@
-=== [1/18] curl /users -f -s -i -X POST -H Content-Type: application/json -d {"name":"grace","email":"grace@example.com"} ===
+=== [1/18] curl gateway://api/users -f -s -i -X POST -H Content-Type: application/json -d {"name":"grace","email":"grace@example.com"} ===
 HTTP/1.1 201 Created
 X-Served-By: users
 Content-Type: application/json
@@ -12,7 +12,7 @@ access-control-expose-headers: *,content-language,x-request-id,x-correlation-id,
 
 {"created":"[time]","email":"grace@example.com","id":1,"name":"grace"}
 --- exit: 0 ---
-=== [2/18] curl /login -f -s -i -X POST ===
+=== [2/18] curl gateway://api/login -f -s -i -X POST ===
 HTTP/1.1 200 OK
 Set-Cookie: session=s3cr3t; Path=/; Max-Age=3600; HttpOnly
 X-Served-By: users
@@ -27,10 +27,10 @@ access-control-expose-headers: *,content-language,x-request-id,x-correlation-id,
 
 {"name":"grace"}
 --- exit: 0 ---
-=== [3/18] curl /files/docs/a/b.txt -f -s ===
+=== [3/18] curl gateway://api/files/docs/a/b.txt -f -s ===
 {"path":"docs/a/b.txt"}
 --- exit: 0 ---
-=== [4/18] curl /users/1 -f -s -i -H Accept-Language: sv ===
+=== [4/18] curl gateway://api/users/1 -f -s -i -H Accept-Language: sv ===
 HTTP/1.1 200 OK
 Content-Language: sv
 X-Served-By: users
@@ -45,25 +45,25 @@ access-control-expose-headers: *,content-language,x-request-id,x-correlation-id,
 
 {"greeting":"Hej, grace","user":{"created":"[time]","email":"grace@example.com","id":1,"name":"grace"}}
 --- exit: 0 ---
-=== [5/18] curl /users?q=grace -f -s ===
+=== [5/18] curl gateway://api/users?q=grace -f -s ===
 {"users":[{"created":"[time]","email":"grace@example.com","id":1,"name":"grace"}]}
 --- exit: 0 ---
-=== [6/18] curl /hook -f -s -X POST ===
+=== [6/18] curl gateway://api/hook -f -s -X POST ===
 hooked
 --- exit: 0 ---
-=== [7/18] curl /orders -f -s -X POST -H Content-Type: application/json -d {"item":"tea"} ===
+=== [7/18] curl gateway://api/orders -f -s -X POST -H Content-Type: application/json -d {"item":"tea"} ===
 {"id":1,"item":"tea"}
 --- exit: 0 ---
-=== [8/18] curl /orders -f -s ===
+=== [8/18] curl gateway://api/orders -f -s ===
 {"orders":[{"id":1,"item":"tea"}]}
 --- exit: 0 ---
-=== [9/18] curl /orders/customers -f -s ===
+=== [9/18] curl gateway://api/orders/customers -f -s ===
 {"customers":1}
 --- exit: 0 ---
-=== [10/18] curl /tags -f -s -X POST -H Content-Type: application/json -d {"meta":{"__proto__":{"admin":true},"constructor":1}} ===
+=== [10/18] curl gateway://api/tags -f -s -X POST -H Content-Type: application/json -d {"meta":{"__proto__":{"admin":true},"constructor":1}} ===
 {"admin":false,"keys":["__proto__","constructor"]}
 --- exit: 0 ---
-=== [11/18] curl /remember -f -s -i -X POST ===
+=== [11/18] curl gateway://api/remember -f -s -i -X POST ===
 HTTP/1.1 200 OK
 Set-Cookie: token=abc+/==
 Set-Cookie: seen=[time]
@@ -80,10 +80,10 @@ access-control-expose-headers: *,content-language,x-request-id,x-correlation-id,
 
 {}
 --- exit: 0 ---
-=== [12/18] curl /recall -f -s -b token=abc+/==; seen=[time]; note=a%20b%3Bc%25 ===
+=== [12/18] curl gateway://api/recall -f -s -b token=abc+/==; seen=[time]; note=a%20b%3Bc%25 ===
 {"note":"a b;c%","seen_as_set":true,"token":"abc+/=="}
 --- exit: 0 ---
-=== [13/18] curl /users -s -i -X POST -H Content-Type: application/json -d {"name":"","email":"ada@example.com"} --no-fail ===
+=== [13/18] curl gateway://api/users -s -i -X POST -H Content-Type: application/json -d {"name":"","email":"ada@example.com"} --no-fail ===
 HTTP/1.1 400 Bad Request
 Content-Type: application/json
 Date: [redacted]
@@ -96,7 +96,7 @@ access-control-expose-headers: *,content-language,x-request-id,x-correlation-id,
 
 {"code":"invalid_argument","details":null,"message":"the field `name`: must be at least 1 character long"}
 --- exit: 0 ---
-=== [14/18] curl /users -s -i -X POST -H Content-Type: application/json -d {"name": --no-fail ===
+=== [14/18] curl gateway://api/users -s -i -X POST -H Content-Type: application/json -d {"name": --no-fail ===
 HTTP/1.1 400 Bad Request
 Content-Type: application/json
 Date: [redacted]
@@ -109,7 +109,7 @@ access-control-expose-headers: *,content-language,x-request-id,x-correlation-id,
 
 {"code":"invalid_argument","details":null,"message":"the request body: is not valid JSON: EOF while parsing a value at line 1 column 8"}
 --- exit: 0 ---
-=== [15/18] curl /users -s -i -X POST -H Content-Type: application/json -d {"name":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","email":"ada@example.com"} --no-fail ===
+=== [15/18] curl gateway://api/users -s -i -X POST -H Content-Type: application/json -d {"name":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","email":"ada@example.com"} --no-fail ===
 HTTP/1.1 413 Payload Too Large
 Content-Type: application/json
 Date: [redacted]
@@ -122,7 +122,7 @@ access-control-expose-headers: *,content-language,x-request-id,x-correlation-id,
 
 {"code":"invalid_argument","details":null,"message":"the request body is larger than the endpoint's limit of 1024 bytes"}
 --- exit: 0 ---
-=== [16/18] curl /users/99 -s -i --no-fail ===
+=== [16/18] curl gateway://api/users/99 -s -i --no-fail ===
 HTTP/1.1 404 Not Found
 Content-Type: application/json
 Date: [redacted]
@@ -135,7 +135,7 @@ access-control-expose-headers: *,content-language,x-request-id,x-correlation-id,
 
 {"code":"not_found","details":null,"message":"no user 99"}
 --- exit: 0 ---
-=== [17/18] curl /sum -s -i --no-fail ===
+=== [17/18] curl gateway://api/sum -s -i --no-fail ===
 HTTP/1.1 400 Bad Request
 Content-Type: application/json
 Date: [redacted]
@@ -148,6 +148,6 @@ access-control-expose-headers: *,content-language,x-request-id,x-correlation-id,
 
 {"code":"invalid_argument","details":null,"message":"the endpoint is a stream: connect to it with a WebSocket"}
 --- exit: 0 ---
-=== [18/18] curl /orders/streams -f -s ===
+=== [18/18] curl gateway://api/orders/streams -f -s ===
 {"chat":["ada@go: hi","ada@go: bye"],"countdown":[3,2,1],"refused":"unauthenticated: a token is needed","sum":42}
 --- exit: 0 ---

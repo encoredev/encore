@@ -1,6 +1,6 @@
-=== [1/2] curl /settings -f -s ===
+=== [1/2] curl gateway://api/settings -f -s ===
 {"api_key":"s3cret","feature":{"enabled":true,"level":1},"greeting":"hello","max_items":30,"motto":null,"tags":["a","b"],"timeout_seconds":90}
 --- exit: 0 ---
-=== [2/2] curl /flags -f -s ===
+=== [2/2] curl gateway://api/flags -f -s ===
 {"new_checkout":true}
 --- exit: 0 ---

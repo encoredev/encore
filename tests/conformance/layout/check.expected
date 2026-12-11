@@ -1,3 +1,3 @@
-=== [1/1] curl /hello/grace -f -s ===
+=== [1/1] curl gateway://api/hello/grace -f -s ===
 {"message":"Hello, grace!"}
 --- exit: 0 ---

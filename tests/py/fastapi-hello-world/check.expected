@@ -1,12 +1,12 @@
-=== [1/4] curl / -f -s ===
+=== [1/4] curl gateway://api/ -f -s ===
 {"bucket":"uploads","message":"Hello, Encore!"}
 --- exit: 0 ---
-=== [2/4] curl /users/grace -f -s -X POST ===
+=== [2/4] curl gateway://api/users/grace -f -s -X POST ===
 {"added":"grace"}
 --- exit: 0 ---
-=== [3/4] curl /objects?name=x.txt&content_type=text/plain -f -s -X PUT -H Content-Type: application/octet-stream --data-binary hello ===
+=== [3/4] curl gateway://api/objects?name=x.txt&content_type=text/plain -f -s -X PUT -H Content-Type: application/octet-stream --data-binary hello ===
 {"cache_control":null,"content_disposition":null,"content_type":"text/plain","etag":"[redacted]","last_modified":"[time]","metadata":{},"name":"x.txt","retain_until":null,"size":5,"storage_class":"standard","version":"[redacted]"}
 --- exit: 0 ---
-=== [4/4] curl /objects/content?name=x.txt -f -s ===
+=== [4/4] curl gateway://api/objects/content?name=x.txt -f -s ===
 hello
 --- exit: 0 ---

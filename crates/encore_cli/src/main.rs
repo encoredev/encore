@@ -288,12 +288,15 @@ enum Commands {
     /// commands on a line are separated by ';'. Blank lines and lines starting
     /// with '#' are ignored.
     ///
-    ///   curl <path> [args...]    # path must start with '/'; the remaining
+    ///   curl <target> [args...]  # target is gateway://<name>/<path> or
+    ///                            # service://<name>/<path>, or /<path> when
+    ///                            # --gateway or --service is given; remaining
     ///                            # tokens are passed to curl verbatim.
     ///
-    /// Commands are sent to the app's gateway, so checking them needs one
-    /// (an encore.gateway.json) that exposes the endpoints they call. Without
-    /// a gateway, only an empty spec passes.
+    /// Use `gateway://<name>/...` to test exposed routes through a gateway
+    /// (including auth, CORS, and gateway middleware), or
+    /// `service://<name>/...` to call a service directly, bypassing any
+    /// gateway.
     ///
     /// A response with a status of 400 or above fails its command (curl
     /// --fail-with-body: exit 22, the body still shown). Pass --no-fail where
@@ -302,9 +305,10 @@ enum Commands {
     ///
     /// Examples:
     ///   encore check
-    ///   encore check 'curl /ping'
-    ///   encore check 'curl /ping; curl /hello/world -i'
-    ///   encore check 'curl /nope --no-fail -w "%{http_code}\n"'
+    ///   encore check 'curl gateway://api/ping'
+    ///   encore check 'curl gateway://api/ping; curl service://users/health -i'
+    ///   encore check --gateway api 'curl /ping; curl /hello/world -i'
+    ///   encore check --service users 'curl /nope --no-fail -w "%{http_code}\n"'
     ///   encore check < spec.txt
     ///
     /// Each result is framed by '=== [i/N] ... ===' lines on stdout; daemon
@@ -313,13 +317,19 @@ enum Commands {
     /// failed.
     #[command(verbatim_doc_comment)]
     Check {
-        /// The spec to run, e.g. 'curl /ping; curl /hello/world -i'. Omitted:
-        /// read from stdin when piped, else just verify the app boots.
+        /// The spec to run, e.g. 'curl gateway://api/ping; curl service://users/health -i'.
+        /// Omitted: read from stdin when piped, else just verify the app boots.
         spec: Option<String>,
         /// How long to wait (in seconds) for the app to become ready before
         /// giving up.
         #[arg(long, default_value_t = 60)]
         timeout: u32,
+        /// Route bare `/path` commands in the spec through this gateway.
+        #[arg(long, conflicts_with = "service")]
+        gateway: Option<String>,
+        /// Route bare `/path` commands in the spec directly to this service.
+        #[arg(long, conflicts_with = "gateway")]
+        service: Option<String>,
     },
     /// Migrate a backend to Encore with a coding agent
     ///
@@ -1763,9 +1773,14 @@ fn run_cli() -> anyhow::Result<()> {
         Commands::Migrate(args) => migrate::run(args),
         Commands::Dashboard => dashboard::run(),
         Commands::Mcp { command } => run_mcp(command),
-        Commands::Check { spec, timeout } => {
+        Commands::Check {
+            spec,
+            timeout,
+            gateway,
+            service,
+        } => {
             agent_hint::print("check");
-            let code = check::run(spec, timeout)?;
+            let code = check::run(spec, timeout, gateway, service)?;
             exit(code);
         }
         Commands::Build(BuildCommands::Infracfg(args)) => infra::run(args),

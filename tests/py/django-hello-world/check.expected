@@ -1,12 +1,12 @@
-=== [1/4] curl / -f -s ===
+=== [1/4] curl gateway://api/ -f -s ===
 {"bucket":"uploads","message":"Hello from Django!"}
 --- exit: 0 ---
-=== [2/4] curl /objects/x.txt -f -s -X PUT -H Content-Type: text/plain --data-binary hello ===
+=== [2/4] curl gateway://api/objects/x.txt -f -s -X PUT -H Content-Type: text/plain --data-binary hello ===
 {"cache_control":null,"content_disposition":null,"content_type":"text/plain","etag":"[redacted]","last_modified":"[time]","metadata":{},"name":"x.txt","retain_until":null,"size":5,"storage_class":"standard","version":"[redacted]"}
 --- exit: 0 ---
-=== [3/4] curl /objects/x.txt -f -s ===
+=== [3/4] curl gateway://api/objects/x.txt -f -s ===
 hello
 --- exit: 0 ---
-=== [4/4] curl /objects/?prefix=x -f -s ===
+=== [4/4] curl gateway://api/objects/?prefix=x -f -s ===
 {"objects":[{"etag":"[redacted]","is_prefix":false,"last_modified":"[time]","name":"x.txt","size":5}]}
 --- exit: 0 ---
