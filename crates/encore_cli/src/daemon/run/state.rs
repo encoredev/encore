@@ -4814,6 +4814,10 @@ async fn serve(
     run.out
         .status(format!("==> {}", State::Running.describe()))
         .await;
+    // The proxy first, since the gateways forward to it. Starting it before
+    // `RunStarted` ensures `proxy_addr` is bound to a concrete port even if
+    // the early bind of port 0 fell back to `start_proxy`.
+    *proxy_task = Some(run.start_proxy().await?);
     // The first structured event of a serving run: its identity and entry
     // point. A workspace that is open but not serving has not sent it.
     run.out
@@ -4821,22 +4825,27 @@ async fn serve(
             app: namespace::app_dir_name(&run.app_root),
             namespace: run.cluster_id.namespace.clone(),
             watch: run.watch,
-            // Port 0 means no port could be allocated up front; the proxy picks
-            // one when it starts, which is after this is sent.
-            proxy_url: match run.proxy_addr.port() {
-                0 => String::new(),
-                _ => run.app_base(),
-            },
+            proxy_url: run.app_base(),
             dashboard_url: run.dashboard_url.clone().unwrap_or_default(),
             service_idle_ms: run.idle.map_or(0, |idle| idle.as_millis() as u64),
             external_databases: run.external_databases(),
             external_topics: run.external_topics(),
         })
         .await;
+    // Unlike a gateway the app port routes to *every* service, exposed or
+    // not, so a non-loopback bind puts all of them on the network.
+    if listen::is_externally_reachable(run.proxy_addr) {
+        run.out
+            .error(format!(
+                "warning: the app port on {} is reachable from your network — \
+                 it serves every service, and local runs require no authentication",
+                run.proxy_addr
+            ))
+            .await;
+    }
 
-    // The proxy first, since the gateways forward to it. The database proxy
-    // routes app SQL connections, starting the backing database on demand.
-    *proxy_task = Some(run.start_proxy().await?);
+    // The database proxy routes app SQL connections, starting the backing
+    // database on demand.
     *db_proxy_task = Some(run.start_db_proxy().await?);
     // The ClickHouse proxy, which the services' ClickHouse config names.
     run.start_clickhouse_proxy().await?;
@@ -9930,17 +9939,6 @@ impl Run {
                 listener
             }
         };
-
-        // Unlike a gateway the app port routes to *every* service, exposed or
-        // not, so a non-loopback bind puts all of them on the network.
-        if listen::is_externally_reachable(addr) {
-            self.out
-                .error(format!(
-                    "warning: the app port on {addr} is reachable from your network — \
-                     it serves every service, and local runs require no authentication"
-                ))
-                .await;
-        }
 
         let resolver = Arc::new(ControllerResolver {
             ctrl: self.ctrl_self.clone(),
