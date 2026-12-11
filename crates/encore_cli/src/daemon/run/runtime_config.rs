@@ -1422,23 +1422,6 @@ pub(crate) fn declares_own_secret(meta: &metapb::Data, service: &str, name: &str
     })
 }
 
-/// Whether `name` (scoped to `service` when `Some`, else app-wide) is declared
-/// as an optional secret in `meta`.
-pub(crate) fn is_optional_secret(meta: &metapb::Data, service: Option<&str>, name: &str) -> bool {
-    use metapb::secret::Scope;
-    meta.resources.as_ref().is_some_and(|resources| {
-        resources.secrets.values().any(|secret| {
-            secret.optional
-                && secret.name == name
-                && match (service, &secret.scope) {
-                    (Some(svc), Some(Scope::Local(own))) => own.service == svc,
-                    (None, Some(Scope::Shared(_) | Scope::Global(_)) | None) => true,
-                    _ => false,
-                }
-        })
-    })
-}
-
 /// Whether the app declares `name` as a shared secret.
 fn declares_shared_secret(meta: &metapb::Data, name: &str) -> bool {
     use metapb::secret::Scope;

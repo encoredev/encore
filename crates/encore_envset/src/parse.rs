@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{CloudProvider, EnvType, Expr};
+use crate::{EnvType, Expr};
 
 /// A parse error in an envset expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,18 +159,13 @@ pub(crate) fn parse(input: &str) -> Result<Expr, ParseError> {
 struct Parser<'a> {
     lex: Lexer<'a>,
     cur: Token,
-    paren_depth: usize,
 }
 
 impl<'a> Parser<'a> {
     fn new(input: &'a str) -> Result<Self, ParseError> {
         let mut lex = Lexer::new(input);
         let cur = lex.next_token()?;
-        Ok(Self {
-            lex,
-            cur,
-            paren_depth: 0,
-        })
+        Ok(Self { lex, cur })
     }
 
     fn advance(&mut self) -> Result<Token, ParseError> {
@@ -199,9 +194,7 @@ impl<'a> Parser<'a> {
     fn parse_union(&mut self) -> Result<Expr, ParseError> {
         let first = self.parse_intersect()?;
         let mut items = Vec::new();
-        while self.cur.kind == TokenKind::Pipe
-            || (self.cur.kind == TokenKind::Comma && self.paren_depth == 0)
-        {
+        while self.cur.kind == TokenKind::Pipe || self.cur.kind == TokenKind::Comma {
             if items.is_empty() {
                 push_union(&mut items, first.clone());
             }
@@ -262,9 +255,7 @@ impl<'a> Parser<'a> {
             TokenKind::LParen => {
                 let open_pos = self.cur.pos;
                 self.advance()?;
-                self.paren_depth += 1;
                 let expr = self.parse_union()?;
-                self.paren_depth -= 1;
                 if self.cur.kind != TokenKind::RParen {
                     return Err(ParseError::new(
                         open_pos,
@@ -302,7 +293,6 @@ impl<'a> Parser<'a> {
     fn parse_func_call(&mut self, func: &str, func_pos: usize) -> Result<Expr, ParseError> {
         // Consume '('
         self.advance()?;
-        self.paren_depth += 1;
         let result = match func {
             "all" => {
                 self.expect_no_args(func)?;
@@ -321,29 +311,15 @@ impl<'a> Parser<'a> {
                 let ty = parse_env_type(&word, pos)?;
                 Ok(Expr::Type(ty))
             }),
-            "cloud" => self.parse_arg_list(func, func_pos, |p| {
-                let (word, pos) = p.expect_word_or_str("a cloud provider")?;
-                let provider = CloudProvider::parse(&word).ok_or_else(|| {
-                    ParseError::new(
-                        pos,
-                        format!(
-                            "unknown cloud provider {word:?}; expected one of: aws, gcp, azure, encore, local"
-                        ),
-                    )
-                })?;
-                Ok(Expr::Cloud(provider))
-            }),
-            "name" => self.parse_arg_list(func, func_pos, |p| p.parse_string_or_glob(true)),
-            "region" => self.parse_arg_list(func, func_pos, |p| p.parse_string_or_glob(false)),
+            "name" => self.parse_arg_list(func, func_pos, |p| p.parse_name_or_glob()),
             other => Err(ParseError::new(
                 func_pos,
                 format!(
                     "unknown environment selector `{other}(...)`; expected one of: \
-                     type(...), name(...), cloud(...), region(...), all(), none(), deployed()"
+                     type(...), name(...), all(), none(), deployed()"
                 ),
             )),
         };
-        self.paren_depth -= 1;
         let expr = result?;
         if self.cur.kind != TokenKind::RParen {
             return Err(ParseError::new(
@@ -412,12 +388,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Parses either `glob:"pattern"`, a quoted string, or a bare word.
-    fn parse_string_or_glob(&mut self, is_name: bool) -> Result<Expr, ParseError> {
-        let what = if is_name {
-            "an environment name"
-        } else {
-            "a region"
-        };
+    fn parse_name_or_glob(&mut self) -> Result<Expr, ParseError> {
         let tok = self.advance()?;
         match tok.kind {
             TokenKind::Word(word) if word == "glob" && self.cur.kind == TokenKind::Colon => {
@@ -426,25 +397,20 @@ impl<'a> Parser<'a> {
                 if pattern.is_empty() {
                     return Err(ParseError::new(pat_pos, "glob pattern cannot be empty"));
                 }
-                Ok(if is_name {
-                    Expr::NameGlob(pattern)
-                } else {
-                    Expr::RegionGlob(pattern)
-                })
+                Ok(Expr::NameGlob(pattern))
             }
             TokenKind::Word(s) | TokenKind::Str(s) => {
                 if s.is_empty() {
-                    return Err(ParseError::new(tok.pos, format!("{what} cannot be empty")));
+                    return Err(ParseError::new(
+                        tok.pos,
+                        "an environment name cannot be empty",
+                    ));
                 }
-                Ok(if is_name {
-                    Expr::Name(s)
-                } else {
-                    Expr::Region(s)
-                })
+                Ok(Expr::Name(s))
             }
             other => Err(ParseError::new(
                 tok.pos,
-                format!("expected {what}, found {}", describe(&other)),
+                format!("expected an environment name, found {}", describe(&other)),
             )),
         }
     }
@@ -475,12 +441,6 @@ fn parse_bare_keyword(word: &str, pos: usize) -> Result<Expr, ParseError> {
         "none" => return Ok(Expr::None),
         "deployed" => return Ok(deployed_expr()),
         _ => {}
-    }
-    if let Some(provider) = CloudProvider::parse(word) {
-        return Err(ParseError::new(
-            pos,
-            format!("unknown environment selector {word:?}; did you mean \"cloud({provider})\"?"),
-        ));
     }
     let hint = match word.to_ascii_lowercase().as_str() {
         "prod" => "; did you mean \"production\"?".to_string(),

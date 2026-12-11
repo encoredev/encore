@@ -1381,7 +1381,7 @@ pub fn filter_proto(source: &str) -> Option<metapb::PubSubFilter> {
 /// An environment set expression, as written, as the metadata has it: `None`
 /// if it does not parse, which the frontend has reported.
 pub fn envset_proto(source: &str) -> Option<metapb::EnvSet> {
-    use encore_envset::{CloudProvider, EnvSet, EnvType, Expr};
+    use encore_envset::{EnvSet, EnvType, Expr};
     use metapb::env_set as pb;
 
     fn expr(e: &Expr) -> pb::Expr {
@@ -1405,15 +1405,6 @@ pub fn envset_proto(source: &str) -> Option<metapb::EnvSet> {
             }),
             Expr::Name(n) => pb::expr::Expr::Name(n.clone()),
             Expr::NameGlob(g) => pb::expr::Expr::NameGlob(g.clone()),
-            Expr::Cloud(c) => pb::expr::Expr::Cloud(match c {
-                CloudProvider::Aws => pb::CloudProvider::Aws as i32,
-                CloudProvider::Gcp => pb::CloudProvider::Gcp as i32,
-                CloudProvider::Azure => pb::CloudProvider::Azure as i32,
-                CloudProvider::Encore => pb::CloudProvider::Encore as i32,
-                CloudProvider::Local => pb::CloudProvider::Local as i32,
-            }),
-            Expr::Region(r) => pb::expr::Expr::Region(r.clone()),
-            Expr::RegionGlob(g) => pb::expr::Expr::RegionGlob(g.clone()),
         };
         pb::Expr { expr: Some(kind) }
     }
@@ -1428,7 +1419,7 @@ pub fn envset_proto(source: &str) -> Option<metapb::EnvSet> {
 /// The environment set whose tree the metadata holds, as [`envset_proto`] made
 /// it: `None` if the tree is missing a part.
 pub fn envset_from_proto(env_set: &metapb::EnvSet) -> Option<encore_envset::EnvSet> {
-    use encore_envset::{CloudProvider, EnvSet, EnvType, Expr};
+    use encore_envset::{EnvSet, EnvType, Expr};
     use metapb::env_set as pb;
 
     fn expr(e: &pb::Expr) -> Option<Expr> {
@@ -1453,18 +1444,6 @@ pub fn envset_from_proto(env_set: &metapb::EnvSet) -> Option<encore_envset::EnvS
             }),
             pb::expr::Expr::Name(n) => Expr::Name(n.clone()),
             pb::expr::Expr::NameGlob(g) => Expr::NameGlob(g.clone()),
-            pb::expr::Expr::Cloud(c) => {
-                Expr::Cloud(match pb::CloudProvider::try_from(*c).ok()? {
-                    pb::CloudProvider::Aws => CloudProvider::Aws,
-                    pb::CloudProvider::Gcp => CloudProvider::Gcp,
-                    pb::CloudProvider::Azure => CloudProvider::Azure,
-                    pb::CloudProvider::Encore => CloudProvider::Encore,
-                    pb::CloudProvider::Local => CloudProvider::Local,
-                    pb::CloudProvider::Unspecified => return None,
-                })
-            }
-            pb::expr::Expr::Region(r) => Expr::Region(r.clone()),
-            pb::expr::Expr::RegionGlob(g) => Expr::RegionGlob(g.clone()),
         })
     }
 

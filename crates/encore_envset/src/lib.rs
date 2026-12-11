@@ -8,8 +8,6 @@
 //! - `type(production, development)` — same, using multi-arg predicate form
 //! - `production | name(staging)` — production environments plus the `staging` env
 //! - `deployed ~ preview` — all deployed cloud environments except previews
-//! - `production & cloud(aws)` — production environments hosted on AWS
-//! - `production & region(glob:"eu-*")` — production environments in EU regions
 //! - `all` / `none` — every environment / no environment
 //!
 //! # Operators
@@ -87,47 +85,6 @@ impl fmt::Display for EnvType {
     }
 }
 
-/// The cloud provider hosting an environment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum CloudProvider {
-    Aws,
-    Gcp,
-    Azure,
-    Encore,
-    Local,
-}
-
-impl CloudProvider {
-    /// Parses a cloud provider name (case-insensitive).
-    pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "aws" => Some(Self::Aws),
-            "gcp" => Some(Self::Gcp),
-            "azure" => Some(Self::Azure),
-            "encore" => Some(Self::Encore),
-            "local" => Some(Self::Local),
-            _ => None,
-        }
-    }
-
-    /// The canonical spelling of this cloud provider.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Aws => "aws",
-            Self::Gcp => "gcp",
-            Self::Azure => "azure",
-            Self::Encore => "encore",
-            Self::Local => "local",
-        }
-    }
-}
-
-impl fmt::Display for CloudProvider {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 /// A parsed environment set expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
@@ -140,9 +97,6 @@ pub enum Expr {
     Type(EnvType),
     Name(String),
     NameGlob(String),
-    Cloud(CloudProvider),
-    Region(String),
-    RegionGlob(String),
 }
 
 /// Properties of an environment to test against an [`EnvSet`].
@@ -152,10 +106,6 @@ pub struct EnvInfo<'a> {
     pub name: &'a str,
     /// The environment's type.
     pub env_type: EnvType,
-    /// The cloud provider hosting the environment, when known.
-    pub cloud: Option<CloudProvider>,
-    /// The cloud region hosting the environment, when known.
-    pub region: Option<&'a str>,
 }
 
 /// A parsed and validated environment set expression.
@@ -195,15 +145,75 @@ impl EnvSet {
         eval(&self.expr, env)
     }
 
-    /// Reports whether an abstract environment of type `env_type` (with no
-    /// specific name, cloud, or region) belongs to this set.
-    pub fn matches_type(&self, env_type: EnvType) -> bool {
-        self.matches(&EnvInfo {
-            name: "",
-            env_type,
-            cloud: None,
-            region: None,
-        })
+    /// Reports whether at least one environment of type `env_type` could match
+    /// this set when the environment's name is unknown.
+    ///
+    /// Evaluates the expression with Kleene three-valued logic so selectors
+    /// such as `name(staging)` are treated conservatively as potentially
+    /// matching rather than silently dropped.
+    pub fn may_match_type(&self, env_type: EnvType) -> bool {
+        eval_for_type(&self.expr, env_type) != Some(false)
+    }
+}
+
+/// Evaluates `expr` against an environment whose `env_type` is known while its
+/// name is unknown. Returns `Some(true)` if every environment of `env_type`
+/// matches, `Some(false)` if none can, and `None` if matching depends on the
+/// environment's name.
+fn eval_for_type(expr: &Expr, env_type: EnvType) -> Option<bool> {
+    match expr {
+        Expr::All => Some(true),
+        Expr::None => Some(false),
+        Expr::Type(t) => Some(*t == env_type),
+        Expr::Name(_) => None,
+        Expr::NameGlob(pattern) => {
+            if pattern.chars().all(|c| c == '*') {
+                Some(true)
+            } else {
+                None
+            }
+        }
+        Expr::Complement(inner) => eval_for_type(inner, env_type).map(|b| !b),
+        Expr::Diff(left, right) => and3(
+            eval_for_type(left, env_type),
+            eval_for_type(right, env_type).map(|b| !b),
+        ),
+        Expr::Union(items) => {
+            let mut result = Some(false);
+            for item in items {
+                result = or3(result, eval_for_type(item, env_type));
+                if result == Some(true) {
+                    return Some(true);
+                }
+            }
+            result
+        }
+        Expr::Intersect(items) => {
+            let mut result = Some(true);
+            for item in items {
+                result = and3(result, eval_for_type(item, env_type));
+                if result == Some(false) {
+                    return Some(false);
+                }
+            }
+            result
+        }
+    }
+}
+
+fn and3(a: Option<bool>, b: Option<bool>) -> Option<bool> {
+    match (a, b) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    }
+}
+
+fn or3(a: Option<bool>, b: Option<bool>) -> Option<bool> {
+    match (a, b) {
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (Some(false), Some(false)) => Some(false),
+        _ => None,
     }
 }
 
@@ -219,9 +229,6 @@ pub fn eval(expr: &Expr, env: &EnvInfo<'_>) -> bool {
         Expr::Type(t) => env.env_type == *t,
         Expr::Name(name) => env.name == name,
         Expr::NameGlob(pattern) => glob_match(pattern, env.name),
-        Expr::Cloud(provider) => env.cloud == Some(*provider),
-        Expr::Region(region) => env.region == Some(region.as_str()),
-        Expr::RegionGlob(pattern) => env.region.is_some_and(|r| glob_match(pattern, r)),
     }
 }
 
@@ -260,43 +267,33 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn env<'a>(
-        name: &'a str,
-        env_type: EnvType,
-        cloud: Option<CloudProvider>,
-        region: Option<&'a str>,
-    ) -> EnvInfo<'a> {
-        EnvInfo {
-            name,
-            env_type,
-            cloud,
-            region,
-        }
+    fn env(name: &str, env_type: EnvType) -> EnvInfo<'_> {
+        EnvInfo { name, env_type }
     }
 
     #[test]
     fn parses_bare_env_types_and_presets() {
         let prod = EnvSet::parse("production").unwrap();
         assert_eq!(prod.expr(), &Expr::Type(EnvType::Production));
-        assert!(prod.matches(&env("prod", EnvType::Production, None, None)));
-        assert!(!prod.matches(&env("production", EnvType::Development, None, None)));
+        assert!(prod.matches(&env("prod", EnvType::Production)));
+        assert!(!prod.matches(&env("production", EnvType::Development)));
 
         let deployed = EnvSet::parse("deployed").unwrap();
-        assert!(deployed.matches_type(EnvType::Production));
-        assert!(deployed.matches_type(EnvType::Development));
-        assert!(deployed.matches_type(EnvType::Preview));
-        assert!(!deployed.matches_type(EnvType::Local));
-        assert!(!deployed.matches_type(EnvType::Test));
+        assert!(deployed.may_match_type(EnvType::Production));
+        assert!(deployed.may_match_type(EnvType::Development));
+        assert!(deployed.may_match_type(EnvType::Preview));
+        assert!(!deployed.may_match_type(EnvType::Local));
+        assert!(!deployed.may_match_type(EnvType::Test));
 
         let all = EnvSet::parse("all").unwrap();
         for t in EnvType::ALL {
-            assert!(all.matches_type(t));
+            assert!(all.may_match_type(t));
         }
         assert_eq!(EnvSet::parse("all()").unwrap().expr(), &Expr::All);
 
         let none = EnvSet::parse("none").unwrap();
         for t in EnvType::ALL {
-            assert!(!none.matches_type(t));
+            assert!(!none.may_match_type(t));
         }
         assert_eq!(EnvSet::parse("none()").unwrap().expr(), &Expr::None);
     }
@@ -304,75 +301,60 @@ mod tests {
     #[test]
     fn parses_predicates_and_multi_arg_forms() {
         let s = EnvSet::parse("type(production, development)").unwrap();
-        assert!(s.matches_type(EnvType::Production));
-        assert!(s.matches_type(EnvType::Development));
-        assert!(!s.matches_type(EnvType::Preview));
+        assert!(s.may_match_type(EnvType::Production));
+        assert!(s.may_match_type(EnvType::Development));
+        assert!(!s.may_match_type(EnvType::Preview));
 
         let named = EnvSet::parse("production | name(staging, eu-prod)").unwrap();
-        assert!(named.matches(&env("main", EnvType::Production, None, None)));
-        assert!(named.matches(&env("staging", EnvType::Development, None, None)));
-        assert!(named.matches(&env("eu-prod", EnvType::Development, None, None)));
-        assert!(!named.matches(&env("dev", EnvType::Development, None, None)));
-
-        let cloud = EnvSet::parse("production & cloud(aws, gcp)").unwrap();
-        assert!(cloud.matches(&env(
-            "prod",
-            EnvType::Production,
-            Some(CloudProvider::Aws),
-            None
-        )));
-        assert!(cloud.matches(&env(
-            "prod",
-            EnvType::Production,
-            Some(CloudProvider::Gcp),
-            None
-        )));
-        assert!(!cloud.matches(&env(
-            "prod",
-            EnvType::Production,
-            Some(CloudProvider::Azure),
-            None
-        )));
-        assert!(!cloud.matches(&env("prod", EnvType::Production, None, None)));
-
-        let region = EnvSet::parse(r#"production & region(us-east-1, glob:"eu-*")"#).unwrap();
-        assert!(region.matches(&env("prod", EnvType::Production, None, Some("us-east-1"))));
-        assert!(region.matches(&env("prod", EnvType::Production, None, Some("eu-west-1"))));
-        assert!(!region.matches(&env("prod", EnvType::Production, None, Some("ap-south-1"))));
+        assert!(named.matches(&env("main", EnvType::Production)));
+        assert!(named.matches(&env("staging", EnvType::Development)));
+        assert!(named.matches(&env("eu-prod", EnvType::Development)));
+        assert!(!named.matches(&env("dev", EnvType::Development)));
     }
 
     #[test]
     fn parses_operators_and_precedence() {
         // Difference & complement
         let s = EnvSet::parse("deployed ~ preview").unwrap();
-        assert!(s.matches_type(EnvType::Production));
-        assert!(s.matches_type(EnvType::Development));
-        assert!(!s.matches_type(EnvType::Preview));
-        assert!(!s.matches_type(EnvType::Local));
+        assert!(s.may_match_type(EnvType::Production));
+        assert!(s.may_match_type(EnvType::Development));
+        assert!(!s.may_match_type(EnvType::Preview));
+        assert!(!s.may_match_type(EnvType::Local));
 
         // Complement
         let s = EnvSet::parse("~local & ~test").unwrap();
-        assert!(s.matches_type(EnvType::Production));
-        assert!(s.matches_type(EnvType::Development));
-        assert!(s.matches_type(EnvType::Preview));
-        assert!(!s.matches_type(EnvType::Local));
-        assert!(!s.matches_type(EnvType::Test));
+        assert!(s.may_match_type(EnvType::Production));
+        assert!(s.may_match_type(EnvType::Development));
+        assert!(s.may_match_type(EnvType::Preview));
+        assert!(!s.may_match_type(EnvType::Local));
+        assert!(!s.may_match_type(EnvType::Test));
 
         // Precedence: & binds tighter than |, ~ binds tighter than &
         let s = EnvSet::parse("production | development & ~name(sandbox)").unwrap();
-        assert!(s.matches(&env("sandbox", EnvType::Production, None, None)));
-        assert!(s.matches(&env("staging", EnvType::Development, None, None)));
-        assert!(!s.matches(&env("sandbox", EnvType::Development, None, None)));
+        assert!(s.matches(&env("sandbox", EnvType::Production)));
+        assert!(s.matches(&env("staging", EnvType::Development)));
+        assert!(!s.matches(&env("sandbox", EnvType::Development)));
 
-        // Comma as union at top level
+        // Comma as union at top level and inside grouped parentheses
         let s = EnvSet::parse("production, name(staging)").unwrap();
-        assert!(s.matches(&env("main", EnvType::Production, None, None)));
-        assert!(s.matches(&env("staging", EnvType::Development, None, None)));
+        assert!(s.matches(&env("main", EnvType::Production)));
+        assert!(s.matches(&env("staging", EnvType::Development)));
+
+        let s = EnvSet::parse("(production, development)").unwrap();
+        assert!(s.may_match_type(EnvType::Production));
+        assert!(s.may_match_type(EnvType::Development));
+        assert!(!s.may_match_type(EnvType::Preview));
+
+        let s = EnvSet::parse("deployed & (production, name(staging))").unwrap();
+        assert!(s.matches(&env("main", EnvType::Production)));
+        assert!(s.matches(&env("staging", EnvType::Development)));
+        assert!(!s.matches(&env("dev", EnvType::Development)));
+        assert!(!s.matches(&env("staging", EnvType::Local)));
 
         // Glob on env names
         let s = EnvSet::parse(r#"name(glob:"pr-*")"#).unwrap();
-        assert!(s.matches(&env("pr-123", EnvType::Preview, None, None)));
-        assert!(!s.matches(&env("staging", EnvType::Development, None, None)));
+        assert!(s.matches(&env("pr-123", EnvType::Preview)));
+        assert!(!s.matches(&env("staging", EnvType::Development)));
     }
 
     #[test]
@@ -392,16 +374,33 @@ mod tests {
         let err = EnvSet::parse("staging").unwrap_err().to_string();
         assert!(err.contains("name(staging)"), "{err}");
 
-        let err = EnvSet::parse("aws").unwrap_err().to_string();
-        assert!(err.contains("cloud(aws)"), "{err}");
-
         assert!(EnvSet::parse("type()").is_err());
         assert!(EnvSet::parse("name()").is_err());
-        assert!(EnvSet::parse("cloud(unknown)").is_err());
+        assert!(EnvSet::parse("cloud(aws)").is_err());
+        assert!(EnvSet::parse("region(us-east-1)").is_err());
         assert!(EnvSet::parse("all(production)").is_err());
         assert!(EnvSet::parse("production |").is_err());
         assert!(EnvSet::parse("(production").is_err());
         assert!(EnvSet::parse(r#"name(glob:"")"#).is_err());
+    }
+
+    #[test]
+    fn may_match_type_handles_unknown_name() {
+        // Named environments could have any type unless restricted by type(...).
+        let staging = EnvSet::parse("name(staging)").unwrap();
+        assert!(staging.may_match_type(EnvType::Production));
+        assert!(staging.may_match_type(EnvType::Development));
+        assert!(staging.may_match_type(EnvType::Preview));
+
+        let deployed_staging = EnvSet::parse("deployed & name(staging)").unwrap();
+        assert!(deployed_staging.may_match_type(EnvType::Production));
+        assert!(deployed_staging.may_match_type(EnvType::Development));
+        assert!(!deployed_staging.may_match_type(EnvType::Local));
+
+        // Negating a name still leaves other environments of the same type matching.
+        let prod_except_canary = EnvSet::parse("production ~ name(canary)").unwrap();
+        assert!(prod_except_canary.may_match_type(EnvType::Production));
+        assert!(!prod_except_canary.may_match_type(EnvType::Development));
     }
 
     #[test]

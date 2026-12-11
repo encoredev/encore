@@ -15,7 +15,7 @@
 use syn::spanned::Spanned;
 
 use crate::ir::{self, ErrorCode, Resource, ResourceKind, SecretScope, Tags};
-use crate::rs::parseutil::{TrackedCtors, iter_chained_constructor_refs, string_lit};
+use crate::rs::parseutil::{TrackedCtors, UseTable, iter_chained_constructor_refs, string_lit};
 
 use super::{Scope, Sink, TAG_OPTION, read_scope, read_tag};
 
@@ -94,7 +94,7 @@ pub(super) fn run_secrets(sink: &mut Sink) {
                         "`required_in` is set more than once".to_string(),
                         option.span,
                     )),
-                    ("required_in", [arg]) if optional => match envset_expr(arg) {
+                    ("required_in", [arg]) if optional => match envset_expr(arg, &r.uses) {
                         Ok(text) => match ir::check_envset(&text) {
                             Ok(()) => {
                                 required_in = Some(text);
@@ -163,27 +163,42 @@ pub(super) fn run_secrets(sink: &mut Sink) {
 /// Reads an environment set expression from a Rust argument: either a string
 /// literal (`"production"`) or one of `encore::env`'s predefined `EnvSet`
 /// constants (`env::PRODUCTION`, `env::DEVELOPMENT`, `env::PREVIEW`,
-/// `env::LOCAL`, `env::TEST`, `env::DEPLOYED`, `env::ALL`, `env::NONE`).
-fn envset_expr(expr: &syn::Expr) -> Result<String, String> {
+/// `env::LOCAL`, `env::TEST`, `env::DEPLOYED`, `env::ALL`, `env::NONE`),
+/// verified through `uses` to resolve to `encore::env`.
+fn envset_expr(expr: &syn::Expr, uses: &UseTable) -> Result<String, String> {
     if let Some(s) = string_lit(expr) {
         return Ok(s);
     }
     if let syn::Expr::Path(p) = expr
-        && let Some(ident) = p.path.segments.last().map(|s| s.ident.to_string())
+        && p.qself.is_none()
     {
-        let value = match ident.as_str() {
-            "PRODUCTION" => Some("production"),
-            "DEVELOPMENT" => Some("development"),
-            "PREVIEW" => Some("preview"),
-            "LOCAL" => Some("local"),
-            "TEST" => Some("test"),
-            "DEPLOYED" => Some("deployed"),
-            "ALL" => Some("all"),
-            "NONE" => Some("none"),
-            _ => None,
-        };
-        if let Some(v) = value {
-            return Ok(v.to_string());
+        let segs: Vec<String> = p
+            .path
+            .segments
+            .iter()
+            .map(|s| s.ident.to_string())
+            .collect();
+        let can_resolve =
+            p.path.leading_colon.is_none() || segs.first().map(String::as_str) == Some("encore");
+        if can_resolve {
+            for candidate in uses.resolve_value_path(&segs) {
+                if candidate.len() == 3 && candidate[0] == "encore" && candidate[1] == "env" {
+                    let value = match candidate[2].as_str() {
+                        "PRODUCTION" => Some("production"),
+                        "DEVELOPMENT" => Some("development"),
+                        "PREVIEW" => Some("preview"),
+                        "LOCAL" => Some("local"),
+                        "TEST" => Some("test"),
+                        "DEPLOYED" => Some("deployed"),
+                        "ALL" => Some("all"),
+                        "NONE" => Some("none"),
+                        _ => None,
+                    };
+                    if let Some(v) = value {
+                        return Ok(v.to_string());
+                    }
+                }
+            }
         }
     }
     Err(

@@ -51,7 +51,7 @@ __all__ = [
 #: An environment set expression selecting a subset of environments, parsed and
 #: validated statically by Encore at compile time (for example ``"production"``,
 #: ``"production | development"``, ``"production | name(staging)"``, or
-#: ``"production & cloud(aws)"``).
+#: ``"deployed ~ preview"``).
 EnvSet: TypeAlias = str
 
 

@@ -57,8 +57,7 @@ export type {
  *  "production | development"
  *  "production | name(staging)"
  *  "deployed ~ preview"
- *  "production & cloud(aws)"
- *  'production & region(glob:"eu-*")'
+ *  'name(glob:"pr-*")'
  */
 export type EnvSet = string;
 

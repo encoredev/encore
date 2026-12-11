@@ -1170,5 +1170,66 @@ mod tests {
             &UserSecrets::default(),
         );
         assert!(found.is_empty(), "{found:?}");
+
+        // Optional secrets with name selectors are not silently skipped.
+        let scoped_declared = Declared {
+            root: PathBuf::from("/app"),
+            declarations: vec![
+                SecretDecl {
+                    name: "ProdExceptCanary".into(),
+                    scope: SecretScope::Shared,
+                    service: None,
+                    path: "/app/secrets.rs".into(),
+                    line: 3,
+                    doc: None,
+                    optional: true,
+                    required_in: Some("production ~ name(canary)".into()),
+                },
+                SecretDecl {
+                    name: "StagingKey".into(),
+                    scope: SecretScope::Shared,
+                    service: None,
+                    path: "/app/secrets.rs".into(),
+                    line: 4,
+                    doc: None,
+                    optional: true,
+                    required_in: Some("deployed & name(staging)".into()),
+                },
+            ],
+            complete: true,
+        };
+        // Neither requires local, so unlinked user-only check has no gaps.
+        let found = missing(
+            &wanting(&[]),
+            &scoped_declared,
+            None,
+            &UserSecrets::default(),
+        );
+        assert!(found.is_empty(), "{found:?}");
+
+        // Cloud with nothing set: ProdExceptCanary needs type:production, StagingKey needs deployed types.
+        let found = missing(
+            &wanting(&[]),
+            &scoped_declared,
+            Some(&[]),
+            &UserSecrets::default(),
+        );
+        assert_eq!(
+            found,
+            vec![
+                (
+                    app_wide("ProdExceptCanary"),
+                    vec!["type:production".to_owned()]
+                ),
+                (
+                    app_wide("StagingKey"),
+                    vec![
+                        "type:production".to_owned(),
+                        "type:development".to_owned(),
+                        "type:preview".to_owned(),
+                    ]
+                ),
+            ]
+        );
     }
 }

@@ -1029,6 +1029,7 @@ impl<'db> Lowerer<'db> {
         self.sites.push(SecretSite {
             name: secret.to_string(),
             scope,
+            optional,
             path,
             range: at,
         });
