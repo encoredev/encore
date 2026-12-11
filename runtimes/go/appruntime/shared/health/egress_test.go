@@ -144,3 +144,42 @@ func TestEgressLogsWhileWaiting(t *testing.T) {
 		t.Fatalf("progress logs at %v ms, want %v; logs:\n%s", waited, want, logs.String())
 	}
 }
+
+// A check that stalls for several progress intervals logs once when it
+// resumes, not on every retry until it has caught up.
+func TestEgressLogsOnceAfterAStall(t *testing.T) {
+	var logs bytes.Buffer
+	c := NewEgressCheck([]string{"203.0.113.1:443"}, 60*time.Second, zerolog.New(&logs))
+	c.dial = func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("connection timed out")
+	}
+	now := time.Unix(0, 0)
+	c.now = func() time.Time { return now }
+	retries := 0
+	c.after = func(d time.Duration) <-chan time.Time {
+		retries++
+		if retries == 5 {
+			d = 40 * time.Second // the process was descheduled
+		}
+		now = now.Add(d)
+		ch := make(chan time.Time, 1)
+		ch <- now
+		return ch
+	}
+	c.Run(context.Background())
+
+	var waited []int64
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line is not JSON: %s", line)
+		}
+		if rec["egress_state"] == "pending" && rec["egress_attempts"].(float64) > 0 {
+			waited = append(waited, int64(rec["egress_waited_ms"].(float64)))
+		}
+	}
+	// 4s, then a 40s stall: 44s, then every 10s from there.
+	if want := []int64{44000, 54000}; fmt.Sprint(waited) != fmt.Sprint(want) {
+		t.Fatalf("progress logs at %v ms, want %v; logs:\n%s", waited, want, logs.String())
+	}
+}

@@ -218,7 +218,7 @@ impl EgressCheck {
                     "still waiting for egress: no target is reachable from this container yet, \
                      so it is not reporting ready and takes no requests",
                 );
-                next_progress_log += EGRESS_PROGRESS_LOG_INTERVAL;
+                next_progress_log = waited + EGRESS_PROGRESS_LOG_INTERVAL;
             }
             tokio::time::sleep(EGRESS_RETRY_INTERVAL).await;
         }

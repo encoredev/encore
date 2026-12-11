@@ -100,7 +100,7 @@ func (c *EgressCheck) run(ctx context.Context) {
 			c.log(egressPending, attempt, waited, err,
 				"egress: still waiting, no target is reachable from this container yet, "+
 					"so it is not reporting ready and takes no requests")
-			nextProgressLog += egressProgressLogEvery
+			nextProgressLog = waited + egressProgressLogEvery
 		}
 		select {
 		case <-ctx.Done():
