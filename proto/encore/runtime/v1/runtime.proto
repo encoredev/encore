@@ -97,6 +97,10 @@ message Deployment {
   // Worker runs where it is listed, and only there; its service need not be
   // hosted with it.
   repeated string hosted_workers = 16;
+
+  // Holds back the container's readiness until it can reach the network
+  // outside it. Absent: readiness does not wait on egress.
+  EgressReadiness egress_readiness = 17;
 }
 
 // A gateway program's gateway, in a container: the process of a service
@@ -409,6 +413,21 @@ message ServiceDiscovery {
     // "*", the catch-all.
     repeated string origins = 4;
   }
+}
+
+// EgressReadiness is a check, made once as a container starts, that it can
+// reach the network outside it: for a network whose egress works only some
+// time after an instance starts, such as Cloud Run's Direct VPC egress through
+// Cloud NAT. Healthz reports unavailable until a TCP connection to one of the
+// targets succeeds, or until give_up_after has passed since the container
+// started, whichever comes first, and then stops checking: an unreachable
+// target delays a container's readiness, and never prevents it.
+message EgressReadiness {
+  // The "host:port" addresses to connect to. One connecting is enough.
+  repeated string targets = 1;
+
+  // How long after the container starts to stop waiting and report ready.
+  google.protobuf.Duration give_up_after = 2;
 }
 
 // GracefulShutdown defines the graceful shutdown timings.

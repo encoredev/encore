@@ -111,6 +111,9 @@ pub struct ContainerGateway {
     identity: health::Identity,
     draining: Arc<AtomicBool>,
     workers: WorkerHealth,
+    /// The check of the container's egress, timed from when the gateway was
+    /// built, if the config asks for one. Serving runs it.
+    egress: Option<health::EgressCheck>,
     /// The requests both endpoints are serving.
     in_flight: TaskTracker,
     edge: EdgeTracer,
@@ -169,6 +172,7 @@ impl ContainerGateway {
             identity: health::Identity::from_config(cfg),
             draining: Arc::new(AtomicBool::new(false)),
             workers: WorkerHealth::default(),
+            egress: health::EgressCheck::from_config(cfg),
             in_flight: TaskTracker::new(),
             edge: EdgeTracer::noop(),
             push: Arc::new(encore_pubsub_push::Pusher::new()),
@@ -349,12 +353,20 @@ impl ContainerGateway {
         egress: Option<(String, Option<crate::HandedOver>)>,
         shutdown: watch::Receiver<bool>,
     ) -> Result<(), GatewayError> {
+        // Only healthz answers on the external listener reads the check, so
+        // it runs only with one.
+        if external.is_some()
+            && let Some(egress) = self.egress.clone()
+        {
+            tokio::spawn(egress.run());
+        }
         let external = external.map(|at| {
             let app = |behind_front| external::External {
                 tables: Arc::clone(&self.tables),
                 identity: self.identity,
                 draining: Arc::clone(&self.draining),
                 workers: self.workers.clone(),
+                egress: self.egress.clone(),
                 in_flight: self.in_flight.clone(),
                 edge: self.edge.clone(),
                 push: Arc::clone(&self.push),

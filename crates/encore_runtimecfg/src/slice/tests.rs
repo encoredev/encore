@@ -726,6 +726,25 @@ fn the_gateway_slice_keeps_its_gateways_routes_and_inbound_keys() {
 }
 
 #[test]
+fn the_gateway_slice_keeps_the_egress_check_its_healthz_waits_on() {
+    let check = pb::EgressReadiness {
+        targets: vec!["8.8.8.8:443".into()],
+        give_up_after: Some(prost_types::Duration {
+            seconds: 90,
+            nanos: 0,
+        }),
+    };
+    let mut original = injected();
+    original.deployment.as_mut().unwrap().egress_readiness = Some(check.clone());
+    let cfg = for_gateway(&original, &full_container());
+    assert_eq!(deployment(&cfg).egress_readiness, Some(check));
+    assert_eq!(
+        deployment(&for_gateway(&injected(), &full_container())).egress_readiness,
+        None
+    );
+}
+
+#[test]
 fn the_gateway_slice_names_the_services_beside_it_without_their_tuning() {
     let cfg = for_gateway(&injected(), &full_container());
     let hosted = &deployment(&cfg).hosted_services;

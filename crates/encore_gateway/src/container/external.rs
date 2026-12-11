@@ -164,6 +164,8 @@ pub(super) struct External {
     pub identity: health::Identity,
     pub draining: Arc<AtomicBool>,
     pub workers: health::WorkerHealth,
+    /// The check of the container's egress, if the config asks for one.
+    pub egress: Option<health::EgressCheck>,
     /// Holds every request until it has been logged, so stopping can wait
     /// for the requests in flight.
     pub in_flight: TaskTracker,
@@ -792,8 +794,14 @@ impl ProxyHttp for External {
 
         if ctx.path == HEALTHZ_PATH {
             let draining = self.draining.load(Ordering::SeqCst);
-            let (status, body) =
-                health::check(&self.identity, tables, &self.workers, draining).await;
+            let (status, body) = health::check(
+                &self.identity,
+                tables,
+                &self.workers,
+                self.egress.as_ref(),
+                draining,
+            )
+            .await;
             forward::respond_with(session, None, status, "application/json", &body, |_, _| {
                 Ok(())
             })

@@ -2094,6 +2094,10 @@ pub struct Deployment {
     /// hosted with it.
     #[prost(string, repeated, tag = "16")]
     pub hosted_workers: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Holds back the container's readiness until it can reach the network
+    /// outside it. Absent: readiness does not wait on egress.
+    #[prost(message, optional, tag = "17")]
+    pub egress_readiness: ::core::option::Option<EgressReadiness>,
 }
 /// A gateway program's gateway, in a container: the process of a service
 /// hosting a gateway, which serves it with the service's Middleware. Its code
@@ -2621,6 +2625,26 @@ pub mod service_discovery {
         #[prost(string, repeated, tag = "4")]
         pub origins: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     }
+}
+/// EgressReadiness is a check, made once as a container starts, that it can
+/// reach the network outside it: for a network whose egress works only some
+/// time after an instance starts, such as Cloud Run's Direct VPC egress through
+/// Cloud NAT. Healthz reports unavailable until a TCP connection to one of the
+/// targets succeeds, or until give_up_after has passed since the container
+/// started, whichever comes first, and then stops checking: an unreachable
+/// target delays a container's readiness, and never prevents it.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[serde(default, deny_unknown_fields)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EgressReadiness {
+    /// The "host:port" addresses to connect to. One connecting is enough.
+    #[prost(string, repeated, tag = "1")]
+    pub targets: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// How long after the container starts to stop waiting and report ready.
+    #[prost(message, optional, tag = "2")]
+    #[serde(deserialize_with = "crate::json::optional::duration")]
+    pub give_up_after: ::core::option::Option<::prost_types::Duration>,
 }
 /// GracefulShutdown defines the graceful shutdown timings.
 #[derive(serde::Deserialize)]

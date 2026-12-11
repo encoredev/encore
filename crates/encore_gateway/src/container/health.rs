@@ -8,11 +8,18 @@
 //! running for [`WORKER_MIN_UPTIME`]. A draining gateway reports unavailable,
 //! so load balancers stop sending traffic before the container goes away.
 //!
+//! Where the runtime config asks for it (`Deployment.egress_readiness`), the
+//! container is also not ready until it can reach the network outside it
+//! ([`EgressCheck`]): on a network whose egress works only some time after an
+//! instance starts, a request arriving before then would fail on its first
+//! outbound call.
+//!
 //! Every answer names the app, environment, deployment and revision, which
 //! the platform checks a rollout against and the toolbar detects the app and
 //! environment from.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -162,11 +169,118 @@ impl WorkerHealth {
     }
 }
 
+/// How long one attempt to connect to an egress target may take.
+const EGRESS_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long to wait between attempts to reach the egress targets.
+const EGRESS_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long to wait for egress when the runtime config sets no limit.
+const DEFAULT_EGRESS_GIVE_UP_AFTER: Duration = Duration::from_secs(90);
+
+const EGRESS_PENDING: u8 = 0;
+const EGRESS_REACHABLE: u8 = 1;
+const EGRESS_GAVE_UP: u8 = 2;
+
+/// Whether the container can reach the network outside it, as checked once
+/// as it starts (`Deployment.egress_readiness`): by connecting to one of the
+/// configured targets until one accepts, or until the configured time has
+/// passed since the container started. Either ends the check for good: it
+/// only ever holds back the container's readiness, and an outage of a target
+/// later on never makes a running container unhealthy, nor does an
+/// unreachable one keep a container from starting.
+#[derive(Clone, Debug)]
+pub struct EgressCheck {
+    targets: Arc<[String]>,
+    give_up_after: Duration,
+    started: Instant,
+    state: Arc<AtomicU8>,
+}
+
+impl EgressCheck {
+    /// The check `cfg` asks for, timed from now, if any. One with no targets
+    /// would never pass, and is none.
+    pub(super) fn from_config(cfg: &pb::RuntimeConfig) -> Option<Self> {
+        let readiness = cfg.deployment.as_ref()?.egress_readiness.as_ref()?;
+        if readiness.targets.is_empty() {
+            return None;
+        }
+        let give_up_after = readiness
+            .give_up_after
+            .and_then(|d| Duration::try_from(d).ok())
+            .unwrap_or(DEFAULT_EGRESS_GIVE_UP_AFTER);
+        Some(EgressCheck {
+            targets: readiness.targets.clone().into(),
+            give_up_after,
+            started: Instant::now(),
+            state: Arc::new(AtomicU8::new(EGRESS_PENDING)),
+        })
+    }
+
+    /// Checks until a target is reached or the time is up, and records which.
+    pub(super) async fn run(self) {
+        tracing::info!(targets = ?self.targets, "waiting for egress before reporting ready");
+        loop {
+            let mut attempts = tokio::task::JoinSet::new();
+            for target in self.targets.iter().cloned() {
+                attempts.spawn(async move {
+                    tokio::time::timeout(
+                        EGRESS_ATTEMPT_TIMEOUT,
+                        tokio::net::TcpStream::connect(target),
+                    )
+                    .await
+                });
+            }
+            let mut reached = false;
+            let mut last_error = None;
+            while let Some(attempt) = attempts.join_next().await {
+                match attempt {
+                    Ok(Ok(Ok(_))) => {
+                        reached = true;
+                        break;
+                    }
+                    Ok(Ok(Err(err))) => last_error = Some(err.to_string()),
+                    Ok(Err(_)) => last_error = Some("timed out".to_string()),
+                    Err(_) => {}
+                }
+            }
+            let waited = self.started.elapsed();
+            if reached {
+                self.state.store(EGRESS_REACHABLE, Ordering::Relaxed);
+                tracing::info!(waited_ms = waited.as_millis() as u64, "egress is reachable");
+                return;
+            }
+            if waited >= self.give_up_after {
+                self.state.store(EGRESS_GAVE_UP, Ordering::Relaxed);
+                tracing::warn!(
+                    targets = ?self.targets,
+                    waited_ms = waited.as_millis() as u64,
+                    error = last_error.unwrap_or_default(),
+                    "could not reach any egress target; reporting ready without egress"
+                );
+                return;
+            }
+            tokio::time::sleep(EGRESS_RETRY_INTERVAL).await;
+        }
+    }
+
+    /// Whether the check holds back the container's readiness still, and how
+    /// healthz names where it stands.
+    fn status(&self) -> (bool, &'static str) {
+        match self.state.load(Ordering::Relaxed) {
+            EGRESS_REACHABLE => (true, "reachable"),
+            EGRESS_GAVE_UP => (true, "gave_up"),
+            _ => (false, "pending"),
+        }
+    }
+}
+
 /// The status and JSON body healthz answers with.
 pub(super) async fn check(
     identity: &Identity,
     tables: &Tables,
     workers: &WorkerHealth,
+    egress: Option<&EgressCheck>,
     draining: bool,
 ) -> (u16, Vec<u8>) {
     let mut details = identity.details();
@@ -210,10 +324,17 @@ pub(super) async fn check(
     let workers = workers.up();
     let services_up = services.values().all(|up| *up);
     let workers_up = workers.values().all(|up| *up);
-    let healthy = services_up && workers_up;
+    let (egress_up, egress_status) = egress.map_or((true, None), |e| {
+        let (up, status) = e.status();
+        (up, Some(status))
+    });
+    let healthy = services_up && workers_up && egress_up;
     details.insert("services".to_string(), serde_json::json!(services));
     if !workers.is_empty() {
         details.insert("workers".to_string(), serde_json::json!(workers));
+    }
+    if let Some(status) = egress_status {
+        details.insert("egress".to_string(), Value::from(status));
     }
     let body = serde_json::json!({
         "code": if healthy { "ok" } else { "unavailable" },
@@ -221,6 +342,8 @@ pub(super) async fn check(
             "a service in this container is not accepting connections"
         } else if !workers_up {
             "a Worker in this container has not kept running"
+        } else if !egress_up {
+            "this container cannot reach the network outside it yet"
         } else {
             "every service in this container is up"
         },
@@ -240,8 +363,96 @@ mod tests {
     async fn healthz(workers: &WorkerHealth) -> (u16, Value) {
         let cfg = pb::RuntimeConfig::default();
         let (tables, _) = Tables::build(&cfg);
-        let (status, body) = check(&Identity::from_config(&cfg), &tables, workers, false).await;
+        let (status, body) =
+            check(&Identity::from_config(&cfg), &tables, workers, None, false).await;
         (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    /// A config asking for an egress check of `targets`, giving up after
+    /// `give_up_after`.
+    fn egress_config(targets: &[String], give_up_after: Duration) -> pb::RuntimeConfig {
+        pb::RuntimeConfig {
+            deployment: Some(pb::Deployment {
+                egress_readiness: Some(pb::EgressReadiness {
+                    targets: targets.to_vec(),
+                    give_up_after: Some(give_up_after.try_into().unwrap()),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// What healthz answers for a container with nothing but `egress`.
+    async fn healthz_egress(egress: &EgressCheck) -> (u16, Value) {
+        let cfg = pb::RuntimeConfig::default();
+        let (tables, _) = Tables::build(&cfg);
+        let workers = WorkerHealth::default();
+        let (status, body) = check(
+            &Identity::from_config(&cfg),
+            &tables,
+            &workers,
+            Some(egress),
+            false,
+        )
+        .await;
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    #[test]
+    fn no_egress_check_unless_configured_with_a_target() {
+        assert!(EgressCheck::from_config(&pb::RuntimeConfig::default()).is_none());
+        assert!(EgressCheck::from_config(&egress_config(&[], Duration::from_secs(1))).is_none());
+    }
+
+    #[tokio::test]
+    async fn egress_holds_back_readiness_until_a_target_accepts() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let reachable = listener.local_addr().unwrap().to_string();
+        // A port nothing listens on: refused, so the check moves on to the next.
+        let refused = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().to_string()
+        };
+        let egress = EgressCheck::from_config(&egress_config(
+            &[refused, reachable],
+            Duration::from_secs(60),
+        ))
+        .unwrap();
+
+        let (status, body) = healthz_egress(&egress).await;
+        assert_eq!(status, 503);
+        assert_eq!(body["details"]["egress"], "pending");
+        assert_eq!(
+            body["message"],
+            "this container cannot reach the network outside it yet"
+        );
+
+        egress.clone().run().await;
+        let (status, body) = healthz_egress(&egress).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["details"]["egress"], "reachable");
+        drop(listener);
+
+        // Latched: a target going away later does not make the container
+        // unhealthy.
+        let (status, _) = healthz_egress(&egress).await;
+        assert_eq!(status, 200);
+    }
+
+    #[tokio::test]
+    async fn egress_gives_up_and_reports_ready() {
+        let refused = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().to_string()
+        };
+        let egress =
+            EgressCheck::from_config(&egress_config(&[refused], Duration::from_millis(10)))
+                .unwrap();
+        egress.clone().run().await;
+        let (status, body) = healthz_egress(&egress).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["details"]["egress"], "gave_up");
     }
 
     #[tokio::test]
