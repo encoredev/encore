@@ -1275,6 +1275,7 @@ impl<'a> RuntimeConfigGenerator<'a> {
             reqctx_fields: self.reqctx_fields(),
             // Not read by a process: the run starts each Worker itself.
             hosted_workers: Vec::new(),
+            egress_readiness: None,
         }
     }
 
@@ -1378,6 +1379,7 @@ impl<'a> RuntimeConfigGenerator<'a> {
             reqctx_fields: self.reqctx_fields(),
             // Not read by a process: the run starts each Worker itself.
             hosted_workers: Vec::new(),
+            egress_readiness: None,
         }
     }
 }

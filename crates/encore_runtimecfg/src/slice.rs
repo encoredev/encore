@@ -682,6 +682,9 @@ pub fn for_gateway(injected: &pb::RuntimeConfig, addrs: &Addresses) -> pb::Runti
             }),
             deploy_id: injected_deployment.deploy_id,
             revision: injected_deployment.revision,
+            // Its healthz holds back the container's readiness until the
+            // container can reach the network outside it.
+            egress_readiness: injected_deployment.egress_readiness,
             ..Default::default()
         }),
         // The keys platform-signed requests are verified with: the gateway

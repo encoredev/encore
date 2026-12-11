@@ -1437,6 +1437,7 @@ pub fn map_infra_to_runtime(infra: InfraConfig) -> Result<RuntimeConfig, MapErro
             .map(|g| g.rid.clone())
             .collect(),
         hosted_workers: infra.hosted_workers.clone().unwrap_or_default(),
+        egress_readiness: None,
         hosted_services: infra
             .hosted_services
             .map(|services| {
