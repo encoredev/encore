@@ -126,6 +126,7 @@ impl Tools {
         let created = catalog::write(fetched, &app_root, &name, &dir, &sdk)
             .map_err(|err| format!("{err:#}"))?;
         let installed = setup::install(&created.dir, &sdk, install).await;
+        let go_module = setup::complete_go_module(&created.dir, &app_root, install).await;
         noted.created(&created, installed.as_ref());
 
         // The checkout's parse takes the new files in now, not once its
@@ -161,6 +162,7 @@ impl Tools {
         }
         out.push_str(&console::strip_ansi_codes(&setup::render(
             installed.as_ref(),
+            go_module.as_ref(),
             added.as_ref(),
             problem.as_deref(),
             shown,
@@ -267,7 +269,7 @@ pub(super) fn tools() -> Vec<Value> {
                     "name": { "type": "string", "description": "The new service's name: lowercase letters, digits and hyphens, e.g. \"billing\" or \"user-events\"." },
                     "template": { "type": "string", "description": "The template's id, e.g. \"typescript-stripe\"." },
                     "dir": { "type": "string", "description": "Where to create it, relative to the app root. Defaults to a directory named after the service." },
-                    "install": { "type": "boolean", "description": "Install dependencies automatically. Defaults to true; set to false to only show the install commands." }
+                    "install": { "type": "boolean", "description": "Install dependencies automatically. Defaults to true; set to false to skip it and show the install commands, where there are any." }
                 },
                 "required": ["name", "template"],
                 "additionalProperties": false

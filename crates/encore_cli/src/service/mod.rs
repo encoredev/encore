@@ -560,6 +560,16 @@ fn new(args: NewArgs, noted: &mut Noted) -> anyhow::Result<()> {
         };
         rt.block_on(setup::install(&created.dir, &sdk, !args.no_install))
     };
+    let go_module = {
+        let _spinner = (!args.no_install && created.dir.join("go.mod").is_file()).then(|| {
+            rt.block_on(async { crate::term::Spinner::start(setup::COMPLETING_GO_MODULE) })
+        });
+        rt.block_on(setup::complete_go_module(
+            &created.dir,
+            &app_root,
+            !args.no_install,
+        ))
+    };
     noted.created(&created, installed.as_ref());
 
     let after = {
@@ -589,6 +599,7 @@ fn new(args: NewArgs, noted: &mut Noted) -> anyhow::Result<()> {
                 "template": created.template,
                 "files": created.files,
                 "install": installed,
+                "go_module": go_module,
                 "adds": added,
                 "problem": problem,
             }))?
@@ -600,6 +611,7 @@ fn new(args: NewArgs, noted: &mut Noted) -> anyhow::Result<()> {
         "{}",
         setup::render(
             installed.as_ref(),
+            go_module.as_ref(),
             added.as_ref(),
             problem.as_deref(),
             &shown

@@ -9,9 +9,10 @@
 //! Encore's SDK, as the other languages' manifests are:
 //!
 //! - **A release's** SDK is published ([`SdkTarget::Released`]). A module
-//!   requiring an older version, or one never published (the `v2.0.0` the
-//!   service templates require until Encore v2.0.0 exists), is moved to this
-//!   release's: `go mod edit -require`, then `go mod tidy -e` to bring its
+//!   requiring an older version, such as the `v2.0.0` the service templates
+//!   require as a placeholder for this release's, or a newer one never
+//!   published, is moved to this release's: `go mod edit -require`, then
+//!   `go mod tidy -e` to bring its
 //!   other requirements and `go.sum` along. One requiring a newer,
 //!   published version is an error: upgrade Encore. A `replace` of the SDK
 //!   with a local directory, which a checkout or a bundle wrote, is dropped
@@ -1458,6 +1459,45 @@ mod tests {
             required_versions(&go_mod, INFRA_SDK_MODULE).is_empty(),
             "{go_mod}"
         );
+    }
+
+    /// A module just written from a service template, which requires the SDK
+    /// at the placeholder `v2.0.0` and has no `go.sum`, is moved to the
+    /// release and completed, so plain `go` commands work in it.
+    #[test]
+    fn a_template_module_is_completed_on_the_release() {
+        let Some(app) = OlderGo::new(
+            "package main\n\nimport _ \"sdk.encore.dev/v2/secrets\"\n\nfunc main() {}\n",
+            "1.21",
+        ) else {
+            return;
+        };
+        let orders = app.root.join("app/orders");
+        std::fs::write(
+            orders.join("go.mod"),
+            "module example.com/orders\n\ngo 1.21\n\nrequire sdk.encore.dev/v2 v2.0.0\n",
+        )
+        .unwrap();
+        let released = SdkTarget::Released {
+            version: "2.0.0-beta.14".into(),
+        };
+        complete(&orders, &app.root.join("app"), &released, Some(&app.env)).unwrap();
+        let go_mod = app.read("orders/go.mod");
+        assert_eq!(
+            required_versions(&go_mod, INFRA_SDK_MODULE),
+            ["v2.0.0-beta.14"],
+            "{go_mod}"
+        );
+        let go_sum = app.read("orders/go.sum");
+        assert!(
+            go_sum.contains("sdk.encore.dev/v2 v2.0.0-beta.14 h1:"),
+            "{go_sum}"
+        );
+        Go {
+            env: Some(&app.env),
+        }
+        .run(&orders, &["vet", "./..."])
+        .unwrap();
     }
 
     #[test]
