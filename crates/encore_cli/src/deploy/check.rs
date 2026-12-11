@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use clap::Args;
+use encore_appconfig::files::EnvType;
 use encore_lib::manifest::AppManifest;
 use encore_lib::paths::find_app_root;
 use encore_platform::PlatformError;
@@ -27,7 +28,9 @@ use serde::Serialize;
 use super::DeployError;
 use super::new::Format;
 use crate::daemon::build::GatewayUrls;
-use crate::daemon::build::check::{self as build_check, CheckParams, Report, render_report};
+use crate::daemon::build::check::{
+    self as build_check, CheckParams, ConfigTarget, Report, render_report,
+};
 use crate::session::Session;
 
 /// The arguments `encore deploy check` takes.
@@ -40,22 +43,36 @@ pub struct Check {
     /// Environment to check deployment readiness for
     ///
     /// Accepts an environment name or ID as shown in the Platform Dashboard.
+    /// When omitted, checks all non-deleted persistent environments plus
+    /// readiness for a new preview environment.
     #[arg(short, long, value_name = "NAME")]
-    pub env: String,
+    pub env: Option<String>,
 
     /// Skip checking `local` secrets required by platform tests during a deploy
     #[arg(long)]
     pub skip_tests: bool,
 
+    /// Print the report as JSON
+    #[arg(long, conflicts_with = "format")]
+    pub json: bool,
+
     /// Output format
-    #[arg(short, long, value_enum, default_value_t = Format::Text)]
-    pub format: Format,
+    #[arg(short, long, value_enum)]
+    pub format: Option<Format>,
+}
+
+impl Check {
+    /// Whether the caller requested JSON output via `--json` or `--format json`.
+    pub fn wants_json(&self) -> bool {
+        self.json || self.format == Some(Format::Json)
+    }
 }
 
 /// Platform operations needed by `encore deploy check`, abstracted for tests.
 trait Platform {
     fn app(&self, app: &str) -> Result<Option<App>, PlatformError>;
     fn env(&self, app: &str, env: &str) -> Result<CloudEnv, PlatformError>;
+    fn list_envs(&self, app: &str) -> Result<Vec<CloudEnv>, PlatformError>;
     fn envs(&self, app: &str) -> Result<Vec<String>, PlatformError>;
     fn secrets(&self, app: &str) -> Result<Vec<SecretKey>, PlatformError>;
 }
@@ -71,6 +88,11 @@ impl Platform for Session {
             .block_on(cloud_env::listed(&self.client, &self.token, app, env))
     }
 
+    fn list_envs(&self, app: &str) -> Result<Vec<CloudEnv>, PlatformError> {
+        self.runtime
+            .block_on(cloud_env::list(&self.client, &self.token, app))
+    }
+
     fn envs(&self, app: &str) -> Result<Vec<String>, PlatformError> {
         self.runtime
             .block_on(cloud_env::names(&self.client, &self.token, app))
@@ -82,13 +104,27 @@ impl Platform for Session {
     }
 }
 
-/// JSON output envelope for `encore deploy check --format json`.
+/// Which environment(s) were checked by [`evaluate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CheckedTargets {
+    Single {
+        env: String,
+        env_type: Option<String>,
+    },
+    All {
+        envs: Vec<String>,
+    },
+}
+
+/// JSON output envelope for `encore deploy check --json`.
 #[derive(Debug, Serialize)]
 struct JsonOutput {
-    app: String,
-    env: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    env: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     env_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    envs: Option<Vec<String>>,
     #[serde(flatten)]
     report: Report,
 }
@@ -114,9 +150,10 @@ fn execute(cwd: &Path, args: &Check) -> Result<i32, DeployError> {
     };
 
     let cloud = Session::connect::<DeployError>()?;
-    let color = args.format == Format::Text && crate::term::colors_enabled_stdout();
+    let wants_json = args.wants_json();
+    let color = !wants_json && crate::term::colors_enabled_stdout();
 
-    let (env_name, env_type_label, report) = evaluate(
+    let (targets, report) = evaluate(
         &app_root,
         local_app_id.as_deref(),
         &app_slug,
@@ -125,30 +162,39 @@ fn execute(cwd: &Path, args: &Check) -> Result<i32, DeployError> {
         color,
     )?;
 
-    match args.format {
-        Format::Json => {
-            let output = JsonOutput {
-                app: app_slug,
-                env: env_name,
-                env_type: env_type_label,
+    if wants_json {
+        let output = match targets {
+            CheckedTargets::Single { env, env_type } => JsonOutput {
+                env: Some(env),
+                env_type,
+                envs: None,
                 report: report.clone(),
-            };
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&output).expect("report serializes")
-            );
-        }
-        Format::Text => {
-            let subject = format!("deploy check ({app_slug}/{env_name})");
-            print!("{}", render_report(&report, &subject, color));
-        }
+            },
+            CheckedTargets::All { envs } => JsonOutput {
+                env: None,
+                env_type: None,
+                envs: Some(envs),
+                report: report.clone(),
+            },
+        };
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&output).expect("report serializes")
+        );
+    } else {
+        let subject = match targets {
+            CheckedTargets::Single { env, .. } => format!("deploy check ({env})"),
+            CheckedTargets::All { envs } => format!("deploy check ({})", envs.join(", ")),
+        };
+        print!("{}", render_report(&report, &subject, color));
     }
 
     Ok(if report.valid { 0 } else { 1 })
 }
 
 /// Evaluates all local build checks and Encore Platform checks for deploying
-/// `app_root` to `app_slug` / `args.env`.
+/// `app_root` to `app_slug` / `args.env` (or all non-deleted persistent envs
+/// plus a new preview environment when `args.env` is `None`).
 fn evaluate(
     app_root: &Path,
     local_app_id: Option<&str>,
@@ -156,63 +202,142 @@ fn evaluate(
     args: &Check,
     platform: &dyn Platform,
     color: bool,
-) -> Result<(String, Option<String>, Report), DeployError> {
-    // 1. Fetch app & target environment from Encore Platform.
+) -> Result<(CheckedTargets, Report), DeployError> {
+    // 1. Fetch app & target environment(s) from Encore Platform.
     let app = platform
         .app(app_slug)?
         .ok_or_else(|| DeployError::NoSuchApp {
             app: app_slug.to_owned(),
         })?;
 
-    let env = match platform.env(app_slug, &args.env) {
-        Ok(env) => env,
-        Err(err) if is_not_found(&err) => {
-            return Err(DeployError::NoSuchEnv {
-                app: app_slug.to_owned(),
-                env: args.env.clone(),
-                found: platform.envs(app_slug).unwrap_or_default(),
-            });
-        }
-        Err(err) => return Err(DeployError::Platform(err)),
-    };
-
     let mut report = Report::new();
 
-    // Check target environment state.
-    match env.state.as_str() {
-        "deleted" => report.error(
-            "platform",
-            format!("environment {:?} has been deleted", env.name),
-            None,
-            None,
-        ),
-        "paused" => report.warn(
-            "platform",
-            format!("environment {:?} is currently paused", env.name),
-            None,
-            None,
-        ),
-        _ => {}
-    }
+    let (target_envs, check_new_preview, targets, build_params) = match &args.env {
+        Some(requested_env) => {
+            let env = match platform.env(app_slug, requested_env) {
+                Ok(env) => env,
+                Err(err) if is_not_found(&err) => {
+                    return Err(DeployError::NoSuchEnv {
+                        app: app_slug.to_owned(),
+                        env: requested_env.clone(),
+                        found: platform.envs(app_slug).unwrap_or_default(),
+                    });
+                }
+                Err(err) => return Err(DeployError::Platform(err)),
+            };
 
-    let (config_env_type, secret_env_type) = map_platform_env_kind(&env.kind);
+            // Check target environment state.
+            match env.state.as_str() {
+                "deleted" => report.error(
+                    "platform",
+                    format!("environment {:?} has been deleted", env.name),
+                    None,
+                    None,
+                ),
+                "paused" => report.warn(
+                    "platform",
+                    format!("environment {:?} is currently paused", env.name),
+                    None,
+                    None,
+                ),
+                _ => {}
+            }
 
-    // 2. Run local `encore build check` parameterized for this target environment.
-    let build_outcome = build_check::evaluate(&CheckParams {
-        app_root: app_root.to_path_buf(),
-        env_type: config_env_type.map(str::to_string),
-        env_name: Some(env.name.clone()),
-        services: None,
-        platform: Some("linux/amd64".to_string()),
-        build_config: None,
-        group_by_base_image: true,
-        build_env: None,
-        gateway_urls: GatewayUrls {
-            template: None,
-            overrides: env.gateway_urls.clone(),
-        },
-        color,
-    });
+            let (config_env_type, _) = map_platform_env_kind(&env.kind);
+            let params = CheckParams {
+                app_root: app_root.to_path_buf(),
+                env_type: config_env_type.map(|t| t.as_str().to_string()),
+                env_name: Some(env.name.clone()),
+                config_targets: Vec::new(),
+                services: None,
+                platform: Some("linux/amd64".to_string()),
+                build_config: None,
+                group_by_base_image: true,
+                build_env: None,
+                gateway_urls: GatewayUrls {
+                    template: None,
+                    overrides: env.gateway_urls.clone(),
+                },
+                color,
+            };
+            let summary = CheckedTargets::Single {
+                env: env.name.clone(),
+                env_type: config_env_type.map(|t| t.as_str().to_string()),
+            };
+            (vec![env], false, summary, params)
+        }
+        None => {
+            let persistent: Vec<CloudEnv> = platform
+                .list_envs(app_slug)?
+                .into_iter()
+                .filter(|e| e.state != "deleted" && is_persistent_env(&e.kind))
+                .collect();
+
+            let mut config_targets = Vec::with_capacity(persistent.len() + 1);
+            let mut env_labels = Vec::with_capacity(persistent.len() + 1);
+
+            for env in &persistent {
+                if env.state == "paused" {
+                    report.warn(
+                        "platform",
+                        format!("environment {:?} is currently paused", env.name),
+                        None,
+                        None,
+                    );
+                }
+                let gw_urls = GatewayUrls {
+                    template: None,
+                    overrides: env.gateway_urls.clone(),
+                };
+                if let Err(err) = gw_urls.check() {
+                    report.error(
+                        "frontend",
+                        format!("environment {:?}: {err}", env.name),
+                        None,
+                        None,
+                    );
+                }
+                if let (Some(et), _) = map_platform_env_kind(&env.kind) {
+                    config_targets.push(ConfigTarget {
+                        label: env.name.clone(),
+                        env_type: et,
+                        env_name: env.name.clone(),
+                    });
+                }
+                env_labels.push(env.name.clone());
+            }
+
+            // Always include a synthetic check for a brand-new preview
+            // environment (type `preview`, no `@<name>` overlay).
+            config_targets.push(ConfigTarget {
+                label: "preview".to_string(),
+                env_type: EnvType::Preview,
+                env_name: String::new(),
+            });
+            if !env_labels.iter().any(|name| name == "preview") {
+                env_labels.push("preview".to_string());
+            }
+
+            let params = CheckParams {
+                app_root: app_root.to_path_buf(),
+                env_type: None,
+                env_name: None,
+                config_targets,
+                services: None,
+                platform: Some("linux/amd64".to_string()),
+                build_config: None,
+                group_by_base_image: true,
+                build_env: None,
+                gateway_urls: GatewayUrls::default(),
+                color,
+            };
+            let summary = CheckedTargets::All { envs: env_labels };
+            (persistent, true, summary, params)
+        }
+    };
+
+    // 2. Run local `encore build check` once, parameterized for all target env(s).
+    let build_outcome = build_check::evaluate(&build_params);
     report.extend(build_outcome.report);
 
     // 3. Verify `app_root_relpath` matches this git checkout (only when checking
@@ -223,14 +348,14 @@ fn evaluate(
         check_app_root_relpath(app_root, repo, &app.app_root_relpath, &mut report);
     }
 
-    // 4. Verify cloud secrets coverage for the target environment (and `local`
-    //    for platform tests unless `--skip-tests`).
+    // 4. Verify cloud secrets coverage for the target environment(s) (and
+    //    `local` for platform tests unless `--skip-tests`).
     let cloud_secrets = platform.secrets(app_slug)?;
     check_secrets_coverage(
         &build_outcome.parsed,
         &cloud_secrets,
-        &env,
-        secret_env_type,
+        &target_envs,
+        check_new_preview,
         args.skip_tests,
         &mut report,
     );
@@ -240,7 +365,8 @@ fn evaluate(
         check_git_dirty(repo, &mut report);
     }
 
-    Ok((env.name, config_env_type.map(str::to_string), report))
+    report.sort();
+    Ok((targets, report))
 }
 
 fn is_not_found(err: &PlatformError) -> bool {
@@ -249,13 +375,24 @@ fn is_not_found(err: &PlatformError) -> bool {
         || (err.code() == Some("validation") && err.invalid_field() == Some("env"))
 }
 
+/// Whether `kind` represents a persistent environment (`production` or
+/// `persistent`/`development`), as opposed to an ephemeral PR preview.
+fn is_persistent_env(kind: &str) -> bool {
+    matches!(
+        kind.trim().to_ascii_lowercase().as_str(),
+        "production" | "persistent" | "development"
+    )
+}
+
 /// Maps the platform's environment `type` (`production`, `persistent`,
 /// `ephemeral`) to `(config env-type, secret env-type)`.
-fn map_platform_env_kind(kind: &str) -> (Option<&'static str>, Option<SecretEnvType>) {
+fn map_platform_env_kind(kind: &str) -> (Option<EnvType>, Option<SecretEnvType>) {
     match kind.trim().to_ascii_lowercase().as_str() {
-        "production" => (Some("production"), Some(SecretEnvType::Production)),
-        "persistent" | "development" => (Some("development"), Some(SecretEnvType::Development)),
-        "ephemeral" | "preview" => (Some("preview"), Some(SecretEnvType::Preview)),
+        "production" => (Some(EnvType::Production), Some(SecretEnvType::Production)),
+        "persistent" | "development" => {
+            (Some(EnvType::Development), Some(SecretEnvType::Development))
+        }
+        "ephemeral" | "preview" => (Some(EnvType::Preview), Some(SecretEnvType::Preview)),
         _ => (None, None),
     }
 }
@@ -304,12 +441,14 @@ fn normalize_relpath(raw: &str) -> String {
 }
 
 /// Checks whether every secret required by the app has a live value on Encore
-/// Platform covering `env`.
+/// Platform covering each target environment (and a new preview environment
+/// when `check_new_preview` is set, plus `local` for platform tests unless
+/// `skip_tests` is set).
 fn check_secrets_coverage(
     parsed: &build_check::ParsedSummary,
     cloud: &[SecretKey],
-    env: &CloudEnv,
-    env_type: Option<SecretEnvType>,
+    target_envs: &[CloudEnv],
+    check_new_preview: bool,
     skip_tests: bool,
     report: &mut Report,
 ) {
@@ -328,28 +467,45 @@ fn check_secrets_coverage(
         let key = cloud_secrets::key(service.as_deref(), name);
         let found = by_key.get(key.as_str()).copied();
 
-        let covered_for_env = found.is_some_and(|sk| covers_env(sk, env, env_type));
-        if !covered_for_env {
-            let hint = match env_type {
-                Some(t) => format!(
-                    "run `encore secret set --env {} {key}` or `encore secret set --type {} {key}`",
-                    env.name,
-                    t.as_str()
-                ),
-                None => format!("run `encore secret set --env {} {key}`", env.name),
-            };
-            let env_desc = match env_type {
-                Some(t) => format!("{:?} ({})", env.name, t.as_str()),
-                None => format!("{:?}", env.name),
-            };
-            report.error(
-                "secrets",
-                format!(
-                    "secret {key:?} has no value for environment {env_desc} on Encore Platform"
-                ),
-                None,
-                Some(hint),
-            );
+        for env in target_envs {
+            let (_, env_type) = map_platform_env_kind(&env.kind);
+            let covered_for_env = found.is_some_and(|sk| covers_env(sk, env, env_type));
+            if !covered_for_env {
+                let hint = match env_type {
+                    Some(t) => format!(
+                        "run `encore secret set --env {} {key}` or `encore secret set --type {} {key}`",
+                        env.name,
+                        t.as_str()
+                    ),
+                    None => format!("run `encore secret set --env {} {key}`", env.name),
+                };
+                let env_desc = match env_type {
+                    Some(t) => format!("{:?} ({})", env.name, t.as_str()),
+                    None => format!("{:?}", env.name),
+                };
+                report.error(
+                    "secrets",
+                    format!(
+                        "secret {key:?} has no value for environment {env_desc} on Encore Platform"
+                    ),
+                    None,
+                    Some(hint),
+                );
+            }
+        }
+
+        if check_new_preview {
+            let covered_for_preview = found.is_some_and(|sk| sk.covers(SecretEnvType::Preview));
+            if !covered_for_preview {
+                report.error(
+                    "secrets",
+                    format!(
+                        "secret {key:?} has no value for new preview environments on Encore Platform"
+                    ),
+                    None,
+                    Some(format!("run `encore secret set --type preview {key}`")),
+                );
+            }
         }
 
         if !skip_tests {
@@ -417,6 +573,7 @@ mod tests {
     struct FakePlatform {
         app: Option<App>,
         env: std::cell::RefCell<Option<Result<CloudEnv, PlatformError>>>,
+        listed_envs: Vec<CloudEnv>,
         env_names: Vec<String>,
         secrets: Vec<SecretKey>,
     }
@@ -428,6 +585,10 @@ mod tests {
 
         fn env(&self, _app: &str, _env: &str) -> Result<CloudEnv, PlatformError> {
             self.env.borrow_mut().take().expect("fake env called once")
+        }
+
+        fn list_envs(&self, _app: &str) -> Result<Vec<CloudEnv>, PlatformError> {
+            Ok(self.listed_envs.clone())
         }
 
         fn envs(&self, _app: &str) -> Result<Vec<String>, PlatformError> {
@@ -506,6 +667,7 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
                 ..Default::default()
             }),
             env: std::cell::RefCell::new(Some(Ok(prod_env()))),
+            listed_envs: vec![],
             env_names: vec!["production".to_string()],
             secrets: vec![
                 make_secret(
@@ -535,11 +697,12 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
 
         let args = Check {
             app: None,
-            env: "production".to_string(),
+            env: Some("production".to_string()),
             skip_tests: false,
-            format: Format::Text,
+            json: false,
+            format: None,
         };
-        let (env_name, env_type, report) = evaluate(
+        let (targets, report) = evaluate(
             dir.path(),
             Some("shop-1234"),
             "shop-1234",
@@ -548,10 +711,27 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
             false,
         )
         .unwrap();
-        assert_eq!(env_name, "production");
-        assert_eq!(env_type.as_deref(), Some("production"));
+        assert_eq!(
+            targets,
+            CheckedTargets::Single {
+                env: "production".to_string(),
+                env_type: Some("production".to_string()),
+            }
+        );
         assert!(report.valid, "findings: {:?}", report.findings);
         assert_eq!(report.warnings, 0, "findings: {:?}", report.findings);
+
+        // JSON envelope must omit `app`.
+        let json = serde_json::to_value(JsonOutput {
+            env: Some("production".to_string()),
+            env_type: Some("production".to_string()),
+            envs: None,
+            report,
+        })
+        .unwrap();
+        assert!(json.get("app").is_none(), "unexpected `app` key: {json}");
+        assert_eq!(json["env"], "production");
+        assert_eq!(json["env_type"], "production");
     }
 
     #[test]
@@ -566,17 +746,19 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
                 ..Default::default()
             }),
             env: std::cell::RefCell::new(Some(Ok(prod_env()))),
+            listed_envs: vec![],
             env_names: vec!["production".to_string()],
             secrets: vec![],
         };
 
         let args = Check {
             app: None,
-            env: "production".to_string(),
+            env: Some("production".to_string()),
             skip_tests: false,
-            format: Format::Text,
+            json: false,
+            format: None,
         };
-        let (_, _, report) = evaluate(
+        let (_, report) = evaluate(
             dir.path(),
             Some("shop-1234"),
             "shop-1234",
@@ -629,6 +811,7 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
                 ..Default::default()
             }),
             env: std::cell::RefCell::new(Some(Ok(prod_env()))),
+            listed_envs: vec![],
             env_names: vec!["production".to_string()],
             secrets: vec![
                 make_secret(
@@ -654,11 +837,12 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
 
         let args = Check {
             app: None,
-            env: "production".to_string(),
+            env: Some("production".to_string()),
             skip_tests: true,
-            format: Format::Text,
+            json: false,
+            format: None,
         };
-        let (_, _, report) = evaluate(
+        let (_, report) = evaluate(
             dir.path(),
             Some("shop-1234"),
             "shop-1234",
@@ -669,6 +853,155 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
         .unwrap();
         assert!(report.valid, "findings: {:?}", report.findings);
         assert_eq!(report.warnings, 0, "findings: {:?}", report.findings);
+    }
+
+    #[test]
+    fn checks_all_non_deleted_persistent_envs_plus_new_preview_when_env_omitted() {
+        let dir = tempfile::tempdir().unwrap();
+        make_go_app_with_secret(dir.path(), "shop-1234");
+
+        let staging_env = CloudEnv {
+            id: "env_stg".to_string(),
+            name: "staging".to_string(),
+            kind: "persistent".to_string(),
+            cloud: "gcp".to_string(),
+            state: "paused".to_string(),
+            route: String::new(),
+            static_frontends: Vec::new(),
+            gateway_urls: BTreeMap::new(),
+        };
+        let deleted_env = CloudEnv {
+            id: "env_old".to_string(),
+            name: "old-staging".to_string(),
+            kind: "persistent".to_string(),
+            cloud: "gcp".to_string(),
+            state: "deleted".to_string(),
+            route: String::new(),
+            static_frontends: Vec::new(),
+            gateway_urls: BTreeMap::new(),
+        };
+        let existing_preview_env = CloudEnv {
+            id: "env_pr42".to_string(),
+            name: "pr-42".to_string(),
+            kind: "ephemeral".to_string(),
+            cloud: "encore".to_string(),
+            state: "paused".to_string(),
+            route: String::new(),
+            static_frontends: Vec::new(),
+            gateway_urls: BTreeMap::new(),
+        };
+
+        let platform = FakePlatform {
+            app: Some(App {
+                slug: "shop-1234".to_string(),
+                app_root_relpath: ".".to_string(),
+                ..Default::default()
+            }),
+            env: std::cell::RefCell::new(None),
+            listed_envs: vec![prod_env(), staging_env, deleted_env, existing_preview_env],
+            env_names: vec![],
+            // Cover production, development, and local — but NOT preview, and
+            // attach a specific-env selector for `pr-42` to confirm the
+            // synthetic preview check requires `--type preview` (not an
+            // existing preview env selector).
+            secrets: vec![
+                make_secret(
+                    "billing.StripeKey",
+                    vec![
+                        Selector::EnvType {
+                            kind: "production".to_string(),
+                        },
+                        Selector::EnvType {
+                            kind: "development".to_string(),
+                        },
+                        Selector::EnvType {
+                            kind: "local".to_string(),
+                        },
+                        Selector::SpecificEnv {
+                            env: EnvRef {
+                                id: "env_pr42".to_string(),
+                                name: "pr-42".to_string(),
+                            },
+                        },
+                    ],
+                ),
+                make_secret(
+                    "SharedKey",
+                    vec![
+                        Selector::EnvType {
+                            kind: "production".to_string(),
+                        },
+                        Selector::EnvType {
+                            kind: "development".to_string(),
+                        },
+                        Selector::EnvType {
+                            kind: "preview".to_string(),
+                        },
+                        Selector::EnvType {
+                            kind: "local".to_string(),
+                        },
+                    ],
+                ),
+            ],
+        };
+
+        let args = Check {
+            app: None,
+            env: None,
+            skip_tests: false,
+            json: false,
+            format: None,
+        };
+        let (targets, report) = evaluate(
+            dir.path(),
+            Some("shop-1234"),
+            "shop-1234",
+            &args,
+            &platform,
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(
+            targets,
+            CheckedTargets::All {
+                envs: vec![
+                    "production".to_string(),
+                    "staging".to_string(),
+                    "preview".to_string(),
+                ],
+            }
+        );
+        // Should warn about paused `staging`, NOT deleted `old-staging` or ephemeral `pr-42`.
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.severity == Severity::Warning && f.message.contains("\"staging\"")),
+            "findings: {:?}",
+            report.findings
+        );
+        assert!(
+            !report
+                .findings
+                .iter()
+                .any(|f| f.message.contains("old-staging") || f.message.contains("pr-42")),
+            "deleted or existing preview env should not be checked: {:?}",
+            report.findings
+        );
+        // `billing.StripeKey` is missing a `--type preview` value for new preview envs.
+        assert!(!report.valid);
+        assert_eq!(report.errors, 1, "findings: {:?}", report.findings);
+        assert!(
+            report.findings.iter().any(|f| {
+                f.severity == Severity::Error
+                    && f.category == "secrets"
+                    && f.message.contains("billing.StripeKey")
+                    && f.message.contains("new preview environments")
+            }),
+            "findings: {:?}",
+            report.findings
+        );
     }
 
     #[test]
@@ -688,15 +1021,17 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
                 detailed_error: String::new(),
                 detail: None,
             })))),
+            listed_envs: vec![],
             env_names: vec!["staging".to_string(), "production".to_string()],
             secrets: vec![],
         };
 
         let args = Check {
             app: None,
-            env: "prod".to_string(),
+            env: Some("prod".to_string()),
             skip_tests: false,
-            format: Format::Text,
+            json: false,
+            format: None,
         };
         let err = evaluate(
             dir.path(),

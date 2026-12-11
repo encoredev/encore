@@ -5732,8 +5732,14 @@ mod tests {
                     && args.json
         ));
 
-        // `encore deploy check` requires `--env` and accepts `--skip-tests` and `--format`.
-        assert!(Cli::try_parse_from(["encore", "deploy", "check"]).is_err());
+        // `encore deploy check` accepts optional `--env`, `--skip-tests`, `--json`, and `--format`.
+        let cli = Cli::try_parse_from(["encore", "deploy", "check"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Deploy(DeployCommands::Check(ref args))
+                if args.env.is_none() && !args.wants_json()
+        ));
+
         let cli = Cli::try_parse_from([
             "encore",
             "deploy",
@@ -5741,6 +5747,24 @@ mod tests {
             "--env",
             "production",
             "--skip-tests",
+            "--json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Deploy(DeployCommands::Check(ref args))
+                if args.env.as_deref() == Some("production")
+                    && args.skip_tests
+                    && args.json
+                    && args.wants_json()
+        ));
+
+        let cli = Cli::try_parse_from([
+            "encore",
+            "deploy",
+            "check",
+            "--env",
+            "production",
             "--format",
             "json",
         ])
@@ -5748,10 +5772,16 @@ mod tests {
         assert!(matches!(
             cli.command,
             Commands::Deploy(DeployCommands::Check(ref args))
-                if args.env == "production"
-                    && args.skip_tests
-                    && args.format == crate::deploy::new::Format::Json
+                if args.env.as_deref() == Some("production")
+                    && args.format == Some(crate::deploy::new::Format::Json)
+                    && args.wants_json()
         ));
+
+        // `--json` and `--format` cannot be combined.
+        assert!(
+            Cli::try_parse_from(["encore", "deploy", "check", "--json", "--format", "text"])
+                .is_err()
+        );
     }
 
     #[test]
