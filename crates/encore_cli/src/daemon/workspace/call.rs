@@ -310,6 +310,18 @@ pub async fn rebuild_and_wait(workspace: &Workspace, deadline: Instant) -> Vec<S
 }
 
 /// Carries out a `Call`.
+fn validate_target(req: &pb::CallRequest) -> Result<(), Status> {
+    match (req.service.is_empty(), req.gateway.is_empty()) {
+        (true, true) => Err(Status::invalid_argument(
+            "specify either `gateway` or `service` (apps have no default gateway)",
+        )),
+        (false, false) => Err(Status::invalid_argument(
+            "specify either `gateway` or `service`, not both",
+        )),
+        _ => Ok(()),
+    }
+}
+
 pub async fn call(
     registry: &Arc<Registry>,
     req: pb::CallRequest,
@@ -320,6 +332,7 @@ pub async fn call(
             req.path
         )));
     }
+    validate_target(&req)?;
     let method = match req.method.as_str() {
         "" => reqwest::Method::GET,
         method => reqwest::Method::from_bytes(method.to_ascii_uppercase().as_bytes())
@@ -443,6 +456,7 @@ async fn send(
 
     // Where the request goes: straight to a service through the app port, or
     // through a gateway as a browser would, by its name on the app port.
+    validate_target(req)?;
     let (url, app_port) = workspace.hub().with_state(|state| {
         let app_port = state.proxy_url().and_then(super::url_addr);
         if !req.service.is_empty() {
@@ -454,21 +468,13 @@ async fn send(
         let gateways = state
             .gateways()
             .ok_or_else(|| Status::unavailable("the app's gateways are not up"))?;
-        // A call naming no gateway goes to the app's only one: an app has no
-        // default gateway (parser ADR 0020), so one with several needs a name.
-        let name = match req.gateway.as_str() {
-            "" if gateways.default_gateway.is_empty() && gateways.urls.len() > 1 => {
-                let mut known: Vec<&str> = gateways.urls.keys().map(String::as_str).collect();
-                known.sort_unstable();
-                return Err(Status::invalid_argument(format!(
-                    "this app has multiple gateways; specify one to call (available: {})",
-                    known.join(", ")
-                )));
-            }
-            "" => gateways.default_gateway.as_str(),
-            name => name,
-        };
+        let name = req.gateway.as_str();
         let base = gateways.urls.get(name).ok_or_else(|| {
+            if gateways.urls.is_empty() {
+                return Status::not_found(format!(
+                    "gateway {name:?} not found: the app declares no gateways"
+                ));
+            }
             let mut known: Vec<&str> = gateways.urls.keys().map(String::as_str).collect();
             known.sort_unstable();
             Status::not_found(format!(
