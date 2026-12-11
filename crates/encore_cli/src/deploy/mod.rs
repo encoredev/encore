@@ -11,7 +11,7 @@
 //! included. A deploy is named by its id, with or without the `roll_` prefix,
 //! or by its dashboard URL, which carries the app too.
 
-mod check;
+pub(crate) mod check;
 mod follow;
 mod inert;
 mod list;

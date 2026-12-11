@@ -2460,9 +2460,10 @@ fn prompt(
     root: &Path,
 ) -> String {
     let session = turn.session.as_str();
+    let linked = is_app_linked(root);
     let mut out = String::new();
     if introduce {
-        out.push_str(&playbook::intro(session, session == LEAD));
+        out.push_str(&playbook::intro(session, session == LEAD, linked));
         out.push('\n');
     }
     out.push_str(&where_you_work(record, session, root));
@@ -2525,6 +2526,10 @@ fn prompt(
         out.push('\n');
     }
     out.push_str(playbook::step(turn.step));
+    if let Some(hint) = playbook::preflight_hint(turn.step, linked) {
+        out.push_str("\n\n");
+        out.push_str(hint);
+    }
     out.push_str("\n\n");
     if turn.step == Step::Integrate {
         out.push_str(&integration(record));
@@ -2537,6 +2542,13 @@ fn prompt(
         out.push('\n');
     }
     out
+}
+
+/// Whether `root`'s `encore.app.json` is linked to an Encore Platform app.
+fn is_app_linked(root: &Path) -> bool {
+    encore_lib::manifest::AppManifest::load(root)
+        .ok()
+        .is_some_and(|m| !m.app_id.trim().is_empty())
 }
 
 /// Where a session works, said at the top of each of its prompts.
@@ -2805,6 +2817,8 @@ const ALLOWED_ENCORE_TOOLS: &[&str] = &[
     "config_show",
     "config_schema",
     "config_validate",
+    "build_check",
+    "deploy_check",
     "secrets_list",
     "namespace_list",
     "policy_check",
