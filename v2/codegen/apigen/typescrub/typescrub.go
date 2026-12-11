@@ -263,10 +263,20 @@ func (p *typeParser) typ(typ schema.Type) declResult {
 				sensitive = true
 			}
 
+			// The JSON encoders leave out fields tagged json:"-", so they have
+			// nothing in the payload to scrub. A header or cookie field still does.
+			omitted := false
+			if jsonTag, err := f.Tag.Get("json"); err == nil && jsonTag.Name == "-" && len(jsonTag.Options) == 0 {
+				omitted = true
+			}
+
 			// Without a JSON name, the fields of an embedded struct are
 			// promoted into this object, and any other embedded type is
 			// encoded under its type name.
 			if f.IsAnonymous() && !caseSensitive {
+				if omitted {
+					continue
+				}
 				typ := f.Type
 				if ptr, ok := typ.(schema.PointerType); ok {
 					typ = ptr.Elem
@@ -305,7 +315,9 @@ func (p *typeParser) typ(typ schema.Type) declResult {
 
 			if sensitive {
 				// If the field is sensitive add it directly.
-				out.scrub = append(out.scrub, scrub.Path{{Kind: scrub.ObjectField, FieldName: fieldName, CaseSensitive: caseSensitive}})
+				if !omitted {
+					out.scrub = append(out.scrub, scrub.Path{{Kind: scrub.ObjectField, FieldName: fieldName, CaseSensitive: caseSensitive}})
+				}
 
 				// If this is a header field, add it to the headers to scrub.
 				if headerName, ok := isHeader(f); ok {
@@ -316,7 +328,7 @@ func (p *typeParser) typ(typ schema.Type) declResult {
 				if cookieName, ok := isCookie(f); ok {
 					out.cookies = append(out.cookies, cookieName)
 				}
-			} else {
+			} else if !omitted {
 				// Otherwise check the type and see if there's anything to scrub within it.
 				fieldRes := p.typ(f.Type)
 				for _, e := range fieldRes.scrub {

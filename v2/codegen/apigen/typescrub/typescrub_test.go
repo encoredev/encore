@@ -234,6 +234,37 @@ func Foo(ctx context.Context, p *Params) error { return nil }
 	})
 }
 
+func TestScrubOmittedFields(t *testing.T) {
+	c := qt.New(t)
+	reqType := testParse(c, `
+-- svc/svc.go --
+package svc
+import "context"
+
+type Params struct {
+	Hidden `+"`"+`json:"-"`+"`"+`
+	Internal string `+"`"+`json:"-" encore:"sensitive"`+"`"+`
+	Token    string `+"`"+`header:"X-Token" json:"-" encore:"sensitive"`+"`"+`
+	Name     string
+}
+
+type Hidden struct {
+	Name string SCRUB
+}
+
+//encore:api public
+func Foo(ctx context.Context, p *Params) error { return nil }
+`)[0]
+
+	cmp := NewComputer(zerolog.New(os.Stdout))
+	res := cmp.Compute(reqType, 0)
+
+	// The omitted fields add no paths, so the visible Name
+	// isn't redacted because of Hidden.Name.
+	c.Assert(res.Payload, qt.HasLen, 0)
+	c.Assert(res.Headers, qt.DeepEquals, []string{"X-Token"})
+}
+
 func TestScrubAuthHandlerToken(t *testing.T) {
 	c := qt.New(t)
 	cmp := NewComputer(zerolog.New(os.Stdout))
