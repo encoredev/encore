@@ -3,7 +3,9 @@ package health
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -110,18 +112,35 @@ func TestEgressLogsWhileWaiting(t *testing.T) {
 	if got := c.Status(); got != "gave_up" {
 		t.Fatalf("Status() = %q, want gave_up", got)
 	}
-	var waited []string
+	var waited []int64
 	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
-		if strings.Contains(line, "still waiting") {
-			if !strings.Contains(line, "connection timed out") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line is not JSON: %s", line)
+		}
+		state, _ := rec["egress_state"].(string)
+		if state == "" {
+			t.Fatalf("log line lacks egress_state: %s", line)
+		}
+		for _, k := range []string{"egress_attempts", "egress_waited_ms", "egress_give_up_after_ms"} {
+			if _, ok := rec[k].(float64); !ok {
+				t.Errorf("%s is not a number: %s", k, line)
+			}
+		}
+		if rec["egress_targets"] != "203.0.113.1:443" || rec["egress_give_up_after_ms"] != float64(35000) {
+			t.Errorf("unexpected targets or deadline: %s", line)
+		}
+		if state == "pending" && rec["egress_attempts"].(float64) > 0 {
+			if rec["egress_last_error"] != "connection timed out" {
 				t.Errorf("progress log lacks the last error: %s", line)
 			}
-			i := strings.Index(line, `"waited":`)
-			waited = append(waited, line[i:strings.Index(line[i:], ",")+i])
+			waited = append(waited, int64(rec["egress_waited_ms"].(float64)))
+		}
+		if state == "gave_up" && rec["level"] != "warn" {
+			t.Errorf("giving up is not a warning: %s", line)
 		}
 	}
-	want := []string{`"waited":10000`, `"waited":20000`, `"waited":30000`}
-	if strings.Join(waited, " ") != strings.Join(want, " ") {
-		t.Fatalf("progress logs at %v, want %v; logs:\n%s", waited, want, logs.String())
+	if want := []int64{10000, 20000, 30000}; fmt.Sprint(waited) != fmt.Sprint(want) {
+		t.Fatalf("progress logs at %v ms, want %v; logs:\n%s", waited, want, logs.String())
 	}
 }

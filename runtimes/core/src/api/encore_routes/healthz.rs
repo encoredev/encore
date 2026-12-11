@@ -163,12 +163,17 @@ impl EgressCheck {
 
     /// Checks until a target is reached or the time is up, and records which.
     pub async fn run(self) {
-        log::info!(targets = format!("{:?}", self.targets); "waiting for egress before reporting ready");
+        self.log(
+            EGRESS_PENDING,
+            0,
+            None,
+            "waiting for egress before reporting ready",
+        );
         let mut next_progress_log = EGRESS_PROGRESS_LOG_INTERVAL;
-        loop {
-            let mut attempts = tokio::task::JoinSet::new();
+        for attempt in 1u32.. {
+            let mut dials = tokio::task::JoinSet::new();
             for target in self.targets.iter().cloned() {
-                attempts.spawn(async move {
+                dials.spawn(async move {
                     tokio::time::timeout(
                         EGRESS_ATTEMPT_TIMEOUT,
                         tokio::net::TcpStream::connect(target),
@@ -178,8 +183,8 @@ impl EgressCheck {
             }
             let mut reached = false;
             let mut last_error = None;
-            while let Some(attempt) = attempts.join_next().await {
-                match attempt {
+            while let Some(dial) = dials.join_next().await {
+                match dial {
                     Ok(Ok(Ok(_))) => {
                         reached = true;
                         break;
@@ -189,31 +194,29 @@ impl EgressCheck {
                     Err(_) => {}
                 }
             }
-            let waited_ms = self.started.elapsed().as_millis() as u64;
+            let waited = self.started.elapsed();
             if reached {
                 self.state.store(EGRESS_REACHABLE, Ordering::Relaxed);
-                log::info!(waited_ms = waited_ms; "egress is reachable");
+                self.log(EGRESS_REACHABLE, attempt, None, "egress is reachable");
                 return;
             }
-            if self.started.elapsed() >= self.give_up_after {
+            if waited >= self.give_up_after {
                 self.state.store(EGRESS_GAVE_UP, Ordering::Relaxed);
-                log::warn!(
-                    targets = format!("{:?}", self.targets),
-                    waited_ms = waited_ms,
-                    error = last_error.unwrap_or_default();
-                    "could not reach any egress target; reporting ready without egress"
+                self.log(
+                    EGRESS_GAVE_UP,
+                    attempt,
+                    last_error.as_deref(),
+                    "could not reach any egress target; reporting ready without egress",
                 );
                 return;
             }
-            if self.started.elapsed() >= next_progress_log {
-                let waited = self.started.elapsed();
-                log::info!(
-                    targets = format!("{:?}", self.targets),
-                    waited_ms = waited_ms,
-                    gives_up_in_ms = self.give_up_after.saturating_sub(waited).as_millis() as u64,
-                    error = last_error.as_deref().unwrap_or_default();
+            if waited >= next_progress_log {
+                self.log(
+                    EGRESS_PENDING,
+                    attempt,
+                    last_error.as_deref(),
                     "still waiting for egress: no target is reachable from this container yet, \
-                     so it is not reporting ready and takes no requests"
+                     so it is not reporting ready and takes no requests",
                 );
                 next_progress_log += EGRESS_PROGRESS_LOG_INTERVAL;
             }
@@ -221,14 +224,49 @@ impl EgressCheck {
         }
     }
 
+    /// Logs where the check stands. Every line carries the same `egress_*`
+    /// fields, whatever its message, so that a tool can follow a container's
+    /// wait for egress from its logs: `egress_state` is what healthz reports
+    /// as `details.egress`, `egress_targets` the targets as configured
+    /// (comma-separated), and the rest are numbers, in milliseconds where
+    /// they are times. `egress_last_error` is empty when there is none.
+    fn log(&self, state: u8, attempts: u32, last_error: Option<&str>, message: &str) {
+        let egress_state = state_name(state);
+        let egress_targets = self.targets.join(",");
+        let egress_waited_ms = self.started.elapsed().as_millis() as u64;
+        let egress_give_up_after_ms = self.give_up_after.as_millis() as u64;
+        let egress_last_error = last_error.unwrap_or_default();
+        let level = if state == EGRESS_GAVE_UP {
+            log::Level::Warn
+        } else {
+            log::Level::Info
+        };
+        log::log!(
+            level,
+            egress_state = egress_state,
+            egress_targets = egress_targets.as_str(),
+            egress_attempts = attempts,
+            egress_waited_ms = egress_waited_ms,
+            egress_give_up_after_ms = egress_give_up_after_ms,
+            egress_last_error = egress_last_error;
+            "{message}"
+        );
+    }
+
     /// Whether the check holds back the container's readiness still, and how
     /// healthz names where it stands.
     fn status(&self) -> (bool, &'static str) {
-        match self.state.load(Ordering::Relaxed) {
-            EGRESS_REACHABLE => (true, "reachable"),
-            EGRESS_GAVE_UP => (true, "gave_up"),
-            _ => (false, "pending"),
-        }
+        let state = self.state.load(Ordering::Relaxed);
+        (state != EGRESS_PENDING, state_name(state))
+    }
+}
+
+/// How healthz and the logs name an egress check's state.
+fn state_name(state: u8) -> &'static str {
+    match state {
+        EGRESS_REACHABLE => "reachable",
+        EGRESS_GAVE_UP => "gave_up",
+        _ => "pending",
     }
 }
 

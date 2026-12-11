@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -79,30 +80,25 @@ func (c *EgressCheck) Run(ctx context.Context) {
 
 func (c *EgressCheck) run(ctx context.Context) {
 	started := c.now()
+	c.log(egressPending, 0, 0, nil, "egress: waiting for egress before reporting ready")
 	nextProgressLog := egressProgressLogEvery
 	for attempt := 1; ; attempt++ {
 		err := c.tryTargets(ctx)
 		waited := c.now().Sub(started)
 		if err == nil {
 			c.state.Store(egressReachable)
-			c.logger.Info().Int("attempts", attempt).Dur("after", waited).
-				Strs("targets", c.targets).Msg("egress: reachable, the container is ready")
+			c.log(egressReachable, attempt, waited, nil, "egress: reachable, the container is ready")
 			return
 		}
 		if waited >= c.giveUpAfter {
 			c.state.Store(egressGaveUp)
-			c.logger.Warn().Int("attempts", attempt).Dur("after", waited).
-				Strs("targets", c.targets).AnErr("last_error", err).
-				Msg("egress: no target reachable, giving up and reporting ready anyway")
+			c.log(egressGaveUp, attempt, waited, err,
+				"egress: no target reachable, giving up and reporting ready anyway")
 			return
 		}
-		if attempt == 1 {
-			c.logger.Info().Strs("targets", c.targets).AnErr("last_error", err).
-				Msg("egress: no target reachable yet, holding back readiness")
-		} else if waited >= nextProgressLog {
-			c.logger.Info().Strs("targets", c.targets).Dur("waited", waited).
-				Dur("gives_up_in", c.giveUpAfter-waited).AnErr("last_error", err).
-				Msg("egress: still waiting, no target is reachable from this container yet, " +
+		if waited >= nextProgressLog {
+			c.log(egressPending, attempt, waited, err,
+				"egress: still waiting, no target is reachable from this container yet, "+
 					"so it is not reporting ready and takes no requests")
 			nextProgressLog += egressProgressLogEvery
 		}
@@ -112,6 +108,30 @@ func (c *EgressCheck) run(ctx context.Context) {
 		case <-c.after(egressRetryEvery):
 		}
 	}
+}
+
+// log logs where the check stands. Every line carries the same egress_*
+// fields, whatever its message, so that a tool can follow a container's wait
+// for egress from its logs: egress_state is what healthz reports for the
+// check (Status), egress_targets the targets as configured (comma-separated),
+// and the rest are numbers, in milliseconds where they are times.
+// egress_last_error is empty when there is none.
+func (c *EgressCheck) log(state int32, attempts int, waited time.Duration, lastErr error, msg string) {
+	ev := c.logger.Info()
+	if state == egressGaveUp {
+		ev = c.logger.Warn()
+	}
+	errStr := ""
+	if lastErr != nil {
+		errStr = lastErr.Error()
+	}
+	ev.Str("egress_state", stateName(state)).
+		Str("egress_targets", strings.Join(c.targets, ",")).
+		Int("egress_attempts", attempts).
+		Int64("egress_waited_ms", waited.Milliseconds()).
+		Int64("egress_give_up_after_ms", c.giveUpAfter.Milliseconds()).
+		Str("egress_last_error", errStr).
+		Msg(msg)
 }
 
 // tryTargets returns nil if one of the targets accepts a TCP connection
@@ -143,7 +163,12 @@ func (c *EgressCheck) tryTargets(ctx context.Context) error {
 
 // Status is "pending", "reachable" or "gave_up".
 func (c *EgressCheck) Status() string {
-	switch c.state.Load() {
+	return stateName(c.state.Load())
+}
+
+// stateName is how Status and the logs name an egress check's state.
+func stateName(state int32) string {
+	switch state {
 	case egressReachable:
 		return "reachable"
 	case egressGaveUp:
