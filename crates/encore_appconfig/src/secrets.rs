@@ -188,7 +188,10 @@ mod tests {
     use crate::schema::{Document, Property, Schema};
 
     fn schema() -> Value {
-        let secret = |name: &str| Schema::Secret { name: name.into() };
+        let secret = |name: &str| Schema::Secret {
+            name: name.into(),
+            optional: false,
+        };
         Document {
             root: Schema::Object(vec![
                 Property::new("stripe", Schema::Ref("Stripe".into()), true),
@@ -241,7 +244,14 @@ mod tests {
                 Schema::Object(vec![
                     Property::new("left", node(), false),
                     Property::new("right", node(), false),
-                    Property::new("key", Schema::Secret { name: "Key".into() }, false),
+                    Property::new(
+                        "key",
+                        Schema::Secret {
+                            name: "Key".into(),
+                            optional: false,
+                        },
+                        false,
+                    ),
                 ]),
             )]
             .into(),
@@ -283,6 +293,7 @@ mod tests {
                 "webhook",
                 Schema::Nullable(Box::new(Schema::Secret {
                     name: "Webhook".into(),
+                    optional: false,
                 })),
                 false,
             )]),

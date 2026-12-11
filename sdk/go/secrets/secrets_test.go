@@ -181,3 +181,56 @@ func TestOnlyAConfigsPlaceholderNamesASecret(t *testing.T) {
 		t.Errorf("a declared secret was rebound to %q", key.Name())
 	}
 }
+
+func TestOptionalSecretReadsValueOrAbsent(t *testing.T) {
+	opt := NewOptional[string]("Key")
+	if v, ok := opt.Value(); !ok || v != "own" {
+		t.Errorf("Value = (%q, %v), want (\"own\", true)", v, ok)
+	}
+	missing := NewOptional[string]("Missing")
+	if v, ok := missing.Value(); ok || v != "" {
+		t.Errorf("Value of unset optional secret = (%q, %v), want (\"\", false)", v, ok)
+	}
+	if got := opt.String(); strings.Contains(got, "own") {
+		t.Errorf("String = %q", got)
+	}
+}
+
+func TestAnUnsetOptionalSecretReturnsFalseOutsideLocalDevelopment(t *testing.T) {
+	if os.Getenv(cloudEnv) == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), cloudEnv+"=aws")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("in a runtime on aws: %v\n%s", err, out)
+		}
+		return
+	}
+	v, ok := NewOptional[string]("Missing").Value()
+	if ok || v != "" {
+		t.Errorf("Value of unset optional secret on aws = (%q, %v), want (\"\", false)", v, ok)
+	}
+}
+
+func TestOptionalSecretConfigFieldReadsPlaceholder(t *testing.T) {
+	type cfg struct {
+		Key     OptionalSecret[string]  `json:"key"`
+		Missing *OptionalSecret[string] `json:"missing"`
+	}
+	raw, err := secretplaceholder.Seal([]byte(`{
+		"key": {"$encore_secret": "Key"},
+		"missing": {"$encore_secret": "Missing"}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got cfg
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := got.Key.Value(); !ok || v != "own" {
+		t.Errorf("Key.Value = (%q, %v), want (\"own\", true)", v, ok)
+	}
+	if v, ok := got.Missing.Value(); ok || v != "" {
+		t.Errorf("Missing.Value = (%q, %v), want (\"\", false)", v, ok)
+	}
+}

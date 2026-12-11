@@ -52,6 +52,7 @@ encore-telemetry = { path = "../encore_telemetry" }
 # writes, which say what a command family's commands are granted.
 encore-redis-commands = { path = "../encore_redis_commands" }
 encore-pubsub-filter = { path = "../encore_pubsub_filter" }
+encore-envset = { path = "../encore_envset" }
 
 # Generated meta v2 protobuf types (`metapb`), the target of `to_proto`.
 encore-lib = { path = "../encore_lib" }

@@ -29,6 +29,19 @@ func (mgr *Manager) Get(key string) (val string, ok bool, err error) {
 	return string(raw), true, nil
 }
 
+// GetOptional resolves the optional secret key given to the service this
+// process hosts. ok is false, with no error, whenever the secret has no value.
+func (mgr *Manager) GetOptional(key string) (val string, ok bool, err error) {
+	if val, ok := testscope.Secret(key); ok {
+		return val, true, nil
+	}
+	raw, ok, err := sdkcore.SecretGetOptional(key)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return string(raw), true, nil
+}
+
 // Load resolves a secret by name. An unconfigured or unresolvable secret yields
 // the empty string.
 //

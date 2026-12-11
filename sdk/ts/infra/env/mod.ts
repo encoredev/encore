@@ -48,6 +48,20 @@ export type {
   HostedService,
 } from '../app_meta';
 
+/**
+ * An environment set expression selecting a subset of environments, parsed and
+ * validated statically by Encore at compile time.
+ *
+ * @example
+ *  "production"
+ *  "production | development"
+ *  "production | name(staging)"
+ *  "deployed ~ preview"
+ *  "production & cloud(aws)"
+ *  'production & region(glob:"eu-*")'
+ */
+export type EnvSet = string;
+
 /** Describes a service of the application and where it is reached. */
 export interface ServiceMeta {
   /** The service name as declared by the application. */

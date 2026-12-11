@@ -34,7 +34,10 @@ from __future__ import annotations
 
 import typing
 from collections.abc import Mapping
-from typing import Any, Generic, Literal, Optional, TypeVar, get_args
+from typing import TYPE_CHECKING, Any, Generic, Literal, Optional, TypeVar, get_args
+
+if TYPE_CHECKING:
+    from ..env import EnvSet
 
 from ..internal import testscope
 from ..internal.lazy import Lazy
@@ -208,3 +211,117 @@ class Secret(Generic[_T]):
 def _config_field(name: str) -> Secret[str]:
     """Return the Secret handle for a config's secret field."""
     return Secret[str](name)
+
+
+class OptionalSecret(Generic[_T]):
+    """An optional typed string secret declared at module scope.
+
+    Unlike :class:`Secret`, an ``OptionalSecret`` may be left unset in
+    environments not matched by ``required_in``. Reading ``.value`` returns
+    ``None`` when unset (in both local and deployed environments), and ``str``
+    when configured (including an empty string).
+
+    Example::
+
+        slack_webhook = OptionalSecret[str]("SlackWebhook")
+        resend_key = OptionalSecret[str]("ResendKey", required_in="production")
+
+        # In another service:
+        shared_key = OptionalSecret[str].named("SharedKey")
+    """
+
+    def __class_getitem__(cls, item: Any) -> Any:
+        """Return a parameterized ``OptionalSecret[str]`` alias whose ``named`` keeps the type.
+
+        Raises:
+            TypeError: If the type argument is not ``str``.
+        """
+        alias = super().__class_getitem__(item)  # type: ignore[misc]
+        args = typing.get_args(alias)
+        if not isinstance(args[0], TypeVar):
+            _check_type(args[0])
+        return _SecretAlias(typing.get_origin(alias), args)
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        scope: Literal["service", "shared", "global"] = "service",
+        description: str | None = None,
+        required_in: EnvSet | None = None,
+        tags: Mapping[str, str] | None = None,
+    ) -> None:
+        """Declare an optional secret at module scope.
+
+        Args:
+            name: The secret's name as a string literal. Instantiate with the
+                type argument: ``OptionalSecret[str]("SlackWebhook")``.
+            scope: Ownership scope as a string literal: ``"service"`` (the
+                declaring service only), ``"shared"`` (shared across services
+                that read it), or ``"global"`` (available to every service).
+            description: Optional explanation of what the secret is for, shown
+                in secret management UIs.
+            required_in: Optional envset expression of environments in which
+                this secret is still required to be set for deploys (for
+                example ``"production"`` or ``"production | name(staging)"``).
+                Must be a string literal so Encore's static analyzer can read
+                and validate it.
+            tags: Optional key-value metadata for Encore policies.
+
+        Raises:
+            ValueError: If ``scope`` is not ``"service"``, ``"shared"``, or
+                ``"global"``.
+        """
+        if scope not in _SCOPES:
+            raise ValueError(
+                f"secret {name!r}: invalid scope {scope!r}; expected one of {list(_SCOPES)!r}"
+            )
+        self._name = name
+        self._handle: Lazy[Optional[_native.Secret]] = Lazy(
+            lambda: runtime().secret(name)
+        )
+
+    @classmethod
+    def named(cls, name: str) -> OptionalSecret[_T]:
+        """Reference a shared optional secret declared elsewhere in the app."""
+        return cls(name, scope="shared")
+
+    @property
+    def name(self) -> str:
+        """The name the secret was declared with."""
+        return self._name
+
+    @property
+    def value(self) -> str | None:
+        """Return the secret's string value, or ``None`` if unset.
+
+        Returns ``None`` whenever the secret has no value configured (in both
+        local and deployed environments).
+
+        Raises:
+            TypeError: If declared without a type argument.
+            UnicodeDecodeError: If a configured secret value is not valid UTF-8.
+        """
+        args = get_args(getattr(self, "__orig_class__", None))
+        if not args:
+            raise TypeError(
+                f"OptionalSecret({self._name!r}) was declared without a type argument; "
+                f"use OptionalSecret[str]({self._name!r})"
+            )
+        if testscope.testing() and (test := testscope.current()) is not None:
+            value = test._core().secret(self._name)
+            if value is not None:
+                return value.decode("utf-8")
+        secret = self._handle.get()
+        if secret is None:
+            return None
+        return secret.get_bytes().decode("utf-8")
+
+    def __repr__(self) -> str:
+        """Return a redacted representation showing only the secret's name."""
+        return f"OptionalSecret({self._name!r}: *********)"
+
+
+def _optional_config_field(name: str) -> OptionalSecret[str]:
+    """Return the OptionalSecret handle for a config's optional secret field."""
+    return OptionalSecret[str](name)

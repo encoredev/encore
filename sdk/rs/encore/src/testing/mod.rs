@@ -186,8 +186,8 @@ pub async fn deliver<T: Send + 'static>(
 /// encore::testing::set_secret(&API_KEY, "test-key")?;
 /// assert_eq!(*API_KEY.value(), "test-key");
 /// ```
-pub fn set_secret<T: secrets::SecretValue>(
-    secret: &secrets::Secret<T>,
+pub fn set_secret(
+    secret: &impl secrets::SecretHandle,
     value: impl AsRef<[u8]>,
 ) -> Result<(), Error> {
     if core().system_test().is_some() {
@@ -199,7 +199,8 @@ pub fn set_secret<T: secrets::SecretValue>(
     match active()? {
         Some(test) => {
             // A secret name has one scope across the app.
-            test.core_scope()?.set_secret(secret.name(), value.as_ref());
+            test.core_scope()?
+                .set_secret(secret.secret_name(), value.as_ref());
             Ok(())
         }
         None => Err(Error::new(

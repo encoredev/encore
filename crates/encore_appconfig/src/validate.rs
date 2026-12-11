@@ -720,6 +720,7 @@ mod tests {
                     "api_key",
                     Schema::Secret {
                         name: "StripeKey".into(),
+                        optional: false,
                     },
                     false,
                 ),

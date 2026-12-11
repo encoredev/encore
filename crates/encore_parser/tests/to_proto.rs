@@ -1006,6 +1006,154 @@ fn a_secret_s_description_is_a_literal() {
 }
 
 #[test]
+fn optional_secrets_and_required_in_reach_the_metadata() {
+    let service = |name: &str, lang: &str| {
+        FileInput::encore_service(
+            format!("{name}/encore.service.json"),
+            format!(r#"{{ "name": "{name}", "lang": "{lang}" }}"#),
+        )
+    };
+    let (metadata, diagnostics) = parse_app(vec![
+        service("gosvc", "go"),
+        FileInput::go(
+            "gosvc/secrets.go",
+            r#"package gosvc
+
+import (
+	"sdk.encore.dev/v2/env"
+	"sdk.encore.dev/v2/secrets"
+)
+
+var Opt = secrets.NewOptional[string]("Opt")
+var ProdOnly = secrets.NewOptional[string]("ProdOnly", secrets.OptionalConfig{RequiredIn: env.Production})
+var Custom = secrets.NewOptional[string]("Custom", secrets.OptionalConfig{Scope: secrets.Shared, RequiredIn: "production | name(staging)"})
+"#,
+        ),
+        service("rssvc", "rust"),
+        FileInput::rust(
+            "rssvc/src/main.rs",
+            r#"use encore::env;
+use encore::secrets::OptionalSecret;
+
+static OPT: OptionalSecret = OptionalSecret::new("Opt");
+static PROD_ONLY: OptionalSecret = OptionalSecret::new("ProdOnly").required_in(env::PRODUCTION);
+static AWS_PROD: OptionalSecret = OptionalSecret::new("AwsProd").required_in("production & cloud(aws)");
+"#,
+        ),
+        service("pysvc", "python"),
+        FileInput::python(
+            "pysvc/secrets.py",
+            r#"from encore.secrets import OptionalSecret
+
+OPT = OptionalSecret[str]("Opt")
+PROD_ONLY = OptionalSecret[str]("ProdOnly", required_in="production")
+SHARED_REF = OptionalSecret[str].named("Custom")
+"#,
+        ),
+        service("tssvc", "typescript"),
+        FileInput::typescript(
+            "tssvc/secrets.ts",
+            r#"import { optionalSecret } from "@encore.dev/sdk/config";
+
+export const opt = optionalSecret("Opt");
+export const prodOnly = optionalSecret("ProdOnly", { requiredIn: "production | name(staging)" });
+"#,
+        ),
+    ]);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+
+    let proto = app_metadata_to_proto(&metadata, &[], &[], &[], &Default::default()).data;
+    let secrets = &proto.resources.as_ref().unwrap().secrets;
+
+    for key in ["gosvc.Opt", "rssvc.Opt", "pysvc.Opt", "tssvc.Opt"] {
+        let s = secrets.get(key).unwrap_or_else(|| panic!("missing {key}"));
+        assert!(s.optional, "{key} should be optional");
+        assert!(s.required_in.is_none(), "{key} should have no required_in");
+    }
+
+    for key in ["gosvc.ProdOnly", "rssvc.ProdOnly", "pysvc.ProdOnly"] {
+        let s = secrets.get(key).unwrap_or_else(|| panic!("missing {key}"));
+        assert!(s.optional, "{key} should be optional");
+        let req = s.required_in.as_ref().expect("required_in set");
+        assert_eq!(req.source, "production");
+        let roundtrip = encore_parser::to_proto::envset_from_proto(req).expect("roundtrips");
+        assert!(roundtrip.matches_type(encore_envset::EnvType::Production));
+        assert!(!roundtrip.matches_type(encore_envset::EnvType::Preview));
+    }
+
+    let custom = secrets.get("Custom").expect("shared Custom");
+    assert!(custom.optional);
+    let req = encore_parser::to_proto::envset_from_proto(custom.required_in.as_ref().unwrap())
+        .expect("roundtrips");
+    assert!(req.matches(&encore_envset::EnvInfo {
+        name: "staging",
+        env_type: encore_envset::EnvType::Development,
+        cloud: None,
+        region: None,
+    }));
+    assert!(!req.matches(&encore_envset::EnvInfo {
+        name: "dev",
+        env_type: encore_envset::EnvType::Development,
+        cloud: None,
+        region: None,
+    }));
+
+    let aws_prod = secrets.get("rssvc.AwsProd").expect("rssvc.AwsProd");
+    let aws_set =
+        encore_parser::to_proto::envset_from_proto(aws_prod.required_in.as_ref().unwrap())
+            .expect("roundtrips");
+    assert!(aws_set.matches(&encore_envset::EnvInfo {
+        name: "prod",
+        env_type: encore_envset::EnvType::Production,
+        cloud: Some(encore_envset::CloudProvider::Aws),
+        region: None,
+    }));
+    assert!(!aws_set.matches(&encore_envset::EnvInfo {
+        name: "prod",
+        env_type: encore_envset::EnvType::Production,
+        cloud: Some(encore_envset::CloudProvider::Gcp),
+        region: None,
+    }));
+}
+
+#[test]
+fn invalid_required_in_is_rejected_in_every_language() {
+    let service = |name: &str, lang: &str| {
+        FileInput::encore_service(
+            format!("{name}/encore.service.json"),
+            format!(r#"{{ "name": "{name}", "lang": "{lang}" }}"#),
+        )
+    };
+    let (_, diagnostics) = parse_app(vec![
+        service("gosvc", "go"),
+        FileInput::go(
+            "gosvc/secrets.go",
+            "package gosvc\nimport \"sdk.encore.dev/v2/secrets\"\nvar a = secrets.NewOptional[string](\"A\", secrets.OptionalConfig{RequiredIn: \"prod\"})\n",
+        ),
+        service("rssvc", "rust"),
+        FileInput::rust(
+            "rssvc/src/main.rs",
+            "use encore::secrets::OptionalSecret;\nstatic A: OptionalSecret = OptionalSecret::new(\"A\").required_in(\"prod\");\n",
+        ),
+        service("pysvc", "python"),
+        FileInput::python(
+            "pysvc/secrets.py",
+            "from encore.secrets import OptionalSecret\nA = OptionalSecret[str](\"A\", required_in=\"prod\")\n",
+        ),
+        service("tssvc", "typescript"),
+        FileInput::typescript(
+            "tssvc/secrets.ts",
+            "import { optionalSecret } from \"@encore.dev/sdk/config\";\nexport const a = optionalSecret(\"A\", { requiredIn: \"prod\" });\n",
+        ),
+    ]);
+    let count = diagnostics
+        .iter()
+        .filter(|d| d.message.contains("invalid environment set"))
+        .count();
+    assert_eq!(count, 4, "{diagnostics:#?}");
+}
+
+#[test]
 fn a_buckets_storage_class_lifecycle_and_retention_reach_the_metadata() {
     use encore_parser::metapb::bucket::{LifecycleRule, StorageClass};
 

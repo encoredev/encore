@@ -211,6 +211,38 @@ const (
 	EnvTest EnvironmentType = "test"
 )
 
+// Set describes a set of environments using Encore's envset syntax, parsed and
+// validated statically at compile time.
+//
+// Examples:
+//
+//	"production"
+//	"production | development"
+//	"production | name(staging)"
+//	"deployed ~ preview"
+//	"production & cloud(aws)"
+//	`production & region(glob:"eu-*")`
+type Set string
+
+const (
+	// Production matches all production environments.
+	Production Set = "production"
+	// Development matches all long-lived cloud development environments.
+	Development Set = "development"
+	// Preview matches all ephemeral / PR preview environments.
+	Preview Set = "preview"
+	// Local matches local development (`encore run`).
+	Local Set = "local"
+	// Test matches automated test runs (`encore test`).
+	Test Set = "test"
+	// Deployed matches all cloud-deployed environments (production, development, and preview).
+	Deployed Set = "deployed"
+	// All matches every environment.
+	All Set = "all"
+	// None matches no environments.
+	None Set = "none"
+)
+
 // CloudProvider represents the cloud provider hosting this environment.
 //
 // For more information, see https://encore.dev/docs/deploy/own-cloud.

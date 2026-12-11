@@ -95,7 +95,7 @@ if TYPE_CHECKING:
         Subscription,
         Topic,
     )
-    from ..secrets import Secret
+    from ..secrets import OptionalSecret, Secret
 
 __all__ = [
     "Fixture",
@@ -229,7 +229,9 @@ async def deliver(subscription: Subscription[Any]) -> int:
     return handled
 
 
-def set_secret(secret: Secret[Any], value: Union[str, bytes]) -> None:
+def set_secret(
+    secret: Union[Secret[Any], OptionalSecret[Any]], value: Union[str, bytes]
+) -> None:
     """Override ``secret`` for the current test only.
 
     Other tests do not see this override, and it is discarded when the test
@@ -298,7 +300,7 @@ def _json_form(value: Any) -> Any:
     Secret fields are omitted so the runtime populates them from the referenced
     secrets. Dataclass fields equal to their default are also omitted.
     """
-    from ..secrets import Secret
+    from ..secrets import OptionalSecret, Secret
 
     if isinstance(value, Secret):
         return None

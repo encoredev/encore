@@ -196,8 +196,13 @@ fn execute_missing(cwd: &Path, args: &Set) -> Result<(), SecretError> {
     let mut editor = Editor::open(&located.root)?;
     let wanted = without_a_value(declared.keys(), &secrets_user::load(&located.root)?);
     let written = fill(&wanted, &mut editor, &mut out, cwd, |key| {
-        let raw = crate::term::read_secret(&format!("{key} (leave empty to skip): "))
-            .map_err(|err| SecretError::Other(err.into()))?;
+        let prompt = if declared.is_optional(key) {
+            format!("{key} (optional, leave empty to skip): ")
+        } else {
+            format!("{key} (leave empty to skip): ")
+        };
+        let raw =
+            crate::term::read_secret(&prompt).map_err(|err| SecretError::Other(err.into()))?;
         Ok(Secret::new(raw.trim_end_matches(['\r', '\n'])))
     })?;
     if written > 0 {

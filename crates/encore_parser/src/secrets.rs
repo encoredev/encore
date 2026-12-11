@@ -45,6 +45,11 @@ pub struct SecretDecl {
     /// What the declaration documents about the secret: its doc comment, else
     /// its `description` option — the doc the app's metadata carries.
     pub doc: Option<String>,
+    /// Whether the secret is declared optional (`OptionalSecret`).
+    pub optional: bool,
+    /// For an optional secret, the envset expression of environments where it
+    /// is still required to be set for deploys (`None` means optional everywhere).
+    pub required_in: Option<String>,
 }
 
 /// Every secret declaration in the app, in file order.
@@ -76,6 +81,8 @@ pub fn declarations(db: &dyn Db, ws: Workspace) -> Vec<SecretDecl> {
                 path: file.path(db).clone(),
                 line: before.matches('\n').count() as u32 + 1,
                 doc: item.doc(db).clone().or_else(|| secret.description.clone()),
+                optional: secret.optional,
+                required_in: secret.required_in.clone(),
             });
         }
     }

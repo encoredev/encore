@@ -53,7 +53,7 @@ pub(crate) const TRACKED_CONSTRUCTORS: &[(&str, &[&str])] = &[
         ],
     ),
     ("sdk.encore.dev/v2/cron", &["NewJob"]),
-    ("sdk.encore.dev/v2/secrets", &["New"]),
+    ("sdk.encore.dev/v2/secrets", &["New", "NewOptional"]),
     ("sdk.encore.dev/v2/config", config::CONSTRUCTORS),
     ("sdk.encore.dev/v2/metrics", metrics::CONSTRUCTORS),
     ("sdk.encore.dev/v2/storage/redis", &["NewDatabase", "Named"]),

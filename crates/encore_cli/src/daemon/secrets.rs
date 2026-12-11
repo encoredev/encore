@@ -758,6 +758,11 @@ pub(crate) struct Source {
     pub user: bool,
     /// Whether Encore Cloud's values have one.
     pub cloud: bool,
+    /// Whether the secret is declared optional (`OptionalSecret`).
+    pub optional: bool,
+    /// For an optional secret, the envset expression of environments where it
+    /// is still required to be set, if any.
+    pub required_in: Option<String>,
 }
 
 /// Where each of `declared` gets its value, in the same order: from `user`,
@@ -774,6 +779,8 @@ pub(crate) fn sources(declared: &[Secret], user: &UserSecrets, cloud: &UserSecre
                 name: secret.name.clone(),
                 user: user.get(service.as_deref(), &secret.name).is_some(),
                 cloud: cloud.get(service.as_deref(), &secret.name).is_some(),
+                optional: secret.optional,
+                required_in: secret.required_in.as_ref().map(|e| e.source.clone()),
                 service,
             }
         })

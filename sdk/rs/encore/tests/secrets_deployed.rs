@@ -4,7 +4,7 @@
 
 use std::sync::Once;
 
-use encore::secrets::Secret;
+use encore::secrets::{OptionalSecret, Secret};
 use encore_runtimecfg::pb;
 
 /// Points the runtime at a deployment on AWS before anything starts it.
@@ -69,4 +69,23 @@ fn a_secret_with_no_value_panics_naming_it() {
     let panic = std::panic::catch_unwind(|| MISSING.value()).unwrap_err();
     let message = panic.downcast_ref::<String>().unwrap();
     assert_eq!(message, r#"secret "NotGiven" is not set"#);
+}
+
+#[test]
+fn an_optional_secret_with_a_value_reads_as_some() {
+    setup();
+    static STRIPE_KEY: OptionalSecret = OptionalSecret::new("StripeKey")
+        .global()
+        .required_in("production");
+    assert_eq!(
+        STRIPE_KEY.value().as_deref().map(String::as_str),
+        Some("sk_live_123")
+    );
+}
+
+#[test]
+fn an_optional_secret_with_no_value_reads_as_none() {
+    setup();
+    static MISSING: OptionalSecret = OptionalSecret::new("NotGiven").global();
+    assert!(MISSING.value().is_none());
 }

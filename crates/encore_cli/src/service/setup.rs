@@ -496,6 +496,9 @@ pub struct NeededSecret {
     pub doc: Option<String>,
     /// Whether this machine or Encore Cloud already has a value for it.
     pub set: bool,
+    /// Whether the secret is declared optional.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
     /// The command that sets it.
     pub command: String,
 }
@@ -628,6 +631,7 @@ pub fn added(
             };
             NeededSecret {
                 set: has_value(&secret.name, owner.as_deref()),
+                optional: secret.optional,
                 doc: secret
                     .def
                     .as_ref()
@@ -791,7 +795,15 @@ pub fn render(
             unset.len()
         ));
         for secret in &unset {
-            out.push_str(&format!("  {}\n", style(&secret.name).bold()));
+            if secret.optional {
+                out.push_str(&format!(
+                    "  {} {}\n",
+                    style(&secret.name).bold(),
+                    style("(optional)").dim()
+                ));
+            } else {
+                out.push_str(&format!("  {}\n", style(&secret.name).bold()));
+            }
             if let Some(doc) = &secret.doc {
                 push_wrapped(&mut out, doc, 6);
             }
@@ -1060,6 +1072,7 @@ mod tests {
                     service: Some("billing".into()),
                     doc: Some("The key, from the dashboard.".into()),
                     set: false,
+                    optional: false,
                     command: "encore secret set billing.ApiKey".into(),
                 },
                 NeededSecret {
@@ -1067,6 +1080,7 @@ mod tests {
                     service: Some("billing".into()),
                     doc: None,
                     set: true,
+                    optional: false,
                     command: "encore secret set billing.Signing".into(),
                 },
             ]

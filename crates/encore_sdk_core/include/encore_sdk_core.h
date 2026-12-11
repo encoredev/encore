@@ -231,10 +231,18 @@
 /**
  * The runtime gives the service no value of the secret, where the app runs
  * locally: only local development lacks one, before it is set. Nothing is
- * written to `out` or `out_err`; the SDKs read it as the zero value, like one
- * set empty. Anywhere else, a secret with no value is [`ENCORE_ERR`].
+ * written to `out` or `out_err`; required secrets read it as the zero value,
+ * and optional secrets read it as absent.
  */
 #define ENCORE_SECRET_NOT_SET 1
+
+/**
+ * The runtime gives the service no value of the secret, and the app does not
+ * run locally. `out_err` is set (`secret "Name" is not set`) so a required
+ * secret can report the error, while an optional secret can recognize the
+ * missing-secret case and return absent without panicking.
+ */
+#define ENCORE_SECRET_MISSING 2
 
 /**
  * Pub/Sub has stopped fetching messages; those in flight are draining.
@@ -2592,8 +2600,9 @@ void encore_runtime_free(struct EncoreRuntime *rt);
  *   (possibly empty) value.
  * * [`ENCORE_SECRET_NOT_SET`] — the service is given no value of the secret,
  *   and the app runs locally; neither `*out` nor `out_err` is set.
- * * [`ENCORE_ERR`] — the secret has no value and the app does not run
- *   locally, or it could not be resolved; `out_err` is set.
+ * * [`ENCORE_SECRET_MISSING`] — the service is given no value of the secret,
+ *   and the app does not run locally; `out_err` is set.
+ * * [`ENCORE_ERR`] — the secret could not be resolved; `out_err` is set.
  *
  * # Safety
  * `rt` must be a valid runtime handle. `name` must be a valid C string. `out`

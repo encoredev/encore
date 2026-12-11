@@ -11,9 +11,15 @@ use crate::names::EncoreName;
 
 /// The runtime gives the service no value of the secret, where the app runs
 /// locally: only local development lacks one, before it is set. Nothing is
-/// written to `out` or `out_err`; the SDKs read it as the zero value, like one
-/// set empty. Anywhere else, a secret with no value is [`ENCORE_ERR`].
+/// written to `out` or `out_err`; required secrets read it as the zero value,
+/// and optional secrets read it as absent.
 pub const ENCORE_SECRET_NOT_SET: c_int = 1;
+
+/// The runtime gives the service no value of the secret, and the app does not
+/// run locally. `out_err` is set (`secret "Name" is not set`) so a required
+/// secret can report the error, while an optional secret can recognize the
+/// missing-secret case and return absent without panicking.
+pub const ENCORE_SECRET_MISSING: c_int = 2;
 
 /// Resolve the value of the secret `name` given to the service this process
 /// hosts, whatever its scope.
@@ -29,8 +35,9 @@ pub const ENCORE_SECRET_NOT_SET: c_int = 1;
 ///   (possibly empty) value.
 /// * [`ENCORE_SECRET_NOT_SET`] — the service is given no value of the secret,
 ///   and the app runs locally; neither `*out` nor `out_err` is set.
-/// * [`ENCORE_ERR`] — the secret has no value and the app does not run
-///   locally, or it could not be resolved; `out_err` is set.
+/// * [`ENCORE_SECRET_MISSING`] — the service is given no value of the secret,
+///   and the app does not run locally; `out_err` is set.
+/// * [`ENCORE_ERR`] — the secret could not be resolved; `out_err` is set.
 ///
 /// # Safety
 /// `rt` must be a valid runtime handle. `name` must be a valid C string. `out`
@@ -61,7 +68,7 @@ pub unsafe extern "C" fn encore_secret_get(
                 return ENCORE_SECRET_NOT_SET;
             }
             set_err(out_err, format!("secret {name:?} is not set"));
-            return ENCORE_ERR;
+            return ENCORE_SECRET_MISSING;
         };
 
         match secret.get() {
