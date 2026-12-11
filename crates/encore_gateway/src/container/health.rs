@@ -221,12 +221,17 @@ impl EgressCheck {
 
     /// Checks until a target is reached or the time is up, and records which.
     pub(super) async fn run(self) {
-        tracing::info!(targets = ?self.targets, "waiting for egress before reporting ready");
+        self.log(
+            EGRESS_PENDING,
+            0,
+            None,
+            "waiting for egress before reporting ready",
+        );
         let mut next_progress_log = EGRESS_PROGRESS_LOG_INTERVAL;
-        loop {
-            let mut attempts = tokio::task::JoinSet::new();
+        for attempt in 1u32.. {
+            let mut dials = tokio::task::JoinSet::new();
             for target in self.targets.iter().cloned() {
-                attempts.spawn(async move {
+                dials.spawn(async move {
                     tokio::time::timeout(
                         EGRESS_ATTEMPT_TIMEOUT,
                         tokio::net::TcpStream::connect(target),
@@ -236,8 +241,8 @@ impl EgressCheck {
             }
             let mut reached = false;
             let mut last_error = None;
-            while let Some(attempt) = attempts.join_next().await {
-                match attempt {
+            while let Some(dial) = dials.join_next().await {
+                match dial {
                     Ok(Ok(Ok(_))) => {
                         reached = true;
                         break;
@@ -250,27 +255,26 @@ impl EgressCheck {
             let waited = self.started.elapsed();
             if reached {
                 self.state.store(EGRESS_REACHABLE, Ordering::Relaxed);
-                tracing::info!(waited_ms = waited.as_millis() as u64, "egress is reachable");
+                self.log(EGRESS_REACHABLE, attempt, None, "egress is reachable");
                 return;
             }
             if waited >= self.give_up_after {
                 self.state.store(EGRESS_GAVE_UP, Ordering::Relaxed);
-                tracing::warn!(
-                    targets = ?self.targets,
-                    waited_ms = waited.as_millis() as u64,
-                    error = last_error.unwrap_or_default(),
-                    "could not reach any egress target; reporting ready without egress"
+                self.log(
+                    EGRESS_GAVE_UP,
+                    attempt,
+                    last_error.as_deref(),
+                    "could not reach any egress target; reporting ready without egress",
                 );
                 return;
             }
             if waited >= next_progress_log {
-                tracing::info!(
-                    targets = ?self.targets,
-                    waited_ms = waited.as_millis() as u64,
-                    gives_up_in_ms = self.give_up_after.saturating_sub(waited).as_millis() as u64,
-                    error = last_error.as_deref().unwrap_or_default(),
+                self.log(
+                    EGRESS_PENDING,
+                    attempt,
+                    last_error.as_deref(),
                     "still waiting for egress: no target is reachable from this container yet, \
-                     so it is not reporting ready and takes no requests"
+                     so it is not reporting ready and takes no requests",
                 );
                 next_progress_log += EGRESS_PROGRESS_LOG_INTERVAL;
             }
@@ -278,14 +282,52 @@ impl EgressCheck {
         }
     }
 
+    /// Logs where the check stands. Every line carries the same `egress_*`
+    /// fields, whatever its message, so that a tool can follow a container's
+    /// wait for egress from its logs: `egress_state` is what healthz reports
+    /// as `details.egress`, `egress_targets` the targets as configured
+    /// (comma-separated), and the rest are numbers, in milliseconds where
+    /// they are times. `egress_last_error` is empty when there is none.
+    fn log(&self, state: u8, attempts: u32, last_error: Option<&str>, message: &str) {
+        let egress_state = state_name(state);
+        let egress_targets = self.targets.join(",");
+        let egress_waited_ms = self.started.elapsed().as_millis() as u64;
+        let egress_give_up_after_ms = self.give_up_after.as_millis() as u64;
+        let egress_last_error = last_error.unwrap_or_default();
+        macro_rules! emit {
+            ($level:ident) => {
+                tracing::$level!(
+                    egress_state,
+                    egress_targets,
+                    egress_attempts = attempts,
+                    egress_waited_ms,
+                    egress_give_up_after_ms,
+                    egress_last_error,
+                    "{message}"
+                )
+            };
+        }
+        if state == EGRESS_GAVE_UP {
+            emit!(warn)
+        } else {
+            emit!(info)
+        }
+    }
+
     /// Whether the check holds back the container's readiness still, and how
     /// healthz names where it stands.
     fn status(&self) -> (bool, &'static str) {
-        match self.state.load(Ordering::Relaxed) {
-            EGRESS_REACHABLE => (true, "reachable"),
-            EGRESS_GAVE_UP => (true, "gave_up"),
-            _ => (false, "pending"),
-        }
+        let state = self.state.load(Ordering::Relaxed);
+        (state != EGRESS_PENDING, state_name(state))
+    }
+}
+
+/// How healthz and the logs name an egress check's state.
+fn state_name(state: u8) -> &'static str {
+    match state {
+        EGRESS_REACHABLE => "reachable",
+        EGRESS_GAVE_UP => "gave_up",
+        _ => "pending",
     }
 }
 
@@ -467,6 +509,59 @@ mod tests {
         let (status, body) = healthz_egress(&egress).await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["details"]["egress"], "gave_up");
+    }
+
+    /// Every line about the check carries the `egress_*` fields a tool
+    /// following a container's wait for egress reads, with their types.
+    #[test]
+    fn egress_logs_are_structured() {
+        use encore_telemetry::console::testing::Shared;
+        use encore_telemetry::console::{ConsoleWriter, Delivery, Encoder};
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let refused = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().to_string()
+        };
+        let out = Shared::default();
+        let writer = Arc::new(
+            ConsoleWriter::new(Encoder::Json)
+                .with_output(out.clone())
+                .with_delivery(Delivery::Direct),
+        );
+        let subscriber = tracing_subscriber::registry()
+            .with(encore_telemetry::console::tracing::Layer::new(writer));
+        let egress =
+            EgressCheck::from_config(&egress_config(&[refused.clone()], Duration::ZERO)).unwrap();
+        tracing::subscriber::with_default(subscriber, || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(egress.run())
+        });
+
+        let lines: Vec<Value> = out
+            .lines()
+            .into_iter()
+            .filter(|l| l.get("egress_state").is_some())
+            .collect();
+        let [start, gave_up] = lines.try_into().unwrap();
+        assert_eq!(start["level"], "info");
+        assert_eq!(start["egress_state"], "pending");
+        assert_eq!(start["egress_attempts"], 0);
+        assert_eq!(start["egress_last_error"], "");
+
+        assert_eq!(gave_up["level"], "warn");
+        assert_eq!(gave_up["egress_state"], "gave_up");
+        assert_eq!(gave_up["egress_targets"], refused.as_str());
+        assert_eq!(gave_up["egress_attempts"], 1);
+        assert_eq!(gave_up["egress_give_up_after_ms"], 0);
+        assert!(gave_up["egress_waited_ms"].is_u64(), "{gave_up}");
+        assert!(
+            !gave_up["egress_last_error"].as_str().unwrap().is_empty(),
+            "{gave_up}"
+        );
     }
 
     #[tokio::test]

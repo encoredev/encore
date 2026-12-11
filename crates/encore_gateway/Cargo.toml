@@ -116,6 +116,8 @@ httpdate = "1.0.3"
 tonic = "0.14"
 tempfile = "3"
 tracing-subscriber = { version = "0.3", features = ["fmt"] }
+# The egress check's log lines, read back as the console writes them.
+encore-telemetry = { path = "../encore_telemetry", version = "0.1.0", features = ["console-testing"] }
 tokio = { version = "1.38", features = [
     "io-util",
     "macros",
