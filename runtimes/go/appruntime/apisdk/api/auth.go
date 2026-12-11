@@ -27,7 +27,8 @@ type AuthHandlerDesc[Params any] struct {
 	DecodeAuth  func(*http.Request) (Params, error)
 	AuthHandler func(context.Context, Params) (model.AuthInfo, error)
 
-	ScrubRequestPaths []scrub.Path
+	ScrubRequestPaths  []scrub.Path
+	ScrubAuthDataPaths []scrub.Path
 
 	rpcDescOnce   sync.Once
 	cachedRPCDesc *model.RPCDesc
@@ -175,6 +176,9 @@ func (d *AuthHandlerDesc[Params]) rpcDesc() *model.RPCDesc {
 			Raw:         false,
 
 			ScrubRequestPaths: d.ScrubRequestPaths,
+
+			// The auth data is the auth handler's response.
+			ScrubResponsePaths: d.ScrubAuthDataPaths,
 
 			// TODO would be nice to support these for auth handlers in the future.
 			RequestType:  nil,

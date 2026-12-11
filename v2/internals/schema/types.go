@@ -75,6 +75,12 @@ func (d *lazyDecl) Decl() *TypeDecl {
 type StructType struct {
 	AST    *ast.StructType
 	Fields []StructField
+
+	// EmbeddedFields are the anonymous fields of the struct.
+	// They are kept apart from Fields since Encore's API encoding doesn't
+	// support them, but the JSON marshalling used for traces and Pub/Sub
+	// messages still promotes their fields.
+	EmbeddedFields []StructField
 }
 
 type StructField struct {

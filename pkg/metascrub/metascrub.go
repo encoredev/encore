@@ -2,6 +2,8 @@
 package metascrub
 
 import (
+	"maps"
+	"math"
 	"slices"
 	"strconv"
 
@@ -63,7 +65,17 @@ func (c *Computer) Compute(typ *schema.Type, mode ParseMode) Desc {
 		}
 	}()
 
-	p := &typeParser{c: c, mode: mode}
+	// The param of an auth handler that takes a token is the token itself.
+	if _, ok := typ.Typ.(*schema.Type_Builtin); ok && mode&AuthHandler != 0 {
+		return Desc{Payload: []scrub.Path{{}}}
+	}
+
+	p := &typeParser{
+		c:          c,
+		mode:       mode,
+		recursedTo: math.MaxInt,
+		partial:    make(map[declCacheKey]partialResult),
+	}
 	res := p.typ(typ)
 
 	// Did we exceed the steps?
@@ -86,6 +98,25 @@ type typeParser struct {
 
 	// steps is a fail-safe to catch any potential infinite loops.
 	steps int
+
+	// stack holds the declarations being computed, outermost first.
+	stack []declCacheKey
+
+	// recursedTo is the lowest stack index that a recursive type
+	// has referred back to, within the declaration being computed.
+	recursedTo int
+
+	// partial holds the results of declarations that referred back to a
+	// declaration further up the stack. Those results are cut short where
+	// they did so, depending on where they were reached from, so they can't
+	// go in the Computer's cache. They're kept until that outer declaration
+	// is done, so each declaration is computed once.
+	partial map[declCacheKey]partialResult
+}
+
+type partialResult struct {
+	res        declResult
+	recursedTo int
 }
 
 type declCacheKey struct {
@@ -98,17 +129,41 @@ func (p *typeParser) decl(id uint32) declResult {
 	if res, ok := p.c.declCache[key]; ok {
 		return res
 	}
+	if idx := slices.Index(p.stack, key); idx >= 0 {
+		// Scrub paths can't describe recursive types, so stop here.
+		p.recursedTo = min(p.recursedTo, idx)
+		return declResult{}
+	}
+	if pr, ok := p.partial[key]; ok {
+		p.recursedTo = min(p.recursedTo, pr.recursedTo)
+		return pr.res
+	}
 
-	// Mark that we're beginning to process this decl,
-	// so we avoid infinite recursion.
-	p.c.declCache[key] = declResult{}
+	idx := len(p.stack)
+	p.stack = append(p.stack, key)
+	outer := p.recursedTo
+	p.recursedTo = idx
+	res := p.typ(p.c.md.Decls[id].Type)
+	p.stack = p.stack[:idx]
 
-	// Do the actual parsing.
-	decl := p.c.md.Decls[id]
-	res := p.typ(decl.Type)
-
-	// We're done, cache the final result.
-	p.c.declCache[key] = res
+	if p.recursedTo >= idx {
+		// The result doesn't depend on where the declaration was reached from.
+		p.c.declCache[key] = res
+		maps.DeleteFunc(p.partial, func(_ declCacheKey, pr partialResult) bool {
+			return pr.recursedTo >= idx
+		})
+	} else {
+		// Partial results that depended on this declaration being
+		// in progress now depend on what it referred back to.
+		for k, pr := range p.partial {
+			if pr.recursedTo >= idx {
+				pr.recursedTo = p.recursedTo
+				p.partial[k] = pr
+			}
+		}
+		p.partial[key] = partialResult{res: res, recursedTo: p.recursedTo}
+	}
+	p.recursedTo = min(outer, p.recursedTo)
 	return res
 }
 

@@ -63,12 +63,13 @@ var EncoreInternal_authhandler_AuthDesc_AuthHandler = &__api.AuthHandlerDesc[*My
 		}
 		return params, nil
 	},
-	DefLoc:            uint32(0x0),
-	Endpoint:          "AuthHandler",
-	HasAuthData:       false,
-	ScrubRequestPaths: []scrub.Path{[]scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"ClientID\"", CaseSensitive: false}}, []scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"APIKey\"", CaseSensitive: false}}, []scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"SessionToken\"", CaseSensitive: false}}, []scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"OtherCookie\"", CaseSensitive: false}}, []scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"IntCookie\"", CaseSensitive: false}}},
-	Service:           "code",
-	SvcNum:            1,
+	DefLoc:             uint32(0x0),
+	Endpoint:           "AuthHandler",
+	HasAuthData:        false,
+	ScrubAuthDataPaths: nil,
+	ScrubRequestPaths:  []scrub.Path{[]scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"ClientID\"", CaseSensitive: false}}, []scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"APIKey\"", CaseSensitive: false}}, []scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"SessionToken\"", CaseSensitive: false}}, []scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"OtherCookie\"", CaseSensitive: false}}, []scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"IntCookie\"", CaseSensitive: false}}},
+	Service:            "code",
+	SvcNum:             1,
 }
 
 func init() {

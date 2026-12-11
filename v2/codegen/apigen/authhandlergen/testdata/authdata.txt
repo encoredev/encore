@@ -9,7 +9,8 @@ type MyAuthParams struct {
 }
 
 type MyAuthData struct {
-    Username string
+    Username    string
+    AccessToken string `encore:"sensitive"`
 }
 
 //encore:authhandler
@@ -52,12 +53,13 @@ var EncoreInternal_authhandler_AuthDesc_AuthHandler = &__api.AuthHandlerDesc[*My
 		}
 		return params, nil
 	},
-	DefLoc:            uint32(0x0),
-	Endpoint:          "AuthHandler",
-	HasAuthData:       true,
-	ScrubRequestPaths: []scrub.Path{[]scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"ClientID\"", CaseSensitive: false}}, []scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"APIKey\"", CaseSensitive: false}}},
-	Service:           "code",
-	SvcNum:            1,
+	DefLoc:             uint32(0x0),
+	Endpoint:           "AuthHandler",
+	HasAuthData:        true,
+	ScrubAuthDataPaths: []scrub.Path{[]scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"AccessToken\"", CaseSensitive: false}}},
+	ScrubRequestPaths:  []scrub.Path{[]scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"ClientID\"", CaseSensitive: false}}, []scrub.PathEntry{{Kind: scrub.ObjectField, FieldName: "\"APIKey\"", CaseSensitive: false}}},
+	Service:            "code",
+	SvcNum:             1,
 }
 
 func init() {

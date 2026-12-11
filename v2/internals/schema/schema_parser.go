@@ -161,26 +161,34 @@ func (r *typeResolver) parseType(file *pkginfo.File, expr ast.Expr) Type {
 
 			for _, field := range expr.Fields.List {
 				typ := r.parseType(file, field.Type)
-				if len(field.Names) == 0 {
-					// r.errs.AddPos(field.Pos(), "cannot use anonymous fields in Encore struct types")
-					continue
-				}
 
 				// Parse the struct tags, if any.
 				var tags structtag.Tags
 				if field.Tag != nil {
 					val, _ := strconv.Unquote(field.Tag.Value)
 					t, err := structtag.Parse(val)
-					if err != nil {
-						r.errs.Addf(field.Tag.Pos(), "invalid struct tag: %v", err.Error())
-					} else {
+					if err == nil {
 						tags = *t
+					} else if len(field.Names) > 0 {
+						// Embedded fields used to be skipped before their tags were
+						// parsed, so an invalid tag on one mustn't start failing builds.
+						r.errs.Addf(field.Tag.Pos(), "invalid struct tag: %v", err.Error())
 					}
 				}
 
 				docs := field.Doc.Text()
 				if docs == "" {
 					docs = field.Comment.Text()
+				}
+
+				if len(field.Names) == 0 {
+					st.EmbeddedFields = append(st.EmbeddedFields, StructField{
+						AST:  field,
+						Type: typ,
+						Tag:  tags,
+						Doc:  docs,
+					})
+					continue
 				}
 
 				for _, name := range field.Names {
