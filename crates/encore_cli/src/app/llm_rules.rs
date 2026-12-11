@@ -112,17 +112,19 @@ fn body(languages: &[Lang]) -> String {
 
 /// The same version-matched instructions offered by the CLI and the local MCP.
 pub(crate) fn guidance(app_root: Option<&Path>, languages: &[Lang]) -> io::Result<String> {
-    let detected;
-    let languages = if languages.is_empty() {
-        detected = match app_root {
-            Some(root) => detect_languages(root)?,
-            None => LANGUAGES.to_vec(),
-        };
-        &detected
-    } else {
-        languages
-    };
-    Ok(body(languages))
+    Ok(body(&covered(app_root, languages)?))
+}
+
+/// The languages [`guidance`] covers: `languages`, or else those the app at
+/// `app_root` uses, or else all of them. Never empty.
+pub(crate) fn covered(app_root: Option<&Path>, languages: &[Lang]) -> io::Result<Vec<Lang>> {
+    if !languages.is_empty() {
+        return Ok(languages.to_vec());
+    }
+    match app_root {
+        Some(root) => detect_languages(root),
+        None => Ok(LANGUAGES.to_vec()),
+    }
 }
 
 fn body_from<'a>(languages: &[Lang], embedded: impl Fn(Lang) -> &'a str) -> String {

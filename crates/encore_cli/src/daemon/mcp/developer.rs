@@ -37,13 +37,20 @@ impl Tools {
                     .transpose()?
                     .into_iter()
                     .collect::<Vec<_>>();
-                let guide = tokio::task::spawn_blocking(move || {
-                    crate::app::llm_rules::guidance(root.as_deref(), &langs)
+                let (langs, guide) = tokio::task::spawn_blocking(move || {
+                    use crate::app::llm_rules::{covered, guidance};
+                    let langs = covered(root.as_deref(), &langs)?;
+                    let guide = guidance(None, &langs)?;
+                    std::io::Result::Ok((langs, guide))
                 })
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;
-                Ok(guide_response(&guide))
+                Ok(guide_response(
+                    &crate::version::VERSION,
+                    &guide,
+                    langs.len(),
+                ))
             }
             "docs_search" => search::run(args).await,
             "components_list" => {
@@ -80,15 +87,22 @@ impl Tools {
     }
 }
 
-fn guide_response(guide: &str) -> String {
-    let version = crate::version::VERSION.as_str();
-    let response = format!("Encore {version}\n\n{guide}");
-    if response.len() <= MAX_TEXT {
-        return response;
+/// `docs_get`'s answer: `guide`, covering `languages` languages, under the
+/// CLI's `version`.
+///
+/// Only the guide counts against [`MAX_TEXT`], so whether it fits does not
+/// depend on how long the release's version string is; the header adds a few
+/// dozen bytes. A guide for several languages that does not fit is replaced by
+/// advice to ask for one at a time. A single language's guide is answered
+/// whole: `oversized_guidance_points_to_complete_language_guides` keeps each
+/// one within the limit.
+fn guide_response(version: &str, guide: &str, languages: usize) -> String {
+    if guide.len() > MAX_TEXT && languages > 1 {
+        return format!(
+            "Encore {version}\n\nThe combined SDK guidance exceeds the response limit. Call docs_get with one language at a time (go, typescript, python, or rust)."
+        );
     }
-    format!(
-        "Encore {version}\n\nThe combined SDK guidance exceeds the response limit. Call docs_get with one language at a time (go, typescript, python, or rust)."
-    )
+    format!("Encore {version}\n\n{guide}")
 }
 
 pub(super) fn tools() -> Vec<Value> {
@@ -108,15 +122,36 @@ mod tests {
     use super::*;
     use crate::app::llm_rules::guidance;
 
+    /// A longer version string than any release has: a nightly with a build ID.
+    const LONG_VERSION: &str = "2.0.10-nightly.20261210.1234";
+
     #[test]
     fn oversized_guidance_points_to_complete_language_guides() {
         let combined = guidance(None, &[]).unwrap();
-        assert!(guide_response(&combined).contains("one language at a time"));
+        let response = guide_response(LONG_VERSION, &combined, Lang::value_variants().len());
+        assert!(response.contains("one language at a time"));
         for &lang in Lang::value_variants() {
             let guide = guidance(None, &[lang]).unwrap();
-            let response = guide_response(&guide);
-            assert!(response.len() <= MAX_TEXT);
-            assert!(response.ends_with(&guide));
+            // A guide over the limit is a bug in the guide, not something
+            // docs_get can work around: trim the language's rules file.
+            assert!(
+                guide.len() <= MAX_TEXT,
+                "the {lang:?} guide is {} bytes, over docs_get's limit of {MAX_TEXT}",
+                guide.len()
+            );
+            let response = guide_response(LONG_VERSION, &guide, 1);
+            assert_eq!(response, format!("Encore {LONG_VERSION}\n\n{guide}"));
         }
+    }
+
+    #[test]
+    fn only_a_guide_for_several_languages_is_refused() {
+        let fits = "x".repeat(MAX_TEXT);
+        for version in ["2.0.6", "2.0.6-dev", LONG_VERSION] {
+            assert!(guide_response(version, &fits, 4).ends_with(&fits));
+        }
+        let over = "x".repeat(MAX_TEXT + 1);
+        assert!(guide_response(LONG_VERSION, &over, 1).ends_with(&over));
+        assert!(guide_response(LONG_VERSION, &over, 2).contains("one language at a time"));
     }
 }
