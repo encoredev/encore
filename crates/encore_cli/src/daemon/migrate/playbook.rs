@@ -14,7 +14,7 @@ pub const VERSION: u32 = 2;
 pub const TARGET: &str = "infra-sdk";
 
 /// What a session is told the first time it is prompted.
-pub fn intro(session: &str, is_lead: bool) -> String {
+pub fn intro(session: &str, is_lead: bool, linked: bool) -> String {
     let role = if is_lead {
         "You are the **lead** session. You find the services and what they use, propose \
          the plan, answer other sessions' questions about the whole app, and integrate each \
@@ -27,6 +27,18 @@ pub fn intro(session: &str, is_lead: bool) -> String {
              infrastructure for Encore's one resource at a time, and verify it."
         )
     };
+    let encore_tools = if linked {
+        "- `encore`: interacts with the running app (`status`, `call`, `logs`, `trace`, \
+         `postgres_query`, `metadata`, `build_check`, `deploy_check`, etc.). Use it to inspect \
+         and verify the service. Because this app is linked to Encore Platform, use `build_check` \
+         and `deploy_check` to validate build readiness and Encore Platform prerequisites \
+         (configs, packaging, migrations, policies, environments, and cloud secrets) early."
+    } else {
+        "- `encore`: interacts with the running app (`status`, `call`, `logs`, `trace`, \
+         `postgres_query`, `metadata`, `build_check`, etc.). Use it to inspect and verify the \
+         service. Use `build_check` to validate build readiness (configs, packaging, migrations, \
+         policies, and git hygiene) early."
+    };
     format!(
         "\
 You are one of the agent sessions of an Encore migration: moving an existing \
@@ -38,8 +50,7 @@ You have two MCP servers:
 - `encore-migration`: manages the migration. Use its tools to report findings \
 and changes, ask the developer, and coordinate with other sessions. **Record \
 everything through its tools**: anything only written in chat is not saved.
-- `encore`: interacts with the running app (`status`, `call`, `logs`, `trace`, \
-`postgres_query`, `metadata`, etc.). Use it to inspect and verify the service.
+{encore_tools}
 
 Rules:
 1. **Asking ends your turn.** After `ask_developer` or `ask_agent`, stop: end \
@@ -275,6 +286,33 @@ Act on what is below, then end your turn. An answer to your question is the \
 developer's decision: do what it says. An `ask` from another session wants a \
 `reply`; a `tell` wants nothing back.";
 
+/// Extra preflight guidance appended to verification and integration steps,
+/// suggesting `build_check` when the app is not linked to Encore Platform and
+/// both `build_check` and `deploy_check` when it is linked.
+pub fn preflight_hint(step: Step, linked: bool) -> Option<&'static str> {
+    match (step, linked) {
+        (Step::Verify, true) => Some(
+            "Before calling `advance`, also run `build_check` and `deploy_check` (from `encore`) \
+             to catch packaging, config, migration, policy, or Encore Platform (environment/secret) \
+             issues early.",
+        ),
+        (Step::Verify, false) => Some(
+            "Before calling `advance`, also run `build_check` (from `encore`) to catch packaging, \
+             config, migration, policy, or git hygiene issues early.",
+        ),
+        (Step::Integrate, true) => Some(
+            "Before `record_change` and ending your turn, also run `build_check` and \
+             `deploy_check` (from `encore`) in the checkout to catch packaging, config, \
+             migration, policy, or Encore Platform (environment/secret) issues.",
+        ),
+        (Step::Integrate, false) => Some(
+            "Before `record_change` and ending your turn, also run `build_check` (from `encore`) \
+             in the checkout to catch packaging, config, migration, policy, or git hygiene issues.",
+        ),
+        _ => None,
+    }
+}
+
 /// The fit tables and the SDK's whereabouts, for the `playbook` tool.
 pub fn topic(topic: &str) -> Option<&'static str> {
     match topic {
@@ -385,7 +423,24 @@ mod tests {
         for t in TOPICS {
             assert!(topic(t).is_some());
         }
-        assert!(intro("orders", false).contains("`orders` service"));
-        assert!(intro("lead", true).contains("change code only then"));
+        let unlinked_intro = intro("orders", false, false);
+        assert!(unlinked_intro.contains("`orders` service"));
+        assert!(unlinked_intro.contains("`build_check`"));
+        assert!(!unlinked_intro.contains("`deploy_check`"));
+
+        let linked_intro = intro("lead", true, true);
+        assert!(linked_intro.contains("change code only then"));
+        assert!(linked_intro.contains("`build_check`"));
+        assert!(linked_intro.contains("`deploy_check`"));
+
+        for s in [Step::Verify, Step::Integrate] {
+            let unlinked = preflight_hint(s, false).unwrap();
+            assert!(unlinked.contains("`build_check`"));
+            assert!(!unlinked.contains("`deploy_check`"));
+            let linked = preflight_hint(s, true).unwrap();
+            assert!(linked.contains("`build_check`"));
+            assert!(linked.contains("`deploy_check`"));
+        }
+        assert!(preflight_hint(Step::Discover, true).is_none());
     }
 }

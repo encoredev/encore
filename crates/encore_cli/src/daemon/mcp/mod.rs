@@ -37,6 +37,7 @@
 mod analytics;
 mod apps;
 mod bug_report;
+mod check;
 mod clickhouse;
 pub(crate) mod clients;
 mod config;
@@ -185,6 +186,12 @@ in place without rewriting the file. `env_set` sets a variable in one of the app
 - When a value must be supplied by the developer, use `config_ask` or `env_ask` to \
 prompt them with a form for the chosen config path or environment variable; the form \
 writes the value and reports back. `secrets_list` provides a similar form for secrets.
+- `build_check` validates everything a build needs without compiling or running tests \
+(parsing, need invariants, policies, configs, packaging/entrypoints, lockfiles, `.env` \
+hygiene, migrations, and git hygiene). `deploy_check` composes `build_check` with Encore \
+Platform checks (environment state, `app_root_relpath`, cloud secrets coverage, and \
+uncommitted changes) across all non-deleted persistent environments plus new preview \
+readiness, or filtered by `envs` / `env_types`.
 - `policy_check` evaluates CEL policies (in `encore.app.json` and `encore.domain.json`) \
 against the app, `policy_list` lists them, and `policy_eval` tests an expression. \
 Policy violations never block local runs; while any exist, `status`, `call`, `rebuild`, \
@@ -1225,6 +1232,8 @@ impl Tools {
 
     async fn tool(&self, name: &str, args: &Map<String, Value>) -> Result<String, String> {
         match name {
+            "build_check" => self.build_check(args).await,
+            "deploy_check" => self.deploy_check(args).await,
             "build_release" | "build_infra_config" => self.release(name, args).await,
             "docs_get" | "docs_search" | "components_list" | "components_install" => {
                 self.developer_tool(name, args).await
@@ -2679,6 +2688,7 @@ pub(crate) fn tools() -> Vec<Value> {
             .map(with_test_session),
     )
     .chain(developer::tools())
+    .chain(check::tools())
     .chain(release::tools())
     .chain(postgres::tools())
     .chain(clickhouse::tools())
@@ -5169,6 +5179,29 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler)
                 .unwrap()
                 .contains("existing Cloud app")
         );
+    }
+
+    #[tokio::test]
+    async fn build_check_and_deploy_check_mcp_tools() {
+        let server = Server::new().await;
+        let reply = server
+            .call("build_check", json!({ "app": server.root }))
+            .await;
+        assert!(
+            reply["isError"].is_null() || reply["isError"] == false,
+            "{reply}"
+        );
+        let out = reply["content"][0]["text"].as_str().unwrap();
+        assert!(out.contains("build check"), "{out}");
+
+        // Unlinked app returns an actionable error pointing to `build_check` / `cloud_app_link`.
+        let reply = server
+            .call("deploy_check", json!({ "app": server.root }))
+            .await;
+        assert_eq!(reply["isError"], true, "{reply}");
+        let err = reply["content"][0]["text"].as_str().unwrap();
+        assert!(err.contains("not linked"), "{err}");
+        assert!(err.contains("build_check"), "{err}");
     }
 
     #[tokio::test]

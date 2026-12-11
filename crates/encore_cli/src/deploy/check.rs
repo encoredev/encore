@@ -122,6 +122,16 @@ enum CheckedTargets {
     },
 }
 
+impl CheckedTargets {
+    fn subject(&self) -> String {
+        match self {
+            CheckedTargets::Single { env, .. } => format!("deploy check ({env})"),
+            CheckedTargets::All { envs } if envs.is_empty() => "deploy check".to_string(),
+            CheckedTargets::All { envs } => format!("deploy check ({})", envs.join(", ")),
+        }
+    }
+}
+
 /// JSON output envelope for `encore deploy check --json`.
 #[derive(Debug, Serialize)]
 struct JsonOutput {
@@ -143,6 +153,27 @@ pub fn run(args: Check) -> anyhow::Result<i32> {
         Ok(code) => Ok(code),
         Err(err) => crate::report::fail(&err),
     }
+}
+
+/// Runs `encore deploy check` for an explicit `app_root` (used by the MCP
+/// `deploy_check` tool) and returns the plain-text grouped report.
+pub(crate) fn run_for_mcp(app_root: &Path, args: &Check) -> Result<String, DeployError> {
+    let manifest = AppManifest::load(app_root)?;
+    let local_app_id = Some(manifest.app_id.trim().to_owned()).filter(|id| !id.is_empty());
+    let app_slug = match &args.app {
+        Some(app) => app.clone(),
+        None => local_app_id.clone().ok_or(DeployError::NotLinked)?,
+    };
+    let cloud = Session::connect::<DeployError>()?;
+    let (targets, report) = evaluate(
+        app_root,
+        local_app_id.as_deref(),
+        &app_slug,
+        args,
+        &cloud,
+        false,
+    )?;
+    Ok(render_report(&report, &targets.subject(), false))
 }
 
 fn execute(cwd: &Path, args: &Check) -> Result<i32, DeployError> {
@@ -188,11 +219,7 @@ fn execute(cwd: &Path, args: &Check) -> Result<i32, DeployError> {
             serde_json::to_string_pretty(&output).expect("report serializes")
         );
     } else {
-        let subject = match targets {
-            CheckedTargets::Single { env, .. } => format!("deploy check ({env})"),
-            CheckedTargets::All { envs } if envs.is_empty() => "deploy check".to_string(),
-            CheckedTargets::All { envs } => format!("deploy check ({})", envs.join(", ")),
-        };
+        let subject = targets.subject();
         print!("{}", render_report(&report, &subject, color));
     }
 
