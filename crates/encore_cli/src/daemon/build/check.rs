@@ -99,6 +99,63 @@ fn parse_gateway_url(value: &str) -> Result<(String, String), String> {
     }
 }
 
+/// Logical area used to group findings in `encore build check` and
+/// `encore deploy check` output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Area {
+    Platform,
+    Parsing,
+    Architecture,
+    Policies,
+    Config,
+    Secrets,
+    Environment,
+    Packaging,
+    Dependencies,
+    Migrations,
+    Git,
+    Other,
+}
+
+impl Area {
+    /// Maps a fine-grained finding category to its display area.
+    pub fn from_category(category: &str) -> Self {
+        match category {
+            "platform" => Self::Platform,
+            "manifest" | "settings" | "parse" => Self::Parsing,
+            "gateway" | "pubsub" | "frontend" => Self::Architecture,
+            "policy" => Self::Policies,
+            "config" => Self::Config,
+            "secrets" => Self::Secrets,
+            "env" => Self::Environment,
+            "packaging" => Self::Packaging,
+            "deps" => Self::Dependencies,
+            "migration" => Self::Migrations,
+            "git" => Self::Git,
+            _ => Self::Other,
+        }
+    }
+
+    /// Human-readable section heading for terminal output.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Platform => "Platform",
+            Self::Parsing => "Parsing",
+            Self::Architecture => "Architecture",
+            Self::Policies => "Policies",
+            Self::Config => "Config",
+            Self::Secrets => "Secrets",
+            Self::Environment => "Environment",
+            Self::Packaging => "Packaging",
+            Self::Dependencies => "Dependencies",
+            Self::Migrations => "Migrations",
+            Self::Git => "Git",
+            Self::Other => "Other",
+        }
+    }
+}
+
 /// Severity of one check finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -111,6 +168,7 @@ pub enum Severity {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
     pub severity: Severity,
+    pub area: Area,
     pub category: String,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,11 +203,14 @@ impl Report {
         detail: Option<String>,
         hint: Option<String>,
     ) {
+        let category = category.into();
+        let area = Area::from_category(&category);
         self.valid = false;
         self.errors += 1;
         self.findings.push(Finding {
             severity: Severity::Error,
-            category: category.into(),
+            area,
+            category,
             message: message.into(),
             detail,
             hint,
@@ -163,10 +224,13 @@ impl Report {
         detail: Option<String>,
         hint: Option<String>,
     ) {
+        let category = category.into();
+        let area = Area::from_category(&category);
         self.warnings += 1;
         self.findings.push(Finding {
             severity: Severity::Warning,
-            category: category.into(),
+            area,
+            category,
             message: message.into(),
             detail,
             hint,
@@ -188,6 +252,33 @@ impl Report {
             self.findings.push(finding);
         }
     }
+
+    /// Stably orders findings by area (areas with errors first, then
+    /// warning-only areas, in logical area order) and errors before warnings
+    /// within each area.
+    pub fn sort(&mut self) {
+        let areas_with_errors: BTreeSet<Area> = self
+            .findings
+            .iter()
+            .filter(|f| f.severity == Severity::Error)
+            .map(|f| f.area)
+            .collect();
+        self.findings.sort_by_key(|f| {
+            (
+                !areas_with_errors.contains(&f.area),
+                f.area,
+                f.severity == Severity::Warning,
+            )
+        });
+    }
+}
+
+/// One explicit environment target to validate app configs against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigTarget {
+    pub label: String,
+    pub env_type: EnvType,
+    pub env_name: String,
 }
 
 /// Input parameters for [`evaluate`].
@@ -196,6 +287,9 @@ pub struct CheckParams {
     pub app_root: PathBuf,
     pub env_type: Option<String>,
     pub env_name: Option<String>,
+    /// When non-empty, validates configs against exactly these targets (used by
+    /// `encore deploy check` to validate multiple environments in one pass).
+    pub config_targets: Vec<ConfigTarget>,
     pub services: Option<String>,
     pub platform: Option<String>,
     pub build_config: Option<PathBuf>,
@@ -215,6 +309,7 @@ impl CheckParams {
             app_root,
             env_type: args.env_type.clone(),
             env_name: args.env.clone(),
+            config_targets: Vec::new(),
             services: args.services.clone(),
             platform: args.platform.clone(),
             build_config: args.build_config.clone(),
@@ -261,55 +356,115 @@ pub fn run_cli(args: CheckArgs) -> anyhow::Result<i32> {
     Ok(if outcome.report.valid { 0 } else { 1 })
 }
 
-/// Renders a [`Report`] for terminal output.
+/// Renders a [`Report`] for terminal output, grouped by area with errors shown
+/// above warnings.
 pub fn render_report(report: &Report, subject: &str, color: bool) -> String {
     let err_style = Style::new().red().bold().force_styling(color);
     let warn_style = Style::new().yellow().bold().force_styling(color);
     let ok_style = Style::new().green().bold().force_styling(color);
+    let heading_style = Style::new().bold().force_styling(color);
     let dim = Style::new().dim().force_styling(color);
 
-    let mut out = String::new();
+    let mut by_area: BTreeMap<Area, (Vec<&Finding>, Vec<&Finding>)> = BTreeMap::new();
     for finding in &report.findings {
-        let tag = match finding.severity {
-            Severity::Error => err_style.apply_to(format!("error[{}]", finding.category)),
-            Severity::Warning => warn_style.apply_to(format!("warning[{}]", finding.category)),
-        };
-        out.push_str(&format!("{tag}: {}\n", finding.message));
-        if let Some(detail) = &finding.detail {
-            for line in detail.lines() {
-                out.push_str(&format!("  {line}\n"));
-            }
-        }
-        if let Some(hint) = &finding.hint {
-            out.push_str(&format!("  {} {hint}\n", dim.apply_to("hint:")));
+        let entry = by_area.entry(finding.area).or_default();
+        match finding.severity {
+            Severity::Error => entry.0.push(finding),
+            Severity::Warning => entry.1.push(finding),
         }
     }
 
-    if !report.findings.is_empty() {
+    // Areas with errors first, then warning-only areas; preserve logical Area
+    // order within each tier.
+    let mut areas: Vec<(Area, Vec<&Finding>, Vec<&Finding>)> = by_area
+        .into_iter()
+        .map(|(area, (errs, warns))| (area, errs, warns))
+        .collect();
+    areas.sort_by_key(|(area, errs, _)| (errs.is_empty(), *area));
+
+    let mut out = String::new();
+    for (idx, (area, errs, warns)) in areas.iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        let counts = format_counts(errs.len(), warns.len());
+        out.push_str(&format!(
+            "{} {}\n",
+            heading_style.apply_to(area.title()),
+            dim.apply_to(format!("({counts})"))
+        ));
+
+        for finding in errs.iter().chain(warns.iter()) {
+            let mark = match finding.severity {
+                Severity::Error => err_style.apply_to("✗"),
+                Severity::Warning => warn_style.apply_to("!"),
+            };
+            let mut msg_lines = finding.message.lines();
+            if let Some(first) = msg_lines.next() {
+                out.push_str(&format!("  {mark} {first}\n"));
+                for cont in msg_lines {
+                    if cont.is_empty() {
+                        out.push('\n');
+                    } else {
+                        out.push_str(&format!("    {cont}\n"));
+                    }
+                }
+            } else {
+                out.push_str(&format!("  {mark}\n"));
+            }
+
+            if let Some(detail) = &finding.detail {
+                let mut lines: Vec<&str> = detail.lines().collect();
+                while lines.last().is_some_and(|l| l.trim().is_empty()) {
+                    lines.pop();
+                }
+                for line in lines {
+                    if line.is_empty() {
+                        out.push('\n');
+                    } else {
+                        out.push_str(&format!("      {line}\n"));
+                    }
+                }
+            }
+
+            if let Some(hint) = &finding.hint {
+                out.push_str(&format!("    {} {hint}\n", dim.apply_to("hint:")));
+            }
+        }
+    }
+
+    if !areas.is_empty() {
         out.push('\n');
     }
     if report.valid {
         let suffix = match report.warnings {
             0 => String::new(),
-            1 => " (1 warning)".to_string(),
-            n => format!(" ({n} warnings)"),
+            n => format!(" ({})", plural(n, "warning", "warnings")),
         };
         out.push_str(&format!(
             "{} {subject} passed{suffix}\n",
             ok_style.apply_to("✓")
         ));
     } else {
-        let errs = plural(report.errors, "error", "errors");
-        let summary = match report.warnings {
-            0 => errs,
-            w => format!("{errs}, {}", plural(w, "warning", "warnings")),
-        };
+        let summary = format_counts(report.errors, report.warnings);
         out.push_str(&format!(
             "{} {subject} failed: {summary}\n",
             err_style.apply_to("✗")
         ));
     }
     out
+}
+
+fn format_counts(errors: usize, warnings: usize) -> String {
+    match (errors, warnings) {
+        (0, w) => plural(w, "warning", "warnings"),
+        (e, 0) => plural(e, "error", "errors"),
+        (e, w) => format!(
+            "{}, {}",
+            plural(e, "error", "errors"),
+            plural(w, "warning", "warnings")
+        ),
+    }
 }
 
 fn plural(n: usize, singular: &str, plural: &str) -> String {
@@ -527,6 +682,7 @@ pub fn evaluate(params: &CheckParams) -> CheckOutcome {
         &rendered.meta,
         env_type,
         params.env_name.as_deref(),
+        &params.config_targets,
         &mut report,
     );
 
@@ -677,6 +833,7 @@ pub fn evaluate(params: &CheckParams) -> CheckOutcome {
         &mut report,
     );
 
+    report.sort();
     CheckOutcome {
         report,
         parsed: summary,
@@ -908,6 +1065,7 @@ fn check_configs(
     meta: &encore_parser::AppProto,
     env_type: Option<EnvType>,
     env_name: Option<&str>,
+    config_targets: &[ConfigTarget],
     report: &mut Report,
 ) {
     let (listing, services, decls) = config::listing(app_root, meta);
@@ -915,59 +1073,83 @@ fn check_configs(
         return;
     }
 
-    let check = match (env_type, env_name) {
-        (Some(t), Some(name)) => {
+    let check = if !config_targets.is_empty() {
+        let mut out = files::Check::default();
+        for item in config_targets {
             let target = Target {
-                env_type: t,
-                env_name: name.to_string(),
-                user_override: t == EnvType::Local,
+                env_type: item.env_type,
+                env_name: item.env_name.clone(),
+                user_override: item.env_type == EnvType::Local,
             };
-            let label = format!("{}@{name}", t.as_str());
             let resolution = files::resolve(&listing, app_root, &services, &decls, &target);
-            files::Check {
-                diagnostics: resolution
-                    .diagnostics
-                    .into_iter()
-                    .map(|d| (d, vec![label.clone()]))
-                    .collect(),
-                environments: vec![label],
+            for d in resolution.diagnostics {
+                match out.diagnostics.iter_mut().find(|(seen, _)| *seen == d) {
+                    Some((_, envs)) => {
+                        if !envs.contains(&item.label) {
+                            envs.push(item.label.clone());
+                        }
+                    }
+                    None => out.diagnostics.push((d, vec![item.label.clone()])),
+                }
             }
+            out.environments.push(item.label.clone());
         }
-        (Some(t), None) => {
-            let target = Target {
-                env_type: t,
-                env_name: String::new(),
-                user_override: t == EnvType::Local,
-            };
-            let label = t.as_str().to_string();
-            let resolution = files::resolve(&listing, app_root, &services, &decls, &target);
-            files::Check {
-                diagnostics: resolution
-                    .diagnostics
-                    .into_iter()
-                    .map(|d| (d, vec![label.clone()]))
-                    .collect(),
-                environments: vec![label],
+        out
+    } else {
+        match (env_type, env_name) {
+            (Some(t), Some(name)) => {
+                let target = Target {
+                    env_type: t,
+                    env_name: name.to_string(),
+                    user_override: t == EnvType::Local,
+                };
+                let label = format!("{}@{name}", t.as_str());
+                let resolution = files::resolve(&listing, app_root, &services, &decls, &target);
+                files::Check {
+                    diagnostics: resolution
+                        .diagnostics
+                        .into_iter()
+                        .map(|d| (d, vec![label.clone()]))
+                        .collect(),
+                    environments: vec![label],
+                }
             }
-        }
-        (None, Some(name)) => {
-            let envs = vec![Environment::Name(name.to_string())];
-            files::check_with(&envs, &decls, |target| {
-                files::resolve(&listing, app_root, &services, &decls, target)
-            })
-        }
-        (None, None) => {
-            // Check every deployable environment type (`development`, `preview`,
-            // `production`) plus every `@<name>` overlay present on disk.
-            let names = files::env_names(listing.all().map(|f| f.path.as_path()), &decls);
-            let mut envs: Vec<Environment> = files::NAMED_TYPES
-                .into_iter()
-                .map(Environment::Type)
-                .collect();
-            envs.extend(names.into_iter().map(Environment::Name));
-            files::check_with(&envs, &decls, |target| {
-                files::resolve(&listing, app_root, &services, &decls, target)
-            })
+            (Some(t), None) => {
+                let target = Target {
+                    env_type: t,
+                    env_name: String::new(),
+                    user_override: t == EnvType::Local,
+                };
+                let label = t.as_str().to_string();
+                let resolution = files::resolve(&listing, app_root, &services, &decls, &target);
+                files::Check {
+                    diagnostics: resolution
+                        .diagnostics
+                        .into_iter()
+                        .map(|d| (d, vec![label.clone()]))
+                        .collect(),
+                    environments: vec![label],
+                }
+            }
+            (None, Some(name)) => {
+                let envs = vec![Environment::Name(name.to_string())];
+                files::check_with(&envs, &decls, |target| {
+                    files::resolve(&listing, app_root, &services, &decls, target)
+                })
+            }
+            (None, None) => {
+                // Check every deployable environment type (`development`, `preview`,
+                // `production`) plus every `@<name>` overlay present on disk.
+                let names = files::env_names(listing.all().map(|f| f.path.as_path()), &decls);
+                let mut envs: Vec<Environment> = files::NAMED_TYPES
+                    .into_iter()
+                    .map(Environment::Type)
+                    .collect();
+                envs.extend(names.into_iter().map(Environment::Name));
+                files::check_with(&envs, &decls, |target| {
+                    files::resolve(&listing, app_root, &services, &decls, target)
+                })
+            }
         }
     };
 
@@ -1886,6 +2068,7 @@ mod tests {
             app_root: root.to_path_buf(),
             env_type: None,
             env_name: None,
+            config_targets: Vec::new(),
             services: None,
             platform: Some("linux/amd64".to_string()),
             build_config: None,
@@ -1922,6 +2105,7 @@ mod tests {
             app_root: root.to_path_buf(),
             env_type: None,
             env_name: None,
+            config_targets: Vec::new(),
             services: None,
             platform: Some("not-a-platform".to_string()),
             build_config: None,
@@ -2011,6 +2195,7 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
             app_root: root.to_path_buf(),
             env_type: Some("production".to_string()),
             env_name: None,
+            config_targets: Vec::new(),
             services: None,
             platform: None,
             build_config: None,
@@ -2072,6 +2257,7 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
             app_root: root.to_path_buf(),
             env_type: None,
             env_name: None,
+            config_targets: Vec::new(),
             services: None,
             platform: None,
             build_config: None,
@@ -2123,6 +2309,7 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
                 app_root: root.to_path_buf(),
                 env_type: None,
                 env_name: None,
+                config_targets: Vec::new(),
                 services: None,
                 platform: None,
                 build_config: None,
@@ -2147,5 +2334,87 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
                 "case #{idx}: dotenv value leaked into JSON output"
             );
         }
+    }
+
+    #[test]
+    fn renders_grouped_report_with_errors_before_warnings() {
+        let mut report = Report::new();
+        // Add warnings before errors and warning-only areas before error areas
+        // to verify grouping & ordering.
+        report.warn("git", "you have uncommitted changes", None, None);
+        report.warn(
+            "secrets",
+            "secret \"StripeKey\" has no `local` value",
+            None,
+            Some("run `encore secret set --type local StripeKey`".to_string()),
+        );
+        report.error(
+            "parse",
+            "1 parse error found while parsing the app",
+            Some("error[E0001]: bad ref\n  --> svc/main.go:1:1\n".to_string()),
+            None,
+        );
+        report.error(
+            "secrets",
+            "secret \"StripeKey\" has no value for \"production\"",
+            None,
+            Some("run `encore secret set --env production StripeKey`".to_string()),
+        );
+        report.warn(
+            "deps",
+            "Rust service \"search\" has no Cargo.lock",
+            None,
+            None,
+        );
+
+        report.sort();
+        let rendered = render_report(&report, "deploy check (production)", false);
+        assert_eq!(
+            rendered,
+            concat!(
+                "Parsing (1 error)\n",
+                "  ✗ 1 parse error found while parsing the app\n",
+                "      error[E0001]: bad ref\n",
+                "        --> svc/main.go:1:1\n",
+                "\n",
+                "Secrets (1 error, 1 warning)\n",
+                "  ✗ secret \"StripeKey\" has no value for \"production\"\n",
+                "    hint: run `encore secret set --env production StripeKey`\n",
+                "  ! secret \"StripeKey\" has no `local` value\n",
+                "    hint: run `encore secret set --type local StripeKey`\n",
+                "\n",
+                "Dependencies (1 warning)\n",
+                "  ! Rust service \"search\" has no Cargo.lock\n",
+                "\n",
+                "Git (1 warning)\n",
+                "  ! you have uncommitted changes\n",
+                "\n",
+                "✗ deploy check (production) failed: 2 errors, 3 warnings\n",
+            )
+        );
+
+        // JSON findings follow the same errors-first area order and include `area`.
+        let val = serde_json::to_value(&report).unwrap();
+        let areas: Vec<&str> = val["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["area"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            areas,
+            vec!["parsing", "secrets", "secrets", "dependencies", "git"]
+        );
+        assert_eq!(val["findings"][1]["severity"], "error");
+        assert_eq!(val["findings"][2]["severity"], "warning");
+    }
+
+    #[test]
+    fn renders_passing_report() {
+        let report = Report::new();
+        assert_eq!(
+            render_report(&report, "build check", false),
+            "✓ build check passed\n"
+        );
     }
 }
