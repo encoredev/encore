@@ -51,7 +51,7 @@ test("signup sends a welcome", async () => {
 
 <!-- symbol-start: Fixture -->
 ### Fixture
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L250" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L253" />
 
 A reusable snapshot of resource state (such as seeded database rows) that
 tests can start from instead of empty resources. Create one with
@@ -74,7 +74,7 @@ Optional parent fixture whose snapshot is loaded before this fixture's setup run
 #### Methods
 
 ##### load()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L260" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L263" />
 
 `load(): Promise<void>`
 
@@ -92,7 +92,7 @@ any resource.
 
 <!-- symbol-start: FixtureOptions -->
 ### FixtureOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L264" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L267" />
 
 Options for [fixture](#fixture-2).
 
@@ -228,7 +228,7 @@ Not available in system tests, where subscriptions run automatically — use
 
 <!-- symbol-start: fixture() -->
 ### fixture()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L285" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L288" />
 
 ```ts
 function fixture(
@@ -360,7 +360,7 @@ runner and prints app telemetry when it fails (see [system](/ts/runtime/testing-
 
 <!-- symbol-start: setConfig() -->
 ### setConfig()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L235" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L238" />
 
 `function setConfig<T>(config, value): void`
 
@@ -411,7 +411,8 @@ test secret values in `secrets.test.toml` instead.
 
 ##### secret
 
-[`AnySecret`](/ts/runtime/config#anysecret)
+  \| [`AnySecret`](/ts/runtime/config#anysecret)
+  \| [`AnyOptionalSecret`](/ts/runtime/config#anyoptionalsecret)
 
 ##### value
 
@@ -462,7 +463,7 @@ Outside test mode, this is a no-op so test files can still be imported.
 
 <!-- symbol-start: useFixture() -->
 ### useFixture()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L306" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/testing/mod.ts#L309" />
 
 `function useFixture(f): void`
 

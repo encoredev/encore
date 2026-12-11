@@ -60,7 +60,10 @@ export type AnySecret = Secret<string>;
  * Use {@link AnyOptionalSecret} to accept any optional secret regardless of
  * its name.
  */
-export interface OptionalSecret<Name extends string, T extends string = string> {
+export interface OptionalSecret<
+  Name extends string,
+  T extends string = string,
+> {
   /**
    * Returns the value of the secret, or `undefined` if it is not set.
    *

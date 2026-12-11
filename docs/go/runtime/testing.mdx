@@ -102,7 +102,7 @@ SetConfig cannot be used in system tests, where services read their own values; 
 <SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/encoretest/overrides.go#L50" />
 
 ```go
-func SetSecret[T secrets.Value](t testing.TB, s *secrets.Secret[T], value string)
+func SetSecret(t testing.TB, s secrets.Handle, value string)
 ```
 
 SetSecret overrides s with value for the remainder of t and restores the previous value when t ends.

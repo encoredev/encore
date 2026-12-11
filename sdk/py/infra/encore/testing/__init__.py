@@ -302,13 +302,15 @@ def _json_form(value: Any) -> Any:
     """
     from ..secrets import OptionalSecret, Secret
 
-    if isinstance(value, Secret):
+    if isinstance(value, (Secret, OptionalSecret)):
         return None
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {
             field.name: _json_form(item)
             for field in dataclasses.fields(value)
-            if not isinstance(item := getattr(value, field.name), Secret)
+            if not isinstance(
+                item := getattr(value, field.name), (Secret, OptionalSecret)
+            )
             and not (field.default is not dataclasses.MISSING and item == field.default)
         }
     if isinstance(value, enum.Enum):
@@ -317,7 +319,9 @@ def _json_form(value: Any) -> Any:
         return f"{value // timedelta(microseconds=1)}us"
     if isinstance(value, dict):
         return {
-            str(k): _json_form(v) for k, v in value.items() if not isinstance(v, Secret)
+            str(k): _json_form(v)
+            for k, v in value.items()
+            if not isinstance(v, (Secret, OptionalSecret))
         }
     if isinstance(value, (list, tuple)):
         return [_json_form(v) for v in value]
