@@ -80,8 +80,101 @@ impl LazyS3Client {
                 }
 
                 let cfg = builder.load().await;
-                Arc::new(s3::Client::new(&cfg))
+                // Uploads already send Content-MD5. The SDK's default (WhenSupported) adds a
+                // CRC32 checksum on top, which S3-compatible stores like Cloudflare R2 reject.
+                let cfg = s3::config::Builder::from(&cfg)
+                    .request_checksum_calculation(
+                        s3::config::RequestChecksumCalculation::WhenRequired,
+                    )
+                    .build();
+                Arc::new(s3::Client::from_conf(cfg))
             })
             .await
+    }
+}
+
+#[cfg(test)]
+mod checksum_tests {
+    use super::*;
+    use crate::objects::{BucketImpl, UploadOptions};
+
+    /// Uploads `size` bytes to a local endpoint that, like Cloudflare R2,
+    /// rejects requests carrying a flexible checksum alongside Content-MD5.
+    async fn upload(size: usize) {
+        use axum::http::{Method, StatusCode};
+        use axum::response::IntoResponse;
+        use base64::Engine as _;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let app = axum::Router::new().fallback(|req: axum::extract::Request| async move {
+            let query = req.uri().query().unwrap_or_default().to_string();
+            let method = req.method().clone();
+            let headers = req.headers().clone();
+            let body = axum::body::to_bytes(req.into_body(), 16 * 1024 * 1024)
+                .await
+                .unwrap();
+            if method == Method::PUT {
+                let md5 = base64::engine::general_purpose::STANDARD
+                    .encode(md5::compute(&body).as_ref());
+                assert_eq!(headers["content-md5"], md5);
+                let flexible = headers.keys().any(|k| k.as_str().starts_with("x-amz-checksum-"))
+                    || headers.contains_key("x-amz-sdk-checksum-algorithm")
+                    || headers.contains_key("x-amz-trailer");
+                if flexible {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        "<Error><Code>InvalidRequest</Code><Message>You can only specify one non-default checksum at a time.</Message></Error>",
+                    )
+                        .into_response();
+                }
+                return ([("etag", "\"uploaded\"")], "").into_response();
+            }
+            if query.contains("uploads") {
+                "<InitiateMultipartUploadResult><UploadId>upload</UploadId></InitiateMultipartUploadResult>".into_response()
+            } else {
+                "<CompleteMultipartUploadResult><ETag>\"uploaded\"</ETag></CompleteMultipartUploadResult>".into_response()
+            }
+        });
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let client = LazyS3Client::new(
+            pb::bucket_cluster::S3 {
+                region: "us-east-1".to_string(),
+                endpoint: Some(endpoint),
+                access_key_id: Some("test".to_string()),
+                ..Default::default()
+            },
+            Some(Secret::new_for_test("test")),
+        );
+        let bucket = Arc::new(Bucket::new(
+            Arc::new(client),
+            &pb::Bucket {
+                encore_name: "files".to_string(),
+                cloud_name: "files".to_string(),
+                ..Default::default()
+            },
+        ));
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            bucket.object("avatar.jpg".to_string()).upload(
+                Box::new(std::io::Cursor::new(vec![b'x'; size])),
+                UploadOptions::default(),
+            ),
+        )
+        .await;
+        server.abort();
+        let attrs = result.expect("upload timed out").expect("upload failed");
+        assert_eq!(attrs.size, size as u64);
+    }
+
+    #[tokio::test]
+    async fn single_part_upload_sends_only_md5() {
+        upload(17).await;
+    }
+
+    #[tokio::test]
+    async fn multipart_upload_sends_only_md5() {
+        upload(8_388_608 + 17).await;
     }
 }
