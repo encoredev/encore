@@ -33,8 +33,8 @@ const (
 // connection to one of its targets outside the container, or until it gives up.
 //
 // Cloud Run with Direct VPC egress sends a new instance requests before its
-// egress through Cloud NAT works; the platform configures this check there,
-// so that the startup probe, which calls healthz, holds the instance back
+// egress through Cloud NAT works; with this check in its runtime config,
+// the startup probe, which calls healthz, holds the instance back
 // until it does. It latches: once reachable, or given up on, it stays so.
 type EgressCheck struct {
 	targets     []string
