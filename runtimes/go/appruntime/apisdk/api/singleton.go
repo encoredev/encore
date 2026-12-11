@@ -3,6 +3,8 @@
 package api
 
 import (
+	"context"
+
 	"github.com/benbjohnson/clock"
 
 	encore "encore.dev"
@@ -23,3 +25,14 @@ var Singleton = NewServer(
 	health.Singleton, testsupport.Singleton,
 	jsonapi.Default, clock.New(),
 )
+
+// The egress check starts with the app, so it has tried by the time the
+// startup probe first calls healthz.
+func init() {
+	if r := appconf.Runtime.EgressReadiness; r != nil {
+		if c := health.NewEgressCheck(r.Targets, r.GiveUpAfter, logging.RootLogger); c != nil {
+			health.Singleton.Register(c)
+			go c.Run(context.Background())
+		}
+	}
+}
