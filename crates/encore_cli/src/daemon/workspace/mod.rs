@@ -46,6 +46,9 @@ mod live;
 pub mod port;
 pub mod query;
 mod state;
+mod usage;
+
+pub(crate) use usage::session_failed;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -862,7 +865,7 @@ impl Workspace {
         let started = std::time::SystemTime::now();
         let app_root = id.app_root.clone();
         // Note the app as used. Best-effort: it never fails the run.
-        crate::daemon::app_registry::track(&app_root);
+        let identity = crate::daemon::app_registry::track(&app_root);
         let config = encore_lib::settings::ResolvedSettings::for_app(&app_root)
             .map_err(|e| Status::internal(format!("load app config: {e}")))?;
         // Select the Postgres driver from the app's config (an implicit native
@@ -991,7 +994,9 @@ impl Workspace {
             idle: Some(duration_from_env("ENCORE_SERVICE_IDLE_SECS", SERVICE_IDLE)),
             parse: Some(parse),
         });
-        let hub = Hub::spawn(store, id.worktree.clone(), output);
+        // A test session's run is not someone running their app.
+        let usage = (!mode.is_test()).then(|| usage::Usage::new(identity.cloud_id.clone()));
+        let hub = Hub::spawn(store, id.worktree.clone(), output, usage);
         // Take the parse so services are known. What the parse says is in
         // the run's output like everything else.
         control.open().await;

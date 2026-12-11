@@ -151,16 +151,110 @@ pub fn run(cmd: ServiceCommands) -> anyhow::Result<()> {
             dir,
             ui,
             no_install,
-        } => new(NewArgs {
-            name,
-            template,
-            describe,
-            lang,
-            category,
-            dir,
-            ui,
-            no_install,
-        }),
+        } => {
+            let mut noted = Noted::default();
+            let result = new(
+                NewArgs {
+                    name,
+                    template,
+                    describe,
+                    lang,
+                    category,
+                    dir,
+                    ui,
+                    no_install,
+                },
+                &mut noted,
+            );
+            crate::telemetry::send_sync("service.create", noted.properties("cli"));
+            result
+        }
+    }
+}
+
+// --- telemetry --------------------------------------------------------------
+
+/// How an `encore service new` (or the `service_create` MCP tool) ended, as the
+/// `service.create` event says.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// A service was written. Its dependencies may still have failed to
+    /// install: see [`Noted::install`].
+    Created,
+    /// No template was asked for, so they were listed instead.
+    Listed,
+    /// The picker was closed without picking one.
+    Cancelled,
+    /// Nothing matched `--describe`.
+    NoMatch,
+    /// Anything else: a bad name, a template that would not fetch, a failed
+    /// write. The default, so a command that gives up anywhere says this.
+    #[default]
+    Failed,
+}
+
+/// What the `service.create` event says, noted as the command goes. Only
+/// names that come from the template catalog are reported: never the
+/// description searched for, nor the service's name.
+#[derive(Debug, Default)]
+pub(crate) struct Noted {
+    pub outcome: Outcome,
+    /// `picker`, `template` (`--template`) or `describe` (`--describe`'s best
+    /// match).
+    pub picked_by: Option<&'static str>,
+    /// How many templates matched `--describe`.
+    pub matches: Option<usize>,
+    /// The `--lang` and `--category` filters.
+    pub filter_lang: Option<&'static str>,
+    pub filter_category: Option<&'static str>,
+    /// The template written, once it was.
+    pub template: Option<ServiceTemplate>,
+    /// `done`, `failed` or `skipped` (`--no-install`); unset when the
+    /// template has nothing to install.
+    pub install: Option<&'static str>,
+}
+
+impl Noted {
+    pub(crate) fn created(
+        &mut self,
+        created: &catalog::Created,
+        installed: Option<&setup::Installed>,
+    ) {
+        self.outcome = Outcome::Created;
+        self.template = Some(created.template.clone());
+        self.install = installed.map(|installed| match (installed.ran, &installed.error) {
+            (false, _) => "skipped",
+            (true, None) => "done",
+            (true, Some(_)) => "failed",
+        });
+    }
+
+    pub(crate) fn properties(&self, via: &str) -> crate::telemetry::Properties {
+        let outcome = match self.outcome {
+            Outcome::Created => "created",
+            Outcome::Listed => "listed",
+            Outcome::Cancelled => "cancelled",
+            Outcome::NoMatch => "no_match",
+            Outcome::Failed => "failed",
+        };
+        let template = self.template.as_ref();
+        let non_empty = |s: &String| (!s.is_empty()).then(|| s.clone());
+        let serde_json::Value::Object(properties) = serde_json::json!({
+            "outcome": outcome,
+            "picked_by": self.picked_by,
+            "matches": self.matches,
+            "filter_lang": self.filter_lang,
+            "filter_category": self.filter_category,
+            "template": template.map(|t| t.id.clone()),
+            "lang": template.map(|t| t.lang.clone()),
+            "category": template.and_then(|t| non_empty(&t.category)),
+            "framework": template.and_then(|t| non_empty(&t.framework)),
+            "install": self.install,
+            "via": via,
+        }) else {
+            unreachable!("an object literal");
+        };
+        properties
     }
 }
 
@@ -301,7 +395,9 @@ struct NewArgs {
     no_install: bool,
 }
 
-fn new(args: NewArgs) -> anyhow::Result<()> {
+fn new(args: NewArgs, noted: &mut Noted) -> anyhow::Result<()> {
+    noted.filter_lang = args.lang.map(Lang::as_str);
+    noted.filter_category = args.category.map(Category::as_str);
     let app_root = find_app_root()?;
     let cwd = std::env::current_dir().context("determine current directory")?;
     let ui = args.ui.resolve(crate::term::interactive());
@@ -333,6 +429,7 @@ fn new(args: NewArgs) -> anyhow::Result<()> {
             );
         }
         let templates = rt.block_on(search(&finder, "", args.category))?;
+        noted.outcome = Outcome::Listed;
         return list(&templates, args.category, listed_as);
     }
 
@@ -364,8 +461,10 @@ fn new(args: NewArgs) -> anyhow::Result<()> {
             socket_path.clone(),
         )?
         else {
+            noted.outcome = Outcome::Cancelled;
             bail!("no template selected; pass one with `--template <id>`");
         };
+        noted.picked_by = Some("picker");
         let browse::Picked { id, name, dir } = choice.picked;
         (name, dir, id, choice.fetched)
     } else {
@@ -381,9 +480,17 @@ fn new(args: NewArgs) -> anyhow::Result<()> {
         catalog::check_dir(&dir, &app_root)?;
 
         let id = match (args.template, describe) {
-            (Some(id), _) => id,
+            (Some(id), _) => {
+                noted.picked_by = Some("template");
+                id
+            }
             (None, Some(describe)) => {
+                noted.picked_by = Some("describe");
                 let found = rt.block_on(search(&finder, &describe, args.category))?;
+                noted.matches = Some(found.len());
+                if found.is_empty() {
+                    noted.outcome = Outcome::NoMatch;
+                }
                 let best = found.first().ok_or_else(|| {
                     anyhow!(
                         "no template matches {describe:?}; run `encore service new --ui plain` \
@@ -453,6 +560,7 @@ fn new(args: NewArgs) -> anyhow::Result<()> {
         };
         rt.block_on(setup::install(&created.dir, &sdk, !args.no_install))
     };
+    noted.created(&created, installed.as_ref());
 
     let after = {
         let _spinner = rt.block_on(async { crate::term::Spinner::start("Parsing the app") });
@@ -685,6 +793,41 @@ mod tests {
         assert_eq!(Flow::of(Ui::Plain, false, true, false), Direct);
         assert_eq!(Flow::of(Ui::Json, false, false, false), List(Ui::Json));
         assert_eq!(Flow::of(Ui::Plain, true, false, false), Direct);
+    }
+
+    #[test]
+    fn service_create_says_how_it_ended_and_nothing_of_the_description() {
+        let mut noted = Noted {
+            picked_by: Some("describe"),
+            matches: Some(0),
+            outcome: Outcome::NoMatch,
+            filter_lang: Some(Lang::Go.as_str()),
+            ..Default::default()
+        };
+        let properties = noted.properties("cli");
+        assert_eq!(properties["outcome"], "no_match");
+        assert_eq!(properties["picked_by"], "describe");
+        assert_eq!(properties["matches"], 0);
+        assert_eq!(properties["filter_lang"], "go");
+        assert_eq!(properties["template"], serde_json::Value::Null);
+
+        noted.outcome = Outcome::Created;
+        noted.template = Some(
+            serde_json::from_value(serde_json::json!({
+                "id": "stripe",
+                "title": "Stripe",
+                "description": "",
+                "lang": "typescript",
+                "category": "integration",
+            }))
+            .unwrap(),
+        );
+        let properties = noted.properties("mcp");
+        assert_eq!(properties["outcome"], "created");
+        assert_eq!(properties["template"], "stripe");
+        assert_eq!(properties["category"], "integration");
+        assert_eq!(properties["framework"], serde_json::Value::Null);
+        assert_eq!(properties["via"], "mcp");
     }
 
     #[test]

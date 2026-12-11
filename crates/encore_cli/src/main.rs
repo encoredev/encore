@@ -412,6 +412,14 @@ enum Commands {
         #[arg(long)]
         console: Vec<u32>,
     },
+    /// Internal: sends the telemetry events a client command handed it, so
+    /// that the command need not wait for them. Started by the CLI; not
+    /// intended to be invoked directly.
+    #[command(name = "telemetry-courier", hide = true)]
+    TelemetryCourier {
+        /// The events, as JSON.
+        events: String,
+    },
     /// Explain an Encore error code
     ///
     /// Prints a detailed offline explanation for an Encore error code (e.g.
@@ -1772,6 +1780,10 @@ fn run_cli() -> anyhow::Result<()> {
         Commands::ServeStub => runtime()?.block_on(crate::daemon::run::serve_stub()),
         Commands::DaemonGuard { dir } => run_daemon_guard(&dir),
         Commands::CtrlBreak { pid, console } => run_ctrl_break(pid, console),
+        Commands::TelemetryCourier { events } => {
+            telemetry::run_courier(&events);
+            Ok(())
+        }
         Commands::Explain { code, lang } => run_explain(&code, lang),
         Commands::App(cmd) => app::run(cmd),
         Commands::LlmRules(cmd) => app::llm_rules::run(cmd),
@@ -1882,6 +1894,8 @@ fn start_telemetry(command: &Commands) {
         | Commands::CargoBuild { .. }
         | Commands::DaemonGuard { .. }
         | Commands::CtrlBreak { .. }
+        // Started by a command that has done this already.
+        | Commands::TelemetryCourier { .. }
         | Commands::Completion(_)
         // Replaced by Encore v1 before an event would be sent.
         | Commands::V1 { .. } => {}
@@ -1927,7 +1941,10 @@ fn restore_default_sigpipe(command: &Commands) {
 fn wants_default_sigpipe(command: &Commands) -> bool {
     !matches!(
         command,
-        Commands::Daemon { .. } | Commands::ServeStub | Commands::GoTestReport { .. }
+        Commands::Daemon { .. }
+            | Commands::ServeStub
+            | Commands::GoTestReport { .. }
+            | Commands::TelemetryCourier { .. }
     )
 }
 
@@ -2910,6 +2927,7 @@ fn run_test(
     // current directory (the escape hatch).
     if !args.is_empty() && service_set.is_none() {
         let (program, rest) = args.split_first().expect("args is non-empty");
+        report_first_test_run(None, None);
         return exec_with_env(
             program,
             rest,
@@ -2942,6 +2960,8 @@ fn run_test(
         .collect();
 
     if targets.is_empty() {
+        // Nothing to run is how some first tests end: it is still the first.
+        report_first_test_run(Some(0), Some(pass_with_no_tests));
         if !pass_with_no_tests {
             return Err(anyhow!(
                 "no selected services, frontends or system test suites have a \"test\" \
@@ -2974,9 +2994,11 @@ fn run_test(
         [t] if reporting.is_none() && t.hooks.after.is_none() && t.failed.is_none() => {
             let before = test_hooks::run(t, test_hooks::Which::Before, test_hooks::Output::Inherit);
             if let Err(code) = runtime()?.block_on(before) {
+                report_first_test_run(Some(1), Some(false));
                 exit(code);
             }
             let (program, rest) = t.command.split_first().expect("command is non-empty");
+            report_first_test_run(Some(1), None);
             return exec_with_env(
                 program,
                 rest,
@@ -3051,10 +3073,33 @@ fn run_test(
     }
     // The last failure's exit code, as the services finished.
     let worst = exit_codes.iter().rev().map(|&(_, c)| c).find(|&c| c != 0);
+    report_first_test_run(Some(targets.len()), Some(worst.is_none()));
     if let Some(code) = worst {
         exit(code);
     }
     Ok(())
+}
+
+/// Reports the first `encore test` this install runs, once: how many services
+/// and suites it tested (unknown for an explicit command), and whether they
+/// passed — unknown when the test runner is about to replace this process,
+/// which leaves nothing to learn the outcome.
+///
+/// Seen on its way at once, since what comes next may be an exec: handed to a
+/// process of its own, so the tests never wait for it. Not at all once this
+/// install has sent it, as the telemetry file said when the command started.
+fn report_first_test_run(targets: Option<usize>, passed: Option<bool>) {
+    if telemetry::sent("first_test_run") {
+        return;
+    }
+    let serde_json::Value::Object(properties) = serde_json::json!({
+        "targets": targets,
+        "passed": passed,
+    }) else {
+        unreachable!("an object literal");
+    };
+    telemetry::send_once("first_test_run", properties);
+    telemetry::flush();
 }
 
 /// The exit code a finished command's status stands for, the shell's way: a

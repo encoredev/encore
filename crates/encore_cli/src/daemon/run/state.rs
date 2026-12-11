@@ -2260,6 +2260,7 @@ fn spawn_inner(
         parse_error: None,
         policy_report: RunPolicyReport::default(),
         serving: false,
+        started: false,
         serve_wanted: false,
         namespace_use: None,
         parse_failure: None,
@@ -3894,6 +3895,9 @@ struct Run {
     /// taking its first revision (see [`Control::Open`]) and being asked to
     /// serve, and for as long as its source does not parse.
     serving: bool,
+    /// Whether [`serve`] has finished starting what serving needs: a failure
+    /// before then is the session failing to start, one after it is not.
+    started: bool,
     /// Whether serving was asked for while the source did not parse: the
     /// run serves once a revision fixes it. The parse parses a change at
     /// once while a client of a run following it is attached; with none,
@@ -4048,6 +4052,11 @@ async fn drive(mut run: Run, mut ctrl_rx: mpsc::Receiver<Control>) {
     let code = match orchestrate(&mut run, &mut ctrl_rx).await {
         Ok(()) => 0,
         Err(err) => {
+            // A run that stops after it started (a proxy that exits, say)
+            // did not fail to start.
+            if !run.mode.is_test() && !run.started {
+                crate::daemon::workspace::session_failed(&err);
+            }
             out.error(format!("run failed: {err}")).await;
             1
         }
@@ -4863,6 +4872,7 @@ async fn serve(
     // What the clients that attached while the source did not parse asked
     // to have kept up.
     run.start_pins(false).await;
+    run.started = true;
     Ok(())
 }
 

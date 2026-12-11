@@ -116,6 +116,9 @@ pub fn bind(configured: &str, wanted: &Wanted, last: Option<u16>) -> Result<TcpL
 
     if let Some(port) = wanted.port {
         return TcpListener::bind((ip, port)).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::AddrInUse {
+                super::usage::app_port_taken();
+            }
             let free = (1..=10)
                 .filter_map(|offset| port.checked_add(offset))
                 .find(|&port| TcpListener::bind((ip, port)).is_ok());
