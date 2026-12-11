@@ -1155,15 +1155,18 @@ fn rust_required_in_verifies_encore_env_resolution() {
         r#"{ "name": "rssvc", "lang": "rust" }"#,
     );
 
-    // Valid forms: qualified, aliased module, aliased constant, glob import.
+    // Valid forms: qualified, aliased module, aliased constant, glob import,
+    // child module with its own glob despite parent shadow, and `use super::env`.
     let (metadata, diagnostics) = parse_app(vec![
         service.clone(),
         FileInput::rust(
             "rssvc/src/main.rs",
             r#"
 use encore::secrets::OptionalSecret;
+use encore::env;
 use encore::env as my_env;
 use encore::env::PRODUCTION as PROD;
+const PRODUCTION: &str = "not-encore";
 
 static QUALIFIED: OptionalSecret = OptionalSecret::new("Qualified").required_in(encore::env::PRODUCTION);
 static ALIASED_MOD: OptionalSecret = OptionalSecret::new("AliasedMod").required_in(my_env::DEPLOYED);
@@ -1172,7 +1175,13 @@ static ALIASED_CONST: OptionalSecret = OptionalSecret::new("AliasedConst").requi
 mod inner {
     use encore::secrets::OptionalSecret;
     use encore::env::*;
-    static GLOB: OptionalSecret = OptionalSecret::new("Glob").required_in(PREVIEW);
+    static GLOB: OptionalSecret = OptionalSecret::new("Glob").required_in(PRODUCTION);
+}
+
+mod super_alias {
+    use encore::secrets::OptionalSecret;
+    use super::env;
+    static SUPER_ENV: OptionalSecret = OptionalSecret::new("SuperEnv").required_in(env::PREVIEW);
 }
 "#,
         ),
@@ -1206,6 +1215,14 @@ mod inner {
     );
     assert_eq!(
         secrets["rssvc.Glob"].required_in.as_ref().unwrap().source,
+        "production"
+    );
+    assert_eq!(
+        secrets["rssvc.SuperEnv"]
+            .required_in
+            .as_ref()
+            .unwrap()
+            .source,
         "preview"
     );
 
@@ -1272,16 +1289,19 @@ export const cfg = config<Cfg>("cfg");
         "{diagnostics:#?}"
     );
 
-    // OptionalSecret<"OptKey"> field referencing optionalSecret("OptKey") is accepted.
+    // OptionalSecret<"OptKey">, Secret<"OptKey"> | null, and optional property
+    // `Secret<"OptKey">` fields referencing optionalSecret("OptKey") are accepted.
     let (_, diagnostics) = parse_app(vec![
         service,
         FileInput::typescript(
             "tssvc/config.ts",
             r#"
-import { config, optionalSecret, type OptionalSecret } from "@encore.dev/sdk/config";
+import { config, optionalSecret, type OptionalSecret, type Secret } from "@encore.dev/sdk/config";
 export const optKey = optionalSecret("OptKey");
 interface Cfg {
     key: OptionalSecret<"OptKey">;
+    nullableKey: Secret<"OptKey"> | null;
+    optionalKey?: Secret<"OptKey">;
 }
 export const cfg = config<Cfg>("cfg");
 "#,
