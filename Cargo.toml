@@ -34,6 +34,7 @@ members = [
     "crates/encore_daemon_api",
     "crates/encore_devdash",
     "crates/encore_docker_build",
+    "crates/encore_envset",
     "crates/encore_gateway",
     "crates/encore_git_remote",
     "crates/encore_infra_emu",

@@ -101,3 +101,33 @@ def test_a_subscripted_secret_still_declares(secret_runtime):
 
 def test_the_repr_never_shows_the_value(secret_runtime):
     assert "value" not in repr(secrets.Secret[str]("ApiKey"))
+
+
+def test_optional_secret_reads_value_when_set(secret_runtime):
+    opt = secrets.OptionalSecret[str](
+        "OptKey", scope="shared", required_in="production"
+    )
+    assert opt.name == "OptKey"
+    assert opt.value == "value"
+    assert "value" not in repr(opt)
+
+
+def test_optional_secret_reads_none_when_unset_locally_and_deployed(secret_runtime):
+    secret_runtime.secret.return_value = None
+    assert secrets.OptionalSecret[str]("OptKey").value is None
+
+    secret_runtime.unset_secrets_read_empty.return_value = False
+    assert secrets.OptionalSecret[str]("OptKey").value is None
+
+
+def test_optional_secret_named_reads_by_name(secret_runtime):
+    opt = secrets.OptionalSecret[str].named("SharedOpt")
+    assert isinstance(opt, secrets.OptionalSecret)
+    assert opt.name == "SharedOpt"
+    assert opt.value == "value"
+    secret_runtime.secret.assert_called_with("SharedOpt")
+
+
+def test_optional_secret_requires_type_argument(secret_runtime):
+    with pytest.raises(TypeError):
+        _ = secrets.OptionalSecret("OptKey").value

@@ -109,7 +109,7 @@ export class Duration {
 export const PLACEHOLDER_KEY = '$encore_secret';
 
 /** Resolves a secret placeholder's name into a secret handle. */
-export type SecretOf = (name: string) => unknown;
+export type SecretOf = (name: string, optional?: boolean) => unknown;
 
 type Schema = Record<string, any>;
 
@@ -161,7 +161,7 @@ function convert(
         `a secret field reads the secret ${secret}, and is not set in config`,
       );
     }
-    return secretOf(secret);
+    return secretOf(secret, schema['x-encore-secret-optional'] === true);
   }
 
   if (schema['x-encore-format'] === 'duration' && typeof value === 'string') {

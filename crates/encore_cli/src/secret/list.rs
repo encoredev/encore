@@ -296,6 +296,14 @@ fn detail(secrets: &[SecretKey], declared: Option<&Declared>, out: &mut dyn Out,
             let places = declared.places(&key);
             let origin = if places.is_empty() {
                 UNDECLARED.to_owned()
+            } else if declared.is_optional(&key) {
+                match declared.required_in(&key) {
+                    Some(req) => format!(
+                        "declared at {} (optional; required in {req})",
+                        places.join(", ")
+                    ),
+                    None => format!("declared at {} (optional)", places.join(", ")),
+                }
             } else {
                 format!("declared at {}", places.join(", "))
             };
@@ -408,6 +416,7 @@ fn missing(
                 let held = secrets.iter().find(|secret| secret.key == stored);
                 EnvType::ALL
                     .into_iter()
+                    .filter(|&env_type| declared.required_in_env_type(&key, env_type))
                     .filter(|&env_type| {
                         let covered = held.is_some_and(|secret| secret.covers(env_type));
                         !(covered || (env_type == EnvType::Local && here))
@@ -415,7 +424,7 @@ fn missing(
                     .map(|env_type| format!("type:{env_type}"))
                     .collect()
             }
-            _ if here => Vec::new(),
+            _ if here || !declared.required_in_env_type(&key, EnvType::Local) => Vec::new(),
             _ => vec![HERE.to_owned()],
         };
         if !gaps.is_empty() {
@@ -494,6 +503,8 @@ fn json(
             serde_json::json!({
                 "name": key.name,
                 "service": key.service,
+                "optional": declared.is_optional(key),
+                "required_in": declared.required_in(key),
                 "declared_at": declared.places(key),
                 "doc": declared.doc(key),
                 "user": has_user(user, key),
@@ -581,6 +592,8 @@ mod tests {
             path: format!("/app/{path}"),
             line: 4,
             doc: None,
+            optional: false,
+            required_in: None,
         };
         Declared {
             root: PathBuf::from("/app"),
@@ -1104,5 +1117,58 @@ mod tests {
         for line in table(rows) {
             assert_eq!(line.trim_end(), line, "{line:?}");
         }
+    }
+
+    #[test]
+    fn missing_respects_optional_and_required_in() {
+        let declared = Declared {
+            root: PathBuf::from("/app"),
+            declarations: vec![
+                SecretDecl {
+                    name: "AlwaysOptional".into(),
+                    scope: SecretScope::Shared,
+                    service: None,
+                    path: "/app/secrets.rs".into(),
+                    line: 1,
+                    doc: None,
+                    optional: true,
+                    required_in: None,
+                },
+                SecretDecl {
+                    name: "ProdOnly".into(),
+                    scope: SecretScope::Shared,
+                    service: None,
+                    path: "/app/secrets.rs".into(),
+                    line: 2,
+                    doc: None,
+                    optional: true,
+                    required_in: Some("production".into()),
+                },
+            ],
+            complete: true,
+        };
+
+        // Unlinked (user-only): neither requires local, so nothing is missing.
+        let found = missing(&wanting(&[]), &declared, None, &UserSecrets::default());
+        assert!(found.is_empty(), "{found:?}");
+
+        // Cloud with nothing set: only ProdOnly is missing type:production.
+        let found = missing(&wanting(&[]), &declared, Some(&[]), &UserSecrets::default());
+        assert_eq!(
+            found,
+            vec![(app_wide("ProdOnly"), vec!["type:production".to_owned()])]
+        );
+
+        // Cloud with ProdOnly set for production: nothing is missing.
+        let found = missing(
+            &wanting(&[]),
+            &declared,
+            Some(&[secret(
+                "ProdOnly",
+                vec![group("secgrp_1", vec![of_type("production")])],
+            )]),
+            &UserSecrets::default(),
+        );
+        assert!(found.is_empty(), "{found:?}");
     }
 }

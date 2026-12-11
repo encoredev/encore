@@ -45,6 +45,7 @@ const NAMED: &[(&str, ResourceKind)] = &[
         ResourceKind::RedisDatabase,
     ),
     ("encore.secrets.Secret.named", ResourceKind::Secret),
+    ("encore.secrets.OptionalSecret.named", ResourceKind::Secret),
 ];
 
 pub(super) fn run_named(sink: &mut Sink) {
@@ -82,11 +83,17 @@ pub(super) fn run_named(sink: &mut Sink) {
             );
             continue;
         };
-        // `Secret[str].named(…)`: the type argument is the attribute's value.
+        // `Secret[str].named(…)` / `OptionalSecret[str].named(…)`: the type
+        // argument is the attribute's value.
         if kind == ResourceKind::Secret
             && let Expr::Attribute(a) = r.call.func.as_ref()
         {
-            let error = super::secret::type_argument_error(&a.value, &name, ".named");
+            let cls = if path == "encore.secrets.OptionalSecret.named" {
+                "OptionalSecret"
+            } else {
+                "Secret"
+            };
+            let error = super::secret::type_argument_error(&a.value, cls, &name, ".named");
             if let Some((message, range)) = error {
                 sink.err(ErrorCode::InvalidConstructorArguments, message, range);
                 continue;

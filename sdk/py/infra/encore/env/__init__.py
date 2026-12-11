@@ -28,7 +28,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, TypeAlias
 
 from ..internal.runtime import runtime
 
@@ -45,7 +45,14 @@ __all__ = [
     "BuildMeta",
     "DeployMeta",
     "HostedService",
+    "EnvSet",
 ]
+
+#: An environment set expression selecting a subset of environments, parsed and
+#: validated statically by Encore at compile time (for example ``"production"``,
+#: ``"production | development"``, ``"production | name(staging)"``, or
+#: ``"production & cloud(aws)"``).
+EnvSet: TypeAlias = str
 
 
 @dataclass(frozen=True)

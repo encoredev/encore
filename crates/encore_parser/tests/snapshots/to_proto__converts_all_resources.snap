@@ -175,6 +175,8 @@ Secret {
         },
     ),
     value_schema: None,
+    optional: false,
+    required_in: None,
     scope: Some(
         Shared(
             SharedScope,

@@ -353,6 +353,7 @@ enum Known {
     Duration,
     Constraint(Constraint),
     Secret,
+    OptionalSecret,
     Pydantic,
     /// A type that exists but a config can't hold, with why.
     Refused(&'static str),
@@ -428,6 +429,7 @@ fn known(path: &str) -> Option<Known> {
         "encore.config.MinItems" => Known::Constraint(Constraint::MinItems),
         "encore.config.MaxItems" => Known::Constraint(Constraint::MaxItems),
         "encore.secrets.Secret" => Known::Secret,
+        "encore.secrets.OptionalSecret" => Known::OptionalSecret,
         "pydantic.BaseModel" | "pydantic.main.BaseModel" | "pydantic.dataclasses.dataclass" => {
             Known::Pydantic
         }
@@ -1147,7 +1149,7 @@ impl<'db> Lowerer<'db> {
                 let lowered = self.lower(file, ty, env)?;
                 self.constrain(file, lowered, markers)
             }
-            Known::Secret => {
+            Known::Secret | Known::OptionalSecret => {
                 if self.context_field {
                     self.error(file, at, SECRET_IN_CONTEXT_FIELD);
                     return None;
@@ -2034,10 +2036,14 @@ impl<'db> Lowerer<'db> {
             self.error(file, value.range(), hint);
             return None;
         };
-        if !matches!(self.resolver.known_of(file, value, 0), Some(Known::Secret)) {
-            self.error(file, value.range(), hint);
-            return None;
-        }
+        let optional = match self.resolver.known_of(file, value, 0) {
+            Some(Known::Secret) => false,
+            Some(Known::OptionalSecret) => true,
+            _ => {
+                self.error(file, value.range(), hint);
+                return None;
+            }
+        };
         if let Expr::Subscript(s) = call.func.as_ref()
             && !self.holds_str(file, &s.slice)
         {
@@ -2088,7 +2094,14 @@ impl<'db> Lowerer<'db> {
                 range,
             });
         }
-        Some(Property::new(name, Schema::Secret { name: secret }, false))
+        Some(Property::new(
+            name,
+            Schema::Secret {
+                name: secret,
+                optional,
+            },
+            false,
+        ))
     }
 
     fn typeddict_field(

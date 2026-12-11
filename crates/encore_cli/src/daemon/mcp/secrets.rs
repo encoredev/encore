@@ -70,11 +70,15 @@ impl Tools {
                 _ => "shared".to_string(),
             };
             let (here, in_cloud) = (source.user, source.cloud);
-            let status = match (here, in_cloud) {
-                (true, true) => "set locally (overriding the Encore Platform)",
-                (true, false) => "set on this machine",
-                (false, true) => "from the Encore Platform",
-                (false, false) => "NOT SET",
+            let status = match (here, in_cloud, source.optional) {
+                (true, true, _) => "set locally (overriding the Encore Platform)".to_string(),
+                (true, false, _) => "set on this machine".to_string(),
+                (false, true, _) => "from the Encore Platform".to_string(),
+                (false, false, true) => match &source.required_in {
+                    Some(req) => format!("not set (optional; required in {req})"),
+                    None => "not set (optional)".to_string(),
+                },
+                (false, false, false) => "NOT SET".to_string(),
             };
             out.push_str(&format!("{}  ({scope})  {status}\n", secret.name));
             listed.push(json!({
@@ -82,6 +86,8 @@ impl Tools {
                 "service": source.service,
                 "here": here,
                 "cloud": in_cloud,
+                "optional": source.optional,
+                "required_in": source.required_in,
             }));
         }
         let note = fetched.err().and_then(|missed| missed.warning());

@@ -1,5 +1,12 @@
-export type {Secret, AnySecret, SecretOptions} from './secrets';
-export {secret} from './secrets';
+export type {
+  Secret,
+  AnySecret,
+  SecretOptions,
+  OptionalSecret,
+  AnyOptionalSecret,
+  OptionalSecretOptions,
+} from './secrets';
+export {secret, optionalSecret} from './secrets';
 export type {
   Config,
   ConfigOptions,

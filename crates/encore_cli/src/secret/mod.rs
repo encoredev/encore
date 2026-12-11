@@ -626,6 +626,49 @@ impl Declared {
             .find_map(|decl| decl.doc.as_deref())
     }
 
+    /// Whether `key` is declared as an optional secret (`OptionalSecret`).
+    pub(crate) fn is_optional(&self, key: &Key) -> bool {
+        let mut matches = self
+            .declarations
+            .iter()
+            .filter(|decl| Self::key_of(decl) == *key)
+            .peekable();
+        matches.peek().is_some() && matches.all(|decl| decl.optional)
+    }
+
+    /// For an optional secret, the envset expression of environments where it
+    /// is still required to be set, if any.
+    pub(crate) fn required_in(&self, key: &Key) -> Option<&str> {
+        self.declarations
+            .iter()
+            .filter(|decl| Self::key_of(decl) == *key)
+            .find_map(|decl| decl.required_in.as_deref())
+    }
+
+    /// Whether `key` is required in the given platform environment type.
+    pub(crate) fn required_in_env_type(
+        &self,
+        key: &Key,
+        env_type: encore_platform::secrets::EnvType,
+    ) -> bool {
+        if !self.is_optional(key) {
+            return true;
+        }
+        let Some(expr) = self.required_in(key) else {
+            return false;
+        };
+        let Ok(set) = encore_envset::EnvSet::parse(expr) else {
+            return false;
+        };
+        let ty = match env_type {
+            encore_platform::secrets::EnvType::Production => encore_envset::EnvType::Production,
+            encore_platform::secrets::EnvType::Development => encore_envset::EnvType::Development,
+            encore_platform::secrets::EnvType::Preview => encore_envset::EnvType::Preview,
+            encore_platform::secrets::EnvType::Local => encore_envset::EnvType::Local,
+        };
+        set.matches_type(ty)
+    }
+
     fn place(&self, decl: &SecretDecl) -> String {
         let path = Path::new(&decl.path);
         let shown = path.strip_prefix(&self.root).unwrap_or(path);
@@ -1228,6 +1271,8 @@ mod tests {
             path: format!("/app/{path}"),
             line: 12,
             doc: None,
+            optional: false,
+            required_in: None,
         }
     }
 

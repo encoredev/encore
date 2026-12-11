@@ -449,6 +449,8 @@ pub fn app_metadata_to_proto(
                             domain,
                             tags,
                         }),
+                        optional: s.optional,
+                        required_in: s.required_in.as_deref().and_then(envset_proto),
                         scope: Some(scope),
                         ..Default::default()
                     },
@@ -1374,6 +1376,100 @@ pub fn filter_proto(source: &str) -> Option<metapb::PubSubFilter> {
         source: source.to_string(),
         expr: Some(expr(filter.expr())),
     })
+}
+
+/// An environment set expression, as written, as the metadata has it: `None`
+/// if it does not parse, which the frontend has reported.
+pub fn envset_proto(source: &str) -> Option<metapb::EnvSet> {
+    use encore_envset::{CloudProvider, EnvSet, EnvType, Expr};
+    use metapb::env_set as pb;
+
+    fn expr(e: &Expr) -> pb::Expr {
+        let exprs = |es: &[Expr]| es.iter().map(expr).collect();
+        let kind = match e {
+            Expr::All => pb::expr::Expr::All(()),
+            Expr::None => pb::expr::Expr::None(()),
+            Expr::Union(es) => pb::expr::Expr::Union(pb::List { exprs: exprs(es) }),
+            Expr::Intersect(es) => pb::expr::Expr::Intersect(pb::List { exprs: exprs(es) }),
+            Expr::Diff(l, r) => pb::expr::Expr::Diff(Box::new(pb::Diff {
+                left: Some(Box::new(expr(l))),
+                right: Some(Box::new(expr(r))),
+            })),
+            Expr::Complement(inner) => pb::expr::Expr::Complement(Box::new(expr(inner))),
+            Expr::Type(t) => pb::expr::Expr::Type(match t {
+                EnvType::Production => pb::EnvType::Production as i32,
+                EnvType::Development => pb::EnvType::Development as i32,
+                EnvType::Preview => pb::EnvType::Preview as i32,
+                EnvType::Local => pb::EnvType::Local as i32,
+                EnvType::Test => pb::EnvType::Test as i32,
+            }),
+            Expr::Name(n) => pb::expr::Expr::Name(n.clone()),
+            Expr::NameGlob(g) => pb::expr::Expr::NameGlob(g.clone()),
+            Expr::Cloud(c) => pb::expr::Expr::Cloud(match c {
+                CloudProvider::Aws => pb::CloudProvider::Aws as i32,
+                CloudProvider::Gcp => pb::CloudProvider::Gcp as i32,
+                CloudProvider::Azure => pb::CloudProvider::Azure as i32,
+                CloudProvider::Encore => pb::CloudProvider::Encore as i32,
+                CloudProvider::Local => pb::CloudProvider::Local as i32,
+            }),
+            Expr::Region(r) => pb::expr::Expr::Region(r.clone()),
+            Expr::RegionGlob(g) => pb::expr::Expr::RegionGlob(g.clone()),
+        };
+        pb::Expr { expr: Some(kind) }
+    }
+
+    let parsed = EnvSet::parse(source).ok()?;
+    Some(metapb::EnvSet {
+        source: source.to_string(),
+        expr: Some(expr(parsed.expr())),
+    })
+}
+
+/// The environment set whose tree the metadata holds, as [`envset_proto`] made
+/// it: `None` if the tree is missing a part.
+pub fn envset_from_proto(env_set: &metapb::EnvSet) -> Option<encore_envset::EnvSet> {
+    use encore_envset::{CloudProvider, EnvSet, EnvType, Expr};
+    use metapb::env_set as pb;
+
+    fn expr(e: &pb::Expr) -> Option<Expr> {
+        let exprs = |es: &[pb::Expr]| es.iter().map(expr).collect::<Option<Vec<_>>>();
+        Some(match e.expr.as_ref()? {
+            pb::expr::Expr::All(()) => Expr::All,
+            pb::expr::Expr::None(()) => Expr::None,
+            pb::expr::Expr::Union(list) => Expr::Union(exprs(&list.exprs)?),
+            pb::expr::Expr::Intersect(list) => Expr::Intersect(exprs(&list.exprs)?),
+            pb::expr::Expr::Diff(diff) => Expr::Diff(
+                Box::new(expr(diff.left.as_deref()?)?),
+                Box::new(expr(diff.right.as_deref()?)?),
+            ),
+            pb::expr::Expr::Complement(inner) => Expr::Complement(Box::new(expr(inner)?)),
+            pb::expr::Expr::Type(t) => Expr::Type(match pb::EnvType::try_from(*t).ok()? {
+                pb::EnvType::Production => EnvType::Production,
+                pb::EnvType::Development => EnvType::Development,
+                pb::EnvType::Preview => EnvType::Preview,
+                pb::EnvType::Local => EnvType::Local,
+                pb::EnvType::Test => EnvType::Test,
+                pb::EnvType::Unspecified => return None,
+            }),
+            pb::expr::Expr::Name(n) => Expr::Name(n.clone()),
+            pb::expr::Expr::NameGlob(g) => Expr::NameGlob(g.clone()),
+            pb::expr::Expr::Cloud(c) => {
+                Expr::Cloud(match pb::CloudProvider::try_from(*c).ok()? {
+                    pb::CloudProvider::Aws => CloudProvider::Aws,
+                    pb::CloudProvider::Gcp => CloudProvider::Gcp,
+                    pb::CloudProvider::Azure => CloudProvider::Azure,
+                    pb::CloudProvider::Encore => CloudProvider::Encore,
+                    pb::CloudProvider::Local => CloudProvider::Local,
+                    pb::CloudProvider::Unspecified => return None,
+                })
+            }
+            pb::expr::Expr::Region(r) => Expr::Region(r.clone()),
+            pb::expr::Expr::RegionGlob(g) => Expr::RegionGlob(g.clone()),
+        })
+    }
+
+    let parsed = expr(env_set.expr.as_ref()?)?;
+    Some(EnvSet::from_expr(env_set.source.clone(), parsed))
 }
 
 /// The filter whose tree the metadata holds, as [`filter_proto`] made it:

@@ -401,10 +401,11 @@ enum Sdk<'db> {
     /// A constraint marker, with its type argument (none for `Int`).
     Marker(Marker, Option<Ty<'db>>),
     Duration,
-    /// `Secret<"Name">`: a field reading the secret of that name, in the
-    /// config's own scope.
+    /// `Secret<"Name">` or `OptionalSecret<"Name">`: a field reading the secret
+    /// of that name, in the config's own scope.
     Secret {
         name: Option<String>,
+        optional: bool,
     },
 }
 
@@ -1131,6 +1132,11 @@ impl<'db> Lowerer<'db> {
                     "Duration" => Some(Sdk::Duration),
                     "Secret" => Some(Sdk::Secret {
                         name: args.first().and_then(|a| self.string_literal(*a)),
+                        optional: false,
+                    }),
+                    "OptionalSecret" => Some(Sdk::Secret {
+                        name: args.first().and_then(|a| self.string_literal(*a)),
+                        optional: true,
                     }),
                     _ => None,
                 }
@@ -1154,7 +1160,8 @@ impl<'db> Lowerer<'db> {
                 }
                 field("~encore.secret")?;
                 let name = field("name").and_then(|f| self.string_literal(f.typ));
-                Some(Sdk::Secret { name })
+                let optional = field("~encore.optionalSecret").is_some();
+                Some(Sdk::Secret { name, optional })
             }
             _ => None,
         }
@@ -1191,7 +1198,7 @@ impl<'db> Lowerer<'db> {
                 );
                 None
             }
-            Sdk::Secret { name } => {
+            Sdk::Secret { name, optional } => {
                 let Some(name) = name else {
                     self.error(
                         at,
@@ -1222,7 +1229,7 @@ impl<'db> Lowerer<'db> {
                     path: self.path_of(at.range),
                     range: at.range,
                 });
-                Some(Lowered::of(Schema::Secret { name }))
+                Some(Lowered::of(Schema::Secret { name, optional }))
             }
         }
     }

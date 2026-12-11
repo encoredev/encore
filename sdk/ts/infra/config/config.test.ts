@@ -129,6 +129,35 @@ describe('build', () => {
 
     const secretOf = (name: string) => `secret ${name}`;
     expect(() =>
+      build(
+        {
+          type: 'object',
+          properties: {
+            optKey: {
+              'x-encore-secret': 'OptKey',
+              'x-encore-secret-optional': true,
+            },
+          },
+        },
+        {optKey: {$encore_secret: 'OptKey'}},
+        (name, optional) => `secret ${name} (optional=${Boolean(optional)})`,
+      ),
+    ).not.toThrow();
+    const optVal = build(
+      {
+        type: 'object',
+        properties: {
+          optKey: {
+            'x-encore-secret': 'OptKey',
+            'x-encore-secret-optional': true,
+          },
+        },
+      },
+      {optKey: {$encore_secret: 'OptKey'}},
+      (name, optional) => `secret ${name} (optional=${Boolean(optional)})`,
+    ) as any;
+    expect(optVal.optKey).toBe('secret OptKey (optional=true)');
+    expect(() =>
       build(schema, {apiKey: {$encore_secret: 'Other'}}, secretOf),
     ).toThrow('a secret field reads the secret StripeKey');
     expect(() => build(schema, {apiKey: 'sk_live_123'}, secretOf)).not.toThrow(
