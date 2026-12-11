@@ -1252,8 +1252,7 @@ pub struct ResourceUsage {
     pub clickhouse_databases: ::prost::alloc::vec::Vec<ClickHouseDatabaseUsage>,
 }
 /// A set of environments described by an envset expression, such as
-/// "production", "production | name(staging)", "production & cloud(aws)", or
-/// "deployed ~ preview".
+/// "production", "production | name(staging)", or "deployed ~ preview".
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct EnvSet {
     /// The expression as written in source, for display.
@@ -1267,7 +1266,7 @@ pub struct EnvSet {
 pub mod env_set {
     #[derive(Clone, PartialEq, ::prost::Message)]
     pub struct Expr {
-        #[prost(oneof = "expr::Expr", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12")]
+        #[prost(oneof = "expr::Expr", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9")]
         pub expr: ::core::option::Option<expr::Expr>,
     }
     /// Nested message and enum types in `Expr`.
@@ -1292,12 +1291,6 @@ pub mod env_set {
             Name(::prost::alloc::string::String),
             #[prost(string, tag = "9")]
             NameGlob(::prost::alloc::string::String),
-            #[prost(enumeration = "super::CloudProvider", tag = "10")]
-            Cloud(i32),
-            #[prost(string, tag = "11")]
-            Region(::prost::alloc::string::String),
-            #[prost(string, tag = "12")]
-            RegionGlob(::prost::alloc::string::String),
         }
     }
     #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1356,54 +1349,6 @@ pub mod env_set {
                 "ENV_TYPE_PREVIEW" => Some(Self::Preview),
                 "ENV_TYPE_LOCAL" => Some(Self::Local),
                 "ENV_TYPE_TEST" => Some(Self::Test),
-                _ => None,
-            }
-        }
-    }
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
-    #[repr(i32)]
-    pub enum CloudProvider {
-        Unspecified = 0,
-        Aws = 1,
-        Gcp = 2,
-        Azure = 3,
-        Encore = 4,
-        Local = 5,
-    }
-    impl CloudProvider {
-        /// String value of the enum field names used in the ProtoBuf definition.
-        ///
-        /// The values are not transformed in any way and thus are considered stable
-        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
-        pub fn as_str_name(&self) -> &'static str {
-            match self {
-                Self::Unspecified => "CLOUD_PROVIDER_UNSPECIFIED",
-                Self::Aws => "CLOUD_PROVIDER_AWS",
-                Self::Gcp => "CLOUD_PROVIDER_GCP",
-                Self::Azure => "CLOUD_PROVIDER_AZURE",
-                Self::Encore => "CLOUD_PROVIDER_ENCORE",
-                Self::Local => "CLOUD_PROVIDER_LOCAL",
-            }
-        }
-        /// Creates an enum from field names used in the ProtoBuf definition.
-        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
-            match value {
-                "CLOUD_PROVIDER_UNSPECIFIED" => Some(Self::Unspecified),
-                "CLOUD_PROVIDER_AWS" => Some(Self::Aws),
-                "CLOUD_PROVIDER_GCP" => Some(Self::Gcp),
-                "CLOUD_PROVIDER_AZURE" => Some(Self::Azure),
-                "CLOUD_PROVIDER_ENCORE" => Some(Self::Encore),
-                "CLOUD_PROVIDER_LOCAL" => Some(Self::Local),
                 _ => None,
             }
         }

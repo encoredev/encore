@@ -328,15 +328,7 @@ pub(crate) fn resolve_dotenv(
         let (service, secrets) = (service?, secrets?);
         let own =
             meta.is_some_and(|meta| run::runtime_config::declares_own_secret(meta, service, name));
-        secrets
-            .get(own.then_some(service), name)
-            .cloned()
-            .or_else(|| {
-                meta.is_some_and(|meta| {
-                    run::runtime_config::is_optional_secret(meta, own.then_some(service), name)
-                })
-                .then(String::new)
-            })
+        secrets.get(own.then_some(service), name).cloned()
     };
     let mut env = std::collections::BTreeMap::new();
     let mut left_out = Vec::new();

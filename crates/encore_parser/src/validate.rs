@@ -674,8 +674,10 @@ pub fn validate_gateways(db: &dyn Db, ws: Workspace) {
 /// secret — which the app must declare in code, as any secret it reads.
 pub fn validate_config_secrets(db: &dyn Db, ws: Workspace) {
     let roots = crate::queries::service_roots(db, ws);
-    // Every secret the app declares: its scope, name, and owning service.
-    let mut declared: HashSet<(crate::ir::SecretScope, String, Option<String>)> = HashSet::new();
+    // Every secret the app declares: its scope, name, and owning service,
+    // mapped to whether all declarations of it are optional (`OptionalSecret`).
+    let mut declared: HashMap<(crate::ir::SecretScope, String, Option<String>), bool> =
+        HashMap::new();
     for &file in ws.files(db) {
         for &item in module_items(db, ws, file) {
             let Resource::Secret(secret) = item.data(db) else {
@@ -685,7 +687,10 @@ pub fn validate_config_secrets(db: &dyn Db, ws: Workspace) {
                 crate::ir::SecretScope::Service => roots.owner(file.path(db)).map(str::to_string),
                 _ => None,
             };
-            declared.insert((secret.scope, item.name(db).clone(), owner));
+            declared
+                .entry((secret.scope, item.name(db).clone(), owner))
+                .and_modify(|opt| *opt = *opt && secret.optional)
+                .or_insert(secret.optional);
         }
     }
     for &file in ws.files(db) {
@@ -704,7 +709,24 @@ pub fn validate_config_secrets(db: &dyn Db, ws: Workspace) {
                     }
                     _ => None,
                 };
-                if declared.contains(&(site.scope, site.name.clone(), wanted.clone())) {
+                if let Some(&decl_optional) =
+                    declared.get(&(site.scope, site.name.clone(), wanted.clone()))
+                {
+                    if decl_optional && !site.optional {
+                        let role = file.role(db);
+                        Diag(Diagnostic::error(
+                            ErrorCode::InvalidFieldValue,
+                            format!(
+                                "config \"{}\" references optional secret \"{}\" with a required \
+                                 secret field; use {} for the field or declare the secret as required",
+                                config.name,
+                                site.name,
+                                optional_secret_field_hint(role),
+                            ),
+                            Some(site.range),
+                        ))
+                        .accumulate(db);
+                    }
                     continue;
                 }
                 let role = file.role(db);
@@ -749,6 +771,16 @@ fn service_secret_hint(role: FileRole) -> &'static str {
         FileRole::Python => "secrets.Secret",
         FileRole::Rust => "secrets::Secret::new",
         _ => "a secret",
+    }
+}
+
+fn optional_secret_field_hint(role: FileRole) -> &'static str {
+    match role {
+        FileRole::Go => "`secrets.OptionalSecret[T]`",
+        FileRole::TypeScript => "`OptionalSecret<...>`",
+        FileRole::Python => "`OptionalSecret[str]`",
+        FileRole::Rust => "`OptionalSecret` (or `Option<Secret>`)",
+        _ => "an optional secret type",
     }
 }
 

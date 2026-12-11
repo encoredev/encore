@@ -1229,14 +1229,17 @@ impl<'db> Lowerer<'db> {
                 name: name.clone(),
                 optional: lowered.secret_optional,
             };
+            let site_optional =
+                lowered.secret_optional || matches!(lowered.schema, Schema::Nullable(_));
             if !self
                 .sites
                 .iter()
-                .any(|s| s.name == name && s.scope == secret_scope)
+                .any(|s| s.name == name && s.scope == secret_scope && s.optional == site_optional)
             {
                 self.sites.push(SecretSite {
                     name,
                     scope: secret_scope,
+                    optional: site_optional,
                     path: file.path(self.db).clone(),
                     range: name_range,
                 });

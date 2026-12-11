@@ -645,7 +645,10 @@ impl Declared {
             .find_map(|decl| decl.required_in.as_deref())
     }
 
-    /// Whether `key` is required in the given platform environment type.
+    /// Whether `key` may be required in an environment of the given platform
+    /// environment type. Conservatively treats selectors on unknown properties
+    /// (such as `name(...)`) as potentially matching, and fails closed if
+    /// `required_in` cannot be parsed.
     pub(crate) fn required_in_env_type(
         &self,
         key: &Key,
@@ -654,19 +657,21 @@ impl Declared {
         if !self.is_optional(key) {
             return true;
         }
-        let Some(expr) = self.required_in(key) else {
-            return false;
-        };
-        let Ok(set) = encore_envset::EnvSet::parse(expr) else {
-            return false;
-        };
         let ty = match env_type {
             encore_platform::secrets::EnvType::Production => encore_envset::EnvType::Production,
             encore_platform::secrets::EnvType::Development => encore_envset::EnvType::Development,
             encore_platform::secrets::EnvType::Preview => encore_envset::EnvType::Preview,
             encore_platform::secrets::EnvType::Local => encore_envset::EnvType::Local,
         };
-        set.matches_type(ty)
+        self.declarations
+            .iter()
+            .filter(|decl| Self::key_of(decl) == *key)
+            .filter_map(|decl| decl.required_in.as_deref())
+            .any(|expr| {
+                encore_envset::EnvSet::parse(expr)
+                    .map(|set| set.may_match_type(ty))
+                    .unwrap_or(true)
+            })
     }
 
     fn place(&self, decl: &SecretDecl) -> String {

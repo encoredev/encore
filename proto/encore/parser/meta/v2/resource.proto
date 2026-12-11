@@ -654,8 +654,7 @@ message ResourceUsage {
 }
 
 // A set of environments described by an envset expression, such as
-// "production", "production | name(staging)", "production & cloud(aws)", or
-// "deployed ~ preview".
+// "production", "production | name(staging)", or "deployed ~ preview".
 message EnvSet {
   // The expression as written in source, for display.
   string source = 1;
@@ -673,9 +672,6 @@ message EnvSet {
       EnvType type = 7;
       string name = 8;
       string name_glob = 9;
-      CloudProvider cloud = 10;
-      string region = 11;
-      string region_glob = 12;
     }
   }
 
@@ -695,15 +691,6 @@ message EnvSet {
     ENV_TYPE_PREVIEW = 3;
     ENV_TYPE_LOCAL = 4;
     ENV_TYPE_TEST = 5;
-  }
-
-  enum CloudProvider {
-    CLOUD_PROVIDER_UNSPECIFIED = 0;
-    CLOUD_PROVIDER_AWS = 1;
-    CLOUD_PROVIDER_GCP = 2;
-    CLOUD_PROVIDER_AZURE = 3;
-    CLOUD_PROVIDER_ENCORE = 4;
-    CLOUD_PROVIDER_LOCAL = 5;
   }
 }
 

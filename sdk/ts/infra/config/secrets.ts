@@ -136,7 +136,7 @@ export interface OptionalSecretOptions extends SecretOptions {
   /**
    * Environments in which this optional secret is still required to be set for
    * deploys, using Encore's envset syntax (for example `"production"`,
-   * `"production | name(staging)"`, or `"production & cloud(aws)"`).
+   * `"production | name(staging)"`, or `"deployed ~ preview"`).
    * Omit to leave the secret optional in all environments.
    */
   requiredIn?: EnvSet;

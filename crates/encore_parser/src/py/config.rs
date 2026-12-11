@@ -2085,11 +2085,12 @@ impl<'db> Lowerer<'db> {
         if !self
             .sites
             .iter()
-            .any(|s| s.name == secret && s.scope == scope)
+            .any(|s| s.name == secret && s.scope == scope && s.optional == optional)
         {
             self.sites.push(SecretSite {
                 name: secret.clone(),
                 scope,
+                optional,
                 path: file.path(self.resolver.db).clone(),
                 range,
             });

@@ -30,6 +30,10 @@ pub struct ConfigSchema {
 pub struct SecretSite {
     pub name: String,
     pub scope: SecretScope,
+    /// Whether the config field accepts an unset secret (e.g. `OptionalSecret`
+    /// or `Option<Secret>`). A required field (`false`) cannot reference a
+    /// secret declared as `OptionalSecret`.
+    pub optional: bool,
     /// The declaring file, as the workspace names it.
     pub path: String,
     pub range: SourceRange,

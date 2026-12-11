@@ -42,8 +42,8 @@ pub use encore_sdk_core::meta::{
 };
 
 /// An environment set expression selecting a subset of environments, such as
-/// `"production"`, `"production | development"`, `"production & cloud(aws)"`,
-/// `"production | name(staging)"`, or `"deployed ~ preview"`.
+/// `"production"`, `"production | development"`, `"production | name(staging)"`,
+/// or `"deployed ~ preview"`.
 ///
 /// Parsed and validated statically by Encore at compile time.
 pub type EnvSet = &'static str;

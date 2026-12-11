@@ -384,7 +384,7 @@ impl<T: SecretValue> OptionalSecret<T> {
 
     /// Requires this optional secret to be set in environments matching `envs`
     /// (for example `"production"`, `"production | name(staging)"`, or
-    /// `"production & cloud(aws)"`).
+    /// `"deployed ~ preview"`).
     ///
     /// Encore validates `envs` statically at compile time and enforces it on
     /// deploys; in all other environments the secret may be left unset.

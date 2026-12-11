@@ -1226,6 +1226,7 @@ impl<'db> Lowerer<'db> {
                 self.sites.push(SecretSite {
                     name: name.clone(),
                     scope,
+                    optional,
                     path: self.path_of(at.range),
                     range: at.range,
                 });
