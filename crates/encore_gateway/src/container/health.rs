@@ -531,8 +531,11 @@ mod tests {
         );
         let subscriber = tracing_subscriber::registry()
             .with(encore_telemetry::console::tracing::Layer::new(writer));
-        let egress =
-            EgressCheck::from_config(&egress_config(&[refused.clone()], Duration::ZERO)).unwrap();
+        let egress = EgressCheck::from_config(&egress_config(
+            std::slice::from_ref(&refused),
+            Duration::ZERO,
+        ))
+        .unwrap();
         tracing::subscriber::with_default(subscriber, || {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
