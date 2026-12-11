@@ -40,17 +40,20 @@ pub struct Check {
     #[arg(long, value_name = "SLUG")]
     pub app: Option<String>,
 
-    /// Environment name(s) or ID(s) to check (repeatable or comma-separated)
+    /// Existing environment name(s) or ID(s) to check (repeatable or
+    /// comma-separated)
     ///
     /// Accepts environment names or IDs as shown in the Platform Dashboard.
-    /// When omitted, checks all non-deleted persistent environments plus
-    /// readiness for a new preview environment (filtered by `--env-type` if
-    /// given).
+    /// When neither `--env` nor `--env-type` is given, checks all non-deleted
+    /// persistent environments plus readiness for a new preview environment.
     #[arg(short, long = "env", value_name = "NAME", value_delimiter = ',')]
     pub envs: Vec<String>,
 
-    /// Environment type(s) to filter to: development, preview, or production
-    /// (repeatable or comma-separated)
+    /// Hypothetical environment type(s) to check readiness for: development,
+    /// preview, or production (repeatable or comma-separated)
+    ///
+    /// Checks configs and `--type <TYPE>` cloud secrets as if deploying to a
+    /// new environment of each type, without inspecting existing environments.
     #[arg(long = "env-type", value_name = "TYPE", value_delimiter = ',')]
     pub env_types: Vec<String>,
 
@@ -269,124 +272,42 @@ fn evaluate(
             app: app_slug.to_owned(),
         })?;
 
-    let (target_envs, check_new_preview, targets, build_params) = if had_invalid_type
-        && requested_types.is_empty()
-    {
-        let params = CheckParams {
-            app_root: app_root.to_path_buf(),
-            env_types: Vec::new(),
-            env_names: Vec::new(),
-            config_targets: Some(Vec::new()),
-            services: None,
-            platform: Some("linux/amd64".to_string()),
-            build_config: None,
-            group_by_base_image: true,
-            build_env: None,
-            gateway_urls: GatewayUrls::default(),
-            color,
-        };
-        (
-            Vec::new(),
-            false,
-            CheckedTargets::All { envs: Vec::new() },
-            params,
-        )
-    } else if requested_envs.len() == 1 && requested_types.is_empty() {
-        let requested_env = &requested_envs[0];
-        let env = match platform.env(app_slug, requested_env) {
-            Ok(env) => env,
-            Err(err) if is_not_found(&err) => {
-                return Err(DeployError::NoSuchEnv {
-                    app: app_slug.to_owned(),
-                    env: requested_env.clone(),
-                    found: platform.envs(app_slug).unwrap_or_default(),
-                });
-            }
-            Err(err) => return Err(DeployError::Platform(err)),
-        };
-
-        // Check target environment state.
-        match env.state.as_str() {
-            "deleted" => report.error(
-                "platform",
-                format!("environment {:?} has been deleted", env.name),
-                None,
-                None,
-            ),
-            "paused" => report.warn(
-                "platform",
-                format!("environment {:?} is currently paused", env.name),
-                None,
-                None,
-            ),
-            _ => {}
-        }
-
-        let (config_env_type, _) = map_platform_env_kind(&env.kind);
-        let params = CheckParams {
-            app_root: app_root.to_path_buf(),
-            env_types: config_env_type
-                .map(|t| vec![t.as_str().to_string()])
-                .unwrap_or_default(),
-            env_names: vec![env.name.clone()],
-            config_targets: None,
-            services: None,
-            platform: Some("linux/amd64".to_string()),
-            build_config: None,
-            group_by_base_image: true,
-            build_env: None,
-            gateway_urls: GatewayUrls {
-                template: None,
-                overrides: env.gateway_urls.clone(),
-            },
-            color,
-        };
-        let summary = CheckedTargets::Single {
-            env: env.name.clone(),
-            env_type: config_env_type.map(|t| t.as_str().to_string()),
-        };
-        (vec![env], false, summary, params)
-    } else if !requested_envs.is_empty() {
-        let listed = platform.list_envs(app_slug)?;
-        let listed_names: Vec<String> = listed.iter().map(|e| e.name.clone()).collect();
-        let mut selected: Vec<CloudEnv> = Vec::new();
-        for req in &requested_envs {
-            let env = match listed
-                .iter()
-                .find(|e| e.name == *req || (!e.id.is_empty() && e.id == *req))
-            {
-                Some(found) => found.clone(),
-                None => match platform.env(app_slug, req) {
-                    Ok(env) => env,
-                    Err(err) if is_not_found(&err) => {
-                        return Err(DeployError::NoSuchEnv {
-                            app: app_slug.to_owned(),
-                            env: req.clone(),
-                            found: listed_names,
-                        });
-                    }
-                    Err(err) => return Err(DeployError::Platform(err)),
-                },
+    let (target_envs, hypothetical_types, targets, build_params) =
+        if had_invalid_type && requested_types.is_empty() && requested_envs.is_empty() {
+            let params = CheckParams {
+                app_root: app_root.to_path_buf(),
+                env_types: Vec::new(),
+                env_names: Vec::new(),
+                config_targets: Some(Vec::new()),
+                services: None,
+                platform: Some("linux/amd64".to_string()),
+                build_config: None,
+                group_by_base_image: true,
+                build_env: None,
+                gateway_urls: GatewayUrls::default(),
+                color,
             };
-            if !requested_types.is_empty() {
-                let matches_type = map_platform_env_kind(&env.kind)
-                    .0
-                    .is_some_and(|t| requested_types.contains(&t));
-                if !matches_type {
-                    continue;
+            (
+                Vec::new(),
+                Vec::new(),
+                CheckedTargets::All { envs: Vec::new() },
+                params,
+            )
+        } else if requested_envs.len() == 1 && requested_types.is_empty() {
+            let requested_env = &requested_envs[0];
+            let env = match platform.env(app_slug, requested_env) {
+                Ok(env) => env,
+                Err(err) if is_not_found(&err) => {
+                    return Err(DeployError::NoSuchEnv {
+                        app: app_slug.to_owned(),
+                        env: requested_env.clone(),
+                        found: platform.envs(app_slug).unwrap_or_default(),
+                    });
                 }
-            }
-            if !selected
-                .iter()
-                .any(|e| e.name == env.name && e.id == env.id)
-            {
-                selected.push(env);
-            }
-        }
+                Err(err) => return Err(DeployError::Platform(err)),
+            };
 
-        let mut config_targets = Vec::with_capacity(selected.len());
-        let mut env_labels = Vec::with_capacity(selected.len());
-        for env in &selected {
+            // Check target environment state.
             match env.state.as_str() {
                 "deleted" => report.error(
                     "platform",
@@ -402,176 +323,168 @@ fn evaluate(
                 ),
                 _ => {}
             }
-            let gw_urls = GatewayUrls {
-                template: None,
-                overrides: env.gateway_urls.clone(),
+
+            let (config_env_type, _) = map_platform_env_kind(&env.kind);
+            let params = CheckParams {
+                app_root: app_root.to_path_buf(),
+                env_types: config_env_type
+                    .map(|t| vec![t.as_str().to_string()])
+                    .unwrap_or_default(),
+                env_names: vec![env.name.clone()],
+                config_targets: None,
+                services: None,
+                platform: Some("linux/amd64".to_string()),
+                build_config: None,
+                group_by_base_image: true,
+                build_env: None,
+                gateway_urls: GatewayUrls {
+                    template: None,
+                    overrides: env.gateway_urls.clone(),
+                },
+                color,
             };
-            if let Err(err) = gw_urls.check() {
-                report.error(
-                    "frontend",
-                    format!("environment {:?}: {err}", env.name),
-                    None,
-                    None,
-                );
-            }
-            match map_platform_env_kind(&env.kind).0 {
-                Some(et) => config_targets.push(ConfigTarget {
-                    label: env.name.clone(),
-                    env_type: et,
-                    env_name: env.name.clone(),
-                }),
-                None => report.error(
-                    "platform",
-                    format!(
-                        "environment {:?} has unknown type {:?}; cannot validate app config",
-                        env.name, env.kind
-                    ),
-                    None,
-                    None,
-                ),
-            }
-            env_labels.push(env.name.clone());
-        }
-
-        if selected.is_empty() {
-            let type_list: Vec<&str> = requested_types.iter().map(|t| t.as_str()).collect();
-            report.error(
-                "platform",
-                format!(
-                    "none of the requested environments matched --env-type {}",
-                    type_list.join(", ")
-                ),
-                None,
-                None,
-            );
-        }
-
-        let params = CheckParams {
-            app_root: app_root.to_path_buf(),
-            env_types: Vec::new(),
-            env_names: Vec::new(),
-            config_targets: Some(config_targets),
-            services: None,
-            platform: Some("linux/amd64".to_string()),
-            build_config: None,
-            group_by_base_image: true,
-            build_env: None,
-            gateway_urls: GatewayUrls::default(),
-            color,
-        };
-        let summary = CheckedTargets::All { envs: env_labels };
-        (selected, false, summary, params)
-    } else {
-        let want_persistent = requested_types.is_empty()
-            || requested_types
-                .iter()
-                .any(|t| matches!(t, EnvType::Production | EnvType::Development));
-        let check_new_preview =
-            requested_types.is_empty() || requested_types.contains(&EnvType::Preview);
-
-        let persistent: Vec<CloudEnv> = if want_persistent {
-            platform
-                .list_envs(app_slug)?
-                .into_iter()
-                .filter(|e| {
-                    e.state != "deleted"
-                        && is_persistent_env(&e.kind)
-                        && (requested_types.is_empty()
-                            || map_platform_env_kind(&e.kind)
-                                .0
-                                .is_some_and(|t| requested_types.contains(&t)))
-                })
-                .collect()
+            let summary = CheckedTargets::Single {
+                env: env.name.clone(),
+                env_type: config_env_type.map(|t| t.as_str().to_string()),
+            };
+            (vec![env], Vec::new(), summary, params)
         } else {
-            Vec::new()
-        };
+            let default_mode = requested_envs.is_empty() && requested_types.is_empty();
 
-        let mut config_targets =
-            Vec::with_capacity(persistent.len() + usize::from(check_new_preview));
-        let mut env_labels = Vec::with_capacity(persistent.len() + usize::from(check_new_preview));
-
-        for env in &persistent {
-            if env.state == "paused" {
-                report.warn(
-                    "platform",
-                    format!("environment {:?} is currently paused", env.name),
-                    None,
-                    None,
-                );
-            }
-            let gw_urls = GatewayUrls {
-                template: None,
-                overrides: env.gateway_urls.clone(),
+            // Resolve any existing environments to check:
+            // - explicit `--env` names/IDs, or
+            // - in default mode (neither `--env` nor `--env-type`), all non-deleted
+            //   persistent environments.
+            let existing_envs: Vec<CloudEnv> = if !requested_envs.is_empty() {
+                let listed = platform.list_envs(app_slug)?;
+                let listed_names: Vec<String> = listed.iter().map(|e| e.name.clone()).collect();
+                let mut selected: Vec<CloudEnv> = Vec::new();
+                for req in &requested_envs {
+                    let env = match listed
+                        .iter()
+                        .find(|e| e.name == *req || (!e.id.is_empty() && e.id == *req))
+                    {
+                        Some(found) => found.clone(),
+                        None => match platform.env(app_slug, req) {
+                            Ok(env) => env,
+                            Err(err) if is_not_found(&err) => {
+                                return Err(DeployError::NoSuchEnv {
+                                    app: app_slug.to_owned(),
+                                    env: req.clone(),
+                                    found: listed_names,
+                                });
+                            }
+                            Err(err) => return Err(DeployError::Platform(err)),
+                        },
+                    };
+                    if !selected
+                        .iter()
+                        .any(|e| e.name == env.name && e.id == env.id)
+                    {
+                        selected.push(env);
+                    }
+                }
+                selected
+            } else if default_mode {
+                platform
+                    .list_envs(app_slug)?
+                    .into_iter()
+                    .filter(|e| e.state != "deleted" && is_persistent_env(&e.kind))
+                    .collect()
+            } else {
+                // `--env-type` alone checks hypothetical environments of those
+                // types without querying existing environments.
+                Vec::new()
             };
-            if let Err(err) = gw_urls.check() {
-                report.error(
-                    "frontend",
-                    format!("environment {:?}: {err}", env.name),
-                    None,
-                    None,
-                );
-            }
-            match map_platform_env_kind(&env.kind).0 {
-                Some(et) => config_targets.push(ConfigTarget {
-                    label: env.name.clone(),
-                    env_type: et,
-                    env_name: env.name.clone(),
-                }),
-                None => report.error(
-                    "platform",
-                    format!(
-                        "environment {:?} has unknown type {:?}; cannot validate app config",
-                        env.name, env.kind
+
+            // Hypothetical environment types to check:
+            // - explicit `--env-type` values, or
+            // - in default mode, a new `preview` environment.
+            let hypothetical_types = if default_mode {
+                vec![EnvType::Preview]
+            } else {
+                requested_types
+            };
+
+            let mut config_targets =
+                Vec::with_capacity(existing_envs.len() + hypothetical_types.len());
+            let mut env_labels = Vec::with_capacity(existing_envs.len() + hypothetical_types.len());
+
+            for env in &existing_envs {
+                match env.state.as_str() {
+                    "deleted" => report.error(
+                        "platform",
+                        format!("environment {:?} has been deleted", env.name),
+                        None,
+                        None,
                     ),
-                    None,
-                    None,
-                ),
+                    "paused" => report.warn(
+                        "platform",
+                        format!("environment {:?} is currently paused", env.name),
+                        None,
+                        None,
+                    ),
+                    _ => {}
+                }
+                let gw_urls = GatewayUrls {
+                    template: None,
+                    overrides: env.gateway_urls.clone(),
+                };
+                if let Err(err) = gw_urls.check() {
+                    report.error(
+                        "frontend",
+                        format!("environment {:?}: {err}", env.name),
+                        None,
+                        None,
+                    );
+                }
+                match map_platform_env_kind(&env.kind).0 {
+                    Some(et) => config_targets.push(ConfigTarget {
+                        label: env.name.clone(),
+                        env_type: et,
+                        env_name: env.name.clone(),
+                    }),
+                    None => report.error(
+                        "platform",
+                        format!(
+                            "environment {:?} has unknown type {:?}; cannot validate app config",
+                            env.name, env.kind
+                        ),
+                        None,
+                        None,
+                    ),
+                }
+                env_labels.push(env.name.clone());
             }
-            env_labels.push(env.name.clone());
-        }
 
-        if check_new_preview {
-            // Synthetic check for a brand-new preview environment (type
-            // `preview`, no `@<name>` overlay).
-            config_targets.push(ConfigTarget {
-                label: "preview".to_string(),
-                env_type: EnvType::Preview,
-                env_name: String::new(),
-            });
-            if !env_labels.iter().any(|name| name == "preview") {
-                env_labels.push("preview".to_string());
+            for &et in &hypothetical_types {
+                let label = et.as_str().to_string();
+                config_targets.push(ConfigTarget {
+                    label: label.clone(),
+                    env_type: et,
+                    env_name: String::new(),
+                });
+                if !env_labels.iter().any(|name| name == &label) {
+                    env_labels.push(label);
+                }
             }
-        }
 
-        if persistent.is_empty() && !check_new_preview {
-            let type_list: Vec<&str> = requested_types.iter().map(|t| t.as_str()).collect();
-            report.error(
-                "platform",
-                format!(
-                    "no non-deleted environments matched --env-type {}",
-                    type_list.join(", ")
-                ),
-                None,
-                None,
-            );
-        }
-
-        let params = CheckParams {
-            app_root: app_root.to_path_buf(),
-            env_types: Vec::new(),
-            env_names: Vec::new(),
-            config_targets: Some(config_targets),
-            services: None,
-            platform: Some("linux/amd64".to_string()),
-            build_config: None,
-            group_by_base_image: true,
-            build_env: None,
-            gateway_urls: GatewayUrls::default(),
-            color,
+            let params = CheckParams {
+                app_root: app_root.to_path_buf(),
+                env_types: Vec::new(),
+                env_names: Vec::new(),
+                config_targets: Some(config_targets),
+                services: None,
+                platform: Some("linux/amd64".to_string()),
+                build_config: None,
+                group_by_base_image: true,
+                build_env: None,
+                gateway_urls: GatewayUrls::default(),
+                color,
+            };
+            let summary = CheckedTargets::All { envs: env_labels };
+            (existing_envs, hypothetical_types, summary, params)
         };
-        let summary = CheckedTargets::All { envs: env_labels };
-        (persistent, check_new_preview, summary, params)
-    };
 
     // 2. Run local `encore build check` once, parameterized for all target env(s).
     let build_outcome = build_check::evaluate(&build_params);
@@ -592,7 +505,7 @@ fn evaluate(
         &build_outcome.parsed,
         &cloud_secrets,
         &target_envs,
-        check_new_preview,
+        &hypothetical_types,
         args.skip_tests,
         &mut report,
     );
@@ -689,15 +602,25 @@ fn normalize_relpath(raw: &str) -> String {
     }
 }
 
+/// Maps a deploy [`EnvType`] to its [`SecretEnvType`].
+fn secret_env_type(env_type: EnvType) -> Option<SecretEnvType> {
+    match env_type {
+        EnvType::Production => Some(SecretEnvType::Production),
+        EnvType::Development => Some(SecretEnvType::Development),
+        EnvType::Preview => Some(SecretEnvType::Preview),
+        EnvType::Local | EnvType::Test => None,
+    }
+}
+
 /// Checks whether every secret required by the app has a live value on Encore
-/// Platform covering each target environment (and a new preview environment
-/// when `check_new_preview` is set, plus `local` for platform tests unless
-/// `skip_tests` is set).
+/// Platform covering each existing target environment and each hypothetical
+/// environment type (plus `local` for platform tests unless `skip_tests` is
+/// set).
 fn check_secrets_coverage(
     parsed: &build_check::ParsedSummary,
     cloud: &[SecretKey],
     target_envs: &[CloudEnv],
-    check_new_preview: bool,
+    hypothetical_types: &[EnvType],
     skip_tests: bool,
     report: &mut Report,
 ) {
@@ -743,16 +666,23 @@ fn check_secrets_coverage(
             }
         }
 
-        if check_new_preview {
-            let covered_for_preview = found.is_some_and(|sk| sk.covers(SecretEnvType::Preview));
-            if !covered_for_preview {
+        for &et in hypothetical_types {
+            let Some(secret_type) = secret_env_type(et) else {
+                continue;
+            };
+            let covered = found.is_some_and(|sk| sk.covers(secret_type));
+            if !covered {
                 report.error(
                     "secrets",
                     format!(
-                        "secret {key:?} has no value for new preview environments on Encore Platform"
+                        "secret {key:?} has no value for new {} environments on Encore Platform",
+                        et.as_str()
                     ),
                     None,
-                    Some(format!("run `encore secret set --type preview {key}`")),
+                    Some(format!(
+                        "run `encore secret set --type {} {key}`",
+                        et.as_str()
+                    )),
                 );
             }
         }
@@ -1421,7 +1351,9 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
             secrets: secrets.clone(),
         };
 
-        // 1. `--env-type production` passes (only production checked; staging & preview skipped).
+        // 1. `--env-type production` checks a hypothetical production env (even
+        //    if no production env exists or an existing one is paused; requires
+        //    `--type production` secret coverage, not a specific-env selector).
         let (targets, report) = evaluate(
             dir.path(),
             Some("shop-1234"),
@@ -1434,7 +1366,17 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
                 json: false,
                 format: None,
             },
-            &make_platform(),
+            &FakePlatform {
+                app: Some(App {
+                    slug: "shop-1234".to_string(),
+                    app_root_relpath: ".".to_string(),
+                    ..Default::default()
+                }),
+                env: std::cell::RefCell::new(None),
+                listed_envs: Vec::new(), // no existing envs needed
+                env_names: Vec::new(),
+                secrets: secrets.clone(),
+            },
             false,
         )
         .unwrap();
@@ -1446,7 +1388,8 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
         );
         assert!(report.valid, "findings: {:?}", report.findings);
 
-        // 2. `--env-type preview` checks only new preview readiness.
+        // 2. `--env-type development,preview` checks hypothetical development and
+        //    preview envs regardless of whether any exist on Encore Platform.
         let (targets, report) = evaluate(
             dir.path(),
             Some("shop-1234"),
@@ -1454,30 +1397,51 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
             &Check {
                 app: None,
                 envs: Vec::new(),
-                env_types: vec!["preview".to_string()],
+                env_types: vec!["development".to_string(), "preview".to_string()],
                 skip_tests: false,
                 json: false,
                 format: None,
             },
-            &make_platform(),
+            &FakePlatform {
+                app: Some(App {
+                    slug: "shop-1234".to_string(),
+                    app_root_relpath: ".".to_string(),
+                    ..Default::default()
+                }),
+                env: std::cell::RefCell::new(None),
+                listed_envs: Vec::new(),
+                env_names: Vec::new(),
+                secrets: secrets.clone(),
+            },
             false,
         )
         .unwrap();
         assert_eq!(
             targets,
             CheckedTargets::All {
-                envs: vec!["preview".to_string()],
+                envs: vec!["development".to_string(), "preview".to_string()],
             }
         );
         assert!(!report.valid);
-        assert_eq!(report.errors, 1, "findings: {:?}", report.findings);
+        assert_eq!(report.errors, 2, "findings: {:?}", report.findings);
         assert!(
-            report.findings[0]
-                .message
-                .contains("new preview environments")
+            report
+                .findings
+                .iter()
+                .any(|f| f.message.contains("new development environments")),
+            "findings: {:?}",
+            report.findings
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.message.contains("new preview environments")),
+            "findings: {:?}",
+            report.findings
         );
 
-        // 3. `--env production,staging` checks both named envs (no synthetic preview).
+        // 3. `--env production,staging` checks both named existing envs (no synthetic preview).
         let (targets, report) = evaluate(
             dir.path(),
             Some("shop-1234"),
@@ -1504,15 +1468,16 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
         assert_eq!(report.errors, 1, "findings: {:?}", report.findings);
         assert!(report.findings[0].message.contains("\"staging\""));
 
-        // 4. `--env production,staging --env-type development` filters to `staging` only.
+        // 4. `--env production --env-type preview` combines existing `production`
+        //    with a hypothetical `preview` check.
         let (targets, report) = evaluate(
             dir.path(),
             Some("shop-1234"),
             "shop-1234",
             &Check {
                 app: None,
-                envs: vec!["production".to_string(), "staging".to_string()],
-                env_types: vec!["development".to_string()],
+                envs: vec!["production".to_string()],
+                env_types: vec!["preview".to_string()],
                 skip_tests: false,
                 json: false,
                 format: None,
@@ -1524,43 +1489,18 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
         assert_eq!(
             targets,
             CheckedTargets::All {
-                envs: vec!["staging".to_string()],
+                envs: vec!["production".to_string(), "preview".to_string()],
             }
         );
         assert!(!report.valid);
         assert_eq!(report.errors, 1, "findings: {:?}", report.findings);
-        assert!(report.findings[0].message.contains("\"staging\""));
-
-        // 5. `--env production --env-type development` matches nothing and must fail.
-        let (targets, report) = evaluate(
-            dir.path(),
-            Some("shop-1234"),
-            "shop-1234",
-            &Check {
-                app: None,
-                envs: vec!["production".to_string()],
-                env_types: vec!["development".to_string()],
-                skip_tests: false,
-                json: false,
-                format: None,
-            },
-            &make_platform(),
-            false,
-        )
-        .unwrap();
-        assert_eq!(targets, CheckedTargets::All { envs: Vec::new() });
-        assert!(!report.valid);
         assert!(
-            report.findings.iter().any(|f| {
-                f.severity == Severity::Error
-                    && f.category == "platform"
-                    && f.message.contains("matched --env-type")
-            }),
-            "findings: {:?}",
-            report.findings
+            report.findings[0]
+                .message
+                .contains("new preview environments")
         );
 
-        // 6. Multi-env check with an incomplete/unknown env `kind` fails instead of
+        // 5. Multi-env check with an incomplete/unknown env `kind` fails instead of
         //    silently skipping config validation.
         let unknown_kind_env = CloudEnv {
             id: "env_custom".to_string(),

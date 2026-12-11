@@ -190,8 +190,8 @@ writes the value and reports back. `secrets_list` provides a similar form for se
 (parsing, need invariants, policies, configs, packaging/entrypoints, lockfiles, `.env` \
 hygiene, migrations, and git hygiene). `deploy_check` composes `build_check` with Encore \
 Platform checks (environment state, `app_root_relpath`, cloud secrets coverage, and \
-uncommitted changes) across all non-deleted persistent environments plus new preview \
-readiness, or filtered by `envs` / `env_types`.
+uncommitted changes) across all non-deleted persistent environments plus a hypothetical \
+preview environment, or for specific existing `envs` and/or hypothetical `env_types`.
 - `policy_check` evaluates CEL policies (in `encore.app.json` and `encore.domain.json`) \
 against the app, `policy_list` lists them, and `policy_eval` tests an expression. \
 Policy violations never block local runs; while any exist, `status`, `call`, `rebuild`, \
