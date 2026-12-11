@@ -1,7 +1,7 @@
 //! Metadata about the running application — its environment, build and
 //! deployment — and about the services, gateways and frontends it reaches.
 //!
-//! ```ignore
+//! ```no_run
 //! let md = encore::env::app_meta();
 //! if md.environment.r#type == encore::env::EnvironmentType::Production {
 //!     // ...
@@ -14,9 +14,10 @@
 //! frontend of the app by name, with the URL it is reached at in the current
 //! environment (without a trailing slash):
 //!
-//! ```ignore
+//! ```no_run
 //! use encore::env;
 //!
+//! # let token = "t";
 //! let callback = format!("{}/webhooks/stripe", env::gateway("api").url);
 //! let reset = format!("{}/reset?token={token}", env::frontend("web").url);
 //! ```

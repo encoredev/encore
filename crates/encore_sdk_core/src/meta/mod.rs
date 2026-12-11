@@ -204,7 +204,7 @@ impl From<&rt::Environment> for EnvironmentMeta {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[derive(Default)]
 pub enum EnvironmentType {
@@ -231,7 +231,7 @@ impl From<&rt::environment::Type> for EnvironmentType {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[derive(Default)]
 pub enum CloudProvider {

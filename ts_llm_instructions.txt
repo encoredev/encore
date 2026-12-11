@@ -44,8 +44,8 @@ Each `expose` rule names its `gateway` and one of:
   protos: `{"gateway":"api","grpc":["shop.v1.ProductService","shop.v1.OrderService.Get"]}`.
 Two services routed at the same path on one gateway conflict (ENC0029). A spec
 does not expose anything on its own; only expose rules route to it. Omit `api`
-for a service whose main process serves nothing; `"api": false` means no main
-process at all and is only for a service that runs nothing but workers.
+if the main process has no spec; it must still listen (`encore run` waits on
+it). Pub/Sub-only services use `"api": false`: workers, no main process.
 Nothing can be exposed until a gateway is declared: `{"name":"api"}` in an
 `encore.gateway.json` file, or a service's `gateway` section (below). Place the
 file in its own directory or in a service's own directory, never inside or above a service's (ENC0020): with a service at the

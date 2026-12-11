@@ -32,8 +32,11 @@ import (
 // ENCORE_LISTEN_ADDR (outside Encore on the port PORT names, or 8080), over
 // HTTP/1.1 and unencrypted HTTP/2 (h2c). Each request has its trace and
 // Request Context in its context, and a server span named after the route
-// it matched, as [tracing.Middleware] records it. With nil, as for a
-// service that only handles Pub/Sub messages, it runs the rest.
+// it matched, as [tracing.Middleware] records it. With nil, it runs the rest
+// without a server, as in a worker: a process declared under "workers" in
+// encore.service.json. A service's main process must serve, since encore run
+// waits for it to accept connections. A service that only handles Pub/Sub
+// messages sets "api": false and consumes them in a worker.
 //
 // It listens, starts the runtime and the service's subscriptions as [Start]
 // does, and serves. On SIGTERM or SIGINT, or [shutdown.Begin], the server
