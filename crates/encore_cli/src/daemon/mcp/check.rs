@@ -146,16 +146,17 @@ pub(super) fn tools() -> Vec<Value> {
                 `build_check` parameterized for the target environment(s) and verifies Encore \
                 Platform prerequisites: environment state, `app_root_relpath` parity, cloud \
                 secrets coverage (and `local` secrets for platform tests unless `skip_tests` is \
-                true), and uncommitted git changes. When `envs` is omitted, checks all \
-                non-deleted persistent environments plus readiness for a new preview environment \
-                (filtered by `env_types` if given).",
+                true), and uncommitted git changes. Pass `envs` to check specific existing \
+                environments, `env_types` to check readiness for hypothetical environments of \
+                those types, or omit both to check all non-deleted persistent environments plus \
+                a hypothetical preview environment.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "envs": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "Environment name(s) or ID(s) to check. Omit to check all non-deleted persistent environments plus new preview readiness."
+                        "description": "Existing environment name(s) or ID(s) to check."
                     },
                     "env_types": {
                         "type": "array",
@@ -163,7 +164,7 @@ pub(super) fn tools() -> Vec<Value> {
                             "type": "string",
                             "enum": ["development", "preview", "production"]
                         },
-                        "description": "Filter checks to specific deploy environment type(s) (development, preview, production)."
+                        "description": "Hypothetical environment type(s) to check readiness for (development, preview, production), without inspecting existing environments."
                     },
                     "skip_tests": {
                         "type": "boolean",
