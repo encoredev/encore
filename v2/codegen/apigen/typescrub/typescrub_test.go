@@ -1,7 +1,9 @@
 package typescrub
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"strconv"
@@ -87,7 +89,7 @@ type Bar struct {
 
 //encore:api public
 func Foo(ctx context.Context, p *Params) error { return nil }
-`)
+`)[0]
 
 	cmp := NewComputer(zerolog.New(os.Stdout))
 	res := cmp.Compute(reqType, 0)
@@ -149,7 +151,7 @@ type Params struct {
 
 //encore:api public
 func Foo(ctx context.Context, p *Params) error { return nil }
-`)
+`)[0]
 
 	cmp := NewComputer(zerolog.New(os.Stdout))
 	res := cmp.Compute(reqType, AuthHandler)
@@ -171,9 +173,188 @@ func Foo(ctx context.Context, p *Params) error { return nil }
 	c.Assert(res.Cookies, qt.DeepEquals, []string{"session"})
 }
 
-// testParse parses the given txtar code and returns the request schema.Type
-// for the first endpoint in the first service.
-func testParse(c *qt.C, code string) schema.Type {
+func TestScrubEmbedded(t *testing.T) {
+	c := qt.New(t)
+	reqType := testParse(c, `
+-- svc/svc.go --
+package svc
+import "context"
+
+type Params struct {
+	Secrets
+	*Token SCRUB
+	Named `+"`"+`json:"named"`+"`"+`
+	Secret SCRUB
+	Labels
+	// Invalid tags on embedded fields were never reported, so they still aren't.
+	Extra `+"`"+`encore:sensitive`+"`"+`
+	Name string
+}
+
+type Secret string
+
+type Labels map[string]Named
+
+type Extra struct {
+	Note string
+}
+
+type Secrets struct {
+	Password string SCRUB
+}
+
+type Token struct {
+	Value string
+}
+
+type Named struct {
+	Key string SCRUB
+}
+
+//encore:api public
+func Foo(ctx context.Context, p *Params) error { return nil }
+`)[0]
+
+	cmp := NewComputer(zerolog.New(os.Stdout))
+	res := cmp.Compute(reqType, 0)
+
+	f := func(name string) scrub.PathEntry {
+		return scrub.PathEntry{Kind: scrub.ObjectField, FieldName: strconv.Quote(name)}
+	}
+	fCase := func(name string) scrub.PathEntry {
+		return scrub.PathEntry{Kind: scrub.ObjectField, FieldName: strconv.Quote(name), CaseSensitive: true}
+	}
+
+	c.Assert(res.Payload, qt.DeepEquals, []scrub.Path{
+		{f("Password")},
+		{f("Value")},
+		{fCase("named"), f("Key")},
+		{f("Secret")},
+		{f("Labels"), {Kind: scrub.MapValue}, f("Key")},
+	})
+}
+
+func TestScrubAuthHandlerToken(t *testing.T) {
+	c := qt.New(t)
+	cmp := NewComputer(zerolog.New(os.Stdout))
+	res := cmp.Compute(schema.BuiltinType{Kind: schema.String}, AuthHandler)
+
+	c.Assert(res.Payload, qt.DeepEquals, []scrub.Path{{}})
+	c.Assert(string(scrub.JSON([]byte(`"tok_live_abc"`), res.Payload, []byte(`"[REDACTED]"`))), qt.Equals, `"[REDACTED]"`)
+}
+
+func TestScrubRecursive(t *testing.T) {
+	c := qt.New(t)
+	reqTypes := testParse(c, `
+-- svc/svc.go --
+package svc
+import "context"
+
+type User struct {
+	Password string SCRUB
+	Friends  []Friend
+}
+
+type Friend struct {
+	Since string
+	User  *User
+}
+
+type Both struct {
+	U *User
+	F *Friend
+}
+
+//encore:api public
+func A(ctx context.Context, p *User) error { return nil }
+
+//encore:api public
+func B(ctx context.Context, p *Friend) error { return nil }
+
+//encore:api public
+func C(ctx context.Context, p *Both) error { return nil }
+`)
+
+	f := func(name string) scrub.PathEntry {
+		return scrub.PathEntry{Kind: scrub.ObjectField, FieldName: strconv.Quote(name)}
+	}
+
+	// Computing User first must not leave an incomplete result for Friend
+	// behind for later types to use.
+	cmp := NewComputer(zerolog.New(os.Stdout))
+	c.Assert(cmp.Compute(reqTypes[0], 0).Payload, qt.DeepEquals, []scrub.Path{
+		{f("Password")},
+	})
+	c.Assert(cmp.Compute(reqTypes[1], 0).Payload, qt.DeepEquals, []scrub.Path{
+		{f("User"), f("Password")},
+	})
+	c.Assert(cmp.Compute(reqTypes[2], 0).Payload, qt.DeepEquals, []scrub.Path{
+		{f("U"), f("Password")},
+		{f("F"), f("User"), f("Password")},
+	})
+}
+
+func TestScrubRecursiveGeneric(t *testing.T) {
+	c := qt.New(t)
+	reqType := testParse(c, `
+-- svc/svc.go --
+package svc
+import "context"
+
+type Node[T any] struct {
+	Value  T
+	Secret string SCRUB
+	Next   *Node[T]
+}
+
+type Bar struct {
+	Scrub string SCRUB
+}
+
+//encore:api public
+func Foo(ctx context.Context, p *Node[Bar]) error { return nil }
+`)[0]
+
+	f := func(name string) scrub.PathEntry {
+		return scrub.PathEntry{Kind: scrub.ObjectField, FieldName: strconv.Quote(name)}
+	}
+
+	cmp := NewComputer(zerolog.New(os.Stdout))
+	c.Assert(cmp.Compute(reqType, 0).Payload, qt.DeepEquals, []scrub.Path{
+		{f("Secret")},
+		{f("Value"), f("Scrub")},
+	})
+}
+
+// Types that all refer to each other must not make the computation blow up.
+// They have nothing to scrub, since the number of paths through them would
+// grow exponentially, and it's the walk this test is about.
+func TestScrubRecursiveDense(t *testing.T) {
+	c := qt.New(t)
+	const n = 8
+	var code strings.Builder
+	code.WriteString("-- svc/svc.go --\npackage svc\nimport \"context\"\n")
+	for i := range n {
+		fmt.Fprintf(&code, "type T%d struct {\n", i)
+		for j := range n {
+			if j != i {
+				fmt.Fprintf(&code, "\tF%d *T%d\n", j, j)
+			}
+		}
+		code.WriteString("}\n")
+	}
+	code.WriteString("//encore:api public\nfunc Foo(ctx context.Context, p *T0) error { return nil }\n")
+	reqType := testParse(c, code.String())[0]
+
+	var log bytes.Buffer
+	cmp := NewComputer(zerolog.New(&log))
+	cmp.Compute(reqType, 0)
+	c.Assert(log.String(), qt.Not(qt.Contains), "exceeding max steps")
+}
+
+// testParse parses the given txtar code and returns the request schema.Types
+// of the endpoints in the first service.
+func testParse(c *qt.C, code string) []schema.Type {
 	c.Helper()
 	code = strings.ReplaceAll(code, "SCRUB", "`encore:\"sensitive\"`")
 	ar := txtar.Parse([]byte(code))
@@ -204,9 +385,12 @@ func testParse(c *qt.C, code string) schema.Type {
 	if !ok {
 		c.Fatal("service has no framework")
 	}
-	ep := fw.Endpoints[0]
-	if ep.Request == nil {
-		c.Fatal("endpoint has no request type")
+	var reqTypes []schema.Type
+	for _, ep := range fw.Endpoints {
+		if ep.Request == nil {
+			c.Fatalf("endpoint %s has no request type", ep.Name)
+		}
+		reqTypes = append(reqTypes, ep.Request)
 	}
-	return ep.Request
+	return reqTypes
 }

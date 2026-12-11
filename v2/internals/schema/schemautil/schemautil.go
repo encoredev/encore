@@ -237,6 +237,10 @@ func concretize(errs *perr.List, referencedFrom ast.Node, typ schema.Type, typeA
 			result.Fields[i] = f // copy
 			result.Fields[i].Type = concretize(errs, f.AST.Type, f.Type, typeArgs, seenDecls)
 		}
+		for _, f := range typ.EmbeddedFields {
+			f.Type = concretize(errs, f.AST.Type, f.Type, typeArgs, seenDecls)
+			result.EmbeddedFields = append(result.EmbeddedFields, f)
+		}
 		return result
 	case schema.NamedType:
 		if typParams := typ.Decl().TypeParams; len(typParams) > len(typ.TypeArgs) {

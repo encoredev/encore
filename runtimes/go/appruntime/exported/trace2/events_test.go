@@ -1,9 +1,13 @@
 package trace2
 
 import (
+	"bytes"
 	"encoding/binary"
 	"net/http"
 	"testing"
+
+	"encore.dev/appruntime/exported/model"
+	"encore.dev/appruntime/exported/scrub"
 )
 
 func TestLogHeadersScrubbing(t *testing.T) {
@@ -11,6 +15,8 @@ func TestLogHeadersScrubbing(t *testing.T) {
 		"Authorization": {"Bearer secret-token"},
 		"Cookie":        {"session=secret-session; theme=dark"},
 		"Content-Type":  {"application/json"},
+
+		"X-Encore-Meta-Authdata": {`{"access_token":"secret-access-token"}`},
 	}
 
 	var l Log
@@ -22,6 +28,8 @@ func TestLogHeadersScrubbing(t *testing.T) {
 		"Authorization": "[REDACTED]",
 		"Cookie":        "session=[REDACTED]; theme=dark",
 		"Content-Type":  "application/json",
+
+		"X-Encore-Meta-Authdata": "[REDACTED]",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d headers, want %d: %v", len(got), len(want), got)
@@ -30,6 +38,24 @@ func TestLogHeadersScrubbing(t *testing.T) {
 		if got[k] != v {
 			t.Errorf("header %q = %q, want %q", k, got[k], v)
 		}
+	}
+}
+
+func TestAuthSpanEndScrubsAuthData(t *testing.T) {
+	l := NewLog()
+	l.AuthSpanEnd(AuthSpanEndParams{
+		Req: &model.Request{RPCData: &model.RPCData{Desc: &model.RPCDesc{
+			ScrubResponsePaths: []scrub.Path{{{Kind: scrub.ObjectField, FieldName: `"access_token"`, CaseSensitive: true}}},
+		}}},
+		Resp: &model.Response{
+			AuthUID: "u1",
+			Payload: []byte(`{"email":"bob@example.com","access_token":"secret-access-token"}`),
+		},
+	})
+
+	data, _ := l.GetAndClear()
+	if !bytes.Contains(data, []byte(`{"email":"bob@example.com","access_token":"[REDACTED]"}`)) {
+		t.Errorf("auth data not scrubbed: %q", data)
 	}
 }
 

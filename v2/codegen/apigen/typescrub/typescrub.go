@@ -2,6 +2,9 @@
 package typescrub
 
 import (
+	"go/ast"
+	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -58,7 +61,17 @@ func (c *Computer) Compute(typ schema.Type, mode ParseMode) Desc {
 		return Desc{}
 	}
 
-	p := &typeParser{c: c, mode: mode}
+	// The param of an auth handler that takes a token is the token itself.
+	if mode&AuthHandler != 0 && typ.Family() == schema.Builtin {
+		return Desc{Payload: []scrub.Path{{}}}
+	}
+
+	p := &typeParser{
+		c:          c,
+		mode:       mode,
+		recursedTo: math.MaxInt,
+		partial:    make(map[declCacheKey]partialResult),
+	}
 	res := p.typ(typ)
 
 	// Did we exceed the steps?
@@ -81,6 +94,25 @@ type typeParser struct {
 
 	// steps is a fail-safe to catch any potential infinite loops.
 	steps int
+
+	// stack holds the declarations being computed, outermost first.
+	stack []declCacheKey
+
+	// recursedTo is the lowest stack index that a recursive type
+	// has referred back to, within the declaration being computed.
+	recursedTo int
+
+	// partial holds the results of declarations that referred back to a
+	// declaration further up the stack. Those results are cut short where
+	// they did so, depending on where they were reached from, so they can't
+	// go in the Computer's cache. They're kept until that outer declaration
+	// is done, so each declaration is computed once.
+	partial map[declCacheKey]partialResult
+}
+
+type partialResult struct {
+	res        declResult
+	recursedTo int
 }
 
 type declCacheKey struct {
@@ -93,16 +125,41 @@ func (p *typeParser) decl(d *schema.TypeDecl) declResult {
 	if res, ok := p.c.declCache[key]; ok {
 		return res
 	}
+	if idx := slices.Index(p.stack, key); idx >= 0 {
+		// Scrub paths can't describe recursive types, so stop here.
+		p.recursedTo = min(p.recursedTo, idx)
+		return declResult{}
+	}
+	if pr, ok := p.partial[key]; ok {
+		p.recursedTo = min(p.recursedTo, pr.recursedTo)
+		return pr.res
+	}
 
-	// Mark that we're beginning to process this decl,
-	// so we avoid infinite recursion.
-	p.c.declCache[key] = declResult{}
-
-	// Do the actual parsing.
+	idx := len(p.stack)
+	p.stack = append(p.stack, key)
+	outer := p.recursedTo
+	p.recursedTo = idx
 	res := p.typ(d.Type)
+	p.stack = p.stack[:idx]
 
-	// We're done, cache the final result.
-	p.c.declCache[key] = res
+	if p.recursedTo >= idx {
+		// The result doesn't depend on where the declaration was reached from.
+		p.c.declCache[key] = res
+		maps.DeleteFunc(p.partial, func(_ declCacheKey, pr partialResult) bool {
+			return pr.recursedTo >= idx
+		})
+	} else {
+		// Partial results that depended on this declaration being
+		// in progress now depend on what it referred back to.
+		for k, pr := range p.partial {
+			if pr.recursedTo >= idx {
+				pr.recursedTo = p.recursedTo
+				p.partial[k] = pr
+			}
+		}
+		p.partial[key] = partialResult{res: res, recursedTo: p.recursedTo}
+	}
+	p.recursedTo = min(outer, p.recursedTo)
 	return res
 }
 
@@ -198,12 +255,52 @@ func (p *typeParser) typ(typ schema.Type) declResult {
 
 	case schema.StructType:
 		var out declResult
-		for _, f := range t.Fields {
+		for _, f := range slices.Concat(t.Fields, t.EmbeddedFields) {
 			sensitive, fieldName, caseSensitive := isSensitive(f)
 
 			// For Auth Handlers everything is sensitive.
 			if (p.mode & AuthHandler) != 0 {
 				sensitive = true
+			}
+
+			// Without a JSON name, the fields of an embedded struct are
+			// promoted into this object, and any other embedded type is
+			// encoded under its type name.
+			if f.IsAnonymous() && !caseSensitive {
+				typ := f.Type
+				if ptr, ok := typ.(schema.PointerType); ok {
+					typ = ptr.Elem
+				}
+				if named, ok := typ.(schema.NamedType); ok && named.Decl().Type.Family() == schema.Struct {
+					// If the embedded field is sensitive, so are all the promoted fields.
+					mode := p.mode
+					if sensitive {
+						p.mode |= AuthHandler
+					}
+					res := p.typ(f.Type)
+					p.mode = mode
+					out.scrub = append(out.scrub, res.scrub...)
+					out.typeParams = append(out.typeParams, res.typeParams...)
+					continue
+				}
+
+				// The type name, without pointer, type arguments or package.
+				expr := f.AST.Type
+				if star, ok := expr.(*ast.StarExpr); ok {
+					expr = star.X
+				}
+				switch e := expr.(type) {
+				case *ast.IndexExpr:
+					expr = e.X
+				case *ast.IndexListExpr:
+					expr = e.X
+				}
+				if sel, ok := expr.(*ast.SelectorExpr); ok {
+					expr = sel.Sel
+				}
+				if id, ok := expr.(*ast.Ident); ok {
+					fieldName = strconv.Quote(id.Name)
+				}
 			}
 
 			if sensitive {

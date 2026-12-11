@@ -295,6 +295,34 @@ func TestJSON(t *testing.T) {
 			},
 			wantOutput: `{"one": [{"two": {"three": "[sensitive]"}}, {"two": {"three": "[sensitive]"}}]}`,
 		},
+		{
+			name:  "map_value_field",
+			input: `{"keys": {"prod": {"secret": "a", "name": "p"}, "dev": {"secret": "b", "name": "d"}}}`,
+			paths: []Path{
+				[]PathEntry{
+					{Kind: ObjectField, FieldName: `"keys"`, CaseSensitive: true},
+					{Kind: MapValue},
+					{Kind: ObjectField, FieldName: `"secret"`, CaseSensitive: true},
+				},
+			},
+			wantOutput: `{"keys": {"prod": {"secret": "[sensitive]", "name": "p"}, "dev": {"secret": "[sensitive]", "name": "d"}}}`,
+		},
+		{
+			name:  "map_value_whole",
+			input: `{"prod": "a", "dev": ["b"]}`,
+			paths: []Path{
+				[]PathEntry{{Kind: MapValue}},
+			},
+			wantOutput: `{"prod": "[sensitive]", "dev": "[sensitive]"}`,
+		},
+		{
+			name:  "map_key",
+			input: `{"prod": "a", "dev": "b"}`,
+			paths: []Path{
+				[]PathEntry{{Kind: MapKey}},
+			},
+			wantOutput: `{"[sensitive]": "a", "[sensitive]": "b"}`,
+		},
 	}
 
 	for _, tt := range tests {

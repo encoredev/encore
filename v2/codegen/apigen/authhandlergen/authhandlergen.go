@@ -32,6 +32,13 @@ func Gen(gen *codegen.Generator, appDesc *app.Desc, ah *authhandler.AuthHandler,
 	}
 	reqScrub := gen.TypeScrubber.Compute(ah.Param, scrubMode)
 
+	var authDataScrub typescrub.Desc
+	if authData, ok := ah.AuthData.Get(); ok {
+		// The auth data is what the handler returns, so only fields
+		// marked sensitive are scrubbed, like in an endpoint response.
+		authDataScrub = gen.TypeScrubber.Compute(authData.ToType(), scrubMode&^typescrub.AuthHandler)
+	}
+
 	desc.Value(Op("&").Add(apiQ("AuthHandlerDesc")).Types(
 		gu.Type(ah.Param),
 	).Values(Dict{
@@ -39,11 +46,12 @@ func Gen(gen *codegen.Generator, appDesc *app.Desc, ah *authhandler.AuthHandler,
 		Id("SvcNum"):  Lit(svcNum),
 		Id("DefLoc"):  Lit(gen.TraceNodes.AuthHandler()),
 
-		Id("Endpoint"):          Lit(ah.Name),
-		Id("HasAuthData"):       Lit(ah.AuthData.Present()),
-		Id("DecodeAuth"):        renderDecodeAuth(gen, f, ah, enc),
-		Id("AuthHandler"):       renderAuthHandler(gen, ah, svcStruct),
-		Id("ScrubRequestPaths"): typescrub.PathsToJen(reqScrub.Payload),
+		Id("Endpoint"):           Lit(ah.Name),
+		Id("HasAuthData"):        Lit(ah.AuthData.Present()),
+		Id("DecodeAuth"):         renderDecodeAuth(gen, f, ah, enc),
+		Id("AuthHandler"):        renderAuthHandler(gen, ah, svcStruct),
+		Id("ScrubRequestPaths"):  typescrub.PathsToJen(reqScrub.Payload),
+		Id("ScrubAuthDataPaths"): typescrub.PathsToJen(authDataScrub.Payload),
 	}))
 
 	f.Add(Func().Id("init").Params().Block(

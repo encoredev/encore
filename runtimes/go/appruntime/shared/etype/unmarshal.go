@@ -3,9 +3,11 @@ package etype
 import (
 	"encoding/base64"
 	stdjson "encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 
 	jsoniter "github.com/json-iterator/go"
@@ -106,7 +108,11 @@ func UnmarshalString(s string) (string, error) {
 
 func UnmarshalUUID(s string) (uuid.UUID, error) {
 	v, err := uuid.FromString(s)
-	return v, err
+	if err != nil {
+		// The uuid error quotes the input.
+		return v, errors.New("invalid UUID")
+	}
+	return v, nil
 }
 
 func UnmarshalJSON(s string) (stdjson.RawMessage, error) {
@@ -145,7 +151,11 @@ func UnmarshalFloat32(s string) (float32, error) {
 
 func UnmarshalTime(s string) (time.Time, error) {
 	v, err := time.Parse(time.RFC3339, s)
-	return v, err
+	if err != nil {
+		// The time.ParseError quotes the input.
+		return v, errors.New("invalid time, expected RFC 3339 format")
+	}
+	return v, nil
 }
 
 func UnmarshalInt8(s string) (int8, error) {
@@ -163,11 +173,34 @@ func UnmarshalInt64(s string) (int64, error) {
 	return x, err
 }
 
-// setErr sets the error within the object if one is not already set
+// setErr sets the error within the object if one is not already set.
+//
+// The error must not repeat the input: it is recorded in traces and logs,
+// where it would bypass the scrubbing of sensitive fields.
 func (u *Unmarshaller) setErr(msg, field string, err error) {
 	if err != nil && u.Error == nil {
-		u.Error = fmt.Errorf("%s: %s: %w", field, msg, err)
+		u.Error = fmt.Errorf("%s: %s: %s", field, msg, inputFreeReason(err))
 	}
+}
+
+func inputFreeReason(err error) string {
+	var numErr *strconv.NumError
+	if errors.As(err, &numErr) {
+		return numErr.Err.Error()
+	}
+
+	// jsoniter appends up to 100 bytes of the surrounding input.
+	msg, _, _ := strings.Cut(err.Error(), ", error found in #")
+
+	// Errors from UnmarshalJSON and UnmarshalText implementations,
+	// such as time.Time and uuid.UUID, usually quote the input.
+	// jsoniter prefixes them with the path of the struct field being decoded.
+	for _, op := range []string{"unmarshalerDecoder: ", "textUnmarshalerDecoder: "} {
+		if i := strings.Index(msg, op); i >= 0 {
+			return msg[:i+len(op)] + "invalid value"
+		}
+	}
+	return msg
 }
 
 func (u *Unmarshaller) ReadBody(body io.Reader) (payload []byte) {

@@ -300,7 +300,7 @@ func doTestEndToEndWithApp(t *testing.T, env []string) {
 			c.Assert(w.Body.Bytes(), qt.JSONEquals, map[string]any{
 				"code":    "invalid_argument",
 				"details": nil,
-				"message": "invalid auth param: x-auth-int: invalid parameter: strconv.ParseInt: parsing \"invalid\": invalid syntax",
+				"message": "invalid auth param: x-auth-int: invalid parameter: invalid syntax",
 			})
 		})
 

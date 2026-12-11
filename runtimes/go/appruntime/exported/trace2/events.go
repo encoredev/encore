@@ -319,7 +319,7 @@ func (l *Log) AuthSpanEnd(p AuthSpanEndParams) {
 	tb.String(desc.Service)
 	tb.String(desc.Endpoint)
 	tb.String(string(p.Resp.AuthUID))
-	tb.ByteString(p.Resp.Payload)
+	tb.ByteString(scrub.JSON(p.Resp.Payload, desc.ScrubResponsePaths, []byte(`"[REDACTED]"`)))
 
 	l.Add(Event{
 		Type:    AuthSpanEnd,
@@ -1049,11 +1049,16 @@ func (l *Log) BucketDeleteObjectsEnd(p BucketDeleteObjectsEndParams) {
 	})
 }
 
+// authDataHeader carries the caller's auth data on internal calls
+// (from the gateway and between services). The auth span already records
+// the auth data with its sensitive fields scrubbed.
+const authDataHeader = "X-Encore-Meta-Authdata"
+
 func (l *Log) logHeaders(tb *EventBuffer, headers http.Header, scrubHeaders map[string]bool, scrubCookies []string) {
 	tb.UVarint(uint64(len(headers)))
 	for k, v := range headers {
 		firstVal := ""
-		if scrubHeaders[k] {
+		if scrubHeaders[k] || k == authDataHeader {
 			firstVal = "[REDACTED]"
 		} else if len(v) > 0 {
 			firstVal = v[0]

@@ -188,8 +188,11 @@ func (s *stream) skipValue() Bounds {
 
 func (s *stream) matchingMapNodes(nodes []node) (currNodes, valueNodes []node) {
 	for _, n := range nodes {
-		if (n.Kind == MapKey && s.mapKey) || (n.Kind == MapValue && !s.mapKey) {
+		if n.Kind == MapKey && s.mapKey {
 			currNodes = append(currNodes, n.Children...)
+		} else if n.Kind == MapValue && s.mapKey {
+			// We're positioned on the key; its children apply to the value that follows.
+			valueNodes = append(valueNodes, n.Children...)
 		} else if n.Kind == ObjectField && s.mapKey {
 			fieldName := s.input[s.pos.From:s.pos.To]
 			cs := n.CaseSensitive
