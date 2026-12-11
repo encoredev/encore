@@ -72,7 +72,7 @@ System tests
 ## Classes
 
 ### Fixture
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/__init__.py#L325" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/__init__.py#L331" />
 
 ```python
 class Fixture:
@@ -260,7 +260,7 @@ subscription decodes it.
   services rather than recorded on the test).
 
 ### set_config
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/__init__.py#L263" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/__init__.py#L265" />
 
 ```python
 @overload
@@ -293,7 +293,10 @@ values; configure test values in the config's `test` overlay file instead.
 <SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/testing/__init__.py#L232" />
 
 ```python
-def set_secret(secret: Secret[Any], value: Union[str, bytes]) -> None
+def set_secret(
+    secret: Union[Secret[Any], OptionalSecret[Any]],
+    value: Union[str, bytes],
+) -> None
 ```
 
 Override `secret` for the current test only.

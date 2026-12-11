@@ -167,7 +167,7 @@ Must be called before the test accesses any resource; calling `load`
 after a resource has already been used returns an error.
 
 ### TestScope
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L308" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L309" />
 
 ```rust
 pub struct TestScope { /* private fields */ }
@@ -208,7 +208,7 @@ the crate, such as `tests::creates_a_user`), or `None` if the test has
 only been observed on worker threads so far.
 
 ### ScopeGuard
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L341" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L342" />
 
 ```rust
 pub struct ScopeGuard<'a> { /* private fields */ }
@@ -301,8 +301,8 @@ assert_eq!(encore::testing::deliver(&SEND_WELCOME).await?, 1);
 <SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L189" />
 
 ```rust
-pub fn set_secret<T: secrets::SecretValue>(
-    secret: &secrets::Secret<T>,
+pub fn set_secret(
+    secret: &impl secrets::SecretHandle,
     value: impl AsRef<[u8]>,
 ) -> Result<(), crate::error::Error>
 ```
@@ -319,7 +319,7 @@ assert_eq!(*API_KEY.value(), "test-key");
 ```
 
 ### set_config
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L230" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/testing/mod.rs#L231" />
 
 ```rust
 pub fn set_config<T: config::ConfigType>(
