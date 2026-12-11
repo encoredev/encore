@@ -159,11 +159,11 @@ message CallRequest {
   string method = 2;
   // The path, query included. Starts with '/'.
   string path = 3;
-  // The service to call directly, through the service proxy. Empty goes
-  // through a gateway instead.
+  // The service to call directly, through the app port. Exactly one of
+  // `service` or `gateway` must be set.
   string service = 4;
-  // The gateway to call through when `service` is empty. Empty is the app's
-  // default gateway.
+  // The gateway to call through. Exactly one of `service` or `gateway` must
+  // be set; apps have no default gateway.
   string gateway = 5;
   map<string, string> headers = 6;
   bytes body = 7;

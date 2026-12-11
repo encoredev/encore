@@ -1686,6 +1686,20 @@ impl Tools {
 
     async fn call(&self, args: &Map<String, Value>) -> Result<String, String> {
         let path = text(args, "path").ok_or("`path` is required, e.g. \"/users/42\"")?;
+        let service = text(args, "service").unwrap_or_default();
+        let gateway = text(args, "gateway").unwrap_or_default();
+        match (service.is_empty(), gateway.is_empty()) {
+            (true, true) => {
+                return Err(
+                    "specify either `gateway` or `service` (apps have no default gateway)"
+                        .to_string(),
+                );
+            }
+            (false, false) => {
+                return Err("specify either `gateway` or `service`, not both".to_string());
+            }
+            _ => {}
+        }
         let mut headers: HashMap<String, String> = match args.get("headers") {
             Some(Value::Object(headers)) => headers
                 .iter()
@@ -1714,8 +1728,8 @@ impl Tools {
                 app_root: self.app_root()?,
                 method: text(args, "method").unwrap_or_default(),
                 path,
-                service: text(args, "service").unwrap_or_default(),
-                gateway: text(args, "gateway").unwrap_or_default(),
+                service,
+                gateway,
                 headers,
                 body,
                 rebuild: flag(args, "rebuild").unwrap_or(true),
@@ -2536,18 +2550,18 @@ pub(crate) fn tools() -> Vec<Value> {
             "description": "Send an HTTP request to the app and return the response along with \
                 resulting log lines, downstream service calls, any cold-start wait, and the \
                 trace ID (for `traces_get`). Services start automatically on demand. Pass \
-                `service` to call a service directly (including internal endpoints), or omit it \
-                to route through a gateway like a browser. Stale services are rebuilt first \
-                unless `rebuild` is false. The returned cursor points just before the request's \
-                first event, so passing it as `after` to `logs` returns this request's events \
-                and anything that followed.",
+                either `gateway` to route through a gateway like a browser, or `service` to \
+                call a service directly (including internal endpoints). Stale services are \
+                rebuilt first unless `rebuild` is false. The returned cursor points just before \
+                the request's first event, so passing it as `after` to `logs` returns this \
+                request's events and anything that followed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "The path, query string included, e.g. \"/users/42?verbose=1\"." },
                     "method": { "type": "string", "description": "The HTTP method. Defaults to GET." },
-                    "service": { "type": "string", "description": "Call this service directly, past any gateway." },
-                    "gateway": { "type": "string", "description": "The gateway to go through when `service` is not given. Defaults to the app's only gateway; an app with several needs one named." },
+                    "service": { "type": "string", "description": "Call this service directly, past any gateway. Exactly one of `service` or `gateway` must be given." },
+                    "gateway": { "type": "string", "description": "Route through this gateway (exposed routes only). Exactly one of `service` or `gateway` must be given." },
                     "headers": { "type": "object", "additionalProperties": { "type": "string" } },
                     "body": { "description": "The request body. A string is sent as is; anything else is sent as JSON." },
                     "rebuild": { "type": "boolean", "description": "Rebuild stale services before calling. Defaults to true." },
@@ -5138,6 +5152,37 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler)
         assert!(
             logs_desc.contains("`after`") && logs_desc.contains("`call`'s cursor"),
             "logs: {logs_desc}"
+        );
+    }
+
+    #[tokio::test]
+    async fn call_requires_either_service_or_gateway() {
+        let server = Server::new().await;
+        let missing = server
+            .call("call", json!({"app": server.root, "path": "/health"}))
+            .await;
+        assert_eq!(missing["isError"], true, "{missing}");
+        assert!(
+            missing["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("specify either `gateway` or `service`"),
+            "{missing}"
+        );
+
+        let both = server
+            .call(
+                "call",
+                json!({"app": server.root, "path": "/health", "gateway": "api", "service": "users"}),
+            )
+            .await;
+        assert_eq!(both["isError"], true, "{both}");
+        assert!(
+            both["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("not both"),
+            "{both}"
         );
     }
 
