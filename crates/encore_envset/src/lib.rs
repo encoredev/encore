@@ -152,20 +152,38 @@ impl EnvSet {
     /// such as `name(staging)` are treated conservatively as potentially
     /// matching rather than silently dropped.
     pub fn may_match_type(&self, env_type: EnvType) -> bool {
-        eval_for_type(&self.expr, env_type) != Some(false)
+        self.may_match_type_excluding_names(env_type, &[])
+    }
+
+    /// Like [`Self::may_match_type`], except environments whose name is in
+    /// `covered_names` are treated as already satisfied (excluded from the
+    /// universe of uncovered environments). For example, `name(staging)`
+    /// returns `false` once `"staging"` is in `covered_names`.
+    pub fn may_match_type_excluding_names(
+        &self,
+        env_type: EnvType,
+        covered_names: &[&str],
+    ) -> bool {
+        eval_for_type(&self.expr, env_type, covered_names) != Some(false)
     }
 }
 
-/// Evaluates `expr` against an environment whose `env_type` is known while its
-/// name is unknown. Returns `Some(true)` if every environment of `env_type`
-/// matches, `Some(false)` if none can, and `None` if matching depends on the
-/// environment's name.
-fn eval_for_type(expr: &Expr, env_type: EnvType) -> Option<bool> {
+/// Evaluates `expr` against an uncovered environment whose `env_type` is known
+/// while its name is unknown (other than not being in `covered_names`). Returns
+/// `Some(true)` if every such environment matches, `Some(false)` if none can,
+/// and `None` if matching depends on the environment's name.
+fn eval_for_type(expr: &Expr, env_type: EnvType, covered_names: &[&str]) -> Option<bool> {
     match expr {
         Expr::All => Some(true),
         Expr::None => Some(false),
         Expr::Type(t) => Some(*t == env_type),
-        Expr::Name(_) => None,
+        Expr::Name(name) => {
+            if covered_names.contains(&name.as_str()) {
+                Some(false)
+            } else {
+                None
+            }
+        }
         Expr::NameGlob(pattern) => {
             if pattern.chars().all(|c| c == '*') {
                 Some(true)
@@ -173,15 +191,15 @@ fn eval_for_type(expr: &Expr, env_type: EnvType) -> Option<bool> {
                 None
             }
         }
-        Expr::Complement(inner) => eval_for_type(inner, env_type).map(|b| !b),
+        Expr::Complement(inner) => eval_for_type(inner, env_type, covered_names).map(|b| !b),
         Expr::Diff(left, right) => and3(
-            eval_for_type(left, env_type),
-            eval_for_type(right, env_type).map(|b| !b),
+            eval_for_type(left, env_type, covered_names),
+            eval_for_type(right, env_type, covered_names).map(|b| !b),
         ),
         Expr::Union(items) => {
             let mut result = Some(false);
             for item in items {
-                result = or3(result, eval_for_type(item, env_type));
+                result = or3(result, eval_for_type(item, env_type, covered_names));
                 if result == Some(true) {
                     return Some(true);
                 }
@@ -191,7 +209,7 @@ fn eval_for_type(expr: &Expr, env_type: EnvType) -> Option<bool> {
         Expr::Intersect(items) => {
             let mut result = Some(true);
             for item in items {
-                result = and3(result, eval_for_type(item, env_type));
+                result = and3(result, eval_for_type(item, env_type, covered_names));
                 if result == Some(false) {
                     return Some(false);
                 }
@@ -401,6 +419,26 @@ mod tests {
         let prod_except_canary = EnvSet::parse("production ~ name(canary)").unwrap();
         assert!(prod_except_canary.may_match_type(EnvType::Production));
         assert!(!prod_except_canary.may_match_type(EnvType::Development));
+
+        // Covered specific environment names satisfy name(...) requirements.
+        assert!(!staging.may_match_type_excluding_names(EnvType::Production, &["staging"]));
+        assert!(!staging.may_match_type_excluding_names(EnvType::Development, &["staging"]));
+        assert!(!staging.may_match_type_excluding_names(EnvType::Preview, &["staging"]));
+        assert!(
+            !deployed_staging.may_match_type_excluding_names(EnvType::Development, &["staging"])
+        );
+
+        // Partial coverage leaves uncovered names reported.
+        let two_names = EnvSet::parse("name(staging, qa)").unwrap();
+        assert!(two_names.may_match_type_excluding_names(EnvType::Development, &["staging"]));
+        assert!(
+            !two_names.may_match_type_excluding_names(EnvType::Development, &["staging", "qa"])
+        );
+
+        // Covering only an excluded name does not satisfy the rest of production.
+        assert!(
+            prod_except_canary.may_match_type_excluding_names(EnvType::Production, &["canary"])
+        );
     }
 
     #[test]

@@ -414,9 +414,12 @@ fn missing(
             Some(secrets) => {
                 let stored = key.cloud_key();
                 let held = secrets.iter().find(|secret| secret.key == stored);
+                let covered_names = held.map(SecretKey::specific_envs).unwrap_or_default();
                 EnvType::ALL
                     .into_iter()
-                    .filter(|&env_type| declared.required_in_env_type(&key, env_type))
+                    .filter(|&env_type| {
+                        declared.required_in_env_type(&key, env_type, &covered_names)
+                    })
                     .filter(|&env_type| {
                         let covered = held.is_some_and(|secret| secret.covers(env_type));
                         !(covered || (env_type == EnvType::Local && here))
@@ -424,7 +427,7 @@ fn missing(
                     .map(|env_type| format!("type:{env_type}"))
                     .collect()
             }
-            _ if here || !declared.required_in_env_type(&key, EnvType::Local) => Vec::new(),
+            _ if here || !declared.required_in_env_type(&key, EnvType::Local, &[]) => Vec::new(),
             _ => vec![HERE.to_owned()],
         };
         if !gaps.is_empty() {
@@ -1231,5 +1234,24 @@ mod tests {
                 ),
             ]
         );
+
+        // Specific-environment group covering `staging` satisfies `deployed & name(staging)`
+        // without causing false missing gaps on environment types.
+        let found = missing(
+            &wanting(&[]),
+            &scoped_declared,
+            Some(&[
+                secret(
+                    "ProdExceptCanary",
+                    vec![group("secgrp_1", vec![of_type("production")])],
+                ),
+                secret(
+                    "StagingKey",
+                    vec![group("secgrp_2", vec![of_env("staging")])],
+                ),
+            ]),
+            &UserSecrets::default(),
+        );
+        assert!(found.is_empty(), "{found:?}");
     }
 }

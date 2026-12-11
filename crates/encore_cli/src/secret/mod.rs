@@ -645,14 +645,17 @@ impl Declared {
             .find_map(|decl| decl.required_in.as_deref())
     }
 
-    /// Whether `key` may be required in an environment of the given platform
-    /// environment type. Conservatively treats selectors on unknown properties
-    /// (such as `name(...)`) as potentially matching, and fails closed if
+    /// Whether `key` may still be required in an uncovered environment of the
+    /// given platform environment type, given any specific environment names
+    /// (`covered_names`) already covered by a live secret group. Conservatively
+    /// treats selectors on unknown properties (such as `name(...)` for an
+    /// uncovered name) as potentially matching, and fails closed if
     /// `required_in` cannot be parsed.
     pub(crate) fn required_in_env_type(
         &self,
         key: &Key,
         env_type: encore_platform::secrets::EnvType,
+        covered_names: &[&str],
     ) -> bool {
         if !self.is_optional(key) {
             return true;
@@ -669,7 +672,7 @@ impl Declared {
             .filter_map(|decl| decl.required_in.as_deref())
             .any(|expr| {
                 encore_envset::EnvSet::parse(expr)
-                    .map(|set| set.may_match_type(ty))
+                    .map(|set| set.may_match_type_excluding_names(ty, covered_names))
                     .unwrap_or(true)
             })
     }

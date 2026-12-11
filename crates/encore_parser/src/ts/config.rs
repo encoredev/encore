@@ -680,12 +680,22 @@ impl<'db> Lowerer<'db> {
             if field.name.starts_with("~encore.") {
                 continue;
             }
+            let sites_before = self.sites.len();
             match self.lower(field.typ, &at.field(&field.name)) {
                 Some(l) => {
                     // A secret field is never written in a file.
                     let secret = matches!(l.schema, Schema::Secret { .. });
                     let optional = field.optional || l.optional;
                     let required = !optional && !secret;
+                    // An optional or nullable secret field (`key?: Secret<"K">`
+                    // or `key: Secret<"K"> | null`) is left out/null by the
+                    // runtime when the secret has no value, so it may reference
+                    // an `optionalSecret` declaration.
+                    if secret && (optional || l.nullable) {
+                        for site in &mut self.sites[sites_before..] {
+                            site.optional = true;
+                        }
+                    }
                     // An optional secret field is there only when its secret
                     // has a value; the runtime knows it for optional as it
                     // does `Secret | null`, by its allowing `null`.

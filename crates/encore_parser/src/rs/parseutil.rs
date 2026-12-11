@@ -51,7 +51,7 @@ impl UseTable {
             shadowed: HashSet::new(),
             shadowed_values: HashSet::new(),
         };
-        t.record_items(&file.items);
+        t.record_items(&file.items, None);
         let mut nested = UseTable {
             map: HashMap::new(),
             globs: Vec::new(),
@@ -85,14 +85,22 @@ impl UseTable {
     /// keeping them is that, and never resolves less than the parent does.
     pub fn scoped(&self, items: &[syn::Item]) -> Self {
         let mut t = self.clone();
-        t.record_items(items);
+        // Local non-encore imports and const/static items from an enclosing
+        // module are not in scope in a child module unless explicitly imported.
+        t.shadowed.clear();
+        t.shadowed_values.clear();
+        t.record_items(items, Some(&self.map));
         t
     }
 
-    fn record_items(&mut self, items: &[syn::Item]) {
+    fn record_items(
+        &mut self,
+        items: &[syn::Item],
+        parent_map: Option<&HashMap<String, Vec<String>>>,
+    ) {
         for item in items {
             match item {
-                syn::Item::Use(u) => self.walk_tree(&u.tree, Vec::new()),
+                syn::Item::Use(u) => self.walk_tree(&u.tree, Vec::new(), parent_map),
                 syn::Item::Const(c) => {
                     self.shadowed_values.insert(c.ident.to_string());
                 }
@@ -113,19 +121,40 @@ impl UseTable {
             };
             for item in inner {
                 if let syn::Item::Use(u) = item {
-                    self.walk_tree(&u.tree, Vec::new());
+                    self.walk_tree(&u.tree, Vec::new(), None);
                 }
             }
             self.walk_inline_modules(inner);
         }
     }
 
-    fn walk_tree(&mut self, tree: &syn::UseTree, prefix: Vec<String>) {
+    fn resolve_super(
+        canon: Vec<String>,
+        parent_map: Option<&HashMap<String, Vec<String>>>,
+    ) -> Vec<String> {
+        if canon.first().map(String::as_str) == Some("super")
+            && let Some(parent) = canon
+                .get(1)
+                .and_then(|name| parent_map.and_then(|m| m.get(name)))
+        {
+            let mut resolved = parent.clone();
+            resolved.extend(canon.iter().skip(2).cloned());
+            return resolved;
+        }
+        canon
+    }
+
+    fn walk_tree(
+        &mut self,
+        tree: &syn::UseTree,
+        prefix: Vec<String>,
+        parent_map: Option<&HashMap<String, Vec<String>>>,
+    ) {
         match tree {
             syn::UseTree::Path(p) => {
                 let mut next = prefix;
                 next.push(p.ident.to_string());
-                self.walk_tree(&p.tree, next);
+                self.walk_tree(&p.tree, next, parent_map);
             }
             syn::UseTree::Name(n) => {
                 let mut canon = prefix;
@@ -134,23 +163,24 @@ impl UseTable {
                     canon.push(n.ident.to_string());
                 }
                 let local = canon.last().cloned().unwrap_or_default();
-                self.record(local, canon);
+                self.record(local, Self::resolve_super(canon, parent_map));
             }
             syn::UseTree::Rename(r) => {
                 let mut canon = prefix;
                 if r.ident != "self" {
                     canon.push(r.ident.to_string());
                 }
-                self.record(r.rename.to_string(), canon);
+                self.record(r.rename.to_string(), Self::resolve_super(canon, parent_map));
             }
             syn::UseTree::Glob(_) => {
+                let prefix = Self::resolve_super(prefix, parent_map);
                 if prefix.first().map(String::as_str) == Some("encore") {
                     self.globs.push(prefix);
                 }
             }
             syn::UseTree::Group(g) => {
                 for item in &g.items {
-                    self.walk_tree(item, prefix.clone());
+                    self.walk_tree(item, prefix.clone(), parent_map);
                 }
             }
         }
