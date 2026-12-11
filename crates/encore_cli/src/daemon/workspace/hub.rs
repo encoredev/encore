@@ -164,8 +164,11 @@ async fn pump(
                 fences += 1;
                 continue;
             }
-            // Asked of a snapshot, without touching the file system.
-            if let Some(usage) = usage.as_mut().filter(|_| crate::telemetry::enabled())
+            // Followed whether telemetry is on or not, in memory: a run that
+            // starts before the daemon has read whether it is still has its
+            // first service counted. Sending asks, of a snapshot, without
+            // touching the file system.
+            if let Some(usage) = usage.as_mut()
                 && let Some(report) = usage.observe(&msg)
             {
                 report.send();

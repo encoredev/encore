@@ -354,7 +354,8 @@ struct Created {
     in_repository: bool,
     /// Whether `init` found an Encore app there already, and did nothing.
     already_an_app: bool,
-    /// Whether `--attach` linked it to an app on Encore Cloud.
+    /// Whether `--attach` asked to link it to an app on Encore Cloud. Whether
+    /// that worked is `error`: a link that fails fails the command.
     attach: bool,
     /// The agent instruction files written, by the flag, the setting or the
     /// picker.

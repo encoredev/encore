@@ -2960,6 +2960,8 @@ fn run_test(
         .collect();
 
     if targets.is_empty() {
+        // Nothing to run is how some first tests end: it is still the first.
+        report_first_test_run(Some(0), Some(pass_with_no_tests));
         if !pass_with_no_tests {
             return Err(anyhow!(
                 "no selected services, frontends or system test suites have a \"test\" \
