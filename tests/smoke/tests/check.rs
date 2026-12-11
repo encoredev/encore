@@ -33,3 +33,20 @@ smoketest!(
             .assert_eq(&got);
     }
 );
+
+// An app with no gateway has nowhere to send the spec's commands: the check
+// says so as soon as the app is parsed, rather than waiting out its timeout.
+smoketest!(no_gateway, "go/hello-world", |app, mut cmd| {
+    std::fs::remove_file(app.dir().join("encore.gateway.json")).unwrap();
+    app.edit(
+        "encore.service.json",
+        r#""expose": [{ "gateway": "api", "path": "/{*rest}" }]"#,
+        r#""expose": []"#,
+    );
+    let (stdout, stderr) = cmd.args(["check", "curl /"]).failure();
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.contains("check: the app has no gateway"),
+        "stderr:\n{stderr}"
+    );
+});
