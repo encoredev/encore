@@ -414,19 +414,28 @@ fn evaluate(
                     None,
                 );
             }
-            if let (Some(et), _) = map_platform_env_kind(&env.kind) {
-                config_targets.push(ConfigTarget {
+            match map_platform_env_kind(&env.kind).0 {
+                Some(et) => config_targets.push(ConfigTarget {
                     label: env.name.clone(),
                     env_type: et,
                     env_name: env.name.clone(),
-                });
+                }),
+                None => report.error(
+                    "platform",
+                    format!(
+                        "environment {:?} has unknown type {:?}; cannot validate app config",
+                        env.name, env.kind
+                    ),
+                    None,
+                    None,
+                ),
             }
             env_labels.push(env.name.clone());
         }
 
         if selected.is_empty() {
             let type_list: Vec<&str> = requested_types.iter().map(|t| t.as_str()).collect();
-            report.warn(
+            report.error(
                 "platform",
                 format!(
                     "none of the requested environments matched --env-type {}",
@@ -502,12 +511,21 @@ fn evaluate(
                     None,
                 );
             }
-            if let (Some(et), _) = map_platform_env_kind(&env.kind) {
-                config_targets.push(ConfigTarget {
+            match map_platform_env_kind(&env.kind).0 {
+                Some(et) => config_targets.push(ConfigTarget {
                     label: env.name.clone(),
                     env_type: et,
                     env_name: env.name.clone(),
-                });
+                }),
+                None => report.error(
+                    "platform",
+                    format!(
+                        "environment {:?} has unknown type {:?}; cannot validate app config",
+                        env.name, env.kind
+                    ),
+                    None,
+                    None,
+                ),
             }
             env_labels.push(env.name.clone());
         }
@@ -527,7 +545,7 @@ fn evaluate(
 
         if persistent.is_empty() && !check_new_preview {
             let type_list: Vec<&str> = requested_types.iter().map(|t| t.as_str()).collect();
-            report.warn(
+            report.error(
                 "platform",
                 format!(
                     "no non-deleted environments matched --env-type {}",
@@ -1512,5 +1530,84 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
         assert!(!report.valid);
         assert_eq!(report.errors, 1, "findings: {:?}", report.findings);
         assert!(report.findings[0].message.contains("\"staging\""));
+
+        // 5. `--env production --env-type development` matches nothing and must fail.
+        let (targets, report) = evaluate(
+            dir.path(),
+            Some("shop-1234"),
+            "shop-1234",
+            &Check {
+                app: None,
+                envs: vec!["production".to_string()],
+                env_types: vec!["development".to_string()],
+                skip_tests: false,
+                json: false,
+                format: None,
+            },
+            &make_platform(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(targets, CheckedTargets::All { envs: Vec::new() });
+        assert!(!report.valid);
+        assert!(
+            report.findings.iter().any(|f| {
+                f.severity == Severity::Error
+                    && f.category == "platform"
+                    && f.message.contains("matched --env-type")
+            }),
+            "findings: {:?}",
+            report.findings
+        );
+
+        // 6. Multi-env check with an incomplete/unknown env `kind` fails instead of
+        //    silently skipping config validation.
+        let unknown_kind_env = CloudEnv {
+            id: "env_custom".to_string(),
+            name: "custom".to_string(),
+            kind: String::new(),
+            cloud: "gcp".to_string(),
+            state: "ready".to_string(),
+            route: String::new(),
+            static_frontends: Vec::new(),
+            gateway_urls: BTreeMap::new(),
+        };
+        let platform_with_unknown = FakePlatform {
+            app: Some(App {
+                slug: "shop-1234".to_string(),
+                app_root_relpath: ".".to_string(),
+                ..Default::default()
+            }),
+            env: std::cell::RefCell::new(None),
+            listed_envs: vec![prod_env(), unknown_kind_env],
+            env_names: vec!["production".to_string(), "custom".to_string()],
+            secrets: secrets.clone(),
+        };
+        let (_, report) = evaluate(
+            dir.path(),
+            Some("shop-1234"),
+            "shop-1234",
+            &Check {
+                app: None,
+                envs: vec!["production".to_string(), "custom".to_string()],
+                env_types: Vec::new(),
+                skip_tests: true,
+                json: false,
+                format: None,
+            },
+            &platform_with_unknown,
+            false,
+        )
+        .unwrap();
+        assert!(!report.valid);
+        assert!(
+            report.findings.iter().any(|f| {
+                f.severity == Severity::Error
+                    && f.category == "platform"
+                    && f.message.contains("unknown type")
+            }),
+            "findings: {:?}",
+            report.findings
+        );
     }
 }
