@@ -81,7 +81,8 @@ pub enum AppCommands {
         /// Start from a template, by its ID
         ///
         /// Without it, a terminal is asked whether to start from an example or
-        /// empty; anything else gets an empty app.
+        /// empty; anything else gets an empty app. An unknown ID lists the
+        /// available ones.
         #[arg(long, value_name = "ID")]
         template: Option<String>,
 
@@ -163,6 +164,11 @@ enum AppError {
     #[error("{message}")]
     Template { message: String },
 
+    /// There is no template with the ID given. The hint lists the IDs there
+    /// are, so it is stored.
+    #[error("{message}")]
+    NoSuchTemplate { message: String, hint: String },
+
     /// `--attach` set up the app but could not link it. The hint carries the
     /// command to finish the job, which names the app, so it is stored.
     #[error("set up the app, but could not link it to {id}")]
@@ -227,6 +233,7 @@ impl Hint for AppError {
                 "check the template's ID and your connection and run it again, \
                  or leave out --template for an empty app",
             ),
+            AppError::NoSuchTemplate { hint, .. } => Some(hint),
             AppError::InvalidName { .. }
             | AppError::NotADirectory { .. }
             | AppError::Io { .. }
@@ -514,7 +521,34 @@ fn resolve_start(
             }
         }
     };
-    templates.fetch(&id).map(Some).map_err(failed)
+    templates.fetch(&id).map(Some).map_err(|err| {
+        match err.downcast_ref::<examples::NoSuchTemplate>() {
+            Some(missing) => no_such_template(missing, templates),
+            None => failed(err),
+        }
+    })
+}
+
+/// The error for a template that does not exist, naming the ones that do.
+/// Without a terminal there is no picker, so this is how a script or an
+/// agent finds the IDs. Still says the template is missing when they can't
+/// be listed.
+fn no_such_template(missing: &examples::NoSuchTemplate, templates: &dyn AppTemplates) -> AppError {
+    let hint = match templates.list() {
+        Ok(listed) if !listed.is_empty() => format!(
+            "choose one of these with --template, or leave it out for an empty app:\n{}",
+            examples::listing(&listed)
+        ),
+        Ok(_) => "no templates are available; leave out --template for an empty app".to_owned(),
+        Err(err) => format!(
+            "could not list the templates ({err:#}); check your connection and run it again, \
+             or leave out --template for an empty app"
+        ),
+    };
+    AppError::NoSuchTemplate {
+        message: missing.to_string(),
+        hint,
+    }
 }
 
 /// Which agent instruction files to write, and whether to remember the choice.
@@ -969,7 +1003,7 @@ fn check_name(name: &str) -> Result<(), AppError> {
 
 #[cfg(test)]
 mod tests {
-    use super::examples::test_double::Fake;
+    use super::examples::test_double::{self, Fake};
     use super::prompt::test_double::Scripted;
     use super::*;
     use encore_lib::settings::{SettingsLayer, SettingsSource};
@@ -1477,6 +1511,42 @@ mod tests {
         assert!(err.to_string().contains("nope"), "{err}");
         assert!(ask.asked.borrow().is_empty());
         assert!(!tmp.path().join("shop").exists());
+    }
+
+    #[test]
+    fn unknown_template_lists_the_ids() {
+        let tmp = tempfile::tempdir().unwrap();
+        let templates = Fake {
+            templates: vec![
+                test_double::template("hello-world-go", "Hello World", &["go"]),
+                test_double::template("hello-world-ts", "Hello World", &["typescript"]),
+            ],
+            ..Fake::default()
+        };
+        let err =
+            new_with(tmp.path(), Some("bogus"), &Scripted::default(), &templates).unwrap_err();
+        assert_eq!(err.to_string(), r#"there is no template "bogus""#);
+        let hint = err.hint().unwrap();
+        assert!(hint.contains("hello-world-go  Hello World (Go)"), "{hint}");
+        assert!(
+            hint.contains("hello-world-ts  Hello World (TypeScript)"),
+            "{hint}"
+        );
+    }
+
+    #[test]
+    fn unknown_template_still_says_so_when_listing_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let templates = Fake {
+            fail_list: true,
+            ..hello_template()
+        };
+        let err =
+            new_with(tmp.path(), Some("bogus"), &Scripted::default(), &templates).unwrap_err();
+        assert_eq!(err.to_string(), r#"there is no template "bogus""#);
+        let hint = err.hint().unwrap();
+        assert!(hint.contains("could not list the templates"), "{hint}");
+        assert!(hint.contains("connection refused"), "{hint}");
     }
 
     #[test]
