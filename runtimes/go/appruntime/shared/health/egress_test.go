@@ -1,9 +1,11 @@
 package health
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,4 +88,40 @@ func healthErr(c *EgressCheck) error {
 		panic("want one result named egress")
 	}
 	return res[0].Err
+}
+
+// While it waits, the check says so every egressProgressLogEvery, with why.
+func TestEgressLogsWhileWaiting(t *testing.T) {
+	var logs bytes.Buffer
+	c := NewEgressCheck([]string{"203.0.113.1:443"}, 35*time.Second, zerolog.New(&logs))
+	c.dial = func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("connection timed out")
+	}
+	now := time.Unix(0, 0)
+	c.now = func() time.Time { return now }
+	c.after = func(d time.Duration) <-chan time.Time {
+		now = now.Add(d)
+		ch := make(chan time.Time, 1)
+		ch <- now
+		return ch
+	}
+	c.Run(context.Background())
+
+	if got := c.Status(); got != "gave_up" {
+		t.Fatalf("Status() = %q, want gave_up", got)
+	}
+	var waited []string
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		if strings.Contains(line, "still waiting") {
+			if !strings.Contains(line, "connection timed out") {
+				t.Errorf("progress log lacks the last error: %s", line)
+			}
+			i := strings.Index(line, `"waited":`)
+			waited = append(waited, line[i:strings.Index(line[i:], ",")+i])
+		}
+	}
+	want := []string{`"waited":10000`, `"waited":20000`, `"waited":30000`}
+	if strings.Join(waited, " ") != strings.Join(want, " ") {
+		t.Fatalf("progress logs at %v, want %v; logs:\n%s", waited, want, logs.String())
+	}
 }

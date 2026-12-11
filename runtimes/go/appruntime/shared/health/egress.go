@@ -18,6 +18,9 @@ const DefaultEgressGiveUpAfter = 90 * time.Second
 const (
 	egressDialTimeout = 2 * time.Second
 	egressRetryEvery  = 1 * time.Second
+	// egressProgressLogEvery is how often a check still waiting says so, so a
+	// slow start explains itself.
+	egressProgressLogEvery = 10 * time.Second
 )
 
 const (
@@ -42,8 +45,9 @@ type EgressCheck struct {
 
 	// dial is net.Dialer.DialContext; tests replace it.
 	dial func(ctx context.Context, network, addr string) (net.Conn, error)
-	// now is time.Now; tests replace it.
-	now func() time.Time
+	// now is time.Now and after time.After; tests replace them.
+	now   func() time.Time
+	after func(time.Duration) <-chan time.Time
 }
 
 // NewEgressCheck returns a check of targets ("host:port"), or nil if there
@@ -63,6 +67,7 @@ func NewEgressCheck(targets []string, giveUpAfter time.Duration, logger zerolog.
 		logger:      logger,
 		dial:        d.DialContext,
 		now:         time.Now,
+		after:       time.After,
 	}
 }
 
@@ -74,53 +79,66 @@ func (c *EgressCheck) Run(ctx context.Context) {
 
 func (c *EgressCheck) run(ctx context.Context) {
 	started := c.now()
+	nextProgressLog := egressProgressLogEvery
 	for attempt := 1; ; attempt++ {
-		if c.anyReachable(ctx) {
+		err := c.tryTargets(ctx)
+		waited := c.now().Sub(started)
+		if err == nil {
 			c.state.Store(egressReachable)
-			c.logger.Info().Int("attempts", attempt).Dur("after", c.now().Sub(started)).
+			c.logger.Info().Int("attempts", attempt).Dur("after", waited).
 				Strs("targets", c.targets).Msg("egress: reachable, the container is ready")
 			return
 		}
-		if c.now().Sub(started) >= c.giveUpAfter {
+		if waited >= c.giveUpAfter {
 			c.state.Store(egressGaveUp)
-			c.logger.Warn().Int("attempts", attempt).Dur("after", c.now().Sub(started)).
-				Strs("targets", c.targets).
+			c.logger.Warn().Int("attempts", attempt).Dur("after", waited).
+				Strs("targets", c.targets).AnErr("last_error", err).
 				Msg("egress: no target reachable, giving up and reporting ready anyway")
 			return
 		}
 		if attempt == 1 {
-			c.logger.Info().Strs("targets", c.targets).
+			c.logger.Info().Strs("targets", c.targets).AnErr("last_error", err).
 				Msg("egress: no target reachable yet, holding back readiness")
+		} else if waited >= nextProgressLog {
+			c.logger.Info().Strs("targets", c.targets).Dur("waited", waited).
+				Dur("gives_up_in", c.giveUpAfter-waited).AnErr("last_error", err).
+				Msg("egress: still waiting, no target is reachable from this container yet, " +
+					"so it is not reporting ready and takes no requests")
+			nextProgressLog += egressProgressLogEvery
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(egressRetryEvery):
+		case <-c.after(egressRetryEvery):
 		}
 	}
 }
 
-// anyReachable reports whether one of the targets accepts a TCP connection
-// within egressDialTimeout, trying them all at once.
-func (c *EgressCheck) anyReachable(ctx context.Context) bool {
+// tryTargets returns nil if one of the targets accepts a TCP connection
+// within egressDialTimeout, trying them all at once, and otherwise the error
+// of one that did not.
+func (c *EgressCheck) tryTargets(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, egressDialTimeout)
 	defer cancel()
-	ok := make(chan bool, len(c.targets))
+	errs := make(chan error, len(c.targets))
 	for _, t := range c.targets {
 		go func(t string) {
 			conn, err := c.dial(ctx, "tcp", t)
 			if err == nil {
 				_ = conn.Close()
 			}
-			ok <- err == nil
+			errs <- err
 		}(t)
 	}
+	var last error
 	for range c.targets {
-		if <-ok {
-			return true
+		if err := <-errs; err == nil {
+			return nil
+		} else {
+			last = err
 		}
 	}
-	return false
+	return last
 }
 
 // Status is "pending", "reachable" or "gave_up".
