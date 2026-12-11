@@ -5774,15 +5774,17 @@ mod tests {
         assert!(check_sub.get_visible_aliases().next().is_none());
         assert!(check_sub.get_all_aliases().any(|a| a == "validate"));
 
-        // `encore build check` supports `--env-type`, `--env`, `--group-by-base-image`, `--json`.
+        // `encore build check` supports repeatable/comma-separated `--env-type` and `--env`, `--group-by-base-image`, `--json`.
         let cli = Cli::try_parse_from([
             "encore",
             "build",
             "check",
             "--env-type",
-            "production",
+            "production,preview",
             "--env",
             "prod-eu",
+            "--env",
+            "staging",
             "--group-by-base-image",
             "--json",
         ])
@@ -5790,18 +5792,18 @@ mod tests {
         assert!(matches!(
             cli.command,
             Commands::Build(BuildCommands::Check(ref args))
-                if args.env_type.as_deref() == Some("production")
-                    && args.env.as_deref() == Some("prod-eu")
+                if args.env_types == ["production", "preview"]
+                    && args.envs == ["prod-eu", "staging"]
                     && args.group_by_base_image
                     && args.json
         ));
 
-        // `encore deploy check` accepts optional `--env`, `--skip-tests`, `--json`, and `--format`.
+        // `encore deploy check` accepts optional repeatable/comma-separated `--env` and `--env-type`, `--skip-tests`, `--json`, and `--format`.
         let cli = Cli::try_parse_from(["encore", "deploy", "check"]).unwrap();
         assert!(matches!(
             cli.command,
             Commands::Deploy(DeployCommands::Check(ref args))
-                if args.env.is_none() && !args.wants_json()
+                if args.envs.is_empty() && args.env_types.is_empty() && !args.wants_json()
         ));
 
         let cli = Cli::try_parse_from([
@@ -5809,7 +5811,11 @@ mod tests {
             "deploy",
             "check",
             "--env",
+            "production,staging",
+            "--env-type",
             "production",
+            "--env-type",
+            "preview",
             "--skip-tests",
             "--json",
         ])
@@ -5817,7 +5823,8 @@ mod tests {
         assert!(matches!(
             cli.command,
             Commands::Deploy(DeployCommands::Check(ref args))
-                if args.env.as_deref() == Some("production")
+                if args.envs == ["production", "staging"]
+                    && args.env_types == ["production", "preview"]
                     && args.skip_tests
                     && args.json
                     && args.wants_json()
@@ -5836,7 +5843,7 @@ mod tests {
         assert!(matches!(
             cli.command,
             Commands::Deploy(DeployCommands::Check(ref args))
-                if args.env.as_deref() == Some("production")
+                if args.envs == ["production"]
                     && args.format == Some(crate::deploy::new::Format::Json)
                     && args.wants_json()
         ));

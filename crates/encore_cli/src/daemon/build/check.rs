@@ -31,14 +31,15 @@ use crate::daemon::python::PythonTool;
 /// CLI arguments for `encore build check`.
 #[derive(Debug, Clone, Default, Args)]
 pub struct CheckArgs {
-    /// Environment type to check config files for: local, test, development,
-    /// preview, or production
-    #[arg(long, value_name = "TYPE")]
-    pub env_type: Option<String>,
+    /// Environment type(s) to check config files for: local, test,
+    /// development, preview, or production (repeatable or comma-separated)
+    #[arg(long = "env-type", value_name = "TYPE", value_delimiter = ',')]
+    pub env_types: Vec<String>,
 
-    /// Environment name whose `@<name>` config overlays apply
-    #[arg(long, value_name = "NAME")]
-    pub env: Option<String>,
+    /// Environment name(s) whose `@<name>` config overlays apply (repeatable or
+    /// comma-separated)
+    #[arg(long = "env", value_name = "NAME", value_delimiter = ',')]
+    pub envs: Vec<String>,
 
     /// Service-set expression selecting which services to check (defaults to all)
     #[arg(short, long)]
@@ -285,11 +286,11 @@ pub struct ConfigTarget {
 #[derive(Debug, Clone)]
 pub struct CheckParams {
     pub app_root: PathBuf,
-    pub env_type: Option<String>,
-    pub env_name: Option<String>,
-    /// When non-empty, validates configs against exactly these targets (used by
-    /// `encore deploy check` to validate multiple environments in one pass).
-    pub config_targets: Vec<ConfigTarget>,
+    pub env_types: Vec<String>,
+    pub env_names: Vec<String>,
+    /// When `Some`, validates configs against exactly these targets (used by
+    /// `encore deploy check` to validate resolved platform environments in one pass).
+    pub config_targets: Option<Vec<ConfigTarget>>,
     pub services: Option<String>,
     pub platform: Option<String>,
     pub build_config: Option<PathBuf>,
@@ -307,9 +308,9 @@ impl CheckParams {
         }
         Self {
             app_root,
-            env_type: args.env_type.clone(),
-            env_name: args.env.clone(),
-            config_targets: Vec::new(),
+            env_types: args.env_types.clone(),
+            env_names: args.envs.clone(),
+            config_targets: None,
             services: args.services.clone(),
             platform: args.platform.clone(),
             build_config: args.build_config.clone(),
@@ -513,16 +514,28 @@ pub fn evaluate(params: &CheckParams) -> CheckOutcome {
         report.error("frontend", err, None, None);
     }
 
-    let env_type = match &params.env_type {
-        Some(raw) => match parse_env_type(raw) {
-            Ok(t) => Some(t),
-            Err(err) => {
-                report.error("config", err, None, None);
-                None
+    let mut env_types = Vec::new();
+    let mut had_invalid_env_type = false;
+    for raw in &params.env_types {
+        match parse_env_type(raw) {
+            Ok(t) => {
+                if !env_types.contains(&t) {
+                    env_types.push(t);
+                }
             }
-        },
-        None => None,
-    };
+            Err(err) => {
+                had_invalid_env_type = true;
+                report.error("config", err, None, None);
+            }
+        }
+    }
+    let mut env_names = Vec::new();
+    for raw in &params.env_names {
+        let name = raw.trim();
+        if !name.is_empty() && !env_names.iter().any(|n| n == name) {
+            env_names.push(name.to_string());
+        }
+    }
 
     let build_env = match &params.build_env {
         Some(path) => match std::fs::read(path) {
@@ -677,14 +690,16 @@ pub fn evaluate(params: &CheckParams) -> CheckOutcome {
     );
 
     // 5. App configs (hard error on invalid deploy targets).
-    check_configs(
-        &app_root,
-        &rendered.meta,
-        env_type,
-        params.env_name.as_deref(),
-        &params.config_targets,
-        &mut report,
-    );
+    if !(had_invalid_env_type && env_types.is_empty() && params.config_targets.is_none()) {
+        check_configs(
+            &app_root,
+            &rendered.meta,
+            &env_types,
+            &env_names,
+            params.config_targets.as_deref(),
+            &mut report,
+        );
+    }
 
     // 6. Packaging & image configuration.
     let mut service_builds: HashMap<String, ServiceBuild> = HashMap::new();
@@ -1063,9 +1078,9 @@ fn check_policies(
 fn check_configs(
     app_root: &Path,
     meta: &encore_parser::AppProto,
-    env_type: Option<EnvType>,
-    env_name: Option<&str>,
-    config_targets: &[ConfigTarget],
+    env_types: &[EnvType],
+    env_names: &[String],
+    config_targets: Option<&[ConfigTarget]>,
     report: &mut Report,
 ) {
     let (listing, services, decls) = config::listing(app_root, meta);
@@ -1073,9 +1088,9 @@ fn check_configs(
         return;
     }
 
-    let check = if !config_targets.is_empty() {
+    let resolve_targets = |targets: &[ConfigTarget]| -> files::Check {
         let mut out = files::Check::default();
-        for item in config_targets {
+        for item in targets {
             let target = Target {
                 env_type: item.env_type,
                 env_name: item.env_name.clone(),
@@ -1095,49 +1110,46 @@ fn check_configs(
             out.environments.push(item.label.clone());
         }
         out
+    };
+
+    let check = if let Some(explicit) = config_targets {
+        resolve_targets(explicit)
     } else {
-        match (env_type, env_name) {
-            (Some(t), Some(name)) => {
-                let target = Target {
-                    env_type: t,
-                    env_name: name.to_string(),
-                    user_override: t == EnvType::Local,
-                };
-                let label = format!("{}@{name}", t.as_str());
-                let resolution = files::resolve(&listing, app_root, &services, &decls, &target);
-                files::Check {
-                    diagnostics: resolution
-                        .diagnostics
-                        .into_iter()
-                        .map(|d| (d, vec![label.clone()]))
-                        .collect(),
-                    environments: vec![label],
+        match (env_types.is_empty(), env_names.is_empty()) {
+            (false, false) => {
+                let mut targets = Vec::with_capacity(env_types.len() * env_names.len());
+                for &t in env_types {
+                    for name in env_names {
+                        targets.push(ConfigTarget {
+                            label: format!("{}@{name}", t.as_str()),
+                            env_type: t,
+                            env_name: name.clone(),
+                        });
+                    }
                 }
+                resolve_targets(&targets)
             }
-            (Some(t), None) => {
-                let target = Target {
-                    env_type: t,
-                    env_name: String::new(),
-                    user_override: t == EnvType::Local,
-                };
-                let label = t.as_str().to_string();
-                let resolution = files::resolve(&listing, app_root, &services, &decls, &target);
-                files::Check {
-                    diagnostics: resolution
-                        .diagnostics
-                        .into_iter()
-                        .map(|d| (d, vec![label.clone()]))
-                        .collect(),
-                    environments: vec![label],
-                }
+            (false, true) => {
+                let targets: Vec<ConfigTarget> = env_types
+                    .iter()
+                    .map(|&t| ConfigTarget {
+                        label: t.as_str().to_string(),
+                        env_type: t,
+                        env_name: String::new(),
+                    })
+                    .collect();
+                resolve_targets(&targets)
             }
-            (None, Some(name)) => {
-                let envs = vec![Environment::Name(name.to_string())];
+            (true, false) => {
+                let envs: Vec<Environment> = env_names
+                    .iter()
+                    .map(|name| Environment::Name(name.clone()))
+                    .collect();
                 files::check_with(&envs, &decls, |target| {
                     files::resolve(&listing, app_root, &services, &decls, target)
                 })
             }
-            (None, None) => {
+            (true, true) => {
                 // Check every deployable environment type (`development`, `preview`,
                 // `production`) plus every `@<name>` overlay present on disk.
                 let names = files::env_names(listing.all().map(|f| f.path.as_path()), &decls);
@@ -2066,9 +2078,9 @@ mod tests {
 
         let outcome = evaluate(&CheckParams {
             app_root: root.to_path_buf(),
-            env_type: None,
-            env_name: None,
-            config_targets: Vec::new(),
+            env_types: Vec::new(),
+            env_names: Vec::new(),
+            config_targets: None,
             services: None,
             platform: Some("linux/amd64".to_string()),
             build_config: None,
@@ -2103,9 +2115,9 @@ mod tests {
 
         let outcome = evaluate(&CheckParams {
             app_root: root.to_path_buf(),
-            env_type: None,
-            env_name: None,
-            config_targets: Vec::new(),
+            env_types: Vec::new(),
+            env_names: Vec::new(),
+            config_targets: None,
             services: None,
             platform: Some("not-a-platform".to_string()),
             build_config: None,
@@ -2193,9 +2205,9 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
 
         let outcome = evaluate(&CheckParams {
             app_root: root.to_path_buf(),
-            env_type: Some("production".to_string()),
-            env_name: None,
-            config_targets: Vec::new(),
+            env_types: vec!["production".to_string()],
+            env_names: Vec::new(),
+            config_targets: None,
             services: None,
             platform: None,
             build_config: None,
@@ -2255,9 +2267,9 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
 
         let outcome = evaluate(&CheckParams {
             app_root: root.to_path_buf(),
-            env_type: None,
-            env_name: None,
-            config_targets: Vec::new(),
+            env_types: Vec::new(),
+            env_names: Vec::new(),
+            config_targets: None,
             services: None,
             platform: None,
             build_config: None,
@@ -2307,9 +2319,9 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
 
             let outcome = evaluate(&CheckParams {
                 app_root: root.to_path_buf(),
-                env_type: None,
-                env_name: None,
-                config_targets: Vec::new(),
+                env_types: Vec::new(),
+                env_names: Vec::new(),
+                config_targets: None,
                 services: None,
                 platform: None,
                 build_config: None,
