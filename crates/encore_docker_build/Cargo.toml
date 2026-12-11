@@ -22,7 +22,6 @@ tracing = "0.1"
 # for the on-disk image layout. rustls, no OpenSSL — builds on macOS out of the
 # box. `test-registry` (a default feature) only gates dev-deps, so drop defaults.
 oci-client = { version = "0.17", default-features = false, features = ["rustls-tls"] }
-oci-spec = { version = "0.10", default-features = false, features = ["image"] }
 docker_credential = "1.4"
 tokio = { version = "1", features = ["fs", "io-util", "process", "rt", "macros"] }
 futures-util = "0.3"

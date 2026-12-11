@@ -68,7 +68,6 @@ default = ["ffi", "test-orchestration", "aws", "gcp", "local"]
 
 [dependencies]
 anyhow = "1.0.76"
-async-trait = "0.1"
 base64 = "0.21.5"
 encore-os = { path = "../encore_os", version = "0.1.0" }
 # App config: validating values against their schemas, and the live file new

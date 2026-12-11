@@ -264,7 +264,6 @@ fn serve(dir: &Path) {
     let deployment = cfg.deployment.unwrap_or_default();
     let leaked: Vec<String> = [
         "ENCORE_RUNTIME_CONFIG_PATH",
-        "ENCORE_PROCESS_CONFIG",
         "ENCORE_CONTAINER_SPEC_PATH",
         "ENCORE_K8S_GRACE_TERMINATION_SECONDS",
     ]
@@ -485,7 +484,6 @@ impl Container {
         let mut command = Command::new(env!("CARGO_BIN_EXE_encore-supervisor"));
         command
             .env("ENCORE_CONTAINER_SPEC_PATH", &spec_path)
-            .env("ENCORE_PROCESS_CONFIG", "leaked")
             .env("PORT", (ports.base + BLOCK - 1).to_string())
             .env_remove("ENCORE_INFRA_CONFIG_PATH")
             .env_remove("ENCORE_RUNTIME_CONFIG")

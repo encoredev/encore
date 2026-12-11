@@ -188,12 +188,10 @@ holding no thread.
 ## Lifecycle
 
 ```c
-// Option A: configure explicitly from serialized protobufs.
+// Option A: configure explicitly from a serialized protobuf.
 //   runtime_config = encore.runtime.v1.RuntimeConfig
-//   app_meta       = encore.parser.meta.v1.Data
 char *err = NULL;
-EncoreRuntime *rt = encore_runtime_new_from_config(
-    cfg_bytes, cfg_len, meta_bytes, meta_len, &err);
+EncoreRuntime *rt = encore_runtime_new_from_config(cfg_bytes, cfg_len, &err);
 
 // Option B: read the standard Encore environment variables.
 EncoreRuntime *rt = encore_runtime_new_from_env(&err);

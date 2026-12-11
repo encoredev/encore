@@ -1,13 +1,11 @@
 use std::borrow::Borrow;
 use std::collections::HashSet;
-use std::fmt::Display;
 use std::hash::Hash;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
-use base64::Engine;
 
-pub use names::{CloudName, EncoreName, EndpointName};
+pub use names::{CloudName, EncoreName};
 
 use crate::encore::runtime::v1 as runtimepb;
 
@@ -25,7 +23,6 @@ pub mod meta;
 mod names;
 pub mod objects;
 pub mod postgres;
-pub mod proccfg;
 pub mod pubsub;
 pub mod reqctx;
 pub mod resolver;
@@ -125,7 +122,6 @@ fn both_modes_set_error() -> Option<anyhow::Error> {
 
 pub struct RuntimeBuilder {
     cfg: Option<runtimepb::RuntimeConfig>,
-    proc_cfg: Option<proccfg::ProcessConfig>,
     err: Option<anyhow::Error>,
     test_mode: bool,
     /// Whether the SDK finds the process is a test runner's.
@@ -173,7 +169,6 @@ impl RuntimeBuilder {
     pub fn new() -> Self {
         Self {
             cfg: None,
-            proc_cfg: None,
             err: None,
             test_mode: false,
             test_runner: false,
@@ -288,11 +283,6 @@ impl RuntimeBuilder {
         self
     }
 
-    pub fn with_proc_config(mut self, proc_cfg: proccfg::ProcessConfig) -> Self {
-        self.proc_cfg = Some(proc_cfg);
-        self
-    }
-
     pub fn with_runtime_config_from_env(mut self) -> Self {
         // Skip when a config is already set (e.g. test mode supplied it over the
         // daemon stream), so the env vars don't clobber it.
@@ -312,12 +302,6 @@ impl RuntimeBuilder {
                     self.err = Some(anyhow::Error::new(e).context("unable to load runtime config"))
                 }
             }
-            match proc_config_from_env() {
-                Ok(cfg) => self.proc_cfg = cfg,
-                Err(e) => {
-                    self.err = Some(anyhow::Error::new(e).context("unable to parse process config"))
-                }
-            }
         }
         self
     }
@@ -326,10 +310,7 @@ impl RuntimeBuilder {
         if let Some(err) = self.err {
             return Err(err);
         }
-        let mut cfg = self.cfg.context("runtime config not provided")?;
-        if let Some(proc_config) = self.proc_cfg {
-            proc_config.apply(&mut cfg)?;
-        }
+        let cfg = self.cfg.context("runtime config not provided")?;
 
         #[cfg(feature = "test-orchestration")]
         {
@@ -1109,45 +1090,6 @@ enum ProcessMode {
 pub struct ComputeConfig {
     pub log_level: Option<String>,
     pub worker_threads: Option<i32>,
-}
-
-#[derive(Debug)]
-enum ParseError {
-    EnvVar(std::env::VarError),
-    Base64(base64::DecodeError),
-    IO(std::io::Error),
-}
-
-impl Display for ParseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ParseError::EnvVar(e) => write!(f, "failed to read environment variable: {e}"),
-            ParseError::Base64(e) => write!(f, "failed to decode environment variable: {e}"),
-            ParseError::IO(e) => write!(f, "failed to read file: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for ParseError {}
-
-fn proc_config_from_env() -> Result<Option<proccfg::ProcessConfig>, ParseError> {
-    let encoded_config = match std::env::var("ENCORE_PROCESS_CONFIG") {
-        Ok(config) => config,
-        Err(std::env::VarError::NotPresent) => return Ok(None),
-        Err(e) => return Err(ParseError::EnvVar(e)),
-    };
-
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(encoded_config)
-        .map_err(ParseError::Base64)?;
-
-    let json_str = String::from_utf8(decoded)
-        .map_err(|e| ParseError::IO(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
-
-    let config = serde_json::from_str(&json_str)
-        .map_err(|e| ParseError::IO(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
-
-    Ok(Some(config))
 }
 
 /// Describes which services or gateways are hosted by this server.

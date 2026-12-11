@@ -241,25 +241,3 @@ message Literal {
     double float = 4;
   }
 }
-
-// ScrubPath is a path into a payload data structure identifying a value to
-// scrub (e.g. redact from traces), as a sequence of field/map-key steps.
-message ScrubPath {
-  repeated ScrubEntry entries = 1;
-
-  message ScrubEntry {
-    oneof kind {
-      ObjectField object_field = 1;
-      MapKey map_key = 2;
-      MapValue map_value = 3;
-    }
-  }
-
-  message ObjectField {
-    string field_name = 1;
-    bool case_sensitive = 2;
-  }
-
-  message MapKey {}
-  message MapValue {}
-}

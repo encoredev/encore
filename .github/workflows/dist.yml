@@ -24,13 +24,6 @@ on:
         required: false
         default: ""
         type: string
-      # Ignored: the distribution bundles no Go toolchain. Kept while
-      # releaser's release-v2.yml still passes it; remove it after that.
-      encore_go_version:
-        description: Unused
-        required: false
-        default: ""
-        type: string
       # Ignored: Postgres is a component, pinned in components.toml, which
       # the CLI downloads. Kept while releaser's release-v2.yml still passes
       # it; remove it after that.

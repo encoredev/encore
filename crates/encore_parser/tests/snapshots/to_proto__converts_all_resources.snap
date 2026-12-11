@@ -97,7 +97,6 @@ PubSubSubscription {
             service_name: "",
             defined_at: None,
             doc: None,
-            scrub_payload: [],
             worker: None,
             domain: "",
             tags: {},
@@ -127,7 +126,6 @@ PubSubTopic {
             doc: Some(
                 "The orders topic.",
             ),
-            scrub_payload: [],
             domain: "",
             tags: {},
         },

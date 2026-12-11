@@ -389,7 +389,6 @@ fn children_do_not_inherit_the_containers_config() {
         ("ENCORE_INFRA_CONFIG_PATH", "/etc/infra.json"),
         ("ENCORE_RUNTIME_CONFIG_PATH", "/etc/runtime.pb"),
         ("ENCORE_RUNTIME_CONFIG", "gzip:…"),
-        ("ENCORE_PROCESS_CONFIG", "v1"),
         ("ENCORE_CONTAINER_SPEC_PATH", "/tmp/container.pb"),
         ("PORT", "8080"),
         ("ENCORE_LISTEN_ADDR", "127.0.0.1:8072"),

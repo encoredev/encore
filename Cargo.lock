@@ -1307,29 +1307,6 @@ checksum = "3a8241f3ebb85c056b509d4327ad0358fbbba6ffb340bf388f26350aeda225b1"
 
 [[package]]
 name = "bindgen"
-version = "0.66.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2b84e06fc203107bfbad243f4aba2af864eb7db3b1cf46ea0a023b0b433d2a7"
-dependencies = [
- "bitflags 2.13.0",
- "cexpr",
- "clang-sys",
- "lazy_static",
- "lazycell",
- "log",
- "peeking_take_while",
- "prettyplease 0.2.37",
- "proc-macro2",
- "quote",
- "regex",
- "rustc-hash 1.1.0",
- "shlex 1.3.0",
- "syn 2.0.118",
- "which 4.4.2",
-]
-
-[[package]]
-name = "bindgen"
 version = "0.71.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f58bf3d7db68cfbac37cfc485a8d711e87e064c3d0fe0435b92f7a407f9d6b3"
@@ -1746,7 +1723,7 @@ dependencies = [
  "io-lifetimes",
  "ipnet",
  "maybe-owned",
- "rustix 1.1.4",
+ "rustix",
  "rustix-linux-procfs",
  "windows-sys 0.59.0",
  "winx",
@@ -1761,7 +1738,7 @@ dependencies = [
  "cap-primitives",
  "io-extras",
  "io-lifetimes",
- "rustix 1.1.4",
+ "rustix",
 ]
 
 [[package]]
@@ -1772,7 +1749,7 @@ checksum = "c9eb8f97b6ccd9f1a2f8841309202c80d3b5e3f77c582946731652c653a8b007"
 dependencies = [
  "cap-std",
  "rand 0.8.7",
- "rustix 1.1.4",
+ "rustix",
  "rustix-linux-procfs",
  "uuid 1.29.0",
 ]
@@ -1896,7 +1873,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
- "which 8.0.4",
+ "which",
  "windows-registry",
 ]
 
@@ -2561,7 +2538,7 @@ dependencies = [
  "futures-core",
  "mio 1.2.4",
  "parking_lot",
- "rustix 1.1.4",
+ "rustix",
  "signal-hook",
  "signal-hook-mio",
  "winapi",
@@ -3344,9 +3321,9 @@ dependencies = [
  "mimalloc",
  "notify",
  "percent-encoding",
- "prost 0.14.4",
+ "prost",
  "prost-reflect",
- "prost-types 0.14.4",
+ "prost-types",
  "ratatui",
  "rcgen",
  "reqwest",
@@ -3379,7 +3356,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid 1.29.0",
- "which 8.0.4",
+ "which",
  "xmlparser",
 ]
 
@@ -3412,10 +3389,10 @@ dependencies = [
  "indexmap 2.14.0",
  "insta",
  "prettyplease 0.2.37",
- "prost 0.14.4",
- "prost-build 0.14.4",
+ "prost",
+ "prost-build",
  "prost-reflect",
- "prost-types 0.14.4",
+ "prost-types",
  "protox",
  "serde",
  "serde_json",
@@ -3491,9 +3468,9 @@ dependencies = [
  "libc",
  "linkme",
  "log",
- "prost 0.14.4",
+ "prost",
  "prost-reflect",
- "prost-types 0.14.4",
+ "prost-types",
  "regex",
  "reqwest",
  "serde",
@@ -3539,7 +3516,6 @@ dependencies = [
  "futures-util",
  "hex",
  "oci-client",
- "oci-spec 0.10.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3573,9 +3549,9 @@ dependencies = [
  "libc",
  "mimalloc",
  "pingora",
- "prost 0.14.4",
+ "prost",
  "prost-reflect",
- "prost-types 0.14.4",
+ "prost-types",
  "protox",
  "regex",
  "rustls",
@@ -3609,7 +3585,6 @@ dependencies = [
  "encore-gotypes",
  "insta",
  "salsa",
- "serde",
 ]
 
 [[package]]
@@ -3631,7 +3606,6 @@ dependencies = [
 name = "encore-goparser-derive"
 version = "0.1.0"
 dependencies = [
- "proc-macro2",
  "quote",
  "syn 2.0.118",
 ]
@@ -3680,9 +3654,9 @@ dependencies = [
  "bytes",
  "hyper",
  "hyper-util",
- "prost 0.14.4",
- "prost-build 0.14.4",
- "prost-types 0.14.4",
+ "prost",
+ "prost-build",
+ "prost-types",
  "protox",
  "serde_json",
  "tokio",
@@ -3761,8 +3735,8 @@ dependencies = [
  "dunce",
  "encore-runtimecfg",
  "jsonc-parser",
- "prost 0.14.4",
- "prost-types 0.14.4",
+ "prost",
+ "prost-types",
  "serde",
  "serde_json",
  "tempfile",
@@ -3804,7 +3778,6 @@ dependencies = [
  "encore-telemetry",
  "serde_json",
  "tempfile",
- "thiserror 1.0.69",
  "tokio",
  "tonic",
  "tracing",
@@ -3923,8 +3896,8 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "proc-macro2",
- "prost 0.14.4",
- "prost-types 0.14.4",
+ "prost",
+ "prost-types",
  "protox",
  "quote",
  "regex",
@@ -3942,18 +3915,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-properties",
-]
-
-[[package]]
-name = "encore-pgproto"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "encore-postgres-protocol",
- "fallible-iterator 0.2.0",
- "pg_query",
- "serde",
- "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -3990,9 +3951,9 @@ dependencies = [
  "cel",
  "chrono",
  "encore-lib",
- "prost 0.14.4",
+ "prost",
  "prost-reflect",
- "prost-types 0.14.4",
+ "prost-types",
  "serde",
  "serde_json",
 ]
@@ -4078,7 +4039,7 @@ dependencies = [
  "http 1.5.0",
  "hyper-util",
  "jsonwebtoken 9.3.1",
- "prost-types 0.14.4",
+ "prost-types",
  "reqwest",
  "ring",
  "rustls",
@@ -4166,9 +4127,9 @@ dependencies = [
  "gjson",
  "log",
  "matchit 0.9.2",
- "prost 0.14.4",
+ "prost",
  "prost-reflect",
- "prost-types 0.14.4",
+ "prost-types",
  "protox",
  "serde",
  "serde_json",
@@ -4185,7 +4146,6 @@ dependencies = [
  "anyhow",
  "assert_matches",
  "async-stream",
- "async-trait",
  "aws-config",
  "aws-credential-types",
  "aws-sdk-s3",
@@ -4237,8 +4197,8 @@ dependencies = [
  "percent-encoding",
  "pgvector",
  "proptest",
- "prost 0.14.4",
- "prost-types 0.14.4",
+ "prost",
+ "prost-types",
  "quickcheck",
  "rand 0.8.7",
  "redis",
@@ -4281,7 +4241,6 @@ dependencies = [
  "log",
  "thiserror 1.0.69",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -4377,8 +4336,8 @@ dependencies = [
  "http 1.5.0",
  "libc",
  "mimalloc",
- "prost 0.14.4",
- "prost-types 0.14.4",
+ "prost",
+ "prost-types",
  "reqwest",
  "rustls",
  "rustls-native-certs 0.8.4",
@@ -4410,7 +4369,7 @@ dependencies = [
  "humantime",
  "jsonwebtoken 9.3.1",
  "log",
- "prost 0.14.4",
+ "prost",
  "rcgen",
  "reqwest",
  "rustls",
@@ -4459,9 +4418,9 @@ dependencies = [
  "parking_lot",
  "percent-encoding",
  "proptest",
- "prost 0.14.4",
+ "prost",
  "prost-reflect",
- "prost-types 0.14.4",
+ "prost-types",
  "rand 0.8.7",
  "rcgen",
  "reqwest",
@@ -4558,7 +4517,6 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -4574,7 +4532,6 @@ dependencies = [
  "oxc_parser",
  "oxc_span",
  "salsa",
- "serde",
  "serde_json",
 ]
 
@@ -4590,7 +4547,6 @@ dependencies = [
  "oxc_span",
  "salsa",
  "serde",
- "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -4941,7 +4897,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94e7099f6313ecacbe1256e8ff9d617b75d1bcb16a6fddef94866d225a01a14a"
 dependencies = [
  "io-lifetimes",
- "rustix 1.1.4",
+ "rustix",
  "windows-sys 0.59.0",
 ]
 
@@ -5406,8 +5362,8 @@ dependencies = [
  "opentelemetry_sdk",
  "percent-encoding",
  "pin-project",
- "prost 0.14.4",
- "prost-types 0.14.4",
+ "prost",
+ "prost-types",
  "reqwest",
  "rustc_version 0.4.1",
  "serde",
@@ -5456,8 +5412,8 @@ dependencies = [
  "google-cloud-iam-v1",
  "google-cloud-wkt",
  "http 1.5.0",
- "prost 0.14.4",
- "prost-types 0.14.4",
+ "prost",
+ "prost-types",
  "serde",
  "serde_json",
  "serde_with",
@@ -6543,12 +6499,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 
 [[package]]
-name = "lazycell"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "830d08ce1d1d941e6b30645f1a0eb5643013d835ce3779a5fc208261dbe10f55"
-
-[[package]]
 name = "libc"
 version = "0.2.186"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6656,12 +6606,6 @@ dependencies = [
  "quote",
  "syn 3.0.6",
 ]
-
-[[package]]
-name = "linux-raw-sys"
-version = "0.4.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d26c52dbd32dccf2d10cac7725f8eae5296885fb5703b261f7d0a0739ec807ab"
 
 [[package]]
 name = "linux-raw-sys"
@@ -6836,7 +6780,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a86cc925d4053d0526ae7f5bc765dbd0d7a5d1a63d43974f4966cb349ca63295"
 dependencies = [
  "cc",
- "which 8.0.4",
+ "which",
 ]
 
 [[package]]
@@ -7546,7 +7490,7 @@ dependencies = [
  "http-auth",
  "jsonwebtoken 10.4.0",
  "lazy_static",
- "oci-spec 0.9.0",
+ "oci-spec",
  "olpc-cjson",
  "regex",
  "reqwest",
@@ -7564,23 +7508,6 @@ name = "oci-spec"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8445a2631507cec628a15fdd6154b54a3ab3f20ed4fe9d73a3b8b7a4e1ba03a"
-dependencies = [
- "const_format",
- "derive_builder",
- "getset",
- "regex",
- "serde",
- "serde_json",
- "strum 0.27.2",
- "strum_macros 0.27.2",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "oci-spec"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3df6f876ad774d6a676f7e968f5c3edacc32f90e65fe680a8b686235396556fb"
 dependencies = [
  "const_format",
  "derive_builder",
@@ -8130,7 +8057,7 @@ dependencies = [
  "percent-encoding",
  "pnp",
  "rustc-hash 2.1.3",
- "rustix 1.1.4",
+ "rustix",
  "self_cell",
  "serde",
  "serde_json",
@@ -8388,12 +8315,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df94ce210e5bc13cb6651479fa48d14f601d9858cfe0467f43ae157023b938d3"
 
 [[package]]
-name = "peeking_take_while"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19b17cddbe7ec3f8bc800887bab5e717348c95ea2ca0b1bf0837fb964dc67099"
-
-[[package]]
 name = "pem"
 version = "3.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8517,24 +8438,6 @@ dependencies = [
  "serde_json",
  "syn 2.0.118",
  "thiserror 2.0.18",
-]
-
-[[package]]
-name = "pg_query"
-version = "6.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ca6fdb8f9d32182abf17328789f87f305dd8c8ce5bf48c5aa2b5cffc94e1c04"
-dependencies = [
- "bindgen 0.66.1",
- "cc",
- "fs_extra",
- "glob",
- "itertools 0.10.5",
- "prost 0.13.5",
- "prost-build 0.13.5",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -9552,42 +9455,12 @@ dependencies = [
 
 [[package]]
 name = "prost"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2796faa41db3ec313a31f7624d9286acf277b52de526150b7e69f3debf891ee5"
-dependencies = [
- "bytes",
- "prost-derive 0.13.5",
-]
-
-[[package]]
-name = "prost"
 version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "528ac67416ff8646872a3c02cad9cc4ee5dc9f9540c9b10771855c95cb2e5ae1"
 dependencies = [
  "bytes",
- "prost-derive 0.14.4",
-]
-
-[[package]]
-name = "prost-build"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be769465445e8c1474e9c5dac2018218498557af32d9ed057325ec9a41ae81bf"
-dependencies = [
- "heck 0.5.0",
- "itertools 0.14.0",
- "log",
- "multimap",
- "once_cell",
- "petgraph 0.7.1",
- "prettyplease 0.2.37",
- "prost 0.13.5",
- "prost-types 0.13.5",
- "regex",
- "syn 2.0.118",
- "tempfile",
+ "prost-derive",
 ]
 
 [[package]]
@@ -9602,24 +9475,11 @@ dependencies = [
  "multimap",
  "petgraph 0.8.3",
  "prettyplease 0.2.37",
- "prost 0.14.4",
- "prost-types 0.14.4",
+ "prost",
+ "prost-types",
  "regex",
  "syn 2.0.118",
  "tempfile",
-]
-
-[[package]]
-name = "prost-derive"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a56d757972c98b346a9b766e3f02746cde6dd1cd1d1d563472929fdd74bec4d"
-dependencies = [
- "anyhow",
- "itertools 0.14.0",
- "proc-macro2",
- "quote",
- "syn 2.0.118",
 ]
 
 [[package]]
@@ -9644,19 +9504,10 @@ dependencies = [
  "base64 0.22.1",
  "logos 0.16.1",
  "miette",
- "prost 0.14.4",
- "prost-types 0.14.4",
+ "prost",
+ "prost-types",
  "serde",
  "serde-value",
-]
-
-[[package]]
-name = "prost-types"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52c2c1bf36ddb1a1c396b3601a3cec27c2462e45f07c386894ec3ccf5332bd16"
-dependencies = [
- "prost 0.13.5",
 ]
 
 [[package]]
@@ -9665,7 +9516,7 @@ version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f94967dc7688f3054c7fac87473ffae4cc4c3904800e2d9f5b857246d8963b0a"
 dependencies = [
- "prost 0.14.4",
+ "prost",
 ]
 
 [[package]]
@@ -9676,9 +9527,9 @@ checksum = "4f25a07a73c6717f0b9bbbd685918f5df9815f7efba450b83d9c9dea41f0e3a1"
 dependencies = [
  "bytes",
  "miette",
- "prost 0.14.4",
+ "prost",
  "prost-reflect",
- "prost-types 0.14.4",
+ "prost-types",
  "protox-parse",
  "thiserror 2.0.18",
 ]
@@ -9691,7 +9542,7 @@ checksum = "072eee358134396a4643dff81cfff1c255c9fbd3fb296be14bdb6a26f9156366"
 dependencies = [
  "logos 0.15.1",
  "miette",
- "prost-types 0.14.4",
+ "prost-types",
  "thiserror 2.0.18",
 ]
 
@@ -11058,19 +10909,6 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "0.38.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdb5bc1ae2baa591800df16c9ca78619bf65c0488b41b96ccec5d11220d8c154"
-dependencies = [
- "bitflags 2.13.0",
- "errno",
- "libc",
- "linux-raw-sys 0.4.15",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "rustix"
 version = "1.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6fe4565b9518b83ef4f91bb47ce29620ca828bd32cb7e408f0062e9930ba190"
@@ -11078,7 +10916,7 @@ dependencies = [
  "bitflags 2.13.0",
  "errno",
  "libc",
- "linux-raw-sys 0.12.1",
+ "linux-raw-sys",
  "windows-sys 0.61.2",
 ]
 
@@ -11089,7 +10927,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2fc84bf7e9aa16c4f2c758f27412dc9841341e16aa682d9c7ac308fe3ee12056"
 dependencies = [
  "once_cell",
- "rustix 1.1.4",
+ "rustix",
 ]
 
 [[package]]
@@ -12373,7 +12211,7 @@ dependencies = [
  "fastrand",
  "getrandom 0.4.3",
  "once_cell",
- "rustix 1.1.4",
+ "rustix",
  "windows-sys 0.61.2",
 ]
 
@@ -12394,7 +12232,7 @@ checksum = "9048a889effe34a5cddee0af7f53285198b16dca3be510858d38dfdb3e62a04e"
 dependencies = [
  "bitflags 2.13.0",
  "parking_lot",
- "rustix 1.1.4",
+ "rustix",
  "signal-hook",
  "windows-sys 0.61.2",
 ]
@@ -13031,7 +12869,7 @@ version = "0.14.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "78ca1afa8326cc0dc9999e4f2861ff8532c6edacdb6cf775ab3984dcb3299529"
 dependencies = [
- "prost 0.14.4",
+ "prost",
  "tokio",
  "tokio-stream",
  "tonic",
@@ -13045,7 +12883,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f63c616ffaa648f7c5dd5657e97d9a285fcb44ff3b70da761d436f5a13ff7be6"
 dependencies = [
  "bytes",
- "prost 0.14.4",
+ "prost",
  "tonic",
 ]
 
@@ -13057,8 +12895,8 @@ checksum = "2ea216ddc448e08e7839ab09e20e60b06b6a1c32745ccb212c0ebd161c199f1b"
 dependencies = [
  "prettyplease 0.2.37",
  "proc-macro2",
- "prost-build 0.14.4",
- "prost-types 0.14.4",
+ "prost-build",
+ "prost-types",
  "quote",
  "syn 2.0.118",
  "tempfile",
@@ -13926,18 +13764,6 @@ dependencies = [
 
 [[package]]
 name = "which"
-version = "4.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87ba24419a2078cd2b0f2ede2691b6c66d8e47836da3b6db8265ebad47afbfc7"
-dependencies = [
- "either",
- "home",
- "once_cell",
- "rustix 0.38.44",
-]
-
-[[package]]
-name = "which"
 version = "8.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48d7cd18d4acb58fb3cdfe9ea54e6cd96a4e7d4cc45c56338b236e82dad47248"
@@ -14479,7 +14305,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32e45ad4206f6d2479085147f02bc2ef834ac85886624a23575ae137c8aa8156"
 dependencies = [
  "libc",
- "rustix 1.1.4",
+ "rustix",
 ]
 
 [[package]]
@@ -14510,8 +14336,8 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "heck 0.5.0",
- "prost-build 0.14.4",
- "prost-types 0.14.4",
+ "prost-build",
+ "prost-types",
  "pyo3-introspection",
  "rustdoc-types",
  "semver 1.0.28",
