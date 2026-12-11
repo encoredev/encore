@@ -1,13 +1,13 @@
-=== [1/4] curl /users/me -s -w \n%{http_code}\n --no-fail ===
+=== [1/4] curl gateway://edge/users/me -s -w \n%{http_code}\n --no-fail ===
 {"code":"unauthenticated","details":null,"message":"missing or unknown token"}
 401
 --- exit: 0 ---
-=== [2/4] curl /users/me -f -s -H Authorization: Bearer alice-token ===
+=== [2/4] curl gateway://edge/users/me -f -s -H Authorization: Bearer alice-token ===
 {"path":"/users/me","user":"alice"}
 --- exit: 0 ---
-=== [3/4] curl /users/me -f -s -H Authorization: Bearer bob-token -H x-user: mallory ===
+=== [3/4] curl gateway://edge/users/me -f -s -H Authorization: Bearer bob-token -H x-user: mallory ===
 {"path":"/users/me","user":"bob"}
 --- exit: 0 ---
-=== [4/4] curl /users/old -s -o /dev/null -w %{http_code} %{redirect_url}\n -H Authorization: Bearer alice-token ===
+=== [4/4] curl gateway://edge/users/old -s -o /dev/null -w %{http_code} %{redirect_url}\n -H Authorization: Bearer alice-token ===
 308 http://edge.localhost:[port]/users/me
 --- exit: 0 ---

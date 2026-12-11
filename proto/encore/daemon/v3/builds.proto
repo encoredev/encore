@@ -230,7 +230,7 @@ message SpecCommand {
   }
 }
 
-// CurlCommand runs `curl -s [args...] <app-url><path>` against the running app.
+// CurlCommand runs `curl -s [args...] <target-url><path>` against the running app.
 message CurlCommand {
   // The request path, starting with '/'. The daemon builds the full URL and
   // appends it after `args`, so the args cannot redirect the request via a
@@ -241,6 +241,15 @@ message CurlCommand {
   // unless they pick how curl fails themselves: -f, --fail,
   // --fail-with-body, or --no-fail to expect an error status.
   repeated string args = 2;
+  // Where the request goes: a gateway or a service by name. Required; an app
+  // has no default gateway.
+  oneof target {
+    // Route through this gateway (`http://<gateway>.localhost:<port><path>`).
+    string gateway = 3;
+    // Route directly to this service (`http://127.0.0.1:<port>/<service><path>`),
+    // bypassing any gateway.
+    string service = 4;
+  }
 }
 
 // CheckEvent is a single message in a check's event stream (the `Check` RPC).

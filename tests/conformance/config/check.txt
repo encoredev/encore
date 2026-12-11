@@ -5,7 +5,7 @@
 # A service's own config: its file's value, with the local environment's
 # overlays merged on top in order, a field at a time, and the production
 # overlay left out. A secret field reads the secret.
-curl /settings -f -s
+curl gateway://api/settings -f -s
 
 # A shared config, written beside encore.app.json.
-curl /flags -f -s
+curl gateway://api/flags -f -s

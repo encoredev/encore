@@ -3,10 +3,10 @@
 # README.md for what the app holds).
 
 # No token: the Authenticate Middleware answers 401.
-curl /users/me -s -w "\n%{http_code}\n" --no-fail
+curl gateway://edge/users/me -s -w "\n%{http_code}\n" --no-fail
 # Alice, as the users service reads her from x-user.
-curl /users/me -f -s -H "Authorization: Bearer alice-token"
+curl gateway://edge/users/me -f -s -H "Authorization: Bearer alice-token"
 # A client cannot say who it is: Authenticate replaces its x-user.
-curl /users/me -f -s -H "Authorization: Bearer bob-token" -H "x-user: mallory"
+curl gateway://edge/users/me -f -s -H "Authorization: Bearer bob-token" -H "x-user: mallory"
 # A route that moved: the moved Middleware answers it with a redirect.
-curl /users/old -s -o /dev/null -w "%{http_code} %{redirect_url}\n" -H "Authorization: Bearer alice-token"
+curl gateway://edge/users/old -s -o /dev/null -w "%{http_code} %{redirect_url}\n" -H "Authorization: Bearer alice-token"

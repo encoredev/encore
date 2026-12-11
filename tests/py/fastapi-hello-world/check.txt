@@ -1,6 +1,6 @@
 # The fixture's check spec: `encore check < check.txt` from this directory.
 
-curl / -f -s
-curl /users/grace -f -s -X POST
-curl '/objects?name=x.txt&content_type=text/plain' -f -s -X PUT -H 'Content-Type: application/octet-stream' --data-binary hello
-curl '/objects/content?name=x.txt' -f -s
+curl gateway://api/ -f -s
+curl gateway://api/users/grace -f -s -X POST
+curl 'gateway://api/objects?name=x.txt&content_type=text/plain' -f -s -X PUT -H 'Content-Type: application/octet-stream' --data-binary hello
+curl 'gateway://api/objects/content?name=x.txt' -f -s

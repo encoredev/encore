@@ -1,13 +1,13 @@
 # The fixture's check spec: `encore check < check.txt` from this directory.
 
 # No token: the authenticate Middleware answers 401.
-curl /users/me -s -w "\n%{http_code}\n" --no-fail
+curl gateway://edge/users/me -s -w "\n%{http_code}\n" --no-fail
 # Alice, as users and billing see her.
-curl /users/me -f -s -H "Authorization: Bearer alice-token"
+curl gateway://edge/users/me -f -s -H "Authorization: Bearer alice-token"
 # The call that loses its context: billing sees no one.
-curl /users/broken -f -s -H "Authorization: Bearer alice-token"
+curl gateway://edge/users/broken -f -s -H "Authorization: Bearer alice-token"
 # Bob's fourth request in a minute is refused, 429.
-curl /users/me -f -s -o /dev/null -H "Authorization: Bearer bob-token"
-curl /users/me -f -s -o /dev/null -H "Authorization: Bearer bob-token"
-curl /users/me -f -s -o /dev/null -H "Authorization: Bearer bob-token"
-curl /users/me -s -i -H "Authorization: Bearer bob-token" --no-fail
+curl gateway://edge/users/me -f -s -o /dev/null -H "Authorization: Bearer bob-token"
+curl gateway://edge/users/me -f -s -o /dev/null -H "Authorization: Bearer bob-token"
+curl gateway://edge/users/me -f -s -o /dev/null -H "Authorization: Bearer bob-token"
+curl gateway://edge/users/me -s -i -H "Authorization: Bearer bob-token" --no-fail

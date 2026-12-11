@@ -34,8 +34,8 @@ smoketest!(
     }
 );
 
-// An app with no gateway has nowhere to send the spec's commands: the check
-// says so as soon as the app is parsed, rather than waiting out its timeout.
+// An app with no gateway refuses commands targeting a gateway as soon as the
+// app is parsed, while commands targeting a service directly still succeed.
 smoketest!(no_gateway, "go/hello-world", |app, mut cmd| {
     std::fs::remove_file(app.dir().join("encore.gateway.json")).unwrap();
     app.edit(
@@ -43,10 +43,42 @@ smoketest!(no_gateway, "go/hello-world", |app, mut cmd| {
         r#""expose": [{ "gateway": "api", "path": "/{*rest}" }]"#,
         r#""expose": []"#,
     );
-    let (stdout, stderr) = cmd.args(["check", "curl /"]).failure();
+    let (stdout, stderr) = cmd.args(["check", "curl gateway://api/"]).failure();
     assert_eq!(stdout, "");
     assert!(
-        stderr.contains("check: the app has no gateway"),
+        stderr.contains("the app declares no gateways"),
         "stderr:\n{stderr}"
     );
+
+    let out = app
+        .command()
+        .args([
+            "check",
+            "--timeout",
+            "600",
+            "curl service://hello-world/ -f -s",
+        ])
+        .stdout();
+    assert!(
+        out.contains("=== [1/1] curl service://hello-world/ -f -s ==="),
+        "stdout:\n{out}"
+    );
+    assert!(out.contains("Hello, Encore!"), "stdout:\n{out}");
+
+    let out = app
+        .command()
+        .args([
+            "check",
+            "--timeout",
+            "600",
+            "--service",
+            "hello-world",
+            "curl / -f -s",
+        ])
+        .stdout();
+    assert!(
+        out.contains("=== [1/1] curl service://hello-world/ -f -s ==="),
+        "stdout:\n{out}"
+    );
+    assert!(out.contains("Hello, Encore!"), "stdout:\n{out}");
 });

@@ -174,11 +174,14 @@ The app port has no authentication; keep it on loopback, as it is by default.
 Use `encore debug meta --format json` to inspect discovery.
 `encore check` boots a fresh instance and accepts a request spec on stdin, e.g.:
 
-    curl /health -fsS
+    curl gateway://api/health -fsS
+    curl service://orders/internal/ping -fsS
 
-Each line is a curl command with a URL relative to the app's single gateway. A
-status of 400 or above fails the command; add `--no-fail` where an error status
-is expected. A successful curl exit alone does not prove response correctness:
+Each line is a curl command targeting a gateway (`gateway://<name>/<path>`) or a
+service directly (`service://<name>/<path>`); bare `/<path>` lines are allowed
+when `--gateway <name>` or `--service <name>` is passed on the CLI. A status of
+400 or above fails the command; add `--no-fail` where an error status is
+expected. A successful curl exit alone does not prove response correctness:
 check status, body, and side effects.
 Run tests with `encore test` (`--services orders` for a subset,
 `--services 'kind(suite)'` for system tests). Each test gets its own database,

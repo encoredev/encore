@@ -157,15 +157,42 @@ impl v3::Builds for Api {
                         curl.path
                     )));
                 }
-                Some(pb::spec_command::Cmd::Curl(curl))
-                    if crate::daemon::check::starts_another_transfer(&curl.args) =>
-                {
-                    return Err(ConnectError::invalid_argument(format!(
-                        "command {}: curl `--next` is not supported (each command makes one request)",
-                        i + 1
-                    )));
+                Some(pb::spec_command::Cmd::Curl(curl)) => {
+                    match &curl.target {
+                        Some(
+                            pb::curl_command::Target::Gateway(name)
+                            | pb::curl_command::Target::Service(name),
+                        ) if !name.is_empty()
+                            && !name.contains('/')
+                            && !name.chars().any(char::is_whitespace) => {}
+                        Some(pb::curl_command::Target::Gateway(name)) => {
+                            return Err(ConnectError::invalid_argument(format!(
+                                "command {}: invalid gateway target {:?}",
+                                i + 1,
+                                name
+                            )));
+                        }
+                        Some(pb::curl_command::Target::Service(name)) => {
+                            return Err(ConnectError::invalid_argument(format!(
+                                "command {}: invalid service target {:?}",
+                                i + 1,
+                                name
+                            )));
+                        }
+                        None => {
+                            return Err(ConnectError::invalid_argument(format!(
+                                "command {}: curl must specify a gateway or service target",
+                                i + 1
+                            )));
+                        }
+                    }
+                    if crate::daemon::check::starts_another_transfer(&curl.args) {
+                        return Err(ConnectError::invalid_argument(format!(
+                            "command {}: curl `--next` is not supported (each command makes one request)",
+                            i + 1
+                        )));
+                    }
                 }
-                Some(_) => {}
                 None => {
                     return Err(ConnectError::invalid_argument(format!(
                         "command {}: unsupported command (only curl is supported)",

@@ -1,42 +1,42 @@
-=== [1/14] curl /events/e1?kind=greeting -f -s -X POST ===
+=== [1/14] curl gateway://api/events/e1?kind=greeting -f -s -X POST ===
 {"has_message_id":true,"published":"e1"}
 --- exit: 0 ---
-=== [2/14] curl /events/e1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
+=== [2/14] curl gateway://api/events/e1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
 {"id":"e1","kind":"greeting"}
 --- exit: 0 ---
-=== [3/14] curl /events/e2 -f -s -X POST ===
+=== [3/14] curl gateway://api/events/e2 -f -s -X POST ===
 {"has_message_id":true,"published":"e2"}
 --- exit: 0 ---
-=== [4/14] curl /events/e2 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
+=== [4/14] curl gateway://api/events/e2 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
 {"id":"e2","kind":null}
 --- exit: 0 ---
-=== [5/14] curl /flaky/f1 -f -s -X POST ===
+=== [5/14] curl gateway://api/flaky/f1 -f -s -X POST ===
 {"published":"f1"}
 --- exit: 0 ---
-=== [6/14] curl /flaky/f1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
+=== [6/14] curl gateway://api/flaky/f1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
 {"attempt":3,"id":"f1"}
 --- exit: 0 ---
-=== [7/14] curl /ordered -f -s -X POST ===
+=== [7/14] curl gateway://api/ordered -f -s -X POST ===
 {"published":5}
 --- exit: 0 ---
-=== [8/14] curl /ordered -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
+=== [8/14] curl gateway://api/ordered -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
 {"order":[1,2,3,4,5]}
 --- exit: 0 ---
-=== [9/14] curl /chain/c1 -f -s -X POST ===
+=== [9/14] curl gateway://api/chain/c1 -f -s -X POST ===
 {"published":"c1"}
 --- exit: 0 ---
-=== [10/14] curl /events/c1-forwarded -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
+=== [10/14] curl gateway://api/events/c1-forwarded -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
 {"id":"c1-forwarded","kind":"forwarded"}
 --- exit: 0 ---
-=== [11/14] curl /orders/o1 -f -s -X POST ===
+=== [11/14] curl gateway://api/orders/o1 -f -s -X POST ===
 {"published":"o1"}
 --- exit: 0 ---
-=== [12/14] curl /orders/o1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
+=== [12/14] curl gateway://api/orders/o1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
 {"order_id":"o1"}
 --- exit: 0 ---
-=== [13/14] curl /notes/n1 -f -s -X POST ===
+=== [13/14] curl gateway://api/notes/n1 -f -s -X POST ===
 {"published":"n1"}
 --- exit: 0 ---
-=== [14/14] curl /notes/n1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
+=== [14/14] curl gateway://api/notes/n1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors ===
 {"id":"n1","tags":{"__proto__":"p","constructor":"c","toString":"t"},"text":"ünïcödé 中文 🎉 \"quoted\" back\\slash\nnew line\ttab end"}
 --- exit: 0 ---

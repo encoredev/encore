@@ -3349,6 +3349,14 @@ fn the_two_apis_agree() {
         cmd: Some(pb::spec_command::Cmd::Curl(pb::CurlCommand {
             path: "/users".into(),
             args: vec!["-i".into()],
+            target: Some(pb::curl_command::Target::Gateway("api".into())),
+        })),
+    });
+    agrees::<_, v3::SpecCommand>(pb::SpecCommand {
+        cmd: Some(pb::spec_command::Cmd::Curl(pb::CurlCommand {
+            path: "/health".into(),
+            args: vec![],
+            target: Some(pb::curl_command::Target::Service("users".into())),
         })),
     });
 }

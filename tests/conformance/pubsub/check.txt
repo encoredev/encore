@@ -4,30 +4,30 @@
 # subscription has recorded what it waits for.
 
 # Attributes reach the subscription; a message without them has none.
-curl "/events/e1?kind=greeting" -f -s -X POST
-curl /events/e1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
-curl /events/e2 -f -s -X POST
-curl /events/e2 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
+curl "gateway://api/events/e1?kind=greeting" -f -s -X POST
+curl gateway://api/events/e1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
+curl gateway://api/events/e2 -f -s -X POST
+curl gateway://api/events/e2 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
 
 # A failing handler is retried, and told which attempt each delivery is.
-curl /flaky/f1 -f -s -X POST
-curl /flaky/f1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
+curl gateway://api/flaky/f1 -f -s -X POST
+curl gateway://api/flaky/f1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
 
 # An ordered topic delivers a key's messages in order, a failure holding back
 # the ones after it until it is retried.
-curl /ordered -f -s -X POST
-curl /ordered -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
+curl gateway://api/ordered -f -s -X POST
+curl gateway://api/ordered -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
 
 # A subscription publishes, and what it publishes is delivered.
-curl /chain/c1 -f -s -X POST
-curl /events/c1-forwarded -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
+curl gateway://api/chain/c1 -f -s -X POST
+curl gateway://api/events/c1-forwarded -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
 
 # A message's field named differently in code than on the wire is sent and
 # decoded by its wire name.
-curl /orders/o1 -f -s -X POST
-curl /orders/o1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
+curl gateway://api/orders/o1 -f -s -X POST
+curl gateway://api/orders/o1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
 
 # A message's strings, delivered as they were published: text beyond plain
 # ASCII, and a map whose keys are Object.prototype's names.
-curl /notes/n1 -f -s -X POST
-curl /notes/n1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors
+curl gateway://api/notes/n1 -f -s -X POST
+curl gateway://api/notes/n1 -f -s --no-show-error --retry 30 --retry-delay 1 --retry-all-errors

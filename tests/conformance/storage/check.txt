@@ -3,73 +3,73 @@
 # check.expected (see README.md for what the app holds).
 
 # Objects: an upload's attributes, its content, and whether it exists.
-curl /objects/docs/a.txt -f -s -X PUT -H "Content-Type: text/plain" --data-binary hello
-curl /objects/docs/a.txt -f -s
-curl /objects/docs/a.txt/exists -f -s
-curl /objects/docs/nothing.txt/exists -f -s
-curl /objects/docs/nothing.txt -s -w "\n%{http_code}\n" --no-fail
+curl gateway://api/objects/docs/a.txt -f -s -X PUT -H "Content-Type: text/plain" --data-binary hello
+curl gateway://api/objects/docs/a.txt -f -s
+curl gateway://api/objects/docs/a.txt/exists -f -s
+curl gateway://api/objects/docs/nothing.txt/exists -f -s
+curl gateway://api/objects/docs/nothing.txt -s -w "\n%{http_code}\n" --no-fail
 # Listing by prefix.
-curl /objects/docs/b.txt -f -s -X PUT -H "Content-Type: text/plain" --data-binary bye
-curl /objects/other.txt -f -s -X PUT -H "Content-Type: text/plain" --data-binary other
-curl "/objects?prefix=docs/" -f -s
+curl gateway://api/objects/docs/b.txt -f -s -X PUT -H "Content-Type: text/plain" --data-binary bye
+curl gateway://api/objects/other.txt -f -s -X PUT -H "Content-Type: text/plain" --data-binary other
+curl "gateway://api/objects?prefix=docs/" -f -s
 # Conditional writes: if-not-exists, if-match, and if-match with a stale revision.
-curl "/objects/docs/a.txt?if_not_exists=true" -s -w "\n%{http_code}\n" -X PUT -H "Content-Type: text/plain" --data-binary again --no-fail
-curl /objects/docs/a.txt/replace -f -s -X POST --data-binary replaced
-curl /objects/docs/a.txt -f -s
-curl /objects/docs/a.txt/replace-stale -s -w "\n%{http_code}\n" -X POST --data-binary stale --no-fail
-curl /objects/docs/b.txt -f -s -X DELETE
-curl /objects/docs/b.txt/exists -f -s
+curl "gateway://api/objects/docs/a.txt?if_not_exists=true" -s -w "\n%{http_code}\n" -X PUT -H "Content-Type: text/plain" --data-binary again --no-fail
+curl gateway://api/objects/docs/a.txt/replace -f -s -X POST --data-binary replaced
+curl gateway://api/objects/docs/a.txt -f -s
+curl gateway://api/objects/docs/a.txt/replace-stale -s -w "\n%{http_code}\n" -X POST --data-binary stale --no-fail
+curl gateway://api/objects/docs/b.txt -f -s -X DELETE
+curl gateway://api/objects/docs/b.txt/exists -f -s
 # A streaming upload aborted after part of it was written leaves the object as it was.
-curl /objects/aborted.txt -f -s -X PUT -H "Content-Type: text/plain" --data-binary original
-curl /objects/aborted.txt/aborted-upload -f -s -X POST
-curl /objects/aborted.txt -f -s
+curl gateway://api/objects/aborted.txt -f -s -X PUT -H "Content-Type: text/plain" --data-binary original
+curl gateway://api/objects/aborted.txt/aborted-upload -f -s -X POST
+curl gateway://api/objects/aborted.txt -f -s
 # Signed URLs, a version kept, and a public URL.
-curl /objects/docs/a.txt/signed-download -f -s
-curl /objects/signed.txt/signed-upload -f -s -X POST --data-binary "signed upload"
-curl /versions/v.txt -f -s -X POST
-curl /public/p.txt -f -s -X POST --data-binary "in public"
+curl gateway://api/objects/docs/a.txt/signed-download -f -s
+curl gateway://api/objects/signed.txt/signed-upload -f -s -X POST --data-binary "signed upload"
+curl gateway://api/versions/v.txt -f -s -X POST
+curl gateway://api/public/p.txt -f -s -X POST --data-binary "in public"
 # Objects read back exactly: an empty one, one holding every byte value, and
 # one streamed in 64 KiB writes, over 9 MiB, each downloaded by the app and
 # through the gateway.
-curl /objects/edge/empty.txt -f -s -X PUT -H "Content-Type: text/plain" --data-binary ""
-curl /objects/edge/empty.txt -f -s -w "%{size_download} bytes\n"
-curl /objects/edge/bytes.bin/every-byte -f -s -X POST
-curl /objects/edge/bytes.bin -f -s -o /dev/null -w "%{size_download} bytes\n"
-curl /objects/edge/large.bin/large -f -s -X POST
-curl /objects/edge/large.bin -f -s -o /dev/null -w "%{size_download} bytes\n"
+curl gateway://api/objects/edge/empty.txt -f -s -X PUT -H "Content-Type: text/plain" --data-binary ""
+curl gateway://api/objects/edge/empty.txt -f -s -w "%{size_download} bytes\n"
+curl gateway://api/objects/edge/bytes.bin/every-byte -f -s -X POST
+curl gateway://api/objects/edge/bytes.bin -f -s -o /dev/null -w "%{size_download} bytes\n"
+curl gateway://api/objects/edge/large.bin/large -f -s -X POST
+curl gateway://api/objects/edge/large.bin -f -s -o /dev/null -w "%{size_download} bytes\n"
 # Names a URL escapes: a space, non-ASCII, a percent sign and a plus, each
 # uploaded, listed, downloaded, and downloaded through a signed URL.
-curl "/objects/odd/with%20space.txt" -f -s -X PUT -H "Content-Type: text/plain" --data-binary space
-curl "/objects/odd/%C3%A5%C3%A4%C3%B6.txt" -f -s -X PUT -H "Content-Type: text/plain" --data-binary unicode
-curl "/objects/odd/100%25.txt" -f -s -X PUT -H "Content-Type: text/plain" --data-binary percent
-curl "/objects/odd/a+b.txt" -f -s -X PUT -H "Content-Type: text/plain" --data-binary plus
-curl "/objects?prefix=odd/" -f -s
-curl "/objects/odd/with%20space.txt" -f -s
-curl "/objects/odd/%C3%A5%C3%A4%C3%B6.txt" -f -s
-curl "/objects/odd/100%25.txt" -f -s
-curl "/objects/odd/a+b.txt" -f -s
-curl "/objects/odd/with%20space.txt/signed-download" -f -s
-curl "/objects/odd/%C3%A5%C3%A4%C3%B6.txt/signed-download" -f -s
-curl "/objects/odd/100%25.txt/signed-download" -f -s
-curl "/objects/odd/a+b.txt/signed-download" -f -s
+curl "gateway://api/objects/odd/with%20space.txt" -f -s -X PUT -H "Content-Type: text/plain" --data-binary space
+curl "gateway://api/objects/odd/%C3%A5%C3%A4%C3%B6.txt" -f -s -X PUT -H "Content-Type: text/plain" --data-binary unicode
+curl "gateway://api/objects/odd/100%25.txt" -f -s -X PUT -H "Content-Type: text/plain" --data-binary percent
+curl "gateway://api/objects/odd/a+b.txt" -f -s -X PUT -H "Content-Type: text/plain" --data-binary plus
+curl "gateway://api/objects?prefix=odd/" -f -s
+curl "gateway://api/objects/odd/with%20space.txt" -f -s
+curl "gateway://api/objects/odd/%C3%A5%C3%A4%C3%B6.txt" -f -s
+curl "gateway://api/objects/odd/100%25.txt" -f -s
+curl "gateway://api/objects/odd/a+b.txt" -f -s
+curl "gateway://api/objects/odd/with%20space.txt/signed-download" -f -s
+curl "gateway://api/objects/odd/%C3%A5%C3%A4%C3%B6.txt/signed-download" -f -s
+curl "gateway://api/objects/odd/100%25.txt/signed-download" -f -s
+curl "gateway://api/objects/odd/a+b.txt/signed-download" -f -s
 
 # Postgres: a unique violation, a missing row, commit, rollback, and a read handle.
-curl /items/apple -f -s -X POST
-curl /items/apple -s -w "\n%{http_code}\n" -X POST --no-fail
-curl /items/apple -f -s
-curl /items/pear -s -w "\n%{http_code}\n" --no-fail
-curl /items/batch/commit -f -s -X POST
-curl /items/batch-2 -f -s
-curl /items/gone/rollback -f -s -X POST
-curl /items/gone -s -w "\n%{http_code}\n" --no-fail
-curl /items/kiwi/read-only -f -s -X POST
+curl gateway://api/items/apple -f -s -X POST
+curl gateway://api/items/apple -s -w "\n%{http_code}\n" -X POST --no-fail
+curl gateway://api/items/apple -f -s
+curl gateway://api/items/pear -s -w "\n%{http_code}\n" --no-fail
+curl gateway://api/items/batch/commit -f -s -X POST
+curl gateway://api/items/batch-2 -f -s
+curl gateway://api/items/gone/rollback -f -s -X POST
+curl gateway://api/items/gone -s -w "\n%{http_code}\n" --no-fail
+curl gateway://api/items/kiwi/read-only -f -s -X POST
 
 # Redis: strings, set-if-absent, expiry, the data types, and a transaction.
-curl /redis/string -f -s -X POST
-curl /redis/set-nx -f -s -X POST
-curl /redis/ttl -f -s -X POST
-curl /redis/list -f -s -X POST
-curl /redis/hash -f -s -X POST
-curl /redis/set -f -s -X POST
-curl /redis/sorted-set -f -s -X POST
-curl /redis/transaction -f -s -X POST
+curl gateway://api/redis/string -f -s -X POST
+curl gateway://api/redis/set-nx -f -s -X POST
+curl gateway://api/redis/ttl -f -s -X POST
+curl gateway://api/redis/list -f -s -X POST
+curl gateway://api/redis/hash -f -s -X POST
+curl gateway://api/redis/set -f -s -X POST
+curl gateway://api/redis/sorted-set -f -s -X POST
+curl gateway://api/redis/transaction -f -s -X POST

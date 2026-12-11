@@ -1,20 +1,20 @@
-=== [1/7] curl /users/me -s -w \n%{http_code}\n --no-fail ===
+=== [1/7] curl gateway://edge/users/me -s -w \n%{http_code}\n --no-fail ===
 {"code":"unauthenticated","details":null,"message":"missing or unknown bearer token"}
 401
 --- exit: 0 ---
-=== [2/7] curl /users/me -f -s -H Authorization: Bearer alice-token ===
+=== [2/7] curl gateway://edge/users/me -f -s -H Authorization: Bearer alice-token ===
 {"billing":"charged alice on the pro plan","billing_status":200,"user":{"id":"alice","plan":"pro"}}
 --- exit: 0 ---
-=== [3/7] curl /users/broken -f -s -H Authorization: Bearer alice-token ===
+=== [3/7] curl gateway://edge/users/broken -f -s -H Authorization: Bearer alice-token ===
 {"billing":"no user in the request context\n","billing_status":401}
 --- exit: 0 ---
-=== [4/7] curl /users/me -f -s -o /dev/null -H Authorization: Bearer bob-token ===
+=== [4/7] curl gateway://edge/users/me -f -s -o /dev/null -H Authorization: Bearer bob-token ===
 --- exit: 0 ---
-=== [5/7] curl /users/me -f -s -o /dev/null -H Authorization: Bearer bob-token ===
+=== [5/7] curl gateway://edge/users/me -f -s -o /dev/null -H Authorization: Bearer bob-token ===
 --- exit: 0 ---
-=== [6/7] curl /users/me -f -s -o /dev/null -H Authorization: Bearer bob-token ===
+=== [6/7] curl gateway://edge/users/me -f -s -o /dev/null -H Authorization: Bearer bob-token ===
 --- exit: 0 ---
-=== [7/7] curl /users/me -s -i -H Authorization: Bearer bob-token --no-fail ===
+=== [7/7] curl gateway://edge/users/me -s -i -H Authorization: Bearer bob-token --no-fail ===
 HTTP/1.1 429 Too Many Requests
 Retry-After: 60
 Content-Type: application/json

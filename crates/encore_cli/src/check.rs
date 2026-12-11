@@ -6,10 +6,11 @@
 //!
 //! The spec format is one command per line; multiple commands on a line are
 //! separated by a top-level `;`. Blank lines and lines starting with `#` are
-//! ignored. Only `curl <path> [args...]` is supported — the path must start
-//! with `/`, and the remaining tokens are passed to curl verbatim. A response
-//! with a status of 400 or above fails its command unless it passes
-//! `--no-fail` (see the daemon's `run_curl`).
+//! ignored. Only `curl <target> [args...]` is supported — `<target>` is
+//! `gateway://<name>/<path>`, `service://<name>/<path>`, or `/<path>` when
+//! `--gateway` or `--service` is passed on the CLI, and the remaining tokens
+//! are passed to curl verbatim. A response with a status of 400 or above fails
+//! its command unless it passes `--no-fail` (see the daemon's `run_curl`).
 
 use std::io::{IsTerminal, Read, Write};
 
@@ -18,14 +19,26 @@ use anyhow::Context;
 use crate::daemon::api;
 use crate::daemon::pb::{
     CheckMessage, CurlCommand, SpecCommand, SpecCommandResult, SpecComplete, check_message,
-    spec_command,
+    curl_command, spec_command,
 };
 use encore_daemon_api as v3;
 
 /// Runs `encore check` and returns the process exit code: 0 when every command
 /// exited 0, 1 when the app failed to start or any command failed, 130 on
 /// interrupt. A malformed spec exits 2 before contacting the daemon.
-pub fn run(spec: Option<String>, timeout: u32) -> anyhow::Result<i32> {
+pub fn run(
+    spec: Option<String>,
+    timeout: u32,
+    gateway: Option<String>,
+    service: Option<String>,
+) -> anyhow::Result<i32> {
+    let default_target = match resolve_default_target(gateway, service) {
+        Ok(target) => target,
+        Err(err) => {
+            eprintln!("{err}");
+            return Ok(2);
+        }
+    };
     // The spec comes from the positional argument if given, from stdin when it
     // is piped/redirected, and is empty otherwise — a bare `encore check` is a
     // "does the app boot?" smoke test.
@@ -40,7 +53,7 @@ pub fn run(spec: Option<String>, timeout: u32) -> anyhow::Result<i32> {
         }
         None => (String::new(), "<spec>"),
     };
-    let commands = match parse_spec(&input, source) {
+    let commands = match parse_spec(&input, source, default_target.as_ref()) {
         Ok(commands) => commands,
         Err(err) => {
             eprintln!("{err}");
@@ -141,9 +154,89 @@ fn render_complete(c: &SpecComplete) -> i32 {
     if c.succeeded == c.total { 0 } else { 1 }
 }
 
+/// Validates the optional `--gateway` / `--service` default target for bare
+/// `/path` commands in a spec.
+fn resolve_default_target(
+    gateway: Option<String>,
+    service: Option<String>,
+) -> Result<Option<curl_command::Target>, String> {
+    match (gateway, service) {
+        (Some(_), Some(_)) => Err("--gateway and --service cannot be used together".to_string()),
+        (Some(name), None) => {
+            validate_target_name(&name, "--gateway")?;
+            Ok(Some(curl_command::Target::Gateway(name)))
+        }
+        (None, Some(name)) => {
+            validate_target_name(&name, "--service")?;
+            Ok(Some(curl_command::Target::Service(name)))
+        }
+        (None, None) => Ok(None),
+    }
+}
+
+fn validate_target_name(name: &str, flag: &str) -> Result<(), String> {
+    if name.is_empty() || name.contains('/') || name.chars().any(char::is_whitespace) {
+        return Err(format!("{flag} value {name:?} must be a non-empty name"));
+    }
+    Ok(())
+}
+
+/// Parses a single `curl` target token into `(target, path)`.
+///
+/// Accepts `gateway://<name>[/<path>]`, `service://<name>[/<path>]`, or a bare
+/// `/<path>` when `default_target` was supplied via `--gateway` or `--service`.
+fn parse_curl_target(
+    raw: &str,
+    default_target: Option<&curl_command::Target>,
+) -> Result<(curl_command::Target, String), String> {
+    if let Some(rest) = raw.strip_prefix("gateway://") {
+        let (name, path) = split_target_and_path(rest);
+        if name.is_empty() || name.chars().any(char::is_whitespace) {
+            return Err(format!(
+                "curl target {raw:?} must name a gateway (e.g. gateway://api/ping)"
+            ));
+        }
+        return Ok((curl_command::Target::Gateway(name.to_string()), path));
+    }
+    if let Some(rest) = raw.strip_prefix("service://") {
+        let (name, path) = split_target_and_path(rest);
+        if name.is_empty() || name.chars().any(char::is_whitespace) {
+            return Err(format!(
+                "curl target {raw:?} must name a service (e.g. service://users/health)"
+            ));
+        }
+        return Ok((curl_command::Target::Service(name.to_string()), path));
+    }
+    if raw.starts_with('/') {
+        let Some(target) = default_target else {
+            return Err(format!(
+                "curl path {raw:?} has no target; use gateway://<name>{raw} or service://<name>{raw}, or pass --gateway / --service"
+            ));
+        };
+        return Ok((target.clone(), raw.to_string()));
+    }
+    Err(format!(
+        "invalid curl target {raw:?} (expected gateway://<name>/..., service://<name>/..., or a /path with --gateway / --service)"
+    ))
+}
+
+/// Splits the remainder after `gateway://` or `service://` into `(name, path)`,
+/// normalizing a missing path (or query-only remainder) to start with `/`.
+fn split_target_and_path(rest: &str) -> (&str, String) {
+    match rest.find(['/', '?', '#']) {
+        Some(idx) if rest.as_bytes()[idx] == b'/' => (&rest[..idx], rest[idx..].to_string()),
+        Some(idx) => (&rest[..idx], format!("/{}", &rest[idx..])),
+        None => (rest, "/".to_string()),
+    }
+}
+
 /// Parses a check spec (see the module docs for the format). `source` names
 /// the input in error messages.
-fn parse_spec(input: &str, source: &str) -> Result<Vec<SpecCommand>, String> {
+fn parse_spec(
+    input: &str,
+    source: &str,
+    default_target: Option<&curl_command::Target>,
+) -> Result<Vec<SpecCommand>, String> {
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut commands = Vec::new();
     for (idx, raw) in input.lines().enumerate() {
@@ -159,14 +252,13 @@ fn parse_spec(input: &str, source: &str) -> Result<Vec<SpecCommand>, String> {
             };
             match cmd.as_str() {
                 "curl" => {
-                    let Some((path, args)) = rest.split_first() else {
-                        return Err(format!("{source}:{line_no}: curl requires a path argument"));
-                    };
-                    if !path.starts_with('/') {
+                    let Some((raw_target, args)) = rest.split_first() else {
                         return Err(format!(
-                            "{source}:{line_no}: curl path {path:?} must be relative (start with '/')"
+                            "{source}:{line_no}: curl requires a target argument"
                         ));
-                    }
+                    };
+                    let (target, path) = parse_curl_target(raw_target, default_target)
+                        .map_err(|e| format!("{source}:{line_no}: {e}"))?;
                     if crate::daemon::check::starts_another_transfer(args) {
                         return Err(format!(
                             "{source}:{line_no}: curl's --next is not supported: a command makes one request"
@@ -174,8 +266,9 @@ fn parse_spec(input: &str, source: &str) -> Result<Vec<SpecCommand>, String> {
                     }
                     commands.push(SpecCommand {
                         cmd: Some(spec_command::Cmd::Curl(CurlCommand {
-                            path: path.clone(),
+                            path,
                             args: args.to_vec(),
+                            target: Some(target),
                         })),
                     });
                 }
@@ -290,40 +383,89 @@ fn tokenize(line: &str) -> Result<Vec<Vec<String>>, String> {
 mod tests {
     use super::*;
 
-    /// Unwraps a parsed command into its (path, args).
-    fn curl(cmd: &SpecCommand) -> (&str, Vec<&str>) {
+    /// Unwraps a parsed command into its (target, path, args).
+    fn curl(cmd: &SpecCommand) -> (curl_command::Target, &str, Vec<&str>) {
         match &cmd.cmd {
-            Some(spec_command::Cmd::Curl(c)) => {
-                (c.path.as_str(), c.args.iter().map(String::as_str).collect())
-            }
+            Some(spec_command::Cmd::Curl(c)) => (
+                c.target.clone().expect("target"),
+                c.path.as_str(),
+                c.args.iter().map(String::as_str).collect(),
+            ),
             None => panic!("not a curl command"),
         }
     }
 
+    fn gw(name: &str) -> curl_command::Target {
+        curl_command::Target::Gateway(name.to_string())
+    }
+
+    fn svc(name: &str) -> curl_command::Target {
+        curl_command::Target::Service(name.to_string())
+    }
+
     #[test]
-    fn parses_paths_args_and_segments() {
-        let cmds = parse_spec("curl /ping; curl /hello/world -i", "<spec>").unwrap();
-        assert_eq!(cmds.len(), 2);
-        assert_eq!(curl(&cmds[0]), ("/ping", vec![]));
-        assert_eq!(curl(&cmds[1]), ("/hello/world", vec!["-i"]));
+    fn parses_targets_paths_args_and_segments() {
+        let cmds = parse_spec(
+            "curl gateway://api/ping; curl service://users/hello/world -i; curl gateway://admin; curl service://billing?limit=5",
+            "<spec>",
+            None,
+        )
+        .unwrap();
+        assert_eq!(cmds.len(), 4);
+        assert_eq!(curl(&cmds[0]), (gw("api"), "/ping", vec![]));
+        assert_eq!(curl(&cmds[1]), (svc("users"), "/hello/world", vec!["-i"]));
+        assert_eq!(curl(&cmds[2]), (gw("admin"), "/", vec![]));
+        assert_eq!(curl(&cmds[3]), (svc("billing"), "/?limit=5", vec![]));
+    }
+
+    #[test]
+    fn bare_paths_use_default_target_and_explicit_targets_override_it() {
+        let default_gw = gw("api");
+        let cmds = parse_spec(
+            "curl /ping; curl service://users/health -i; curl gateway://admin/stats",
+            "<spec>",
+            Some(&default_gw),
+        )
+        .unwrap();
+        assert_eq!(cmds.len(), 3);
+        assert_eq!(curl(&cmds[0]), (gw("api"), "/ping", vec![]));
+        assert_eq!(curl(&cmds[1]), (svc("users"), "/health", vec!["-i"]));
+        assert_eq!(curl(&cmds[2]), (gw("admin"), "/stats", vec![]));
+
+        let default_svc = svc("users");
+        let cmds = parse_spec("curl /health", "<spec>", Some(&default_svc)).unwrap();
+        assert_eq!(curl(&cmds[0]), (svc("users"), "/health", vec![]));
     }
 
     #[test]
     fn accepts_a_leading_utf8_bom() {
-        let cmds = parse_spec("\u{feff}curl /notes -d '\u{feff}body'\r\n", "<stdin>").unwrap();
-        assert_eq!(curl(&cmds[0]), ("/notes", vec!["-d", "\u{feff}body"]));
+        let cmds = parse_spec(
+            "\u{feff}curl gateway://api/notes -d '\u{feff}body'\r\n",
+            "<stdin>",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            curl(&cmds[0]),
+            (gw("api"), "/notes", vec!["-d", "\u{feff}body"])
+        );
     }
 
     #[test]
     fn skips_blank_lines_and_comments() {
-        let cmds = parse_spec("# a comment\n\n  \ncurl /ping\n", "<spec>").unwrap();
+        let cmds = parse_spec(
+            "# a comment\n\n  \ncurl gateway://api/ping\n",
+            "<spec>",
+            None,
+        )
+        .unwrap();
         assert_eq!(cmds.len(), 1);
-        assert_eq!(curl(&cmds[0]), ("/ping", vec![]));
+        assert_eq!(curl(&cmds[0]), (gw("api"), "/ping", vec![]));
     }
 
     #[test]
     fn empty_spec_is_allowed() {
-        assert!(parse_spec("", "<spec>").unwrap().is_empty());
+        assert!(parse_spec("", "<spec>", None).unwrap().is_empty());
     }
 
     #[test]
@@ -331,52 +473,85 @@ mod tests {
         // A JSON body with both a space and a semicolon must stay one token,
         // and must not split the line into a second command.
         let cmds = parse_spec(
-            r#"curl /users -X POST -d '{"name": "a;b"}'; curl /ping"#,
+            r#"curl gateway://api/users -X POST -d '{"name": "a;b"}'; curl service://users/ping"#,
             "<spec>",
+            None,
         )
         .unwrap();
         assert_eq!(cmds.len(), 2);
         assert_eq!(
             curl(&cmds[0]),
-            ("/users", vec!["-X", "POST", "-d", r#"{"name": "a;b"}"#])
+            (
+                gw("api"),
+                "/users",
+                vec!["-X", "POST", "-d", r#"{"name": "a;b"}"#]
+            )
         );
-        assert_eq!(curl(&cmds[1]), ("/ping", vec![]));
+        assert_eq!(curl(&cmds[1]), (svc("users"), "/ping", vec![]));
     }
 
     #[test]
     fn double_quotes_unescape_quote_and_backslash_only() {
         // \" and \\ unescape inside double quotes; other backslashes are kept.
-        let cmds = parse_spec(r#"curl /x -d "a \"b\" \\ c\d""#, "<spec>").unwrap();
-        assert_eq!(curl(&cmds[0]), ("/x", vec!["-d", r#"a "b" \ c\d"#]));
+        let cmds = parse_spec(
+            r#"curl gateway://api/x -d "a \"b\" \\ c\d""#,
+            "<spec>",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            curl(&cmds[0]),
+            (gw("api"), "/x", vec!["-d", r#"a "b" \ c\d"#])
+        );
     }
 
     #[test]
     fn backslash_escapes_outside_quotes() {
-        let cmds = parse_spec(r"curl /x a\ b \;", "<spec>").unwrap();
-        assert_eq!(curl(&cmds[0]), ("/x", vec!["a b", ";"]));
+        let cmds = parse_spec(r"curl gateway://api/x a\ b \;", "<spec>", None).unwrap();
+        assert_eq!(curl(&cmds[0]), (gw("api"), "/x", vec!["a b", ";"]));
     }
 
     #[test]
     fn rejects_unterminated_quotes() {
-        let err = parse_spec("curl /x 'oops", "<stdin>").unwrap_err();
+        let err = parse_spec("curl gateway://api/x 'oops", "<stdin>", None).unwrap_err();
         assert_eq!(err, "<stdin>:1: unterminated quote");
     }
 
     #[test]
-    fn rejects_relative_paths_and_unknown_commands() {
-        let err = parse_spec("curl ping", "<spec>").unwrap_err();
-        assert!(err.contains("must be relative"), "{err}");
-        let err = parse_spec("curl", "<spec>").unwrap_err();
-        assert!(err.contains("requires a path argument"), "{err}");
-        let err = parse_spec("wget /ping", "<spec>").unwrap_err();
+    fn rejects_invalid_targets_and_unknown_commands() {
+        let err = parse_spec("curl /ping", "<spec>", None).unwrap_err();
+        assert!(err.contains("has no target"), "{err}");
+        let err = parse_spec("curl ping", "<spec>", None).unwrap_err();
+        assert!(err.contains("invalid curl target"), "{err}");
+        let err = parse_spec("curl http://example.com/ping", "<spec>", None).unwrap_err();
+        assert!(err.contains("invalid curl target"), "{err}");
+        let err = parse_spec("curl gateway:///ping", "<spec>", None).unwrap_err();
+        assert!(err.contains("must name a gateway"), "{err}");
+        let err = parse_spec("curl service://", "<spec>", None).unwrap_err();
+        assert!(err.contains("must name a service"), "{err}");
+        let err = parse_spec("curl", "<spec>", None).unwrap_err();
+        assert!(err.contains("requires a target argument"), "{err}");
+        let err = parse_spec("wget gateway://api/ping", "<spec>", None).unwrap_err();
         assert!(err.contains("unsupported command \"wget\""), "{err}");
-        let err = parse_spec("curl /a --next -w x", "<spec>").unwrap_err();
+        let err = parse_spec("curl gateway://api/a --next -w x", "<spec>", None).unwrap_err();
         assert!(err.contains("--next is not supported"), "{err}");
     }
 
     #[test]
+    fn rejects_invalid_default_target_flags() {
+        assert!(resolve_default_target(Some("api".into()), Some("users".into())).is_err());
+        assert!(resolve_default_target(Some("".into()), None).is_err());
+        assert!(resolve_default_target(None, Some("a/b".into())).is_err());
+    }
+
+    #[test]
     fn errors_name_the_source_and_line() {
-        let err = parse_spec("curl /ok\nwget /nope", "<stdin>").unwrap_err();
+        let err = parse_spec(
+            "curl gateway://api/ok\nwget gateway://api/nope",
+            "<stdin>",
+            None,
+        )
+        .unwrap_err();
         assert!(err.starts_with("<stdin>:2: "), "{err}");
     }
 }

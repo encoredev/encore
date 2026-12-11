@@ -1,21 +1,21 @@
-=== [1/7] curl / -f -s ===
+=== [1/7] curl gateway://api/ -f -s ===
 Hello, Encore!
 --- exit: 0 ---
-=== [2/7] curl /users/grace -f -s -X POST ===
+=== [2/7] curl gateway://api/users/grace -f -s -X POST ===
 added grace
 --- exit: 0 ---
-=== [3/7] curl /files/x.txt -f -s -X PUT -d hello ===
+=== [3/7] curl gateway://api/files/x.txt -f -s -X PUT -d hello ===
 stored x.txt (5 bytes)
 --- exit: 0 ---
-=== [4/7] curl /files/x.txt -f -s ===
+=== [4/7] curl gateway://api/files/x.txt -f -s ===
 hello
 --- exit: 0 ---
-=== [5/7] curl /files/x.txt?offset=1&length=3 -f -s ===
+=== [5/7] curl gateway://api/files/x.txt?offset=1&length=3 -f -s ===
 ell (3 of 5 bytes)
 --- exit: 0 ---
-=== [6/7] curl /files/x.txt?last=2 -f -s ===
+=== [6/7] curl gateway://api/files/x.txt?last=2 -f -s ===
 lo (2 of 5 bytes)
 --- exit: 0 ---
-=== [7/7] curl /files/x.txt?stream=true -f -s ===
+=== [7/7] curl gateway://api/files/x.txt?stream=true -f -s ===
 hello
 --- exit: 0 ---

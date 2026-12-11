@@ -1,177 +1,177 @@
-=== [1/57] curl /objects/docs/a.txt -f -s -X PUT -H Content-Type: text/plain --data-binary hello ===
+=== [1/57] curl gateway://api/objects/docs/a.txt -f -s -X PUT -H Content-Type: text/plain --data-binary hello ===
 {"content_type":"text/plain","etag":"[redacted]","name":"docs/a.txt","size":5,"version":"[redacted]"}
 --- exit: 0 ---
-=== [2/57] curl /objects/docs/a.txt -f -s ===
+=== [2/57] curl gateway://api/objects/docs/a.txt -f -s ===
 hello
 --- exit: 0 ---
-=== [3/57] curl /objects/docs/a.txt/exists -f -s ===
+=== [3/57] curl gateway://api/objects/docs/a.txt/exists -f -s ===
 {"exists":true}
 --- exit: 0 ---
-=== [4/57] curl /objects/docs/nothing.txt/exists -f -s ===
+=== [4/57] curl gateway://api/objects/docs/nothing.txt/exists -f -s ===
 {"exists":false}
 --- exit: 0 ---
-=== [5/57] curl /objects/docs/nothing.txt -s -w \n%{http_code}\n --no-fail ===
+=== [5/57] curl gateway://api/objects/docs/nothing.txt -s -w \n%{http_code}\n --no-fail ===
 {"error":"object not found"}
 404
 --- exit: 0 ---
-=== [6/57] curl /objects/docs/b.txt -f -s -X PUT -H Content-Type: text/plain --data-binary bye ===
+=== [6/57] curl gateway://api/objects/docs/b.txt -f -s -X PUT -H Content-Type: text/plain --data-binary bye ===
 {"content_type":"text/plain","etag":"[redacted]","name":"docs/b.txt","size":3,"version":"[redacted]"}
 --- exit: 0 ---
-=== [7/57] curl /objects/other.txt -f -s -X PUT -H Content-Type: text/plain --data-binary other ===
+=== [7/57] curl gateway://api/objects/other.txt -f -s -X PUT -H Content-Type: text/plain --data-binary other ===
 {"content_type":"text/plain","etag":"[redacted]","name":"other.txt","size":5,"version":"[redacted]"}
 --- exit: 0 ---
-=== [8/57] curl /objects?prefix=docs/ -f -s ===
+=== [8/57] curl gateway://api/objects?prefix=docs/ -f -s ===
 {"objects":[{"name":"docs/a.txt","size":5},{"name":"docs/b.txt","size":3}]}
 --- exit: 0 ---
-=== [9/57] curl /objects/docs/a.txt?if_not_exists=true -s -w \n%{http_code}\n -X PUT -H Content-Type: text/plain --data-binary again --no-fail ===
+=== [9/57] curl gateway://api/objects/docs/a.txt?if_not_exists=true -s -w \n%{http_code}\n -X PUT -H Content-Type: text/plain --data-binary again --no-fail ===
 {"error":"precondition failed"}
 412
 --- exit: 0 ---
-=== [10/57] curl /objects/docs/a.txt/replace -f -s -X POST --data-binary replaced ===
+=== [10/57] curl gateway://api/objects/docs/a.txt/replace -f -s -X POST --data-binary replaced ===
 {"replaced":true}
 --- exit: 0 ---
-=== [11/57] curl /objects/docs/a.txt -f -s ===
+=== [11/57] curl gateway://api/objects/docs/a.txt -f -s ===
 replaced
 --- exit: 0 ---
-=== [12/57] curl /objects/docs/a.txt/replace-stale -s -w \n%{http_code}\n -X POST --data-binary stale --no-fail ===
+=== [12/57] curl gateway://api/objects/docs/a.txt/replace-stale -s -w \n%{http_code}\n -X POST --data-binary stale --no-fail ===
 {"error":"precondition failed"}
 412
 --- exit: 0 ---
-=== [13/57] curl /objects/docs/b.txt -f -s -X DELETE ===
+=== [13/57] curl gateway://api/objects/docs/b.txt -f -s -X DELETE ===
 {"removed":"docs/b.txt"}
 --- exit: 0 ---
-=== [14/57] curl /objects/docs/b.txt/exists -f -s ===
+=== [14/57] curl gateway://api/objects/docs/b.txt/exists -f -s ===
 {"exists":false}
 --- exit: 0 ---
-=== [15/57] curl /objects/aborted.txt -f -s -X PUT -H Content-Type: text/plain --data-binary original ===
+=== [15/57] curl gateway://api/objects/aborted.txt -f -s -X PUT -H Content-Type: text/plain --data-binary original ===
 {"content_type":"text/plain","etag":"[redacted]","name":"aborted.txt","size":8,"version":"[redacted]"}
 --- exit: 0 ---
-=== [16/57] curl /objects/aborted.txt/aborted-upload -f -s -X POST ===
+=== [16/57] curl gateway://api/objects/aborted.txt/aborted-upload -f -s -X POST ===
 {"aborted":true}
 --- exit: 0 ---
-=== [17/57] curl /objects/aborted.txt -f -s ===
+=== [17/57] curl gateway://api/objects/aborted.txt -f -s ===
 original
 --- exit: 0 ---
-=== [18/57] curl /objects/docs/a.txt/signed-download -f -s ===
+=== [18/57] curl gateway://api/objects/docs/a.txt/signed-download -f -s ===
 {"content":"changed"}
 --- exit: 0 ---
-=== [19/57] curl /objects/signed.txt/signed-upload -f -s -X POST --data-binary signed upload ===
+=== [19/57] curl gateway://api/objects/signed.txt/signed-upload -f -s -X POST --data-binary signed upload ===
 {"content":"signed upload"}
 --- exit: 0 ---
-=== [20/57] curl /versions/v.txt -f -s -X POST ===
+=== [20/57] curl gateway://api/versions/v.txt -f -s -X POST ===
 {"current":"second","first":"first"}
 --- exit: 0 ---
-=== [21/57] curl /public/p.txt -f -s -X POST --data-binary in public ===
+=== [21/57] curl gateway://api/public/p.txt -f -s -X POST --data-binary in public ===
 {"content":"in public"}
 --- exit: 0 ---
-=== [22/57] curl /objects/edge/empty.txt -f -s -X PUT -H Content-Type: text/plain --data-binary  ===
+=== [22/57] curl gateway://api/objects/edge/empty.txt -f -s -X PUT -H Content-Type: text/plain --data-binary  ===
 {"content_type":"text/plain","etag":"[redacted]","name":"edge/empty.txt","size":0,"version":"[redacted]"}
 --- exit: 0 ---
-=== [23/57] curl /objects/edge/empty.txt -f -s -w %{size_download} bytes\n ===
+=== [23/57] curl gateway://api/objects/edge/empty.txt -f -s -w %{size_download} bytes\n ===
 0 bytes
 --- exit: 0 ---
-=== [24/57] curl /objects/edge/bytes.bin/every-byte -f -s -X POST ===
+=== [24/57] curl gateway://api/objects/edge/bytes.bin/every-byte -f -s -X POST ===
 {"same":true,"size":256}
 --- exit: 0 ---
-=== [25/57] curl /objects/edge/bytes.bin -f -s -o /dev/null -w %{size_download} bytes\n ===
+=== [25/57] curl gateway://api/objects/edge/bytes.bin -f -s -o /dev/null -w %{size_download} bytes\n ===
 256 bytes
 --- exit: 0 ---
-=== [26/57] curl /objects/edge/large.bin/large -f -s -X POST ===
+=== [26/57] curl gateway://api/objects/edge/large.bin/large -f -s -X POST ===
 {"same":true,"size":9437201}
 --- exit: 0 ---
-=== [27/57] curl /objects/edge/large.bin -f -s -o /dev/null -w %{size_download} bytes\n ===
+=== [27/57] curl gateway://api/objects/edge/large.bin -f -s -o /dev/null -w %{size_download} bytes\n ===
 9437201 bytes
 --- exit: 0 ---
-=== [28/57] curl /objects/odd/with%20space.txt -f -s -X PUT -H Content-Type: text/plain --data-binary space ===
+=== [28/57] curl gateway://api/objects/odd/with%20space.txt -f -s -X PUT -H Content-Type: text/plain --data-binary space ===
 {"content_type":"text/plain","etag":"[redacted]","name":"odd/with space.txt","size":5,"version":"[redacted]"}
 --- exit: 0 ---
-=== [29/57] curl /objects/odd/%C3%A5%C3%A4%C3%B6.txt -f -s -X PUT -H Content-Type: text/plain --data-binary unicode ===
+=== [29/57] curl gateway://api/objects/odd/%C3%A5%C3%A4%C3%B6.txt -f -s -X PUT -H Content-Type: text/plain --data-binary unicode ===
 {"content_type":"text/plain","etag":"[redacted]","name":"odd/åäö.txt","size":7,"version":"[redacted]"}
 --- exit: 0 ---
-=== [30/57] curl /objects/odd/100%25.txt -f -s -X PUT -H Content-Type: text/plain --data-binary percent ===
+=== [30/57] curl gateway://api/objects/odd/100%25.txt -f -s -X PUT -H Content-Type: text/plain --data-binary percent ===
 {"content_type":"text/plain","etag":"[redacted]","name":"odd/100%.txt","size":7,"version":"[redacted]"}
 --- exit: 0 ---
-=== [31/57] curl /objects/odd/a+b.txt -f -s -X PUT -H Content-Type: text/plain --data-binary plus ===
+=== [31/57] curl gateway://api/objects/odd/a+b.txt -f -s -X PUT -H Content-Type: text/plain --data-binary plus ===
 {"content_type":"text/plain","etag":"[redacted]","name":"odd/a+b.txt","size":4,"version":"[redacted]"}
 --- exit: 0 ---
-=== [32/57] curl /objects?prefix=odd/ -f -s ===
+=== [32/57] curl gateway://api/objects?prefix=odd/ -f -s ===
 {"objects":[{"name":"odd/100%.txt","size":7},{"name":"odd/a+b.txt","size":4},{"name":"odd/with space.txt","size":5},{"name":"odd/åäö.txt","size":7}]}
 --- exit: 0 ---
-=== [33/57] curl /objects/odd/with%20space.txt -f -s ===
+=== [33/57] curl gateway://api/objects/odd/with%20space.txt -f -s ===
 space
 --- exit: 0 ---
-=== [34/57] curl /objects/odd/%C3%A5%C3%A4%C3%B6.txt -f -s ===
+=== [34/57] curl gateway://api/objects/odd/%C3%A5%C3%A4%C3%B6.txt -f -s ===
 unicode
 --- exit: 0 ---
-=== [35/57] curl /objects/odd/100%25.txt -f -s ===
+=== [35/57] curl gateway://api/objects/odd/100%25.txt -f -s ===
 percent
 --- exit: 0 ---
-=== [36/57] curl /objects/odd/a+b.txt -f -s ===
+=== [36/57] curl gateway://api/objects/odd/a+b.txt -f -s ===
 plus
 --- exit: 0 ---
-=== [37/57] curl /objects/odd/with%20space.txt/signed-download -f -s ===
+=== [37/57] curl gateway://api/objects/odd/with%20space.txt/signed-download -f -s ===
 {"content":"space"}
 --- exit: 0 ---
-=== [38/57] curl /objects/odd/%C3%A5%C3%A4%C3%B6.txt/signed-download -f -s ===
+=== [38/57] curl gateway://api/objects/odd/%C3%A5%C3%A4%C3%B6.txt/signed-download -f -s ===
 {"content":"unicode"}
 --- exit: 0 ---
-=== [39/57] curl /objects/odd/100%25.txt/signed-download -f -s ===
+=== [39/57] curl gateway://api/objects/odd/100%25.txt/signed-download -f -s ===
 {"content":"percent"}
 --- exit: 0 ---
-=== [40/57] curl /objects/odd/a+b.txt/signed-download -f -s ===
+=== [40/57] curl gateway://api/objects/odd/a+b.txt/signed-download -f -s ===
 {"content":"plus"}
 --- exit: 0 ---
-=== [41/57] curl /items/apple -f -s -X POST ===
+=== [41/57] curl gateway://api/items/apple -f -s -X POST ===
 {"added":"apple"}
 --- exit: 0 ---
-=== [42/57] curl /items/apple -s -w \n%{http_code}\n -X POST --no-fail ===
+=== [42/57] curl gateway://api/items/apple -s -w \n%{http_code}\n -X POST --no-fail ===
 {"error":"already exists"}
 409
 --- exit: 0 ---
-=== [43/57] curl /items/apple -f -s ===
+=== [43/57] curl gateway://api/items/apple -f -s ===
 {"name":"apple"}
 --- exit: 0 ---
-=== [44/57] curl /items/pear -s -w \n%{http_code}\n --no-fail ===
+=== [44/57] curl gateway://api/items/pear -s -w \n%{http_code}\n --no-fail ===
 {"error":"item not found"}
 404
 --- exit: 0 ---
-=== [45/57] curl /items/batch/commit -f -s -X POST ===
+=== [45/57] curl gateway://api/items/batch/commit -f -s -X POST ===
 {"committed":2}
 --- exit: 0 ---
-=== [46/57] curl /items/batch-2 -f -s ===
+=== [46/57] curl gateway://api/items/batch-2 -f -s ===
 {"name":"batch-2"}
 --- exit: 0 ---
-=== [47/57] curl /items/gone/rollback -f -s -X POST ===
+=== [47/57] curl gateway://api/items/gone/rollback -f -s -X POST ===
 {"rolled_back":true}
 --- exit: 0 ---
-=== [48/57] curl /items/gone -s -w \n%{http_code}\n --no-fail ===
+=== [48/57] curl gateway://api/items/gone -s -w \n%{http_code}\n --no-fail ===
 {"error":"item not found"}
 404
 --- exit: 0 ---
-=== [49/57] curl /items/kiwi/read-only -f -s -X POST ===
+=== [49/57] curl gateway://api/items/kiwi/read-only -f -s -X POST ===
 {"code":"read_only_transaction"}
 --- exit: 0 ---
-=== [50/57] curl /redis/string -f -s -X POST ===
+=== [50/57] curl gateway://api/redis/string -f -s -X POST ===
 {"missing":null,"value":"hello"}
 --- exit: 0 ---
-=== [51/57] curl /redis/set-nx -f -s -X POST ===
+=== [51/57] curl gateway://api/redis/set-nx -f -s -X POST ===
 {"first":true,"second":false}
 --- exit: 0 ---
-=== [52/57] curl /redis/ttl -f -s -X POST ===
+=== [52/57] curl gateway://api/redis/ttl -f -s -X POST ===
 {"expiring":true,"missing":-2,"persistent":-1}
 --- exit: 0 ---
-=== [53/57] curl /redis/list -f -s -X POST ===
+=== [53/57] curl gateway://api/redis/list -f -s -X POST ===
 {"list":["c","b","a"]}
 --- exit: 0 ---
-=== [54/57] curl /redis/hash -f -s -X POST ===
+=== [54/57] curl gateway://api/redis/hash -f -s -X POST ===
 {"hash":{"f1":"v1","f2":"v2"}}
 --- exit: 0 ---
-=== [55/57] curl /redis/set -f -s -X POST ===
+=== [55/57] curl gateway://api/redis/set -f -s -X POST ===
 {"has_x":true,"has_z":false,"members":2}
 --- exit: 0 ---
-=== [56/57] curl /redis/sorted-set -f -s -X POST ===
+=== [56/57] curl gateway://api/redis/sorted-set -f -s -X POST ===
 {"ranked":["b","a","c"],"score_of_a":2}
 --- exit: 0 ---
-=== [57/57] curl /redis/transaction -f -s -X POST ===
+=== [57/57] curl gateway://api/redis/transaction -f -s -X POST ===
 {"results":[1,3]}
 --- exit: 0 ---
