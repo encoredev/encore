@@ -174,6 +174,8 @@ const EGRESS_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How long to wait between attempts to reach the egress targets.
 const EGRESS_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+/// How often a check still waiting for egress says so, so a slow start explains itself.
+const EGRESS_PROGRESS_LOG_INTERVAL: Duration = Duration::from_secs(10);
 
 /// How long to wait for egress when the runtime config sets no limit.
 const DEFAULT_EGRESS_GIVE_UP_AFTER: Duration = Duration::from_secs(90);
@@ -220,6 +222,7 @@ impl EgressCheck {
     /// Checks until a target is reached or the time is up, and records which.
     pub(super) async fn run(self) {
         tracing::info!(targets = ?self.targets, "waiting for egress before reporting ready");
+        let mut next_progress_log = EGRESS_PROGRESS_LOG_INTERVAL;
         loop {
             let mut attempts = tokio::task::JoinSet::new();
             for target in self.targets.iter().cloned() {
@@ -259,6 +262,17 @@ impl EgressCheck {
                     "could not reach any egress target; reporting ready without egress"
                 );
                 return;
+            }
+            if waited >= next_progress_log {
+                tracing::info!(
+                    targets = ?self.targets,
+                    waited_ms = waited.as_millis() as u64,
+                    gives_up_in_ms = self.give_up_after.saturating_sub(waited).as_millis() as u64,
+                    error = last_error.as_deref().unwrap_or_default(),
+                    "still waiting for egress: no target is reachable from this container yet, \
+                     so it is not reporting ready and takes no requests"
+                );
+                next_progress_log += EGRESS_PROGRESS_LOG_INTERVAL;
             }
             tokio::time::sleep(EGRESS_RETRY_INTERVAL).await;
         }
