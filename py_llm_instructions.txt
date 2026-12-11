@@ -172,17 +172,13 @@ only) or a service (all endpoints, exposed or not). A service-hosted gateway is
 the `<name>.localhost` form; the path form reaches its service. `/` lists them.
 The app port has no authentication; keep it on loopback, as it is by default.
 Use `encore debug meta --format json` to inspect discovery.
-`encore check` boots a fresh instance and accepts a request spec on stdin, e.g.:
+`encore check` boots a fresh instance and runs a request spec from stdin, e.g.:
 
     curl gateway://api/health -fsS
-    curl service://orders/internal/ping -fsS
 
-Each line is a curl command targeting a gateway (`gateway://<name>/<path>`) or a
-service directly (`service://<name>/<path>`); bare `/<path>` lines are allowed
-when `--gateway <name>` or `--service <name>` is passed on the CLI. A status of
-400 or above fails the command; add `--no-fail` where an error status is
-expected. A successful curl exit alone does not prove response correctness:
-check status, body, and side effects.
+Each line targets `gateway://<name>/<path>` or `service://<name>/<path>` (or
+`/<path>` with `--gateway`/`--service`). Status >= 400 fails unless `--no-fail`
+is set. Check status, body, and side effects; curl exit 0 alone is not enough.
 Run tests with `encore test` (`--services orders` for a subset,
 `--services 'kind(suite)'` for system tests). Each test gets its own database,
 bucket, and Redis namespace; in a service's tests other services answer 501 and
