@@ -11,8 +11,9 @@
 //! runtime it loads, so the placeholder is this CLI's own release version,
 //! which every SDK package is published at. It is spelled for the file it is
 //! in: PEP 440 (`2.0.0a9`) in Python manifests, SemVer (`2.0.0-alpha.9`)
-//! elsewhere. Go needs none: the SDK always comes from the installation (see
-//! `encore_lib::gomod`).
+//! elsewhere. A Go template requires the SDK at `v2.0.0`, a placeholder, and
+//! ships no `go.sum`: its module is moved to this CLI's SDK and tidied (see
+//! [`complete_go_module`]).
 //!
 //! A CLI built in an Encore checkout has no published SDK of its version, so
 //! once the files are written the dependency is pointed at the checkout's SDK
@@ -403,6 +404,66 @@ fn shell_words(command: &[String]) -> String {
         .join(" ")
 }
 
+// --- the Go module ----------------------------------------------------------
+
+/// What `encore service new` shows while it completes a Go module.
+pub const COMPLETING_GO_MODULE: &str = "Completing the Go module";
+
+/// How completing a Go service's module went (see [`complete_go_module`]).
+#[derive(Debug, Clone, Serialize)]
+pub struct GoModule {
+    /// Whether it was completed (not with `--no-install`).
+    pub ran: bool,
+    /// Why it could not be, when it could not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Puts the Go module of the service in `dir`, in the app at `app_root`, on
+/// this CLI's SDK, with every requirement and `go.sum` line its imports need,
+/// as `encore app new` does (see `sdk_deps::complete_go_module`): a template
+/// requires a placeholder version of the SDK and ships no `go.sum`. Only done
+/// when `run` (not with `--no-install`); `None` for a service without a
+/// `go.mod`.
+pub async fn complete_go_module(dir: &Path, app_root: &Path, run: bool) -> Option<GoModule> {
+    complete_go_module_with(dir, app_root, run, |dir, app_root| {
+        crate::sdk_deps::complete_go_module(dir, app_root)
+            .map(drop)
+            .map_err(|err| err.to_string())
+    })
+    .await
+}
+
+/// [`complete_go_module`], completing the module with `complete`.
+async fn complete_go_module_with<F>(
+    dir: &Path,
+    app_root: &Path,
+    run: bool,
+    complete: F,
+) -> Option<GoModule>
+where
+    F: FnOnce(&Path, &Path) -> Result<(), String> + Send + 'static,
+{
+    if !dir.join("go.mod").is_file() {
+        return None;
+    }
+    let mut module = GoModule {
+        ran: run,
+        error: None,
+    };
+    if !run {
+        return Some(module);
+    }
+    // It runs the go command, which needs the module proxy and the checksum
+    // database.
+    let (dir, app_root) = (dir.to_path_buf(), app_root.to_path_buf());
+    module.error = match tokio::task::spawn_blocking(move || complete(&dir, &app_root)).await {
+        Ok(result) => result.err(),
+        Err(err) => Some(err.to_string()),
+    };
+    Some(module)
+}
+
 // --- what it adds -----------------------------------------------------------
 
 /// What a new service adds to the app, as the parse after it was written has
@@ -637,11 +698,29 @@ const WRAP_AT: usize = 88;
 /// shown to the reader; `problem` is why the app could not be parsed after.
 pub fn render(
     installed: Option<&Installed>,
+    go_module: Option<&GoModule>,
     added: Option<&Added>,
     problem: Option<&str>,
     dir: &Path,
 ) -> String {
     let mut out = String::new();
+
+    // Not completed with `--no-install`, the module is left for Encore's
+    // build, which moves it to its SDK too: nothing to do before running.
+    if let Some(GoModule { ran: true, error }) = go_module {
+        match error {
+            None => out.push_str(&format!(
+                "\n{} Completed the Go module: go.mod and go.sum on this Encore's SDK\n",
+                style(crate::term::TICK).green(),
+            )),
+            Some(error) => out.push_str(&format!(
+                "\n{} Could not complete the Go module. {error}\nEncore moves it to its SDK \
+                 when it builds the service; until then, `go` commands in {} may fail.\n",
+                style("!").yellow().bold(),
+                dir.display()
+            )),
+        }
+    }
 
     if let Some(installed) = installed {
         let commands = installed.commands.join(" && ");
@@ -993,9 +1072,14 @@ mod tests {
             ]
         );
 
-        let text =
-            console::strip_ansi_codes(&render(None, Some(&added), None, Path::new("billing")))
-                .into_owned();
+        let text = console::strip_ansi_codes(&render(
+            None,
+            None,
+            Some(&added),
+            None,
+            Path::new("billing"),
+        ))
+        .into_owned();
         assert!(
             text.contains("Postgres database  billing  (2 migrations)"),
             "{text}"
@@ -1007,5 +1091,108 @@ mod tests {
         );
         assert!(text.contains("encore secret set billing.ApiKey"), "{text}");
         assert!(text.contains("Secrets already set: Signing"), "{text}");
+    }
+
+    /// A Go template's `go.mod`: the SDK at the placeholder version, no `go.sum`.
+    const TEMPLATE_GO_MOD: &str =
+        "module encore.app/greeter\n\ngo 1.27\n\nrequire sdk.encore.dev/v2 v2.0.0\n";
+
+    fn not_run(_: &Path, _: &Path) -> Result<(), String> {
+        panic!("the module was completed")
+    }
+
+    fn go_service(app: &Path) -> PathBuf {
+        let dir = app.join("greeter");
+        std::fs::create_dir(&dir).unwrap();
+        write(
+            &dir,
+            &[("go.mod", TEMPLATE_GO_MOD), ("main.go", "package main\n")],
+        );
+        dir
+    }
+
+    #[tokio::test]
+    async fn a_go_services_module_is_completed_unless_not_installing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = go_service(tmp.path());
+
+        let skipped = complete_go_module_with(&dir, tmp.path(), false, not_run)
+            .await
+            .unwrap();
+        assert!(!skipped.ran && skipped.error.is_none(), "{skipped:?}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("go.mod")).unwrap(),
+            TEMPLATE_GO_MOD
+        );
+        assert!(!dir.join("go.sum").exists());
+        // Encore's build moves it: nothing to tell.
+        let text = render(None, Some(&skipped), None, None, Path::new("greeter"));
+        assert!(text.is_empty(), "{text}");
+
+        let app_root = tmp.path().to_path_buf();
+        let service = dir.clone();
+        let completed = complete_go_module_with(&dir, tmp.path(), true, move |dir, root| {
+            assert_eq!((dir, root), (service.as_path(), app_root.as_path()));
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(completed.ran && completed.error.is_none(), "{completed:?}");
+        let text = console::strip_ansi_codes(&render(
+            None,
+            Some(&completed),
+            None,
+            None,
+            Path::new("greeter"),
+        ))
+        .into_owned();
+        assert!(text.contains("Completed the Go module"), "{text}");
+        assert_eq!(
+            serde_json::to_value(&completed).unwrap(),
+            serde_json::json!({"ran": true})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_go_module_that_cannot_be_completed_is_a_warning() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = go_service(tmp.path());
+        let failed = complete_go_module_with(&dir, tmp.path(), true, |_, _| {
+            Err(
+                "go: sdk.encore.dev/v2@v2.0.6: dial tcp: lookup proxy.golang.org: no such host"
+                    .into(),
+            )
+        })
+        .await
+        .unwrap();
+        assert!(failed.ran, "{failed:?}");
+        let text = console::strip_ansi_codes(&render(
+            None,
+            Some(&failed),
+            None,
+            None,
+            Path::new("greeter"),
+        ))
+        .into_owned();
+        assert!(
+            text.contains("! Could not complete the Go module. go: sdk.encore.dev/v2@v2.0.6"),
+            "{text}"
+        );
+        assert!(text.contains("`go` commands in greeter may fail"), "{text}");
+        assert_eq!(
+            serde_json::to_value(&failed).unwrap()["error"],
+            serde_json::json!(failed.error.unwrap())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_service_without_a_go_mod_has_no_go_module() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), &[("package.json", "{}")]);
+        assert!(
+            complete_go_module_with(tmp.path(), tmp.path(), true, not_run)
+                .await
+                .is_none()
+        );
     }
 }
