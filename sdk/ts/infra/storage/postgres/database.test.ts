@@ -7,6 +7,8 @@ let closes: number;
 let failAt: number;
 let failWith: Error;
 let conversionFails: boolean;
+// The most rows one nextBatch returns, as when the rows arrive in pieces.
+let batchSize: number;
 let calls: {sql: string; params: unknown[]}[];
 let committed: boolean;
 let rolledBack: boolean;
@@ -74,21 +76,28 @@ const SQLIsolationLevel = {
 async function query(sql: string, args: {params: unknown[]}) {
   calls.push({sql, params: args.params});
   let index = 0;
+  let drained = false;
   return {
-    async next() {
+    async nextBatch(max?: number) {
       reads++;
       if (index === failAt) throw failWith;
-      if (index === rows.length) return null;
-      const row = rows[index++];
-      return {
-        values() {
-          if (conversionFails) throw new Error('invalid column');
-          return row;
-        },
-      };
+      if (index === rows.length) {
+        drained = true;
+        return null;
+      }
+      // The rows that have arrived, up to the cap, and up to a failure.
+      const end = Math.min(
+        rows.length,
+        index + Math.min(batchSize, max ?? Infinity),
+        failAt > index ? failAt : Infinity,
+      );
+      const batch = rows.slice(index, end);
+      index = end;
+      if (conversionFails) throw new Error('invalid column');
+      return batch;
     },
     async rowsAffected() {
-      if (reads <= rows.length) throw new Error('query not drained');
+      if (!drained) throw new Error('query not drained');
       return affected;
     },
     async close() {
@@ -124,6 +133,7 @@ beforeEach(() => {
   failAt = -1;
   failWith = new Error('query failed');
   conversionFails = false;
+  batchSize = Infinity;
   calls = [];
   committed = false;
   rolledBack = false;
@@ -325,7 +335,7 @@ test('exec drains RETURNING rows and preserves exact affected counts', async () 
   expect(
     await db.write().exec`UPDATE orders SET paid = ${true} RETURNING id`,
   ).toEqual({rowsAffected: affected});
-  expect(reads).toBe(3);
+  expect(reads).toBe(2);
   expect(closes).toBe(1);
 });
 
@@ -425,4 +435,36 @@ test('begin refuses unknown isolation levels and read-write on a read handle', a
   }
   await db.write().begin({readOnly: false});
   expect(begins).toEqual([{readOnly: false}]);
+});
+
+test('rows that arrive in several batches come out whole and in order', async () => {
+  rows = [{id: 1}, {id: 2}, {id: 3}, {id: 4}, {id: 5}];
+  batchSize = 2;
+  const db = new Database('orders');
+  expect(await db.rawQueryAll('SELECT id')).toEqual(rows);
+  // 3 batches (2 + 2 + 1 rows), then the end.
+  expect(reads).toBe(4);
+  expect(closes).toBe(1);
+  const seen: unknown[] = [];
+  for await (const row of db.query`SELECT id`) {
+    seen.push(row);
+    if (seen.length === 3) break;
+  }
+  expect(seen).toEqual(rows.slice(0, 3));
+  expect(closes).toBe(2);
+});
+
+test('an error after some rows comes after those rows', async () => {
+  rows = [{id: 1}, {id: 2}, {id: 3}];
+  failAt = 2;
+  const got: unknown[] = [];
+  await expect(
+    (async () => {
+      for await (const row of new Database('orders').rawQuery('SELECT id')) {
+        got.push(row);
+      }
+    })(),
+  ).rejects.toThrow('query failed');
+  expect(got).toEqual([{id: 1}, {id: 2}]);
+  expect(closes).toBe(1);
 });

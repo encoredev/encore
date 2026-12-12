@@ -3,9 +3,11 @@ use crate::telemetry::parent_context;
 use encore_sdk_core::api::PValue;
 use encore_sdk_core::postgres;
 use encore_sdk_core::telemetry::opentelemetry::trace::FutureExt as _;
+use futures::FutureExt as _;
 use mappable_rc::Marc;
-use napi::bindgen_prelude::{BigInt, Buffer};
+use napi::bindgen_prelude::{BigInt, Buffer, ToNapiValue};
 use napi::{Env, JsUnknown};
+use napi::{NapiRaw, sys};
 use napi_derive::napi;
 use std::collections::HashMap;
 use std::fmt::Display;
@@ -411,6 +413,24 @@ struct CursorState {
     stream: Option<postgres::Cursor>,
     owner: Option<CursorOwner>,
     rows_affected: Option<u64>,
+    /// An error `next_batch` read after the rows it returned, reported by the
+    /// next call so those rows are not lost.
+    pending_err: Option<postgres::Error>,
+    /// `next_batch` read to the end of the rows. The stream is finished by the
+    /// next call, once the rows it returned have been taken, so the connection
+    /// stays busy until then, as when the rows were read one at a time.
+    ended: bool,
+}
+
+impl CursorState {
+    /// Ends the stream: records the rows affected and releases the
+    /// connection.
+    fn finish(&mut self) {
+        if let Some(stream) = self.stream.take() {
+            self.rows_affected = stream.rows_affected();
+        }
+        self.owner.take();
+    }
 }
 
 #[napi]
@@ -425,6 +445,8 @@ impl Cursor {
                 stream: Some(stream),
                 owner: Some(owner),
                 rows_affected: None,
+                pending_err: None,
+                ended: false,
             }),
         }
     }
@@ -487,8 +509,80 @@ fn rowvalue_to_js(env: Env, val: postgres::RowValue) -> napi::Result<JsUnknown> 
     })
 }
 
+/// How many rows one `nextBatch` returns when not told.
+const DEFAULT_BATCH: u32 = 1024;
+
+/// Rows as JS objects keyed by column name, made on the JS thread when
+/// `nextBatch` resolves, so a row costs no round trip of its own.
+pub struct RowBatch(Vec<postgres::Row>);
+
+impl ToNapiValue for RowBatch {
+    unsafe fn to_napi_value(raw: sys::napi_env, batch: Self) -> napi::Result<sys::napi_value> {
+        // SAFETY: napi calls this on the JS thread with its live env.
+        let env = unsafe { Env::from_raw(raw) };
+        let mut out = env.create_array_with_length(batch.0.len())?;
+        for (i, row) in batch.0.into_iter().enumerate() {
+            let mut obj = env.create_object()?;
+            for (key, val) in row.values()? {
+                obj.set_named_property(&key, rowvalue_to_js(env, val)?)?;
+            }
+            out.set_element(i as u32, obj)?;
+        }
+        Ok(unsafe { out.raw() })
+    }
+}
+
 #[napi]
 impl Cursor {
+    /// The next rows, as objects keyed by column name: at least one, and as
+    /// many more as have already arrived, up to `max`; null once there are
+    /// none. Waits only for the first, so a large result still streams.
+    #[napi(ts_return_type = "Promise<Array<Record<string, any>> | null>")]
+    pub async fn next_batch(&self, max: Option<u32>) -> napi::Result<Option<RowBatch>> {
+        let max = max.unwrap_or(DEFAULT_BATCH).max(1) as usize;
+        let mut state = self.state.lock().await;
+        if let Some(err) = state.pending_err.take() {
+            state.finish();
+            return Err(client_err(err));
+        }
+        if state.ended {
+            state.finish();
+            return Ok(None);
+        }
+        let Some(stream) = state.stream.as_mut() else {
+            return Ok(None);
+        };
+        let first = match stream.next().await {
+            Some(Ok(row)) => row,
+            Some(Err(err)) => {
+                state.finish();
+                return Err(client_err(err));
+            }
+            None => {
+                state.finish();
+                return Ok(None);
+            }
+        };
+        let mut rows = vec![first];
+        // The rows already received. Dropping a pending `next` loses
+        // nothing: the row stream only yields a row once it is ready.
+        while rows.len() < max {
+            match stream.next().now_or_never() {
+                Some(Some(Ok(row))) => rows.push(row),
+                Some(Some(Err(err))) => {
+                    state.pending_err = Some(err.into());
+                    break;
+                }
+                Some(None) => {
+                    state.ended = true;
+                    break;
+                }
+                None => break,
+            }
+        }
+        Ok(Some(RowBatch(rows)))
+    }
+
     #[napi]
     pub async fn next(&self) -> napi::Result<Option<Row>> {
         let mut state = self.state.lock().await;

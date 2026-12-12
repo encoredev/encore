@@ -67,6 +67,76 @@ test.skipIf(!process.env.ENCORE_TS_POSTGRES_TEST_HOST)(
   35_000,
 );
 
+// Rows come back in batches: a result of many batches arrives whole and in
+// order, an error comes after the rows before it, and leaving early frees the
+// connection.
+test.skipIf(!process.env.ENCORE_TS_POSTGRES_TEST_HOST)(
+  'native Postgres rows in batches: large results, errors after rows, early exit',
+  () => {
+    const proc = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        '-e',
+        `
+        import assert from "node:assert/strict";
+        import { Database, DatabaseError } from ${JSON.stringify(`${import.meta.dir}/mod.ts`)};
+        const db = new Database("postgres-tests");
+        await using conn = await db.write().acquire();
+
+        // Far more rows than one batch holds.
+        const big = await conn.rawQueryAll("SELECT x AS id, 'row ' || x AS name FROM generate_series(1, 5000) AS x");
+        assert.equal(big.length, 5000);
+        assert.ok(big.every((r, i) => r.id === i + 1 && r.name === "row " + (i + 1)));
+
+        // Every column type keeps its representation.
+        const [typed] = await conn.rawQueryAll(\`SELECT 1::int8 AS i8, 9007199254740993::int8 AS big, 'x'::bytea AS b,
+          ARRAY[1, 2] AS arr, '2026-01-02 03:04:05+00'::timestamptz AS ts, NULL::text AS nothing, 1.5::float8 AS f,
+          true AS flag, '{"a": 1}'::jsonb AS j, interval '1 day' AS iv\`);
+        assert.equal(typed.i8, 1);
+        assert.equal(typed.big, 9007199254740993n);
+        assert.ok(typed.b instanceof ArrayBuffer);
+        assert.deepEqual(typed.arr, [1, 2]);
+        assert.ok(typed.ts instanceof Date);
+        assert.equal(typed.nothing, null);
+        assert.deepEqual(typed.j, { a: 1 });
+
+        // An error in the middle of a result comes after the rows before it.
+        const got = [];
+        await assert.rejects(async () => {
+          for await (const row of conn.rawQuery("SELECT x, 1 / (3000 - x) AS y FROM generate_series(1, 5000) AS x")) got.push(row);
+        }, (err) => err instanceof DatabaseError && /division by zero/.test(err.message));
+        assert.equal(got.length, 2999);
+        assert.ok(got.every((r, i) => r.x === i + 1));
+        // The connection is free again.
+        assert.deepEqual(await conn.rawQueryRow("SELECT 1 AS id"), { id: 1 });
+
+        // Leaving early frees the connection too, with rows still unread.
+        let n = 0;
+        for await (const row of conn.rawQuery("SELECT x FROM generate_series(1, 5000) AS x")) {
+          if (++n === 10) break;
+        }
+        assert.equal(n, 10);
+        assert.deepEqual(await conn.rawQueryRow("SELECT 2 AS id"), { id: 2 });
+
+        // Nothing returned, and one row.
+        assert.deepEqual(await conn.rawQueryAll("SELECT 1 AS id WHERE false"), []);
+        assert.deepEqual(await conn.rawQueryAll("SELECT 7 AS id"), [{ id: 7 }]);
+      `,
+      ],
+      env: {
+        ...process.env,
+        NODE_ENV: 'test',
+        ENCORE_RUNTIME_CONFIG: runtimeConfig(
+          process.env.ENCORE_TS_POSTGRES_TEST_HOST!,
+        ),
+      },
+      timeout: 30_000,
+    });
+    expect(proc.exitCode, proc.stderr.toString()).toBe(0);
+  },
+  35_000,
+);
+
 // The pool has two connections: holding one, every handle runs on the other.
 test.skipIf(!process.env.ENCORE_TS_POSTGRES_TEST_HOST)(
   'native Postgres read handles refuse writes, and write handles still write on their connection',

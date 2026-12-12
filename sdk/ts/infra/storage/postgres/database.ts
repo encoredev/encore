@@ -125,10 +125,12 @@ class BaseQueryExecutor<I extends SQLQueryExecutor = SQLQueryExecutor> {
       this.impl.query(query, buildQueryArgs(params), activeCtxBytes()),
     );
     try {
+      // A batch is the rows that have already arrived, so a row costs no
+      // round trip to the native runtime of its own.
       while (true) {
-        const row = await native(cursor.next());
-        if (row === null) break;
-        yield row.values() as T;
+        const rows = await native(cursor.nextBatch());
+        if (rows === null) break;
+        for (const row of rows as T[]) yield row;
       }
     } finally {
       await native(cursor.close());
@@ -241,7 +243,7 @@ class BaseQueryExecutor<I extends SQLQueryExecutor = SQLQueryExecutor> {
       this.impl.query(query, buildQueryArgs(params), activeCtxBytes()),
     );
     try {
-      while ((await native(cursor.next())) !== null) {
+      while ((await native(cursor.nextBatch())) !== null) {
         /* Discard RETURNING rows. */
       }
       return {rowsAffected: await native(cursor.rowsAffected())};
