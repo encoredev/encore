@@ -100,7 +100,7 @@ pub enum ConfigCommands {
         #[arg(long)]
         check: bool,
     },
-    /// Validate config files
+    /// Check config files
     ///
     /// Validates the app's config files and exits non-zero if any value is
     /// invalid.
@@ -108,12 +108,13 @@ pub enum ConfigCommands {
     /// Without `--env-type` or `--env`, checks every environment type and every
     /// named environment that has an `@<name>` overlay. With `--value-file`,
     /// validates that standalone file against a single config instead.
-    Validate {
-        /// Configs to validate (defaults to all configs)
+    #[command(alias = "validate")]
+    Check {
+        /// Configs to check (defaults to all configs)
         names: Vec<String>,
         #[command(flatten)]
         env: EnvArgs,
-        /// Validate a standalone TOML or JSON file against the single named config
+        /// Check a standalone TOML or JSON file against the single named config
         #[arg(long, value_name = "PATH")]
         value_file: Option<PathBuf>,
         /// With --value-file, validate as a partial overlay (required fields may be omitted)
@@ -351,7 +352,7 @@ pub fn run(cmd: ConfigCommands) -> anyhow::Result<()> {
                 }
                 Ok(())
             }
-            ConfigCommands::Validate {
+            ConfigCommands::Check {
                 names,
                 env,
                 value_file,
@@ -646,7 +647,7 @@ fn annotate(
     }
 }
 
-/// `encore config validate`.
+/// `encore config check`.
 fn render_validation(checked: &v3::ValidateConfigsResponse) -> String {
     let mut out = String::new();
     out.push_str(&format!(
@@ -750,7 +751,7 @@ fn render_link(linked: &v3::LinkConfigFilesResponse, check: bool) -> String {
     out
 }
 
-/// `encore config validate --value-file`.
+/// `encore config check --value-file`.
 fn render_value_check(
     path: &Path,
     name: &str,

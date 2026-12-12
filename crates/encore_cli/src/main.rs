@@ -953,6 +953,12 @@ enum BuildCommands {
         #[arg(long, value_enum, default_value_t = UiMode::Auto)]
         ui: UiMode,
     },
+    /// Check build readiness without compiling or running tests
+    ///
+    /// Validates app parsing, policies, config files, packaging and image
+    /// grouping, entrypoints, dependency manifests, migrations, and git hygiene
+    /// locally without compiling services or running tests.
+    Check(crate::daemon::build::check::CheckArgs),
     /// Generate infra configs for self-hosted environments
     ///
     /// Generates a self-hosted infrastructure config for each image described
@@ -1784,6 +1790,10 @@ fn run_cli() -> anyhow::Result<()> {
             exit(code);
         }
         Commands::Build(BuildCommands::Infracfg(args)) => infra::run(args),
+        Commands::Build(BuildCommands::Check(args)) => {
+            let code = crate::daemon::build::check::run_cli(args)?;
+            exit(code);
+        }
         Commands::Build(cmd) => {
             let code = run_build(cmd)?;
             exit(code);
@@ -5047,6 +5057,9 @@ fn build_output(cmd: BuildCommands) -> anyhow::Result<BuildArgs> {
         BuildCommands::Infracfg(_) => {
             anyhow::bail!("`encore build infracfg` builds no services")
         }
+        BuildCommands::Check(_) => {
+            anyhow::bail!("`encore build check` builds no services")
+        }
     })
 }
 
@@ -5726,6 +5739,120 @@ mod tests {
             Commands::Build(BuildCommands::Infracfg(_))
         ));
         assert!(Cli::try_parse_from(["encore", "infra", "config", "generate", "meta"]).is_err());
+    }
+
+    #[test]
+    fn config_build_and_deploy_check_cli_parsing() {
+        use super::{BuildCommands, Cli, Commands};
+        use crate::config::ConfigCommands;
+        use crate::deploy::DeployCommands;
+        use clap::{CommandFactory, Parser};
+
+        // `encore config check` and its hidden `validate` alias both parse to Check.
+        for sub in ["check", "validate"] {
+            let cli = Cli::try_parse_from([
+                "encore",
+                "config",
+                sub,
+                "--env-type",
+                "production",
+                "--env",
+                "prod-eu",
+                "--json",
+            ])
+            .unwrap();
+            assert!(matches!(
+                cli.command,
+                Commands::Config(ConfigCommands::Check { json: true, .. })
+            ));
+        }
+        // `validate` stays hidden from `encore config --help`.
+        let cmd = Cli::command();
+        let config_cmd = cmd.find_subcommand("config").unwrap();
+        let check_sub = config_cmd.find_subcommand("check").unwrap();
+        assert_eq!(check_sub.get_name(), "check");
+        assert!(check_sub.get_visible_aliases().next().is_none());
+        assert!(check_sub.get_all_aliases().any(|a| a == "validate"));
+
+        // `encore build check` supports repeatable/comma-separated `--env-type` and `--env`, `--group-by-base-image`, `--json`.
+        let cli = Cli::try_parse_from([
+            "encore",
+            "build",
+            "check",
+            "--env-type",
+            "production,preview",
+            "--env",
+            "prod-eu",
+            "--env",
+            "staging",
+            "--group-by-base-image",
+            "--json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Build(BuildCommands::Check(ref args))
+                if args.env_types == ["production", "preview"]
+                    && args.envs == ["prod-eu", "staging"]
+                    && args.group_by_base_image
+                    && args.json
+        ));
+
+        // `encore deploy check` accepts optional repeatable/comma-separated `--env` and `--env-type`, `--skip-tests`, `--json`, and `--format`.
+        let cli = Cli::try_parse_from(["encore", "deploy", "check"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Deploy(DeployCommands::Check(ref args))
+                if args.envs.is_empty() && args.env_types.is_empty() && !args.wants_json()
+        ));
+
+        let cli = Cli::try_parse_from([
+            "encore",
+            "deploy",
+            "check",
+            "--env",
+            "production,staging",
+            "--env-type",
+            "production",
+            "--env-type",
+            "preview",
+            "--skip-tests",
+            "--json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Deploy(DeployCommands::Check(ref args))
+                if args.envs == ["production", "staging"]
+                    && args.env_types == ["production", "preview"]
+                    && args.skip_tests
+                    && args.json
+                    && args.wants_json()
+        ));
+
+        let cli = Cli::try_parse_from([
+            "encore",
+            "deploy",
+            "check",
+            "--env",
+            "production",
+            "--format",
+            "json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Deploy(DeployCommands::Check(ref args))
+                if args.envs == ["production"]
+                    && args.format == Some(crate::deploy::new::Format::Json)
+                    && args.wants_json()
+        ));
+
+        // `--json` and `--format` cannot be combined.
+        assert!(
+            Cli::try_parse_from(["encore", "deploy", "check", "--json", "--format", "text"])
+                .is_err()
+        );
     }
 
     #[test]
