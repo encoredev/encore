@@ -8930,7 +8930,28 @@ impl Run {
         let names = selection.names;
 
         if names.is_empty() {
-            self.out.error("service set matched no services").await;
+            let available = declared_services(self.meta.as_ref());
+            if let Some(example) = available.first() {
+                let names = available
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.out
+                    .error(format!(
+                        "No services matched your selection.\n  = note: available services: {names}\n  \
+                         = help: try `--services {example}`. To change the default, set `run.default-services` in `.encore/settings.toml`"
+                    ))
+                    .await;
+            } else {
+                self.out
+                    .error(format!(
+                        "Encore found no services in this app.\n  = note: app root: {}\n  \
+                         = help: declare a service by adding `encore.service.json` in its directory",
+                        self.app_root.display()
+                    ))
+                    .await;
+            }
             return Ok(names);
         }
 
