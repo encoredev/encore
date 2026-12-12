@@ -30,6 +30,13 @@ pub struct UseTable {
     /// The `encore::<module>`s the file's inline modules import, which
     /// [`UseTable::scoped`] resolves their declarations through.
     nested: HashSet<String>,
+    /// Local names bound by non-`encore` `use` imports, so glob imports like
+    /// `use encore::env::*;` cannot hijack them.
+    shadowed: HashSet<String>,
+    /// Local value names bound by `const`/`static` items in scope, so glob
+    /// imports like `use encore::env::*;` cannot shadow them in value position
+    /// without affecting type/module resolution.
+    shadowed_values: HashSet<String>,
 }
 
 impl UseTable {
@@ -41,17 +48,17 @@ impl UseTable {
             globs: Vec::new(),
             qualified: HashSet::new(),
             nested: HashSet::new(),
+            shadowed: HashSet::new(),
+            shadowed_values: HashSet::new(),
         };
-        for item in &file.items {
-            if let syn::Item::Use(u) = item {
-                t.walk_tree(&u.tree, Vec::new());
-            }
-        }
+        t.record_items(&file.items, None);
         let mut nested = UseTable {
             map: HashMap::new(),
             globs: Vec::new(),
             qualified: HashSet::new(),
             nested: HashSet::new(),
+            shadowed: HashSet::new(),
+            shadowed_values: HashSet::new(),
         };
         nested.walk_inline_modules(&file.items);
         t.nested = nested.referenced_modules();
@@ -78,12 +85,31 @@ impl UseTable {
     /// keeping them is that, and never resolves less than the parent does.
     pub fn scoped(&self, items: &[syn::Item]) -> Self {
         let mut t = self.clone();
+        // Local non-encore imports and const/static items from an enclosing
+        // module are not in scope in a child module unless explicitly imported.
+        t.shadowed.clear();
+        t.shadowed_values.clear();
+        t.record_items(items, Some(&self.map));
+        t
+    }
+
+    fn record_items(
+        &mut self,
+        items: &[syn::Item],
+        parent_map: Option<&HashMap<String, Vec<String>>>,
+    ) {
         for item in items {
-            if let syn::Item::Use(u) = item {
-                t.walk_tree(&u.tree, Vec::new());
+            match item {
+                syn::Item::Use(u) => self.walk_tree(&u.tree, Vec::new(), parent_map),
+                syn::Item::Const(c) => {
+                    self.shadowed_values.insert(c.ident.to_string());
+                }
+                syn::Item::Static(s) => {
+                    self.shadowed_values.insert(s.ident.to_string());
+                }
+                _ => {}
             }
         }
-        t
     }
 
     /// Record the imports of every inline module among `items`, however deep.
@@ -95,19 +121,40 @@ impl UseTable {
             };
             for item in inner {
                 if let syn::Item::Use(u) = item {
-                    self.walk_tree(&u.tree, Vec::new());
+                    self.walk_tree(&u.tree, Vec::new(), None);
                 }
             }
             self.walk_inline_modules(inner);
         }
     }
 
-    fn walk_tree(&mut self, tree: &syn::UseTree, prefix: Vec<String>) {
+    fn resolve_super(
+        canon: Vec<String>,
+        parent_map: Option<&HashMap<String, Vec<String>>>,
+    ) -> Vec<String> {
+        if canon.first().map(String::as_str) == Some("super")
+            && let Some(parent) = canon
+                .get(1)
+                .and_then(|name| parent_map.and_then(|m| m.get(name)))
+        {
+            let mut resolved = parent.clone();
+            resolved.extend(canon.iter().skip(2).cloned());
+            return resolved;
+        }
+        canon
+    }
+
+    fn walk_tree(
+        &mut self,
+        tree: &syn::UseTree,
+        prefix: Vec<String>,
+        parent_map: Option<&HashMap<String, Vec<String>>>,
+    ) {
         match tree {
             syn::UseTree::Path(p) => {
                 let mut next = prefix;
                 next.push(p.ident.to_string());
-                self.walk_tree(&p.tree, next);
+                self.walk_tree(&p.tree, next, parent_map);
             }
             syn::UseTree::Name(n) => {
                 let mut canon = prefix;
@@ -116,23 +163,24 @@ impl UseTable {
                     canon.push(n.ident.to_string());
                 }
                 let local = canon.last().cloned().unwrap_or_default();
-                self.record(local, canon);
+                self.record(local, Self::resolve_super(canon, parent_map));
             }
             syn::UseTree::Rename(r) => {
                 let mut canon = prefix;
                 if r.ident != "self" {
                     canon.push(r.ident.to_string());
                 }
-                self.record(r.rename.to_string(), canon);
+                self.record(r.rename.to_string(), Self::resolve_super(canon, parent_map));
             }
             syn::UseTree::Glob(_) => {
+                let prefix = Self::resolve_super(prefix, parent_map);
                 if prefix.first().map(String::as_str) == Some("encore") {
                     self.globs.push(prefix);
                 }
             }
             syn::UseTree::Group(g) => {
                 for item in &g.items {
-                    self.walk_tree(item, prefix.clone());
+                    self.walk_tree(item, prefix.clone(), parent_map);
                 }
             }
         }
@@ -140,18 +188,21 @@ impl UseTable {
 
     fn record(&mut self, local: String, canon: Vec<String>) {
         if canon.first().map(String::as_str) == Some("encore") {
+            self.shadowed.remove(&local);
             self.map.insert(local, canon);
         } else {
             // Not the SDK's, and in a nested module it shadows what the
-            // enclosing one imported under the name.
+            // enclosing one imported under the name (including any glob).
             self.map.remove(&local);
+            self.shadowed.insert(local);
         }
     }
 
     /// The canonical candidate paths a written type path could resolve to. A
     /// fully-qualified `encore::…` path resolves to itself; a leading segment in
     /// the table expands to its canonical form; otherwise each in-scope glob
-    /// prefix is tried.
+    /// prefix is tried (unless the leading name is shadowed by a non-`encore`
+    /// binding).
     fn resolve(&self, segs: &[String]) -> Vec<Vec<String>> {
         let Some(first) = segs.first() else {
             return Vec::new();
@@ -163,6 +214,9 @@ impl UseTable {
             let mut out = canon.clone();
             out.extend_from_slice(&segs[1..]);
             return vec![out];
+        }
+        if self.shadowed.contains(first) {
+            return Vec::new();
         }
         self.globs
             .iter()
@@ -176,6 +230,15 @@ impl UseTable {
 
     /// [`Self::resolve`], for the usage walk.
     pub(super) fn resolve_path(&self, segs: &[String]) -> Vec<Vec<String>> {
+        self.resolve(segs)
+    }
+
+    /// Resolves a path in value position (e.g. a constant argument), refusing
+    /// single-segment names shadowed by a local `const`/`static`.
+    pub(super) fn resolve_value_path(&self, segs: &[String]) -> Vec<Vec<String>> {
+        if segs.len() == 1 && self.shadowed_values.contains(&segs[0]) {
+            return Vec::new();
+        }
         self.resolve(segs)
     }
 
@@ -228,6 +291,9 @@ pub struct ConstructorRef {
     /// That `static`/`const`'s declared type (`Config<Checkout>`,
     /// `CounterGroup<Plan>`), for a module scope declaration.
     pub ty: Option<syn::Type>,
+    /// The `use` table in scope where this constructor appears (including any
+    /// enclosing inline module's imports).
+    pub uses: UseTable,
 }
 
 /// One method call chained onto a constructor.
@@ -331,6 +397,7 @@ pub fn iter_chained_constructor_refs(
                     is_global: false,
                     chain: Vec::new(),
                     ty: None,
+                    uses: self.uses().clone(),
                 });
             }
             visit::visit_expr_call(self, call);
@@ -391,6 +458,7 @@ fn collect_global(
                 is_global: true,
                 chain,
                 ty: Some(ty.clone()),
+                uses: uses.clone(),
             });
         }
     }

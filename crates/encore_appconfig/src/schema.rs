@@ -28,6 +28,9 @@ pub const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
 /// The keyword marking a field that reads a secret.
 pub const SECRET_KEYWORD: &str = "x-encore-secret";
 
+/// The keyword marking a secret field as optional (`OptionalSecret`).
+pub const SECRET_OPTIONAL_KEYWORD: &str = "x-encore-secret-optional";
+
 /// The keyword naming a string's format, where JSON Schema has none for it.
 pub const FORMAT_KEYWORD: &str = "x-encore-format";
 
@@ -91,6 +94,7 @@ pub enum Schema {
     /// never part of the value.
     Secret {
         name: String,
+        optional: bool,
     },
 }
 
@@ -315,10 +319,18 @@ impl Schema {
                 json!({"oneOf": branches.iter().map(Schema::to_json).collect::<Vec<_>>()})
             }
             Schema::Ref(name) => json!({"$ref": format!("#/$defs/{name}")}),
-            Schema::Secret { name } => json!({
-                SECRET_KEYWORD: name,
-                "description": format!("Read from the secret {name}."),
-            }),
+            Schema::Secret { name, optional } => {
+                let mut m = Map::new();
+                m.insert(SECRET_KEYWORD.into(), json!(name));
+                if *optional {
+                    m.insert(SECRET_OPTIONAL_KEYWORD.into(), json!(true));
+                }
+                m.insert(
+                    "description".into(),
+                    json!(format!("Read from the secret {name}.")),
+                );
+                Value::Object(m)
+            }
         }
     }
 }
@@ -450,6 +462,7 @@ mod tests {
                     "api_key",
                     Schema::Secret {
                         name: "StripeKey".into(),
+                        optional: false,
                     },
                     false,
                 ),
@@ -496,6 +509,7 @@ mod tests {
     fn a_secret_is_found_through_references_and_collections() {
         let secret = Schema::Secret {
             name: "StripeKey".into(),
+            optional: false,
         };
         let defs = BTreeMap::from([
             (
@@ -532,7 +546,10 @@ mod tests {
 
     #[test]
     fn a_secret_in_a_recursive_definition_is_found() {
-        let secret = Schema::Secret { name: "Key".into() };
+        let secret = Schema::Secret {
+            name: "Key".into(),
+            optional: false,
+        };
         let doc = |defs: Vec<(&str, Schema)>| Document {
             root: Schema::Object(vec![Property::new("tree", Schema::Ref("A".into()), true)]),
             defs: defs.into_iter().map(|(n, s)| (n.to_string(), s)).collect(),

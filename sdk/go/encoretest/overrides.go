@@ -47,7 +47,7 @@ const (
 //
 // SetSecret cannot be used in system tests, where services read their own
 // values; configure test secrets in secrets.test.toml instead.
-func SetSecret[T secrets.Value](t testing.TB, s *secrets.Secret[T], value string) {
+func SetSecret(t testing.TB, s secrets.Handle, value string) {
 	t.Helper()
 	requireTestMode(t)
 	if sdkcore.TestSystem() {

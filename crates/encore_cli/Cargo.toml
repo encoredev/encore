@@ -75,6 +75,7 @@ ring = "0.17"
 # App config: the files a config's value is layered from, and the live file a
 # running service watches for new values.
 encore-appconfig = { path = "../encore_appconfig", features = ["files"] }
+encore-envset = { path = "../encore_envset" }
 encore-gateway = { path = "../encore_gateway" }
 # The headers the platform sends a cron job's run with, which `encore cron
 # run` sends too.

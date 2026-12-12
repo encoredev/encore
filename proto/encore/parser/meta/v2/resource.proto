@@ -653,16 +653,66 @@ message ResourceUsage {
   repeated ClickHouseDatabaseUsage clickhouse_databases = 14;
 }
 
+// A set of environments described by an envset expression, such as
+// "production", "production | name(staging)", or "deployed ~ preview".
+message EnvSet {
+  // The expression as written in source, for display.
+  string source = 1;
+  // The parsed expression.
+  Expr expr = 2;
+
+  message Expr {
+    oneof expr {
+      google.protobuf.Empty all = 1;
+      google.protobuf.Empty none = 2;
+      List union = 3;
+      List intersect = 4;
+      Diff diff = 5;
+      Expr complement = 6;
+      EnvType type = 7;
+      string name = 8;
+      string name_glob = 9;
+    }
+  }
+
+  message List {
+    repeated Expr exprs = 1;
+  }
+
+  message Diff {
+    Expr left = 1;
+    Expr right = 2;
+  }
+
+  enum EnvType {
+    ENV_TYPE_UNSPECIFIED = 0;
+    ENV_TYPE_PRODUCTION = 1;
+    ENV_TYPE_DEVELOPMENT = 2;
+    ENV_TYPE_PREVIEW = 3;
+    ENV_TYPE_LOCAL = 4;
+    ENV_TYPE_TEST = 5;
+  }
+}
+
 message Secret {
   string name = 1;
   optional SecretDef def = 2;
   schema.v2.Schema value_schema = 3;     // Schema of the secret value (defaults to string)
+  // Whether the secret is declared optional (OptionalSecret), meaning it may
+  // be left unset in environments not matched by `required_in` and reads as
+  // absent when unset.
+  bool optional = 4;
 
   oneof scope {
     GlobalScope global = 5; // indicates it is automatically provided to all services
     SharedScope shared = 6; // indicates it can be used by multiple services, and usage is tracked
     ServiceScope local = 7; // indicates it is namespaced to a specific service
   }
+
+  // For an optional secret (`optional = true`), the environments in which the
+  // secret is still required to be set for deploys. Unset means optional in
+  // every environment (`none`).
+  optional EnvSet required_in = 8;
 
   message GlobalScope {}
   message SharedScope {}

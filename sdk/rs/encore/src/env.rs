@@ -41,6 +41,30 @@ pub use encore_sdk_core::meta::{
     GatewayMeta, HostedService,
 };
 
+/// An environment set expression selecting a subset of environments, such as
+/// `"production"`, `"production | development"`, `"production | name(staging)"`,
+/// or `"deployed ~ preview"`.
+///
+/// Parsed and validated statically by Encore at compile time.
+pub type EnvSet = &'static str;
+
+/// All production environments (`"production"`).
+pub const PRODUCTION: EnvSet = "production";
+/// All long-lived cloud development environments (`"development"`).
+pub const DEVELOPMENT: EnvSet = "development";
+/// All ephemeral / PR preview environments (`"preview"`).
+pub const PREVIEW: EnvSet = "preview";
+/// Local development (`"local"`).
+pub const LOCAL: EnvSet = "local";
+/// Automated test environments (`"test"`).
+pub const TEST: EnvSet = "test";
+/// All cloud-deployed environments: production, development, and preview (`"deployed"`).
+pub const DEPLOYED: EnvSet = "deployed";
+/// Every environment (`"all"`).
+pub const ALL: EnvSet = "all";
+/// No environments (`"none"`).
+pub const NONE: EnvSet = "none";
+
 /// Returns metadata about the running Encore application.
 ///
 /// This is computed once when the runtime initializes (on first use of any

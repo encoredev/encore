@@ -114,6 +114,8 @@ impl Api {
                 service: source.service.unwrap_or_default(),
                 user: source.user,
                 cloud: source.cloud,
+                optional: source.optional,
+                required_in: source.required_in.unwrap_or_default(),
                 ..Default::default()
             })
             .collect();

@@ -743,11 +743,13 @@ impl<'db> Lowerer<'db> {
                 pattern: None,
                 format: Some(StringFormat::Duration),
             })),
-            (SECRETS_PKG, "Secret") if matches!(self.purpose, Purpose::ContextField) => {
+            (SECRETS_PKG, "Secret" | "OptionalSecret")
+                if matches!(self.purpose, Purpose::ContextField) =>
+            {
                 self.error(at, SECRET_IN_CONTEXT_FIELD);
                 Some(None)
             }
-            (SECRETS_PKG, "Secret") => {
+            (SECRETS_PKG, "Secret" | "OptionalSecret") => {
                 if in_collection {
                     self.error(
                         at,
@@ -981,19 +983,26 @@ impl<'db> Lowerer<'db> {
             TyKind::Pointer(t) => t,
             _ => field.ty,
         };
-        let is_secret = matches!(
-            inner.kind(db),
+        let optional = match inner.kind(db) {
             TyKind::Named { def, .. }
-                if def.package(db).import_path(db).as_ref() == SECRETS_PKG && &*def.key(db).name == "Secret"
-        );
-        if !is_secret {
+                if def.package(db).import_path(db).as_ref() == SECRETS_PKG =>
+            {
+                match &*def.key(db).name {
+                    "Secret" => Some(false),
+                    "OptionalSecret" => Some(true),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some(optional) = optional else {
             self.error(
                 at,
-                "only a `secrets.Secret[T]` field can read a secret: change the field's type or \
-                 remove `secret=` from its tag",
+                "only a `secrets.Secret[T]` or `secrets.OptionalSecret[T]` field can read a \
+                 secret: change the field's type or remove `secret=` from its tag",
             );
             return None;
-        }
+        };
         if tag.constrains() || tag.optional {
             self.error(
                 at,
@@ -1020,6 +1029,7 @@ impl<'db> Lowerer<'db> {
         self.sites.push(SecretSite {
             name: secret.to_string(),
             scope,
+            optional,
             path,
             range: at,
         });
@@ -1028,6 +1038,7 @@ impl<'db> Lowerer<'db> {
             field.json_name.clone(),
             Schema::Secret {
                 name: secret.to_string(),
+                optional,
             },
             false,
         ))

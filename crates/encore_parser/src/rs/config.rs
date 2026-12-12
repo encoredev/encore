@@ -295,6 +295,8 @@ struct Lowered {
     secret: bool,
     /// Whether it is a secret type (before its field names the secret).
     secret_type: bool,
+    /// Whether the secret type is `OptionalSecret`.
+    secret_optional: bool,
     /// Whether it is a string type (a valid map key).
     string_like: bool,
 }
@@ -306,6 +308,7 @@ impl Lowered {
             optional: false,
             secret: false,
             secret_type: false,
+            secret_optional: false,
             string_like: false,
         }
     }
@@ -333,6 +336,7 @@ enum Known {
     JsonMap,
     Duration,
     Secret,
+    OptionalSecret,
     StdDuration,
     WideInt,
 }
@@ -588,6 +592,7 @@ impl<'db> Lowerer<'db> {
                     optional: true,
                     secret: inner.secret,
                     secret_type: inner.secret_type,
+                    secret_optional: inner.secret_optional,
                     string_like: false,
                 }
             }
@@ -672,12 +677,17 @@ impl<'db> Lowerer<'db> {
                 pattern: None,
                 format: Some(StringFormat::Duration),
             }),
-            Known::Secret if self.context_field => {
+            Known::Secret | Known::OptionalSecret if self.context_field => {
                 self.error(at, SECRET_IN_CONTEXT_FIELD);
                 return None;
             }
             Known::Secret => Lowered {
                 secret_type: true,
+                ..Lowered::plain(Schema::Any)
+            },
+            Known::OptionalSecret => Lowered {
+                secret_type: true,
+                secret_optional: true,
                 ..Lowered::plain(Schema::Any)
             },
             Known::StdDuration => {
@@ -1215,15 +1225,21 @@ impl<'db> Lowerer<'db> {
                 );
                 return None;
             }
-            let secret = Schema::Secret { name: name.clone() };
+            let secret = Schema::Secret {
+                name: name.clone(),
+                optional: lowered.secret_optional,
+            };
+            let site_optional =
+                lowered.secret_optional || matches!(lowered.schema, Schema::Nullable(_));
             if !self
                 .sites
                 .iter()
-                .any(|s| s.name == name && s.scope == secret_scope)
+                .any(|s| s.name == name && s.scope == secret_scope && s.optional == site_optional)
             {
                 self.sites.push(SecretSite {
                     name,
                     scope: secret_scope,
+                    optional: site_optional,
                     path: file.path(self.db).clone(),
                     range: name_range,
                 });
@@ -1671,6 +1687,7 @@ fn known_path(path: &str) -> Option<Known> {
         "serde_json::Map" => Known::JsonMap,
         "encore::config::Duration" => Known::Duration,
         "encore::secrets::Secret" => Known::Secret,
+        "encore::secrets::OptionalSecret" => Known::OptionalSecret,
         p if p.starts_with("std::primitive::") => primitive(&p["std::primitive::".len()..])?,
         _ => return None,
     })

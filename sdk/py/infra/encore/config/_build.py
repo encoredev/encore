@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import typing_extensions
 
-from ..secrets import Secret, _config_field
+from ..secrets import OptionalSecret, Secret, _config_field, _optional_config_field
 
 #: The key of the placeholder a secret field's value is, as the runtime puts it:
 #: ``{"$encore_secret": "<name>"}``. The name alone says which secret it is: a
@@ -107,12 +107,16 @@ class _Builder:
                 for k, v in data.items()
             }
         if origin is Secret:
-            return self.secret(data, path)
+            return self.secret(data, path, optional=False)
+        if origin is OptionalSecret:
+            return self.secret(data, path, optional=True)
 
         if tp is Any:
             return data
         if tp is Secret:
-            return self.secret(data, path)
+            return self.secret(data, path, optional=False)
+        if tp is OptionalSecret:
+            return self.secret(data, path, optional=True)
         if tp is bool:
             if not isinstance(data, bool):
                 raise self.fail(path, "is not a boolean")
@@ -183,12 +187,12 @@ class _Builder:
                             return self.build(member, data, path, tvars)
         raise self.fail(path, "does not match any type in the union")
 
-    def secret(self, data: Any, path: List[str]) -> Any:
+    def secret(self, data: Any, path: List[str], *, optional: bool = False) -> Any:
         name = data.get(PLACEHOLDER_KEY) if isinstance(data, dict) else None
         if not isinstance(name, str) or not name or len(data) != 1:
             # Never say what the value is: it may be a pasted secret.
             raise self.fail(path, "is a secret field missing the runtime placeholder")
-        return _config_field(name)
+        return _optional_config_field(name) if optional else _config_field(name)
 
     def dataclass(
         self,

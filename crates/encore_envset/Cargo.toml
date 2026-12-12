@@ -1,0 +1,10 @@
+[package]
+name = "encore-envset"
+version = "0.1.0"
+description = "Environment set expressions: parsing, validation, and evaluation"
+license = "MPL-2.0"
+repository = "https://github.com/encoredev/encore"
+edition = "2024"
+
+[lib]
+name = "encore_envset"

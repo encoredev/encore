@@ -186,6 +186,14 @@ pub fn check_subscription_filter(source: &str) -> Result<(), String> {
         .map_err(|err| format!("invalid filter: {err}"))
 }
 
+/// Checks an environment set expression, as written: the diagnostic's message
+/// if it does not parse.
+pub fn check_envset(source: &str) -> Result<(), String> {
+    encore_envset::EnvSet::parse(source)
+        .map(|_| ())
+        .map_err(|err| format!("invalid environment set: {err}"))
+}
+
 /// The attempts a subscription can allow: at most what every cloud can be
 /// told, GCP Pub/Sub's 100 being the lowest maximum. Its minimum is 5, which it
 /// takes a lower number as.
@@ -384,6 +392,17 @@ pub struct Secret {
     /// with no doc comment on an assignment, as Python has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Whether the secret is declared optional (`OptionalSecret`), meaning it
+    /// may be left unset in environments not matched by `required_in` and reads
+    /// as absent when unset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
+    /// For an optional secret (`optional == true`), the envset expression of
+    /// environments in which the secret is still required to be set for deploys
+    /// (validated with [`encore_envset::EnvSet::parse`]). `None` means optional
+    /// in every environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_in: Option<String>,
     /// Its `tags` option: the key/value classification policies read, as
     /// written. [`crate::tags::check`] says whether they follow the rules.
     #[serde(skip_serializing_if = "Tags::is_empty")]

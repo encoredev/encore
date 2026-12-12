@@ -1251,6 +1251,109 @@ pub struct ResourceUsage {
     #[prost(message, repeated, tag = "14")]
     pub clickhouse_databases: ::prost::alloc::vec::Vec<ClickHouseDatabaseUsage>,
 }
+/// A set of environments described by an envset expression, such as
+/// "production", "production | name(staging)", or "deployed ~ preview".
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct EnvSet {
+    /// The expression as written in source, for display.
+    #[prost(string, tag = "1")]
+    pub source: ::prost::alloc::string::String,
+    /// The parsed expression.
+    #[prost(message, optional, tag = "2")]
+    pub expr: ::core::option::Option<env_set::Expr>,
+}
+/// Nested message and enum types in `EnvSet`.
+pub mod env_set {
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct Expr {
+        #[prost(oneof = "expr::Expr", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9")]
+        pub expr: ::core::option::Option<expr::Expr>,
+    }
+    /// Nested message and enum types in `Expr`.
+    pub mod expr {
+        #[derive(Clone, PartialEq, ::prost::Oneof)]
+        pub enum Expr {
+            #[prost(message, tag = "1")]
+            All(()),
+            #[prost(message, tag = "2")]
+            None(()),
+            #[prost(message, tag = "3")]
+            Union(super::List),
+            #[prost(message, tag = "4")]
+            Intersect(super::List),
+            #[prost(message, tag = "5")]
+            Diff(::prost::alloc::boxed::Box<super::Diff>),
+            #[prost(message, tag = "6")]
+            Complement(::prost::alloc::boxed::Box<super::Expr>),
+            #[prost(enumeration = "super::EnvType", tag = "7")]
+            Type(i32),
+            #[prost(string, tag = "8")]
+            Name(::prost::alloc::string::String),
+            #[prost(string, tag = "9")]
+            NameGlob(::prost::alloc::string::String),
+        }
+    }
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct List {
+        #[prost(message, repeated, tag = "1")]
+        pub exprs: ::prost::alloc::vec::Vec<Expr>,
+    }
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct Diff {
+        #[prost(message, optional, boxed, tag = "1")]
+        pub left: ::core::option::Option<::prost::alloc::boxed::Box<Expr>>,
+        #[prost(message, optional, boxed, tag = "2")]
+        pub right: ::core::option::Option<::prost::alloc::boxed::Box<Expr>>,
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum EnvType {
+        Unspecified = 0,
+        Production = 1,
+        Development = 2,
+        Preview = 3,
+        Local = 4,
+        Test = 5,
+    }
+    impl EnvType {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "ENV_TYPE_UNSPECIFIED",
+                Self::Production => "ENV_TYPE_PRODUCTION",
+                Self::Development => "ENV_TYPE_DEVELOPMENT",
+                Self::Preview => "ENV_TYPE_PREVIEW",
+                Self::Local => "ENV_TYPE_LOCAL",
+                Self::Test => "ENV_TYPE_TEST",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "ENV_TYPE_UNSPECIFIED" => Some(Self::Unspecified),
+                "ENV_TYPE_PRODUCTION" => Some(Self::Production),
+                "ENV_TYPE_DEVELOPMENT" => Some(Self::Development),
+                "ENV_TYPE_PREVIEW" => Some(Self::Preview),
+                "ENV_TYPE_LOCAL" => Some(Self::Local),
+                "ENV_TYPE_TEST" => Some(Self::Test),
+                _ => None,
+            }
+        }
+    }
+}
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Secret {
     #[prost(string, tag = "1")]
@@ -1260,6 +1363,16 @@ pub struct Secret {
     /// Schema of the secret value (defaults to string)
     #[prost(message, optional, tag = "3")]
     pub value_schema: ::core::option::Option<super::super::schema::v2::Schema>,
+    /// Whether the secret is declared optional (OptionalSecret), meaning it may
+    /// be left unset in environments not matched by `required_in` and reads as
+    /// absent when unset.
+    #[prost(bool, tag = "4")]
+    pub optional: bool,
+    /// For an optional secret (`optional = true`), the environments in which the
+    /// secret is still required to be set for deploys. Unset means optional in
+    /// every environment (`none`).
+    #[prost(message, optional, tag = "8")]
+    pub required_in: ::core::option::Option<EnvSet>,
     #[prost(oneof = "secret::Scope", tags = "5, 6, 7")]
     pub scope: ::core::option::Option<secret::Scope>,
 }

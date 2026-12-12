@@ -680,7 +680,10 @@ type CheckoutConfig struct {
     has(20, "`min` does not apply to a string");
     has(21, "must specify which secret it reads");
     has(22, "can't be inside a slice or map");
-    has(23, "only a `secrets.Secret[T]` field can read a secret");
+    has(
+        23,
+        "only a `secrets.Secret[T]` or `secrets.OptionalSecret[T]` field can read a secret",
+    );
     has(24, "channel or function");
     assert!(
         app.diagnostics()

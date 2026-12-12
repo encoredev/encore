@@ -3286,6 +3286,7 @@ dependencies = [
  "encore-daemon-api",
  "encore-devdash",
  "encore-docker-build",
+ "encore-envset",
  "encore-gateway",
  "encore-infra-emu",
  "encore-lib",
@@ -3525,6 +3526,10 @@ dependencies = [
  "tokio",
  "tracing",
 ]
+
+[[package]]
+name = "encore-envset"
+version = "0.1.0"
 
 [[package]]
 name = "encore-gateway"
@@ -3872,6 +3877,7 @@ dependencies = [
  "encore-api-annotations",
  "encore-apimodel",
  "encore-appconfig",
+ "encore-envset",
  "encore-goapi",
  "encore-goparser",
  "encore-gotypes",

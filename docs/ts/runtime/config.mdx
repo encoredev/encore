@@ -247,9 +247,137 @@ and cannot start with the reserved prefix `encore`. At most 32 tags.
 
 <!-- symbol-end -->
 
+<!-- symbol-start: OptionalSecret() -->
+### OptionalSecret()
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L63" />
+
+Represents an optional secret loaded into the application. Calling the
+handle returns the secret's value when configured, or `undefined` when
+unset (in both local and deployed environments).
+
+Use [AnyOptionalSecret](#anyoptionalsecret) to accept any optional secret regardless of
+its name.
+
+#### Type Parameters
+
+##### Name
+
+`Name` *extends* `string`
+
+##### T
+
+`T` *extends* `string` = `string`
+
+`OptionalSecret(): T | undefined`
+
+Returns the value of the secret, or `undefined` if it is not set.
+
+The value is loaded once per process and does not change while it is
+running; updated values take effect when the service restarts.
+
+#### Returns
+
+`T` \| `undefined`
+
+#### Properties
+
+##### ~encore.optionalSecret?
+
+`readonly optional ~encore.optionalSecret?: true`
+
+##### ~encore.secret?
+
+`readonly optional ~encore.secret?: true`
+
+Type brands used by Encore's parser to detect optional secret fields
+inside a config type. Never set at runtime.
+
+##### name
+
+`readonly name: Name`
+
+The name of the secret.
+
+***
+
+<!-- symbol-end -->
+
+<!-- symbol-start: OptionalSecretOptions -->
+### OptionalSecretOptions
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L135" />
+
+Options for declaring an optional secret with [optionalSecret](#optionalsecret-1). Values
+must be literals so Encore's parser can inspect them statically.
+
+#### Extends
+
+- [`SecretOptions`](#secretoptions)
+
+#### Properties
+
+##### description?
+
+`optional description?: string`
+
+Human-readable description of the secret (what it is, who issues it, and
+how to rotate it), displayed wherever secret values are managed. A doc
+comment on the declaration takes precedence if both are present.
+
+###### Inherited from
+
+[`SecretOptions`](#secretoptions).[`description`](#description-1)
+
+##### requiredIn?
+
+`optional requiredIn?: string`
+
+Environments in which this optional secret is still required to be set for
+deploys, using Encore's envset syntax (for example `"production"`,
+`"production | name(staging)"`, or `"deployed ~ preview"`).
+Omit to leave the secret optional in all environments.
+
+##### scope?
+
+`optional scope?: "service" | "shared" | "global"`
+
+Controls which services own and can read the secret. Must be a string
+literal so Encore can resolve it statically:
+
+- `"service"` (default): scoped to the declaring service. Two services may
+  declare secrets with the same name and hold independent values, avoiding
+  accidental collisions or silent reuse. Must be declared inside a
+  service; Encore reports an error otherwise.
+- `"shared"`: app-wide and readable from any service, with each reading
+  service recorded as a consumer. May be declared outside a service. Use
+  this only when multiple services genuinely share a value — widening a
+  secret's scope later is easier than narrowing it.
+- `"global"`: app-wide with a single value available to every service
+  without requiring per-service grants. May be declared outside a service.
+
+###### Inherited from
+
+[`SecretOptions`](#secretoptions).[`scope`](#scope-2)
+
+##### tags?
+
+`optional tags?: Record<string, string>`
+
+Static string-literal tags that classify the secret for policy checks
+(e.g. `{data: "pci"}`). Keys and values may contain lowercase letters,
+digits, `_`, and `-`, up to 63 characters. Keys must start with a letter
+and cannot start with the reserved prefix `encore`. At most 32 tags.
+
+###### Inherited from
+
+[`SecretOptions`](#secretoptions).[`tags`](#tags-2)
+
+***
+
+<!-- symbol-end -->
+
 <!-- symbol-start: Secret() -->
 ### Secret()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L19" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L20" />
 
 Represents a single secret loaded into the application. It is strongly typed
 to its secret name so functions can require a specific secret.
@@ -317,10 +445,14 @@ The name of the secret.
 
 <!-- symbol-start: SecretOptions -->
 ### SecretOptions
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L58" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L97" />
 
 Options for declaring a secret with [secret](#secret-1). Values must be literals
 so Encore's parser can inspect them statically.
+
+#### Extended by
+
+- [`OptionalSecretOptions`](#optionalsecretoptions)
 
 #### Properties
 
@@ -363,9 +495,21 @@ and cannot start with the reserved prefix `encore`. At most 32 tags.
 
 ## Type Aliases
 
+<!-- symbol-start: AnyOptionalSecret -->
+### AnyOptionalSecret
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L91" />
+
+`type AnyOptionalSecret = OptionalSecret<string>`
+
+Represents any [OptionalSecret](#optionalsecret) without requiring a specific name.
+
+***
+
+<!-- symbol-end -->
+
 <!-- symbol-start: AnySecret -->
 ### AnySecret
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L52" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L53" />
 
 `type AnySecret = Secret<string>`
 
@@ -636,14 +780,57 @@ export const flags = config<Flags>("flags", {scope: "shared"});
 
 <!-- symbol-end -->
 
+<!-- symbol-start: optionalSecret() -->
+### optionalSecret()
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L197" />
+
+`function optionalSecret<Name>(name, opts?): OptionalSecret<Name>`
+
+Declares an [OptionalSecret](#optionalsecret), scoped by default to the declaring
+service. Unlike [secret](#secret-1), an optional secret may be left unset in
+environments not matched by `opts.requiredIn`, and returns `undefined` when
+unset (in both local and deployed environments).
+
+#### Type Parameters
+
+##### Name
+
+`Name` *extends* `string`
+
+#### Parameters
+
+##### name
+
+`StringLiteral`\<`Name`\>
+
+##### opts?
+
+[`OptionalSecretOptions`](#optionalsecretoptions)
+
+#### Returns
+
+[`OptionalSecret`](#optionalsecret)\<`Name`\>
+
+#### Example
+
+```ts
+import {optionalSecret} from "@encore.dev/sdk/config";
+const slackWebhook = optionalSecret("SlackWebhook");
+const resendKey = optionalSecret("ResendKey", {requiredIn: "production"});
+```
+
+***
+
+<!-- symbol-end -->
+
 <!-- symbol-start: secret() -->
 ### secret()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L121" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/config/secrets.ts#L174" />
 
 `function secret<Name>(name, opts?): Secret<Name>`
 
 Declares a [Secret](#secret), scoped by default to the declaring service. See
-[SecretOptions.scope](#scope-1) for app-wide secrets.
+[SecretOptions.scope](#scope-2) for app-wide secrets.
 
 A doc comment on the declaration (or the `description` option) is shown
 wherever secret values are managed.

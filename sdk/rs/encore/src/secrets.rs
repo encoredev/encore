@@ -301,12 +301,168 @@ impl<T: SecretValue> Serialize for Secret<T> {
     }
 }
 
+/// A handle to a declared secret ([`Secret`] or [`OptionalSecret`]), accepted
+/// by [`testing::set_secret`](crate::testing::set_secret).
+pub trait SecretHandle: sealed::SecretHandle {
+    /// Returns the name the secret was declared with.
+    fn secret_name(&self) -> &'static str;
+}
+
+impl<T: SecretValue> sealed::SecretHandle for Secret<T> {}
+impl<T: SecretValue> SecretHandle for Secret<T> {
+    fn secret_name(&self) -> &'static str {
+        self.name
+    }
+}
+
+impl<T: SecretValue> sealed::SecretHandle for OptionalSecret<T> {}
+impl<T: SecretValue> SecretHandle for OptionalSecret<T> {
+    fn secret_name(&self) -> &'static str {
+        self.name
+    }
+}
+
+/// An optional application secret declared as a module-level `static`.
+///
+/// Unlike [`Secret`], an `OptionalSecret` may be left unset in environments not
+/// matched by [`OptionalSecret::required_in`]. Calling [`OptionalSecret::value`]
+/// returns `None` when the secret is unset — in both local and deployed
+/// environments — and `Some(Value<T>)` when a value is configured (including an
+/// empty string).
+///
+/// ```no_run
+/// use encore::secrets::OptionalSecret;
+///
+/// static SLACK_WEBHOOK: OptionalSecret = OptionalSecret::new("SlackWebhook");
+/// static RESEND_KEY: OptionalSecret =
+///     OptionalSecret::new("ResendKey").required_in("production");
+///
+/// fn send_alert() {
+///     if let Some(url) = SLACK_WEBHOOK.value() {
+///         // ...
+///         let _ = &*url;
+///     }
+/// }
+/// ```
+pub struct OptionalSecret<T: SecretValue = String> {
+    name: &'static str,
+    /// The runtime's value, read at first use (`None` when unset).
+    value: OnceLock<Option<Arc<T>>>,
+}
+
+impl<T: SecretValue> OptionalSecret<T> {
+    /// Declares an optional secret by name.
+    ///
+    /// This function is `const` so it can initialize a module-level `static`;
+    /// the secret value is not resolved until [`OptionalSecret::value`] is
+    /// called. `name` must be a string literal so Encore can parse it
+    /// statically.
+    pub const fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            value: OnceLock::new(),
+        }
+    }
+
+    /// Scopes the secret to the entire application instead of only the
+    /// declaring service. See [Scope](self#scope).
+    pub const fn shared(self) -> Self {
+        self
+    }
+
+    /// Scopes the secret to the entire application and makes it available to
+    /// every service without per-service grants. See [Scope](self#scope).
+    pub const fn global(self) -> Self {
+        self
+    }
+
+    /// Adds a human-readable description for the secret, displayed wherever
+    /// secret values are managed.
+    pub const fn description(self, _description: &'static str) -> Self {
+        self
+    }
+
+    /// Requires this optional secret to be set in environments matching `envs`
+    /// (for example `"production"`, `"production | name(staging)"`, or
+    /// `"deployed ~ preview"`).
+    ///
+    /// Encore validates `envs` statically at compile time and enforces it on
+    /// deploys; in all other environments the secret may be left unset.
+    pub const fn required_in(self, _envs: crate::env::EnvSet) -> Self {
+        self
+    }
+
+    /// Attaches a key/value classification tag for policy evaluation.
+    pub const fn tag(self, _key: &'static str, _value: &'static str) -> Self {
+        self
+    }
+
+    /// Returns the name the secret was declared with.
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// Returns `Some(Value<T>)` if the secret is set, or `None` if it is unset
+    /// (in both local and deployed environments).
+    ///
+    /// # Panics
+    ///
+    /// Panics if a configured secret's value cannot be read or is not valid
+    /// UTF-8. The panic message names the secret, never its value.
+    pub fn value(&self) -> Option<Value<T>> {
+        if let Some(test) = testing::active().ok().flatten()
+            && let Some(bytes) = test.secret(self.name)
+        {
+            return Some(Value(Arc::new(T::read(self.name, &bytes))));
+        }
+
+        let value = self.value.get_or_init(|| {
+            let secrets = core().secrets();
+            let secret = secrets.get(self.name.into())?;
+            let bytes = secret
+                .get()
+                .unwrap_or_else(|err| panic!("secret {:?} could not be read: {err}", self.name));
+            Some(Arc::new(T::read(self.name, bytes)))
+        });
+        value.as_ref().map(|v| Value(v.clone()))
+    }
+}
+
+/// Deserializes an optional secret field in a [config](crate::config) from the
+/// runtime placeholder naming the secret.
+impl<'de, T: SecretValue> Deserialize<'de> for OptionalSecret<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let placeholder = Placeholder::deserialize(deserializer).map_err(|_| {
+            D::Error::custom("a secret field reads a secret, and is not set in config")
+        })?;
+        if placeholder.secret.is_empty() {
+            return Err(D::Error::custom(
+                "secret field placeholder must specify a secret name",
+            ));
+        }
+        Ok(Self::new(intern(placeholder.secret)))
+    }
+}
+
+/// Serializes a config's optional secret field back as its placeholder (never
+/// its value).
+impl<T: SecretValue> Serialize for OptionalSecret<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap as _;
+        let mut map = serializer.serialize_map(Some(1))?;
+        map.serialize_entry(encore_sdk_core::config::PLACEHOLDER_KEY, self.name)?;
+        map.end()
+    }
+}
+
 mod sealed {
     /// Decodes a secret's value from raw bytes, panicking with the secret's
     /// name (never its bytes) if decoding fails.
     pub trait Read {
         fn read(name: &str, bytes: &[u8]) -> Self;
     }
+
+    pub trait SecretHandle {}
 }
 
 #[cfg(test)]

@@ -626,6 +626,57 @@ impl Declared {
             .find_map(|decl| decl.doc.as_deref())
     }
 
+    /// Whether `key` is declared as an optional secret (`OptionalSecret`).
+    pub(crate) fn is_optional(&self, key: &Key) -> bool {
+        let mut matches = self
+            .declarations
+            .iter()
+            .filter(|decl| Self::key_of(decl) == *key)
+            .peekable();
+        matches.peek().is_some() && matches.all(|decl| decl.optional)
+    }
+
+    /// For an optional secret, the envset expression of environments where it
+    /// is still required to be set, if any.
+    pub(crate) fn required_in(&self, key: &Key) -> Option<&str> {
+        self.declarations
+            .iter()
+            .filter(|decl| Self::key_of(decl) == *key)
+            .find_map(|decl| decl.required_in.as_deref())
+    }
+
+    /// Whether `key` may still be required in an uncovered environment of the
+    /// given platform environment type, given any specific environment names
+    /// (`covered_names`) already covered by a live secret group. Conservatively
+    /// treats selectors on unknown properties (such as `name(...)` for an
+    /// uncovered name) as potentially matching, and fails closed if
+    /// `required_in` cannot be parsed.
+    pub(crate) fn required_in_env_type(
+        &self,
+        key: &Key,
+        env_type: encore_platform::secrets::EnvType,
+        covered_names: &[&str],
+    ) -> bool {
+        if !self.is_optional(key) {
+            return true;
+        }
+        let ty = match env_type {
+            encore_platform::secrets::EnvType::Production => encore_envset::EnvType::Production,
+            encore_platform::secrets::EnvType::Development => encore_envset::EnvType::Development,
+            encore_platform::secrets::EnvType::Preview => encore_envset::EnvType::Preview,
+            encore_platform::secrets::EnvType::Local => encore_envset::EnvType::Local,
+        };
+        self.declarations
+            .iter()
+            .filter(|decl| Self::key_of(decl) == *key)
+            .filter_map(|decl| decl.required_in.as_deref())
+            .any(|expr| {
+                encore_envset::EnvSet::parse(expr)
+                    .map(|set| set.may_match_type_excluding_names(ty, covered_names))
+                    .unwrap_or(true)
+            })
+    }
+
     fn place(&self, decl: &SecretDecl) -> String {
         let path = Path::new(&decl.path);
         let shown = path.strip_prefix(&self.root).unwrap_or(path);
@@ -1228,6 +1279,8 @@ mod tests {
             path: format!("/app/{path}"),
             line: 12,
             doc: None,
+            optional: false,
+            required_in: None,
         }
     }
 

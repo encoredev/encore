@@ -62,8 +62,16 @@ import (
 	"fmt"
 
 	infra "sdk.encore.dev/v2/appruntime/infrasdk/secrets"
+	"sdk.encore.dev/v2/env"
 	"sdk.encore.dev/v2/internal/secretplaceholder"
 )
+
+// Handle is implemented by both [*Secret] and [*OptionalSecret], accepted by
+// test helpers such as encoretest.SetSecret.
+type Handle interface {
+	Name() string
+	isSecret()
+}
 
 // Value constrains the types a [Secret] may hold (currently string).
 type Value interface {
@@ -178,3 +186,90 @@ func (s *Secret[T]) UnmarshalJSON(data []byte) error {
 	s.name = name
 	return nil
 }
+
+func (*Secret[T]) isSecret() {}
+
+// OptionalSecret is a typed handle to an optional application secret.
+//
+// Unlike [Secret], an OptionalSecret may be left unset in environments not
+// matched by [OptionalConfig.RequiredIn]. Calling [OptionalSecret.Value]
+// returns (value, true) when set, or ("", false) when unset — in both local
+// and deployed environments.
+type OptionalSecret[T Value] struct {
+	name string `json:"-"`
+}
+
+// OptionalConfig configures an optional secret declaration. All fields are
+// optional and parsed statically by Encore, so they must be constant literals.
+type OptionalConfig struct {
+	// Description explains what the secret is, who issues it, and how to
+	// rotate it. It is displayed wherever secret values are managed. If the
+	// declaration has a doc comment, the doc comment takes precedence.
+	Description string
+
+	// Scope controls which services own and can read the secret: [Service]
+	// (the default), [Shared], or [Global].
+	Scope Scope
+
+	// Tags attach key-value metadata to this secret for policy evaluation.
+	Tags map[string]string
+
+	// RequiredIn specifies the environments in which this optional secret is
+	// still required to be set for deploys, using Encore's envset syntax (for
+	// example env.Production, "production | name(staging)", or
+	// "deployed ~ preview"). When empty, the secret is optional in all
+	// environments.
+	RequiredIn env.Set
+}
+
+// NewOptional declares an optional secret with the given name and optional
+// [OptionalConfig]. If cfg is omitted, the secret defaults to [Service] scope
+// and is optional in every environment.
+//
+// NewOptional is statically recognized by Encore's parser: calls must appear at
+// package scope assigned to a variable, with name as a string literal and at
+// most one literal [OptionalConfig] value.
+func NewOptional[T Value](name string, cfg ...OptionalConfig) *OptionalSecret[T] {
+	return &OptionalSecret[T]{name: name}
+}
+
+// Name returns the name the optional secret was declared with.
+func (s *OptionalSecret[T]) Name() string {
+	return s.name
+}
+
+// Value returns the secret's value and true if the secret is set, or the zero
+// value and false if it is unset (in both local and deployed environments).
+//
+// Panics only if a configured secret cannot be read. The panic message names
+// the secret and never includes secret values.
+func (s *OptionalSecret[T]) Value() (T, bool) {
+	raw, ok, err := infra.GetOptional(s.name)
+	if err != nil {
+		panic(err.Error())
+	}
+	if !ok {
+		var zero T
+		return zero, false
+	}
+	return T(raw), true
+}
+
+// String returns a redacted representation of s so logging or formatting an
+// OptionalSecret cannot leak its value.
+func (s *OptionalSecret[T]) String() string {
+	return fmt.Sprintf("OptionalSecret(%s: *********)", s.name)
+}
+
+// UnmarshalJSON enables using *OptionalSecret as a field type in a config
+// struct tagged `config:"secret=Name"`.
+func (s *OptionalSecret[T]) UnmarshalJSON(data []byte) error {
+	name, err := secretplaceholder.Open(data)
+	if err != nil {
+		return errors.New("a secret field of a config reads the secret its tag names: config can't set it")
+	}
+	s.name = name
+	return nil
+}
+
+func (*OptionalSecret[T]) isSecret() {}

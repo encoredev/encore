@@ -38,7 +38,7 @@
  *
  * @module
  */
-import type {AnySecret} from '../config/secrets';
+import type {AnyOptionalSecret, AnySecret} from '../config/secrets';
 import {setTestValue, type Config} from '../config/config';
 import type {Message} from '../pubsub/subscription';
 import {Subscription} from '../pubsub/subscription';
@@ -214,7 +214,10 @@ export async function deliver<T>(
  * Not available in system tests, where services read their own secrets — set
  * test secret values in `secrets.test.toml` instead.
  */
-export function setSecret(secret: AnySecret, value: string | Uint8Array): void {
+export function setSecret(
+  secret: AnySecret | AnyOptionalSecret,
+  value: string | Uint8Array,
+): void {
   if (systemTest !== null) {
     throw new Error(
       'setSecret() is not available in system tests because running services read their ' +
