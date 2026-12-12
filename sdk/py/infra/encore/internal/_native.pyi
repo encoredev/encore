@@ -792,6 +792,27 @@ class PostgresCursor:
             DatabaseError: The database fails the query, or the connection is lost.
             EncoreError: Decoding a row fails, or another read is active.
         """
+    def next_batch(self, /, max: int |None = None) -> "typing.Awaitable[typing.Optional[list[dict[str, typing.Any]]]]":
+        """
+        Fetch the next rows asynchronously.
+
+        Waits for the first row and takes the ones that have already arrived
+        after it, up to max, so a row costs no round trip of its own and a large
+        result still streams. Requires that no other read is active.
+
+        Args:
+            max: The most rows to fetch. Defaults to 1024.
+
+        Returns:
+            An awaitable that produces a list of dictionaries of column names to
+            decoded Python values, or None when the cursor is exhausted or closed.
+            Exhaustion releases the borrowed connection or transaction.
+
+        Raises:
+            DatabaseError: The database fails the query, or the connection is
+                lost. Raised after any rows read before the failure.
+            EncoreError: Decoding a row fails, or another read is active.
+        """
 
 @final
 class PostgresHandle:

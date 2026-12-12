@@ -428,8 +428,11 @@ class _Queries:
             sql, list(params), source=active_ctx_bytes()
         )
         try:
-            while (row := await cursor.next()) is not None:
-                yield row
+            # A batch is the rows that have already arrived, so a row costs no
+            # round trip to the native runtime of its own.
+            while (batch := await cursor.next_batch()) is not None:
+                for row in batch:
+                    yield row
         finally:
             await cursor.close()
 
