@@ -38,7 +38,7 @@ pub const DIR_ENV: &str = "ENCORE_COMPONENTS_DIR";
 pub const METADATA_FILE: &str = ".component.json";
 
 /// Touched when the component is used, at most once in [`USE_GRANULARITY`].
-const LAST_USED_FILE: &str = ".last-used";
+pub const LAST_USED_FILE: &str = ".last-used";
 
 /// How often a component's last use is recorded.
 const USE_GRANULARITY: Duration = Duration::from_secs(60 * 60);

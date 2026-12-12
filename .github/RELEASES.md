@@ -41,7 +41,8 @@ SHA-256 it knows:
 | Path under `encore-optional/v2/` | What | Checked against |
 |---|---|---|
 | `components/<name>/<tag>/<os>-<arch>.tar.gz` | a release component, built with the CLI: `runtime/go`, `runtime/ts`, `runtime/ts-gateway`, `runtime/python`, `runtime/python-gateway` (all five platforms) and `image-bins` (Linux) | the release's manifest, below |
-| `components/release/<tag>.json` | the release's component manifest: each release component's archive's SHA-256 and size per platform | — (the CLI downloads it once and keeps it) |
+| `components/<name>/<tag>/<os>-<arch>.from-<base-tag>.zst` | optional direct patch from an installed stable release to this one | patch and reconstructed tar SHA-256 and size in the release manifest |
+| `components/release/<tag>.json` | the release's component manifest, with archive checksums, sizes and any available deltas per platform | — (the CLI downloads it once and keeps it) |
 | `components/<name>/<version>/<os>-<arch>.tar.gz` | a pinned component, built elsewhere: `postgres`, from `gs://encore-releases2/encore-postgres/<version>/` | `components.toml`, compiled into the CLI |
 | `components/protoc-gen/<go\|es\|py>/<version>/<os>-<arch>.<tar.gz\|zip>` | a protoc plugin the client generators run (encore_parser ADR 0019), built by the release from its pinned upstream release (below) | `components.toml`, compiled into the CLI |
 
@@ -88,6 +89,27 @@ there already: an earlier release may have published it, and the `components`
 job checked its contents against the pins. A rerun replaces a release's
 components only while its GitHub release doesn't exist, since a rebuilt
 archive's checksum differs from the one a CLI may have kept.
+
+**Direct deltas.** Before publishing a stable v2 manifest, the releaser
+lists the previous eight stable v2 tags in `components/release/` by semantic
+version. For each release component and platform it checks each base archive
+against that tag's manifest and runs `zstd -5 --patch-from`. It uploads only
+patches smaller than 80% of the full download. A missing tool, missing base or
+failed patch upload leaves the full archive available. A rerun with the same
+archives keeps the original manifest and patches.
+
+The reference is the concatenation of regular files sorted by slash-separated
+relative path, excluding the store's `.component.json` and `.last-used`.
+The result is the exact target tar before gzip, including file names and
+permissions. Both the reference and the target are limited to 256 MiB.
+Each entry in an artifact's optional `deltas` array identifies the base by
+`from` and `from-sha256` (tag and archive digest), the patch by `size` and
+`sha256`, and the result by `tar-size` and `tar-sha256`.
+
+The CLI tries the smallest patch matching an installed base. It checks the
+patch and the reconstructed tar before unpacking into a fresh directory.
+With no matching base or on any patch failure it downloads the full archive.
+It never chains patches. Older CLIs ignore the extra manifest field.
 
 The identities involved already have what they need: the `components` job
 reads `encore-releases2/encore-postgres/` as the `dist` job did to bundle

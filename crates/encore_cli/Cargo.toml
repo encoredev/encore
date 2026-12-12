@@ -42,6 +42,8 @@ eventsource-stream = "0.2"
 # both are already in the dependency tree.
 tar = "0.4"
 flate2 = "1"
+# Apply direct component patches with the installed files as a reference prefix.
+zstd = { version = "0.14", default-features = false }
 # The official Agent Client Protocol SDK: how `encore migrate` talks to
 # coding agents (`daemon/migrate/acp.rs`). Pinned exactly, as Zed pins it:
 # the protocol is still moving (v2 renames methods).

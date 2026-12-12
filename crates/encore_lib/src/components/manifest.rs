@@ -77,6 +77,32 @@ pub struct Artifact {
     /// archive wraps it in one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strip: Option<String>,
+    /// Direct patches from prior stable releases, if published.
+    #[serde(
+        default,
+        deserialize_with = "parse_deltas",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub deltas: Vec<Delta>,
+}
+
+/// A zstd patch using an installed component as its reference. The result is
+/// the target's uncompressed tar, checked before it is unpacked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Delta {
+    pub from: String,
+    pub from_sha256: String,
+    pub size: u64,
+    pub sha256: String,
+    pub tar_size: u64,
+    pub tar_sha256: String,
+}
+
+// An unreadable optional patch must not make the full archive unavailable.
+fn parse_deltas<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Delta>, D::Error> {
+    let value = Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// One version of one component.
@@ -545,6 +571,7 @@ mod tests {
                         url: None,
                         format: Format::TarGz,
                         strip: None,
+                        deltas: vec![],
                     },
                 )]
                 .into(),

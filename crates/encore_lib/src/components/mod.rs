@@ -17,13 +17,14 @@ pub mod platform;
 mod store;
 
 pub use manifest::{
-    Artifact, DEV_VERSION, Entry, Format, Kind, Manifest, ManifestError, RELEASE_COMPONENTS,
+    Artifact, DEV_VERSION, Delta, Entry, Format, Kind, Manifest, ManifestError, RELEASE_COMPONENTS,
     ReleaseComponent, ReleaseManifest, release_tag, set_release_tag,
 };
 pub use name::{InvalidName, Name, Spec};
 pub use platform::Platform;
 pub use store::{
-    DIR_ENV, Installed, METADATA_FILE, Metadata, Store, locate, now_secs, write_metadata,
+    DIR_ENV, Installed, LAST_USED_FILE, METADATA_FILE, Metadata, Store, locate, now_secs,
+    write_metadata,
 };
 
 use std::path::PathBuf;

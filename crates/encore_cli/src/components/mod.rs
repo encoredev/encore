@@ -3,6 +3,7 @@
 //! `encore_lib::components`; this installs them.
 
 pub mod cli;
+mod delta;
 pub mod feed;
 pub mod install;
 pub mod manage;

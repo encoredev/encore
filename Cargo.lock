@@ -3358,6 +3358,7 @@ dependencies = [
  "uuid 1.29.0",
  "which",
  "xmlparser",
+ "zstd",
 ]
 
 [[package]]

@@ -20,6 +20,8 @@ use encore_lib::components::{
 use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, watch};
 
+use super::delta;
+
 /// Where components are downloaded from, unless `components.url` or
 /// `ENCORE_COMPONENTS_URL` says otherwise (a mirror).
 pub const DEFAULT_BASE_URL: &str = "https://storage.googleapis.com/encore-optional/v2";
@@ -69,7 +71,7 @@ pub struct Download {
     pub platform: Platform,
     /// Bytes downloaded so far.
     pub done: u64,
-    /// The archive's size.
+    /// Size of the current transfer (patch or full archive).
     pub total: u64,
 }
 
@@ -463,7 +465,6 @@ struct Job {
 impl Job {
     async fn run(self, mut download: Download) {
         let started = Instant::now();
-        let _ = self.events.send(Event::Started(download.clone()));
         let result = self.install(&mut download).await;
         match &result {
             Ok(dir) => {
@@ -513,27 +514,30 @@ impl Job {
         }
 
         std::fs::create_dir_all(self.store.downloads()).map_err(io)?;
-        let archive = tempfile::Builder::new()
-            .prefix(&format!("{}-", name.replace('/', "~")))
-            .tempfile_in(self.store.downloads())
-            .map_err(io)?;
-        let sha256 = self.fetch(archive.path(), download).await?;
-        if !sha256.eq_ignore_ascii_case(&self.artifact.sha256) {
-            return Err(InstallError::Checksum {
-                url: self.url.clone(),
-                expected: self.artifact.sha256.clone(),
-                actual: sha256,
-            });
-        }
-
         let parent = final_dir
             .parent()
             .expect("a component's directory has a parent");
         std::fs::create_dir_all(parent).map_err(io)?;
-        let staging = tempfile::Builder::new()
-            .prefix(".unpacking-")
-            .tempdir_in(parent)
-            .map_err(io)?;
+        let patch = delta::select(&self.store, &self.entry, self.platform);
+        let (staging, root) = if let Some((delta, base)) = patch {
+            let url = format!(
+                "{}.from-{}.zst",
+                self.url.trim_end_matches(".tar.gz"),
+                delta.from
+            );
+            match self
+                .transfer(parent, &url, download, Some((delta, base)))
+                .await
+            {
+                Ok(result) => result,
+                Err(err) => {
+                    tracing::debug!(component = %name, from = %delta.from, %err, "component delta failed, downloading full archive");
+                    self.transfer(parent, &self.url, download, None).await?
+                }
+            }
+        } else {
+            self.transfer(parent, &self.url, download, None).await?
+        };
         let metadata = Metadata {
             name: name.clone(),
             version: self.entry.version.clone(),
@@ -543,19 +547,8 @@ impl Job {
             size: self.artifact.size,
             installed: lib::now_secs(),
         };
-        let (format, strip) = (self.artifact.format, self.artifact.strip.clone());
-        let file_name = name.rsplit('/').next().unwrap_or(&name).to_string();
-        let archive_path = archive.path().to_path_buf();
-        let staging_path = staging.path().to_path_buf();
         let target = final_dir.clone();
         tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-            let root = unpack(
-                &archive_path,
-                format,
-                &staging_path,
-                strip.as_deref(),
-                &file_name,
-            )?;
             lib::write_metadata(&root, &metadata)?;
             // Whole, or not at all: a reader never sees a half-unpacked
             // component.
@@ -572,27 +565,105 @@ impl Job {
         Ok(final_dir)
     }
 
-    /// Downloads the archive into `dest`, reporting progress, and returns its
-    /// SHA-256.
-    async fn fetch(&self, dest: &Path, download: &mut Download) -> Result<String, InstallError> {
+    /// Each attempt has its own staging directory. A failed patch never
+    /// leaves files in the full download's destination.
+    async fn transfer(
+        &self,
+        parent: &Path,
+        url: &str,
+        download: &mut Download,
+        patch: Option<(&lib::Delta, Installed)>,
+    ) -> Result<(tempfile::TempDir, PathBuf), InstallError> {
+        let name = self.entry.name.to_string();
+        let io = |why: std::io::Error| InstallError::Io {
+            name: name.clone(),
+            why: why.to_string(),
+        };
+        let (size, expected) = match &patch {
+            Some((delta, _)) => (delta.size, &delta.sha256),
+            None => (self.artifact.size, &self.artifact.sha256),
+        };
+        download.done = 0;
+        download.total = size;
+        let _ = self.tx.send(State::Running(download.clone()));
+        let _ = self.events.send(Event::Started(download.clone()));
+        let archive = tempfile::Builder::new()
+            .prefix(&format!("{}-", name.replace('/', "~")))
+            .tempfile_in(self.store.downloads())
+            .map_err(io)?;
+        let sha256 = self.fetch(url, archive.path(), download).await?;
+        if !sha256.eq_ignore_ascii_case(expected) {
+            return Err(InstallError::Checksum {
+                url: url.into(),
+                expected: expected.clone(),
+                actual: sha256,
+            });
+        }
+        let staging = tempfile::Builder::new()
+            .prefix(".unpacking-")
+            .tempdir_in(parent)
+            .map_err(io)?;
+        let (format, strip) = (self.artifact.format, self.artifact.strip.clone());
+        let file_name = name.rsplit('/').next().unwrap_or(&name).to_string();
+        let patch = patch.map(|(delta, base)| (delta.clone(), base.dir));
+        // A Python gateway reference alone can be over 200 MB. Limit peak
+        // memory when the daemon prefetches several components together.
+        static DECODER: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let permit = if patch.is_some() {
+            Some(DECODER.acquire().await.expect("semaphore never closes"))
+        } else {
+            None
+        };
+        tokio::task::spawn_blocking(move || {
+            let root = if let Some((delta, base)) = patch {
+                let tar = delta::apply(&base, archive.path(), &delta, staging.path())?;
+                drop(permit);
+                let root = staging.path().join("unpacked");
+                unpack_tar(tar, &root)?;
+                root
+            } else {
+                unpack(
+                    archive.path(),
+                    format,
+                    staging.path(),
+                    strip.as_deref(),
+                    &file_name,
+                )?
+            };
+            Ok((staging, root))
+        })
+        .await
+        .map_err(|e| io(std::io::Error::other(e)))?
+        .map_err(io)
+    }
+
+    /// Download the patch or archive, reporting progress and computing its SHA-256.
+    async fn fetch(
+        &self,
+        url: &str,
+        dest: &Path,
+        download: &mut Download,
+    ) -> Result<String, InstallError> {
         let mut response = self
             .client
-            .get(&self.url)
+            .get(url)
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
-            .map_err(|e| download_error(&self.url, e))?;
+            .map_err(|e| download_error(url, e))?;
         let mut file = std::fs::File::create(dest).map_err(|e| InstallError::Io {
             name: self.entry.name.to_string(),
             why: e.to_string(),
         })?;
         let mut hash = Sha256::new();
         let mut reported = Instant::now();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| download_error(&self.url, e))?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(|e| download_error(url, e))? {
+            if chunk.len() as u64 > download.total - download.done {
+                return Err(InstallError::Download {
+                    what: url.into(),
+                    why: "download exceeds manifest size".into(),
+                });
+            }
             file.write_all(&chunk).map_err(|e| InstallError::Io {
                 name: self.entry.name.to_string(),
                 why: e.to_string(),
@@ -604,6 +675,12 @@ impl Job {
                 let _ = self.tx.send(State::Running(download.clone()));
                 let _ = self.events.send(Event::Progress(download.clone()));
             }
+        }
+        if download.done != download.total {
+            return Err(InstallError::Download {
+                what: url.into(),
+                why: "download shorter than manifest size".into(),
+            });
         }
         file.sync_all().map_err(|e| InstallError::Io {
             name: self.entry.name.to_string(),
@@ -638,12 +715,7 @@ fn unpack(
         }
         Format::TarGz => {
             let file = std::fs::File::open(archive)?;
-            let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
-            tar.set_preserve_permissions(true);
-            tar.set_overwrite(false);
-            // `unpack` refuses entries whose paths leave the directory, and
-            // writes through no link that does.
-            tar.unpack(&unpacked)?;
+            unpack_tar(flate2::read::GzDecoder::new(file), &unpacked)?;
         }
         Format::Zip => unzip(archive, &unpacked)?,
     }
@@ -658,6 +730,15 @@ fn unpack(
         )));
     }
     Ok(root)
+}
+
+fn unpack_tar(reader: impl std::io::Read, dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let mut tar = tar::Archive::new(reader);
+    tar.set_preserve_permissions(true);
+    tar.set_overwrite(false);
+    // Refuse entries whose paths leave the directory, including via links.
+    tar.unpack(dir)
 }
 
 /// Unpacks a zip archive with the system's tools: bsdtar (macOS's and
@@ -918,6 +999,7 @@ mod tests {
                         url: None,
                         format: Format::TarGz,
                         strip: None,
+                        deltas: vec![],
                     },
                 )]
                 .into(),
@@ -940,6 +1022,171 @@ mod tests {
         assert!(installed.dir.join("encore-runtime.node").is_file());
         // The release's manifest is kept.
         assert!(root.path().join(format!(".releases/{tag}.json")).is_file());
+    }
+
+    #[tokio::test]
+    async fn direct_delta_or_full_download() {
+        use std::io::Read;
+        use std::sync::atomic::Ordering;
+
+        let p = Platform::host();
+        let tag = "v2.0.10";
+        let name = "runtime/ts";
+        let contents: String = (0u32..256)
+            .map(|n| hex::encode(Sha256::digest(n.to_le_bytes())))
+            .collect();
+        let (archive, sha) = tarball(&[("new/location", &contents), ("added", "new")]);
+        let mut tar = Vec::new();
+        flate2::read::GzDecoder::new(archive.as_slice())
+            .read_to_end(&mut tar)
+            .unwrap();
+        let mut encoder =
+            zstd::Encoder::with_ref_prefix(Vec::new(), 5, contents.as_bytes()).unwrap();
+        encoder.write_all(&tar).unwrap();
+        let patch = encoder.finish().unwrap();
+        assert!(patch.len() < archive.len() / 4);
+
+        for case in [
+            "success",
+            "missing",
+            "corrupt",
+            "bad tar hash",
+            "bad tar size",
+            "invalid frame",
+            "changed base",
+            "too old",
+            "wrong base hash",
+            "too large",
+            "malformed",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let store = Store::at(root.path());
+            let mut manifest = Manifest::default();
+            manifest.add_release(tag, None);
+            let mut base = manifest.get(name).unwrap().clone();
+            let base_sha = "ab".repeat(32);
+            for version in if case == "too old" {
+                vec!["v2.0.1"]
+            } else {
+                vec!["v2.0.2", "v2.0.9"]
+            } {
+                base.version = version.into();
+                let dir = store.dir(&base, p);
+                std::fs::create_dir_all(dir.join("nested")).unwrap();
+                // Hidden files count. The store's own two markers do not.
+                std::fs::write(dir.join(".source"), &contents[..8192]).unwrap();
+                std::fs::write(dir.join("nested/file"), &contents[8192..]).unwrap();
+                std::fs::write(dir.join(lib::LAST_USED_FILE), "ignored").unwrap();
+                if case == "changed base" {
+                    std::fs::write(dir.join(".source"), "changed").unwrap();
+                }
+                lib::write_metadata(
+                    &dir,
+                    &Metadata {
+                        name: name.into(),
+                        version: version.into(),
+                        extends: None,
+                        platform: p.to_string(),
+                        sha256: base_sha.clone(),
+                        size: 1,
+                        installed: 1,
+                    },
+                )
+                .unwrap();
+            }
+
+            let mut delta = lib::Delta {
+                from: "v2.0.2".into(),
+                from_sha256: base_sha,
+                sha256: hex::encode(Sha256::digest(&patch)),
+                size: patch.len() as u64,
+                tar_sha256: hex::encode(Sha256::digest(&tar)),
+                tar_size: tar.len() as u64,
+            };
+            match case {
+                "bad tar hash" => delta.tar_sha256 = "00".repeat(32),
+                "bad tar size" => delta.tar_size -= 1,
+                "invalid frame" => delta.sha256 = hex::encode(Sha256::digest(vec![0; patch.len()])),
+                "wrong base hash" => delta.from_sha256 = "00".repeat(32),
+                "too large" => delta.size = archive.len() as u64,
+                _ => {}
+            }
+            let mut deltas = serde_json::json!([delta]);
+            if case == "success" {
+                // A newer but larger patch would 404. Prefer the smaller one.
+                delta.from = "v2.0.9".into();
+                delta.size += 1;
+                deltas
+                    .as_array_mut()
+                    .unwrap()
+                    .insert(0, serde_json::json!(delta));
+            } else if case == "malformed" {
+                deltas = serde_json::json!([{"from":"../bad"}]);
+            }
+            let release = serde_json::json!({
+                "tag": tag, "components": { (name): { (p.to_string()): {
+                    "sha256": sha, "size": archive.len(), "deltas": deltas
+                }}}
+            });
+            let path = format!("/components/{name}/{tag}/{p}");
+            let mut files = HashMap::from([(
+                format!("/components/release/{tag}.json"),
+                release.to_string().into_bytes(),
+            )]);
+            if case != "success" {
+                files.insert(format!("{path}.tar.gz"), archive.clone());
+            }
+            if case != "missing" {
+                let mut bytes = patch.clone();
+                if case == "invalid frame" {
+                    bytes.fill(0);
+                } else if case == "corrupt" {
+                    bytes[0] ^= 1;
+                }
+                files.insert(format!("{path}.from-v2.0.2.zst"), bytes);
+            }
+            let (url, hits) = serve(files).await;
+            let installer = Installer::new(Some(store), url, manifest);
+            let mut events = installer.subscribe();
+            let installed = installer.install(name, p).await.unwrap();
+            assert_eq!(
+                std::fs::read_to_string(installed.dir.join("new/location")).unwrap(),
+                contents
+            );
+            assert!(!installed.dir.join(".source").exists());
+            assert_eq!(installed.metadata.sha256, sha);
+            assert_eq!(installed.metadata.size, archive.len() as u64);
+            let retry = matches!(
+                case,
+                "missing"
+                    | "corrupt"
+                    | "bad tar hash"
+                    | "bad tar size"
+                    | "invalid frame"
+                    | "changed base"
+            );
+            assert_eq!(
+                hits.load(Ordering::SeqCst),
+                if retry { 3 } else { 2 },
+                "{case}"
+            );
+            let mut started = vec![];
+            while let Ok(event) = events.try_recv() {
+                match event {
+                    Event::Started(d) => started.push(d.total),
+                    Event::Failed { .. } => panic!("unexpected failure for {case}"),
+                    _ => {}
+                }
+            }
+            let mut expected = vec![];
+            if retry || case == "success" {
+                expected.push(patch.len() as u64);
+            }
+            if case != "success" {
+                expected.push(archive.len() as u64);
+            }
+            assert_eq!(started, expected, "{case}");
+        }
     }
 
     #[test]
