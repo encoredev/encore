@@ -1053,6 +1053,7 @@ mod tests {
             "bad tar hash",
             "bad tar size",
             "invalid frame",
+            "oversized window",
             "changed base",
             "too old",
             "wrong base hash",
@@ -1095,10 +1096,18 @@ mod tests {
                 .unwrap();
             }
 
+            let mut bytes = patch.clone();
+            if case == "oversized window" {
+                // This streaming frame has a window descriptor after the magic
+                // and frame header byte. Request 512 MiB without changing the
+                // output or invalidating either checksum.
+                assert_eq!(bytes[4] & 0x20, 0);
+                bytes[5] = (29 - 10) << 3;
+            }
             let mut delta = lib::Delta {
                 from: "v2.0.2".into(),
                 from_sha256: base_sha,
-                sha256: hex::encode(Sha256::digest(&patch)),
+                sha256: hex::encode(Sha256::digest(&bytes)),
                 size: patch.len() as u64,
                 tar_sha256: hex::encode(Sha256::digest(&tar)),
                 tar_size: tar.len() as u64,
@@ -1137,7 +1146,6 @@ mod tests {
                 files.insert(format!("{path}.tar.gz"), archive.clone());
             }
             if case != "missing" {
-                let mut bytes = patch.clone();
                 if case == "invalid frame" {
                     bytes.fill(0);
                 } else if case == "corrupt" {
@@ -1163,6 +1171,7 @@ mod tests {
                     | "bad tar hash"
                     | "bad tar size"
                     | "invalid frame"
+                    | "oversized window"
                     | "changed base"
             );
             assert_eq!(

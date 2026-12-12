@@ -11,7 +11,7 @@ use encore_lib::components::{
 use semver::Version;
 use sha2::{Digest, Sha256};
 
-// Bounds both the reference kept in memory and the tar written to staging.
+// Bounds the reference, zstd window and staged tar individually.
 const LIMIT: u64 = 256 << 20;
 
 fn stable(tag: &str) -> Option<Version> {
@@ -113,7 +113,8 @@ fn reference(base: &Path) -> io::Result<Vec<u8>> {
 pub(super) fn apply(base: &Path, patch: &Path, delta: &Delta, staging: &Path) -> io::Result<File> {
     let prefix = reference(base)?;
     let mut decoder = zstd::Decoder::with_ref_prefix(BufReader::new(File::open(patch)?), &prefix)?;
-    decoder.window_log_max(29)?;
+    // The frame can request a large window before we read any output.
+    decoder.window_log_max(LIMIT.ilog2())?;
     let mut tar = tempfile::tempfile_in(staging)?;
     let mut hash = Sha256::new();
     let mut buf = vec![0; 128 * 1024];
