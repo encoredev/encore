@@ -70,6 +70,8 @@ type Service[S any] struct {
 	BodyLimit int64
 	// Use lists middleware applied outermost-first to every route in this service.
 	Use []Middleware
+	// Intercept wraps unary handlers after decoding and validation, first outermost.
+	Intercept []AnyInterceptor
 	// Routes maps route patterns (such as "GET /users/{id}" or "/users.Create")
 	// to route definitions.
 	Routes Routes[S]
@@ -86,6 +88,7 @@ type Stateless struct {
 	Sensitive bool
 	BodyLimit int64
 	Use       []Middleware
+	Intercept []AnyInterceptor
 	Routes    Routes[NoService]
 	Groups    Groups[NoService]
 }
@@ -99,6 +102,7 @@ type Group[S any] struct {
 	Sensitive bool
 	BodyLimit int64
 	Use       []Middleware
+	Intercept []AnyInterceptor
 	Routes    Routes[S]
 	Groups    Groups[S]
 }
@@ -139,6 +143,8 @@ type Route[S any] struct {
 	BodyLimit int64
 	// Use lists middleware applied to this route after parent group middleware.
 	Use []Middleware
+	// Intercept wraps unary handlers after decoding and validation, first outermost.
+	Intercept []AnyInterceptor
 	// Handle binds the endpoint's typed, raw, or streaming handler function.
 	Handle MethodHandler[S]
 }
@@ -155,6 +161,7 @@ func Sub[P, C any](get func(P) C, g Group[C]) Group[P] {
 		Sensitive: g.Sensitive,
 		BodyLimit: g.BodyLimit,
 		Use:       slices.Clone(g.Use),
+		Intercept: slices.Clone(g.Intercept),
 	}
 	if len(g.Routes) > 0 {
 		out.Routes = make(Routes[P], len(g.Routes))
@@ -172,6 +179,7 @@ func Sub[P, C any](get func(P) C, g Group[C]) Group[P] {
 				Sensitive: r.Sensitive,
 				BodyLimit: r.BodyLimit,
 				Use:       slices.Clone(r.Use),
+				Intercept: slices.Clone(r.Intercept),
 				Handle:    handle,
 			}
 		}
@@ -223,6 +231,7 @@ func (s Service[S]) Bind(impl S) *Server {
 		sensitive: s.Sensitive,
 		bodyLimit: s.BodyLimit,
 		use:       slices.Clone(s.Use),
+		intercept: slices.Clone(s.Intercept),
 	}
 	if err := checkBodyLimitValue(s.BodyLimit); err != nil {
 		panic("api: Bind: " + err.Error())
@@ -259,6 +268,7 @@ type inheritedProps struct {
 	sensitive bool
 	bodyLimit int64
 	use       []Middleware
+	intercept []AnyInterceptor
 }
 
 func collectGroup[S any](
@@ -292,6 +302,7 @@ func collectGroup[S any](
 			sensitive: parent.sensitive || g.Sensitive,
 			bodyLimit: parent.bodyLimit,
 			use:       append(slices.Clone(parent.use), g.Use...),
+			intercept: append(slices.Clone(parent.intercept), g.Intercept...),
 		}
 		if g.Expose != nil {
 			child.expose = normalizeGateways(g.Expose)
@@ -418,6 +429,7 @@ func addRoute[S any](srv *Server, impl S, pattern string, r Route[S], parent inh
 		return fmt.Errorf("route %q (%s): %w", pattern, name, err)
 	}
 	ep.bodyLimit = bodyLimitPtr
+	ep.intercept = append(slices.Clone(parent.intercept), r.Intercept...)
 	srv.endpoints = append(srv.endpoints, ep)
 	return nil
 }

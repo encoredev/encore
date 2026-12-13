@@ -32,14 +32,17 @@ import (
 //
 // Create a server with [Service.Bind] or [Stateless.Bind], and register
 // optional global or predicate-targeted middleware with [Server.Use] and
-// [Server.UseFor] before serving the first request.
+// [Server.UseFor], or endpoint interceptors with [Server.Intercept] and
+// [Server.InterceptFor], before serving the first request.
 type Server struct {
-	mu         sync.Mutex
-	endpoints  []*endpoint
-	middleware []Middleware
-	targeted   []targetedMiddleware
-	built      bool
-	streams    streams
+	mu                   sync.Mutex
+	endpoints            []*endpoint
+	middleware           []Middleware
+	targeted             []targetedMiddleware
+	interceptors         []AnyInterceptor
+	targetedInterceptors []targetedInterceptor
+	built                bool
+	streams              streams
 
 	// routesLoader overrides runtimeRoutes in tests when non-nil.
 	routesLoader func() ([]route, error)
@@ -101,6 +104,40 @@ func (s *Server) UseFor(pred Predicate, mw ...Middleware) {
 	})
 }
 
+type targetedInterceptor struct {
+	pred         Predicate
+	interceptors []AnyInterceptor
+}
+
+// Intercept registers interceptors for all unary endpoints. They run after
+// HTTP middleware and validation, before [Server.InterceptFor] and tree
+// interceptors. Register them before serving the first request.
+func (s *Server) Intercept(interceptors ...AnyInterceptor) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.built {
+		panic("api: Intercept: the server has begun serving: add its interceptors before")
+	}
+	s.interceptors = append(s.interceptors, interceptors...)
+}
+
+// InterceptFor registers interceptors for unary endpoints matching pred.
+// As with [Server.UseFor], pred runs once per endpoint at server build time,
+// against its effective metadata. Register before serving the first request.
+func (s *Server) InterceptFor(pred Predicate, interceptors ...AnyInterceptor) {
+	if pred == nil {
+		panic("api: InterceptFor: predicate is nil")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.built {
+		panic("api: InterceptFor: the server has begun serving: add its interceptors before")
+	}
+	if len(interceptors) > 0 {
+		s.targetedInterceptors = append(s.targetedInterceptors, targetedInterceptor{pred, slices.Clone(interceptors)})
+	}
+}
+
 // EncorePrepare builds the server eagerly before listening, overlaying Encore
 // runtime metadata and logging any startup warnings. Called automatically by
 // [sdk.encore.dev/v2.Run].
@@ -141,6 +178,15 @@ func (s *Server) build() {
 	}
 
 	for _, ep := range s.endpoints {
+		if ep.buildInterceptors != nil {
+			shared := slices.Clone(s.interceptors)
+			for _, ti := range s.targetedInterceptors {
+				if ti.pred(ep.info) {
+					shared = append(shared, ti.interceptors...)
+				}
+			}
+			ep.buildInterceptors(append(shared, ep.intercept...))
+		}
 		var h http.Handler = ep
 		// Tree middleware (Service.Use -> Group.Use -> Route.Use), first outermost.
 		for _, mw := range slices.Backward(ep.use) {

@@ -342,7 +342,7 @@ impl<'a, 'db> WalkCx<'a, 'db> {
             let field_name = ast.str(field.name);
             let val = *value;
             match field_name {
-                "Use" => {
+                "Use" | "Intercept" => {
                     // Runtime middleware expression; ignored by static API extraction.
                 }
                 "Expose" => {
@@ -552,7 +552,7 @@ impl<'a, 'db> WalkCx<'a, 'db> {
                         route_body_limit = true;
                     }
                 }
-                "Use" => {
+                "Use" | "Intercept" => {
                     // Runtime middleware expression; ignored statically.
                 }
                 "Handle" => {
@@ -661,13 +661,21 @@ impl<'a, 'db> WalkCx<'a, 'db> {
             return None;
         };
         let args = ast.list(call.args);
-        if args.len() != 1 {
+        // Unary adapters accept runtime interceptors after the handler.
+        // Only the handler contributes to the endpoint's API.
+        let unary = matches!(adapter, AdapterKind::Typed { .. });
+        if args.is_empty() || (!unary && args.len() != 1) {
             self.error(
                 file,
                 ast,
                 expr,
                 format!(
-                    "`api.{adapter_name}` expects exactly one handler function or method expression"
+                    "`api.{adapter_name}` expects a handler function or method expression{}",
+                    if unary {
+                        " followed by optional interceptors"
+                    } else {
+                        " and no other arguments"
+                    }
                 ),
             );
             return None;
