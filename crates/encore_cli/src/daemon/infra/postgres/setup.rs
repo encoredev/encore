@@ -380,13 +380,12 @@ async fn freeze_in_page_store(
     }
 }
 
-/// Creates `setup.cloud_name` as a clone of the `template` database, sharing
+/// Creates `database` as a clone of the `template` database, sharing
 /// its files where the server can.
 ///
 /// A server with Encore's page store clones with `STRATEGY = SNAPSHOT`: the
-/// clone gets links to the template's frozen files, so it takes the same time
-/// whatever the template's size and on any filesystem, and no space until
-/// written to. Any other server rejects that strategy, and gets the clone by
+/// clone reads the template's frozen files and stores its own writes.
+/// Other servers reject that strategy and get the clone by
 /// copying the template's files (`STRATEGY = FILE_COPY`), as a clone where it
 /// can (`file_copy_method`, Postgres 18). On a filesystem with reflinks that
 /// shares the template's blocks too; on one without it is an in-kernel copy. A
@@ -396,26 +395,25 @@ async fn freeze_in_page_store(
 /// migrating/closing it first. Used to give each test instance its own copy of
 /// a migrated database.
 pub async fn clone_database_from_template(
-    setup: &DatabaseSetup<'_>,
+    client: &Client,
+    database: &str,
     template: &str,
+    roles: Option<&DatabaseRoles>,
     mark: Option<&TestMark>,
 ) -> Result<(), SetupError> {
-    let client = connect(setup, setup.root_database).await?;
     let create_error = |source| SetupError::CreateDatabase {
-        database: setup.cloud_name.to_string(),
+        database: database.to_string(),
         source,
     };
     // A clone is its admin's, as its template is: what is inside it is
     // copied, but not who owns it, nor what its roles hold on it.
-    let owner = setup
-        .roles
-        .as_ref()
+    let owner = roles
         .map(|roles| format!(" OWNER {}", quote_ident(&roles.admin)))
         .unwrap_or_default();
     let snapshot = client
         .batch_execute(&format!(
             "CREATE DATABASE {} TEMPLATE {} STRATEGY = SNAPSHOT{owner}",
-            quote_ident(setup.cloud_name),
+            quote_ident(database),
             quote_ident(template),
         ))
         .await;
@@ -434,7 +432,7 @@ pub async fn clone_database_from_template(
             client
                 .batch_execute(&format!(
                     "CREATE DATABASE {} TEMPLATE {} STRATEGY = FILE_COPY{owner}",
-                    quote_ident(setup.cloud_name),
+                    quote_ident(database),
                     quote_ident(template),
                 ))
                 .await
@@ -442,21 +440,21 @@ pub async fn clone_database_from_template(
         }
         Err(err) => return Err(create_error(err)),
     }
-    if let Some(roles) = &setup.roles {
+    if let Some(roles) = roles {
         client
-            .batch_execute(&roles::database_statements(setup.cloud_name, roles))
+            .batch_execute(&roles::database_statements(database, roles))
             .await
             .map_err(|source| SetupError::Roles {
-                database: setup.cloud_name.to_string(),
+                database: database.to_string(),
                 source,
             })?;
     }
     match mark {
         Some(mark) => client
-            .batch_execute(&mark_statement(setup.cloud_name, mark))
+            .batch_execute(&mark_statement(database, mark))
             .await
             .map_err(|source| SetupError::Query {
-                database: setup.cloud_name.to_string(),
+                database: database.to_string(),
                 source,
             }),
         None => Ok(()),
@@ -637,14 +635,19 @@ pub async fn freeze_database(setup: &DatabaseSetup<'_>) -> Result<(), SetupError
 /// down a test instance's cloned database when the instance is released.
 pub async fn drop_database_force(setup: &DatabaseSetup<'_>) -> Result<(), SetupError> {
     let client = connect(setup, setup.root_database).await?;
+    drop_database_on(&client, setup.cloud_name).await
+}
+
+/// Drops a database on an already connected maintenance session.
+pub(crate) async fn drop_database_on(client: &Client, database: &str) -> Result<(), SetupError> {
     client
         .batch_execute(&format!(
             "DROP DATABASE IF EXISTS {} WITH (FORCE)",
-            quote_ident(setup.cloud_name),
+            quote_ident(database),
         ))
         .await
         .map_err(|source| SetupError::DropDatabase {
-            database: setup.cloud_name.to_string(),
+            database: database.to_string(),
             source,
         })
 }
@@ -1337,6 +1340,11 @@ impl QueryResult {
 /// Returns `singular` when `n == 1`, otherwise `plural`.
 fn plural<'a>(n: u64, singular: &'a str, plural: &'a str) -> &'a str {
     if n == 1 { singular } else { plural }
+}
+
+/// Connects to the maintenance database, never to the template or a clone.
+pub(crate) async fn connect_maintenance(setup: &DatabaseSetup<'_>) -> Result<Client, SetupError> {
+    connect(setup, setup.root_database).await
 }
 
 /// Opens a superuser connection to `database` on the cluster, driving the

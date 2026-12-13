@@ -89,8 +89,9 @@ use super::infra::postgres::claims::{AccessClaim, AccessClaims};
 use super::infra::postgres::roles::{self, AppAccess, DatabaseRoles, role_password};
 use super::infra::postgres::setup::ensure_app_roles;
 use super::infra::postgres::setup::{
-    DatabaseSetup, TestMark, clone_database_from_template, create_template_database,
-    drop_database_force, freeze_database, mark_databases, marked_databases, migrations_hash,
+    DatabaseSetup, TestMark, clone_database_from_template, connect_maintenance,
+    create_template_database, drop_database_force, drop_database_on, freeze_database,
+    mark_databases, marked_databases, migrations_hash,
 };
 use super::infra::postgres::{
     ClusterId, ConnConfig, CreateParams, MAX_DB_IDENT, base32_u64, cloud_database_name, shorten,
@@ -445,12 +446,18 @@ fn destroy_when_idle(
     });
 }
 
-/// How many spare clones of a database a run keeps ready when a clone shares
-/// its template's blocks: it costs neither time nor space to have them waiting.
-const WARM_CLONES_REFLINK: usize = 8;
+/// Even a clone that shares its template's blocks costs a database creation
+/// and a checkpoint on drop. Keep enough to overlap provisioning with use.
+const WARM_CLONES_REFLINK: usize = 2;
 
 /// How many when a clone is a copy of the template, in time and in space.
-const WARM_CLONES_COPY: usize = 2;
+const WARM_CLONES_COPY: usize = 1;
+
+/// Bound the number of connections a stream can use for background drops.
+const MAX_PENDING_DROPS: usize = 2;
+
+/// Keep idle maintenance sessions bounded even for highly parallel runs.
+const MAX_IDLE_MAINTENANCE: usize = 8;
 
 /// The spare clones of one template — a database's migrated one, or one a
 /// fixture saved — ready to hand to a test.
@@ -596,6 +603,9 @@ pub(crate) struct TestRun {
     objects_base: PathBuf,
     /// Pools of spare clones (template's physical name -> pool).
     pools: Mutex<HashMap<String, Arc<ClonePool>>>,
+    /// Idle superuser connections to this run's maintenance database.
+    /// Each operation takes one exclusively, across all of its statements.
+    maintenance: Mutex<Vec<tokio_postgres::Client>>,
     /// Numbers the run's clones.
     next_clone: AtomicU64,
     /// The run's fixtures, by name.
@@ -943,6 +953,38 @@ impl TestRun {
         pool
     }
 
+    /// Reuse the maintenance sessions (and their page store indexes) across
+    /// tests. Never pool connections from a test or across cluster lifetimes.
+    async fn maintenance_client(
+        &self,
+        conn: &ConnConfig,
+    ) -> Result<tokio_postgres::Client, ProvisionError> {
+        if let Some(client) = self
+            .maintenance
+            .lock()
+            .await
+            .pop()
+            .filter(|c| !c.is_closed())
+        {
+            return Ok(client);
+        }
+        Ok(connect_maintenance(&Self::setup(conn, "", None)).await?)
+    }
+
+    async fn recycle_client(&self, client: tokio_postgres::Client) {
+        let mut idle = self.maintenance.lock().await;
+        if idle.len() < MAX_IDLE_MAINTENANCE {
+            idle.push(client);
+        }
+    }
+
+    async fn drop_clone(&self, conn: &ConnConfig, database: &str) -> Result<(), ProvisionError> {
+        let client = self.maintenance_client(conn).await?;
+        drop_database_on(&client, database).await?;
+        self.recycle_client(client).await;
+        Ok(())
+    }
+
     /// Clones `pool`'s template into a new physical database, returning its name.
     async fn create_clone(
         &self,
@@ -956,15 +998,16 @@ impl TestRun {
         let mark = TestMark::Run {
             owner: self.owner.clone(),
         };
+        let client = self.maintenance_client(conn).await?;
         clone_database_from_template(
-            &DatabaseSetup {
-                roles: pool.roles.clone(),
-                ..Self::setup(conn, &clone, None)
-            },
+            &client,
+            &clone,
             &pool.template,
+            pool.roles.as_ref(),
             self.keeps_cluster().then_some(&mark),
         )
         .await?;
+        self.recycle_client(client).await;
         self.created_dbs.lock().await.push(clone.clone());
         Ok(clone)
     }
@@ -1446,16 +1489,16 @@ impl TestRun {
         Ok((delta, clone))
     }
 
-    /// Drops a per-instance cloned database (best-effort), forgetting it.
+    /// Forget a clone only after a successful drop so teardown can retry.
     async fn drop_sql_clone(&self, clone: &str) {
         let conn = match self.conn.get() {
             Some(conn) => conn.clone(),
             None => return,
         };
-        let setup = Self::setup(&conn, clone, None);
         tracing::info!(database = clone, "test db: dropping instance database");
-        if let Err(e) = drop_database_force(&setup).await {
+        if let Err(e) = self.drop_clone(&conn, clone).await {
             tracing::warn!(database = clone, error = %e, "failed to drop test database");
+            return;
         }
         self.created_dbs.lock().await.retain(|d| d != clone);
     }
@@ -2076,11 +2119,12 @@ impl TestRun {
             let dbs = std::mem::take(&mut *self.created_dbs.lock().await);
             tracing::debug!(count = dbs.len(), "test run: dropping the run's databases");
             for db in dbs {
-                if let Err(e) = drop_database_force(&Self::setup(&conn, &db, None)).await {
+                if let Err(e) = self.drop_clone(&conn, &db).await {
                     tracing::warn!(database = db, error = %e, "failed to drop test database");
                 }
             }
         }
+        self.maintenance.lock().await.clear();
         self.leave_cluster(shutdown);
         // Its ClickHouse instances go too, and its hold on the server.
         let using = std::mem::take(&mut *self.clickhouse.lock().await);
@@ -2293,7 +2337,11 @@ impl StreamState {
 
     /// Releases a single instance (e.g. at the end of a test), tearing down its
     /// per-instance resources.
-    async fn release_instance(&self, req: &pb::ReleaseInstanceRequest) {
+    async fn release_instance(
+        &self,
+        req: &pb::ReleaseInstanceRequest,
+        drops: &mut tokio::task::JoinSet<()>,
+    ) {
         let instance_id = req.instance_id.as_str();
         let key = (
             req.kind,
@@ -2320,7 +2368,18 @@ impl StreamState {
                 instance = instance_id,
                 "test orchestration: releasing resource instance"
             );
-            rec.release(&self.run).await;
+            // The mapping is gone and the physical name is never reused.
+            // Let the next request take a ready clone during DROP DATABASE.
+            // Other resources may reuse names and must be released in order.
+            if rec.sql_clone.is_some() {
+                if drops.len() >= MAX_PENDING_DROPS {
+                    drops.join_next().await;
+                }
+                let run = self.run.clone();
+                drops.spawn(async move { rec.release(&run).await });
+            } else {
+                rec.release(&self.run).await;
+            }
         }
     }
 
@@ -2550,6 +2609,7 @@ pub(crate) fn build_test_run(
         manifests: OnceCell::new(),
         objects_base,
         pools: Mutex::new(HashMap::new()),
+        maintenance: Mutex::new(Vec::new()),
         next_clone: AtomicU64::new(0),
         fixtures: Mutex::new(HashMap::new()),
         reflink: OnceCell::new(),
@@ -2620,7 +2680,8 @@ async fn settle(
 /// Each `CreateInstance` is answered by a task of its own. Everything else is
 /// handled in the order it arrives, and a request about an instance that is
 /// still being provisioned — to release it, to save it as a fixture, or to
-/// create it a second time — first waits for it.
+/// create it a second time — first waits for it. Released SQL clones are
+/// detached in order, then dropped concurrently before the stream ends.
 pub(crate) async fn drive_stream(
     params: StreamParams,
     mut inbound: tonic::Streaming<pb::TestOrchestrationRequest>,
@@ -2649,6 +2710,7 @@ pub(crate) async fn drive_stream(
     // answered: waiting for one that has is harmless.
     let mut creates: tokio::task::JoinSet<InstanceKey> = tokio::task::JoinSet::new();
     let mut creating: HashSet<InstanceKey> = HashSet::new();
+    let mut drops = tokio::task::JoinSet::new();
 
     loop {
         tokio::select! {
@@ -2706,7 +2768,7 @@ pub(crate) async fn drive_stream(
                         if being_created {
                             settle(&mut creates, &mut creating).await;
                         }
-                        state.release_instance(&release).await;
+                        state.release_instance(&release, &mut drops).await;
                     }
                     Some(pb::test_orchestration_request::Msg::AcquireFixture(acquire)) => {
                         use pb::fixture_status::State;
@@ -2783,6 +2845,8 @@ pub(crate) async fn drive_stream(
         }
     }
     state.teardown_instances().await;
+    // Keep our lease until no drop can race the run's final cleanup.
+    while drops.join_next().await.is_some() {}
     if let Some(run) = registry.release(&key).await {
         tracing::info!(
             fingerprint = base32_u64(key.1),
@@ -2795,6 +2859,87 @@ pub(crate) async fn drive_stream(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn sql_releases_detach_before_drop_and_reuse_maintenance_sessions() {
+        use crate::daemon::infra::postgres::{Driver, NativeDriver};
+
+        let Some(install) = encore_lib::toolchain::postgres_path()
+            .ok()
+            .filter(|root| root.join("bin").join("postgres").is_file())
+        else {
+            eprintln!("skipping SQL release test: set ENCORE_POSTGRES_ROOT");
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let root = encore_lib::paths::canonicalize(tmp.path()).unwrap();
+        std::fs::write(root.join("encore.app.json"), "{}").unwrap();
+        let run = build_test_run(&root, 42).unwrap();
+        let driver = NativeDriver::with_dirs(Ok(install), root.join("run"), root.join("cache"));
+        let conn = driver
+            .create_cluster(&CreateParams::new(run.cluster_id.clone()))
+            .await
+            .unwrap()
+            .config
+            .unwrap();
+        run.conn.set(conn.clone()).unwrap();
+        let state = StreamState {
+            id: next_stream(),
+            run: run.clone(),
+            key: (root, 42),
+            meta: Arc::new(AppProto::default()),
+            env: EnvDesc::test("app", "app"),
+            deploy_id: "d".into(),
+            instances: Default::default(),
+        };
+        let req = pb::ReleaseInstanceRequest {
+            kind: pb::ResourceKind::SqlDatabase as i32,
+            encore_name: "main".into(),
+            instance_id: "i".into(),
+        };
+        let client = run.maintenance_client(&conn).await.unwrap();
+        let mut drops = tokio::task::JoinSet::new();
+        for i in 0..=MAX_PENDING_DROPS {
+            let db = format!("clone_{i}");
+            client
+                .batch_execute(&format!("CREATE DATABASE {db}"))
+                .await
+                .unwrap();
+            run.created_dbs.lock().await.push(db.clone());
+            state.instances().insert(
+                (req.kind, "main".into(), String::new(), "i".into()),
+                InstanceRecord {
+                    delta: RuntimeConfig::default(),
+                    sql_clone: Some(db),
+                    objects: None,
+                    cache_namespace: None,
+                    clickhouse_db: None,
+                },
+            );
+            state.release_instance(&req, &mut drops).await;
+            assert!(state.instances().is_empty());
+            assert_eq!(drops.len(), (i + 1).min(MAX_PENDING_DROPS));
+        }
+        while let Some(done) = drops.join_next().await {
+            done.unwrap();
+        }
+        drop(client);
+        assert!(run.created_dbs.lock().await.is_empty());
+        let idle = run.maintenance.lock().await.len();
+        assert!((1..=MAX_PENDING_DROPS).contains(&idle));
+        let reused = run.maintenance_client(&conn).await.unwrap();
+        assert_eq!(run.maintenance.lock().await.len(), idle - 1);
+        assert!(
+            reused
+                .query("SELECT FROM pg_database WHERE datname LIKE 'clone_%'", &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        drop(reused);
+        run.maintenance.lock().await.clear();
+        driver.destroy_cluster(&run.cluster_id).await.unwrap();
+    }
 
     /// The ClickHouse binaries to run the ClickHouse test-mode tests on, each
     /// with whether it clones: stock ClickHouse (`ENCORE_CLICKHOUSE_BIN`),
