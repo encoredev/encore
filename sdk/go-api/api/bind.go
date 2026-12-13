@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 
 	"framework.encore.dev/v2/errs"
@@ -40,13 +41,15 @@ type routeConfig struct {
 
 // endpoint is a route compiled and bound to its handler closure.
 type endpoint struct {
-	info      EndpointInfo
-	handlerID string
-	use       []Middleware
-	serve     func(ep *endpoint, w http.ResponseWriter, r *http.Request)
-	req       *request
-	streams   *streams
-	stream    *streamBinding
+	info              EndpointInfo
+	handlerID         string
+	use               []Middleware
+	serve             func(ep *endpoint, w http.ResponseWriter, r *http.Request)
+	intercept         []AnyInterceptor
+	buildInterceptors func([]AnyInterceptor) // set only on unary endpoints, called once by Server.build
+	req               *request
+	streams           *streams
+	stream            *streamBinding
 	// bodyLimit is the most bytes a request's body may hold; nil for no
 	// limit.
 	bodyLimit *uint64
@@ -171,8 +174,7 @@ func checkStructType(t reflect.Type, kind string) error {
 	return nil
 }
 
-func compileRequest[Req any](cfg routeConfig) (*request, error) {
-	t := reflect.TypeFor[Req]()
+func compileRequest(cfg routeConfig, t reflect.Type) (*request, error) {
 	if err := checkStructType(t, "request"); err != nil {
 		return nil, err
 	}
@@ -186,8 +188,7 @@ func compileRequest[Req any](cfg routeConfig) (*request, error) {
 	return req, nil
 }
 
-func compileResponse[Resp any]() (*response, error) {
-	t := reflect.TypeFor[Resp]()
+func compileResponse(t reflect.Type) (*response, error) {
 	if err := checkStructType(t, "response"); err != nil {
 		return nil, err
 	}
@@ -212,151 +213,101 @@ func (a adapterFunc[S]) meta() handlerMeta { return a.m }
 // --- Typed stateful adapters ---
 
 // Handler adapts a method expression func(S, context.Context, *Req) (*Resp, error).
-func Handler[S, Req, Resp any](fn func(S, context.Context, *Req) (*Resp, error)) MethodHandler[S] {
+// Optional typed interceptors run innermost, in the order given.
+func Handler[S, Req, Resp any](fn func(S, context.Context, *Req) (*Resp, error), interceptors ...Interceptor[*Req, *Resp]) MethodHandler[S] {
 	if fn == nil {
 		panic("api: Handler: nil function")
 	}
-	return makeHandler(funcName(fn), funcHandlerID(fn), fn)
-}
-
-func makeHandler[S, Req, Resp any](name, handlerID string, fn func(S, context.Context, *Req) (*Resp, error)) MethodHandler[S] {
-	return adapterFunc[S]{
-		m: handlerMeta{defaultName: name, handlerID: handlerID, hasReq: true},
-		make: func(impl S, cfg routeConfig) (*endpoint, error) {
-			reqCodec, err := compileRequest[Req](cfg)
-			if err != nil {
-				return nil, err
-			}
-			respCodec, err := compileResponse[Resp]()
-			if err != nil {
-				return nil, err
-			}
-			return &endpoint{
-				info:      cfg.info,
-				handlerID: cfg.handlerID,
-				use:       cfg.use,
-				req:       reqCodec,
-				streams:   cfg.streams,
-				serve: func(ep *endpoint, w http.ResponseWriter, r *http.Request) {
-					v, err := reqCodec.decode(r)
-					if err != nil {
-						ep.fail(w, r, err)
-						return
-					}
-					resp, err := fn(impl, r.Context(), v.Interface().(*Req))
-					if err != nil {
-						ep.fail(w, r, err)
-						return
-					}
-					if err := respCodec.write(w, reflect.ValueOf(resp)); err != nil {
-						ep.fail(w, r, err)
-					}
-				},
-			}, nil
-		},
-	}
+	return makeUnary(funcName(fn), funcHandlerID(fn), fn, interceptors)
 }
 
 // NoReq adapts a method expression func(S, context.Context) (*Resp, error).
-func NoReq[S, Resp any](fn func(S, context.Context) (*Resp, error)) MethodHandler[S] {
+func NoReq[S, Resp any](fn func(S, context.Context) (*Resp, error), interceptors ...Interceptor[NoPayload, *Resp]) MethodHandler[S] {
 	if fn == nil {
 		panic("api: NoReq: nil function")
 	}
-	return makeNoReq(funcName(fn), funcHandlerID(fn), fn)
-}
-
-func makeNoReq[S, Resp any](name, handlerID string, fn func(S, context.Context) (*Resp, error)) MethodHandler[S] {
-	return adapterFunc[S]{
-		m: handlerMeta{defaultName: name, handlerID: handlerID},
-		make: func(impl S, cfg routeConfig) (*endpoint, error) {
-			respCodec, err := compileResponse[Resp]()
-			if err != nil {
-				return nil, err
-			}
-			return &endpoint{
-				info:      cfg.info,
-				handlerID: cfg.handlerID,
-				use:       cfg.use,
-				streams:   cfg.streams,
-				serve: func(ep *endpoint, w http.ResponseWriter, r *http.Request) {
-					resp, err := fn(impl, r.Context())
-					if err != nil {
-						ep.fail(w, r, err)
-						return
-					}
-					if err := respCodec.write(w, reflect.ValueOf(resp)); err != nil {
-						ep.fail(w, r, err)
-					}
-				},
-			}, nil
-		},
-	}
+	return makeUnary(funcName(fn), funcHandlerID(fn), func(s S, ctx context.Context, _ NoPayload) (*Resp, error) {
+		return fn(s, ctx)
+	}, interceptors)
 }
 
 // NoResp adapts a method expression func(S, context.Context, *Req) error.
-func NoResp[S, Req any](fn func(S, context.Context, *Req) error) MethodHandler[S] {
+func NoResp[S, Req any](fn func(S, context.Context, *Req) error, interceptors ...Interceptor[*Req, NoPayload]) MethodHandler[S] {
 	if fn == nil {
 		panic("api: NoResp: nil function")
 	}
-	return makeNoResp(funcName(fn), funcHandlerID(fn), fn)
+	return makeUnary(funcName(fn), funcHandlerID(fn), func(s S, ctx context.Context, p *Req) (NoPayload, error) {
+		return NoPayload{}, fn(s, ctx, p)
+	}, interceptors)
 }
 
-func makeNoResp[S, Req any](name, handlerID string, fn func(S, context.Context, *Req) error) MethodHandler[S] {
+// Void adapts a method expression func(S, context.Context) error.
+func Void[S any](fn func(S, context.Context) error, interceptors ...Interceptor[NoPayload, NoPayload]) MethodHandler[S] {
+	if fn == nil {
+		panic("api: Void: nil function")
+	}
+	return makeUnary(funcName(fn), funcHandlerID(fn), func(s S, ctx context.Context, _ NoPayload) (NoPayload, error) {
+		return NoPayload{}, fn(s, ctx)
+	}, interceptors)
+}
+
+// All unary adapters use pointer types for payloads and NoPayload for absent
+// ones. Preserve the original function's identity even when adapting its shape.
+func makeUnary[S, In any, Out comparable](name, handlerID string, fn func(S, context.Context, In) (Out, error), typed []Interceptor[In, Out]) MethodHandler[S] {
+	hasReq := reflect.TypeFor[In]() != reflect.TypeFor[NoPayload]()
+	hasResp := reflect.TypeFor[Out]() != reflect.TypeFor[NoPayload]()
+	typed = slices.Clone(typed)
 	return adapterFunc[S]{
-		m: handlerMeta{defaultName: name, handlerID: handlerID, hasReq: true},
+		m: handlerMeta{defaultName: name, handlerID: handlerID, hasReq: hasReq},
 		make: func(impl S, cfg routeConfig) (*endpoint, error) {
-			reqCodec, err := compileRequest[Req](cfg)
-			if err != nil {
-				return nil, err
+			ep := &endpoint{info: cfg.info, handlerID: cfg.handlerID, use: cfg.use}
+			var respCodec *response
+			var err error
+			if hasReq {
+				ep.req, err = compileRequest(cfg, reflect.TypeFor[In]().Elem())
+				if err != nil {
+					return nil, err
+				}
 			}
-			return &endpoint{
-				info:      cfg.info,
-				handlerID: cfg.handlerID,
-				use:       cfg.use,
-				req:       reqCodec,
-				streams:   cfg.streams,
-				serve: func(ep *endpoint, w http.ResponseWriter, r *http.Request) {
-					v, err := reqCodec.decode(r)
+			if hasResp {
+				respCodec, err = compileResponse(reflect.TypeFor[Out]().Elem())
+				if err != nil {
+					return nil, err
+				}
+			}
+
+			var invoke Next[In, Out]
+			ep.buildInterceptors = func(shared []AnyInterceptor) {
+				if len(shared) == 0 && len(typed) == 0 {
+					return
+				}
+				invoke = chain(func(req Request[In]) Response[Out] {
+					out, err := fn(impl, req.Context(), req.Payload)
+					return Response[Out]{Payload: out, Err: err}
+				}, typed)
+				if len(shared) > 0 {
+					invoke = wrapShared(invoke, shared, hasReq, hasResp)
+				}
+			}
+			ep.serve = func(ep *endpoint, w http.ResponseWriter, r *http.Request) {
+				var in In
+				if ep.req != nil {
+					v, err := ep.req.decode(r)
 					if err != nil {
 						ep.fail(w, r, err)
 						return
 					}
-					if err := fn(impl, r.Context(), v.Interface().(*Req)); err != nil {
-						ep.fail(w, r, err)
-						return
-					}
-					w.WriteHeader(http.StatusOK)
-				},
-			}, nil
-		},
-	}
-}
-
-// Void adapts a method expression func(S, context.Context) error.
-func Void[S any](fn func(S, context.Context) error) MethodHandler[S] {
-	if fn == nil {
-		panic("api: Void: nil function")
-	}
-	return makeVoid(funcName(fn), funcHandlerID(fn), fn)
-}
-
-func makeVoid[S any](name, handlerID string, fn func(S, context.Context) error) MethodHandler[S] {
-	return adapterFunc[S]{
-		m: handlerMeta{defaultName: name, handlerID: handlerID},
-		make: func(impl S, cfg routeConfig) (*endpoint, error) {
-			return &endpoint{
-				info:      cfg.info,
-				handlerID: cfg.handlerID,
-				use:       cfg.use,
-				streams:   cfg.streams,
-				serve: func(ep *endpoint, w http.ResponseWriter, r *http.Request) {
-					if err := fn(impl, r.Context()); err != nil {
-						ep.fail(w, r, err)
-						return
-					}
-					w.WriteHeader(http.StatusOK)
-				},
-			}, nil
+					in = v.Interface().(In)
+				}
+				var resp Response[Out]
+				if invoke == nil {
+					resp.Payload, resp.Err = fn(impl, r.Context(), in)
+				} else {
+					resp = invoke(Request[In]{HTTP: r, Payload: in})
+				}
+				resp.write(ep, respCodec, w, r)
+			}
+			return ep, nil
 		},
 	}
 }
@@ -452,7 +403,7 @@ func makeStreamInReq[S, Req, In any](name, handlerID string, fn func(S, context.
 	return adapterFunc[S]{
 		m: handlerMeta{defaultName: name, handlerID: handlerID, hasReq: true, stream: true},
 		make: func(impl S, cfg routeConfig) (*endpoint, error) {
-			reqCodec, err := compileRequest[Req](cfg)
+			reqCodec, err := compileRequest(cfg, reflect.TypeFor[Req]())
 			if err != nil {
 				return nil, err
 			}
@@ -499,7 +450,7 @@ func makeStreamInReqResp[S, Req, In, Resp any](name, handlerID string, fn func(S
 	return adapterFunc[S]{
 		m: handlerMeta{defaultName: name, handlerID: handlerID, hasReq: true, stream: true},
 		make: func(impl S, cfg routeConfig) (*endpoint, error) {
-			reqCodec, err := compileRequest[Req](cfg)
+			reqCodec, err := compileRequest(cfg, reflect.TypeFor[Req]())
 			if err != nil {
 				return nil, err
 			}
@@ -546,7 +497,7 @@ func makeStreamOutReq[S, Req, Out any](name, handlerID string, fn func(S, contex
 	return adapterFunc[S]{
 		m: handlerMeta{defaultName: name, handlerID: handlerID, hasReq: true, stream: true},
 		make: func(impl S, cfg routeConfig) (*endpoint, error) {
-			reqCodec, err := compileRequest[Req](cfg)
+			reqCodec, err := compileRequest(cfg, reflect.TypeFor[Req]())
 			if err != nil {
 				return nil, err
 			}
@@ -592,7 +543,7 @@ func makeStreamInOutReq[S, Req, In, Out any](name, handlerID string, fn func(S, 
 	return adapterFunc[S]{
 		m: handlerMeta{defaultName: name, handlerID: handlerID, hasReq: true, stream: true},
 		make: func(impl S, cfg routeConfig) (*endpoint, error) {
-			reqCodec, err := compileRequest[Req](cfg)
+			reqCodec, err := compileRequest(cfg, reflect.TypeFor[Req]())
 			if err != nil {
 				return nil, err
 			}
@@ -608,43 +559,43 @@ func makeStreamInOutReq[S, Req, In, Out any](name, handlerID string, fn func(S, 
 // --- Stateless function adapters (for api.Stateless / api.StatelessGroup) ---
 
 // Func adapts a stateless function func(context.Context, *Req) (*Resp, error).
-func Func[Req, Resp any](fn func(context.Context, *Req) (*Resp, error)) MethodHandler[NoService] {
+func Func[Req, Resp any](fn func(context.Context, *Req) (*Resp, error), interceptors ...Interceptor[*Req, *Resp]) MethodHandler[NoService] {
 	if fn == nil {
 		panic("api: Func: nil function")
 	}
-	return makeHandler(funcName(fn), funcHandlerID(fn), func(_ NoService, ctx context.Context, req *Req) (*Resp, error) {
+	return makeUnary(funcName(fn), funcHandlerID(fn), func(_ NoService, ctx context.Context, req *Req) (*Resp, error) {
 		return fn(ctx, req)
-	})
+	}, interceptors)
 }
 
 // FuncNoReq adapts a stateless function func(context.Context) (*Resp, error).
-func FuncNoReq[Resp any](fn func(context.Context) (*Resp, error)) MethodHandler[NoService] {
+func FuncNoReq[Resp any](fn func(context.Context) (*Resp, error), interceptors ...Interceptor[NoPayload, *Resp]) MethodHandler[NoService] {
 	if fn == nil {
 		panic("api: FuncNoReq: nil function")
 	}
-	return makeNoReq(funcName(fn), funcHandlerID(fn), func(_ NoService, ctx context.Context) (*Resp, error) {
+	return makeUnary(funcName(fn), funcHandlerID(fn), func(_ NoService, ctx context.Context, _ NoPayload) (*Resp, error) {
 		return fn(ctx)
-	})
+	}, interceptors)
 }
 
 // FuncNoResp adapts a stateless function func(context.Context, *Req) error.
-func FuncNoResp[Req any](fn func(context.Context, *Req) error) MethodHandler[NoService] {
+func FuncNoResp[Req any](fn func(context.Context, *Req) error, interceptors ...Interceptor[*Req, NoPayload]) MethodHandler[NoService] {
 	if fn == nil {
 		panic("api: FuncNoResp: nil function")
 	}
-	return makeNoResp(funcName(fn), funcHandlerID(fn), func(_ NoService, ctx context.Context, req *Req) error {
-		return fn(ctx, req)
-	})
+	return makeUnary(funcName(fn), funcHandlerID(fn), func(_ NoService, ctx context.Context, req *Req) (NoPayload, error) {
+		return NoPayload{}, fn(ctx, req)
+	}, interceptors)
 }
 
 // FuncVoid adapts a stateless function func(context.Context) error.
-func FuncVoid(fn func(context.Context) error) MethodHandler[NoService] {
+func FuncVoid(fn func(context.Context) error, interceptors ...Interceptor[NoPayload, NoPayload]) MethodHandler[NoService] {
 	if fn == nil {
 		panic("api: FuncVoid: nil function")
 	}
-	return makeVoid(funcName(fn), funcHandlerID(fn), func(_ NoService, ctx context.Context) error {
-		return fn(ctx)
-	})
+	return makeUnary(funcName(fn), funcHandlerID(fn), func(_ NoService, ctx context.Context, _ NoPayload) (NoPayload, error) {
+		return NoPayload{}, fn(ctx)
+	}, interceptors)
 }
 
 // FuncRaw adapts a stateless raw HTTP handler func(http.ResponseWriter, *http.Request).

@@ -227,6 +227,30 @@
 // matched [EndpointInfo]. [MiddlewareFunc] adapts an error-returning middleware
 // function so returned errors are encoded with [errs.HTTPError].
 //
+// # Endpoint interceptors
+//
+// Interceptors wrap unary handlers inside all HTTP middleware. They see the
+// decoded, validated request and the handler's response or error before the
+// framework encodes it. Raw and streaming endpoints, unmatched requests, and
+// requests that fail decoding or validation skip interceptors.
+//
+// Use [Server.Intercept] or [Server.InterceptFor] for shared interceptors.
+// They run first, followed by the Intercept lists on the service, enclosing
+// groups, and route, then the typed interceptors passed to the handler adapter.
+// The first in each list runs outermost. Each interceptor may call next once
+// or return a [Response] directly to skip the rest of the chain.
+//
+// For compile-time checking, pass interceptors after the handler, as in
+// api.Handler((*Service).Get, localize). The handler signature stays the same.
+// See [Interceptor] for an example combining both registration styles.
+//
+// A missing request or response uses [NoPayload] in typed interceptors and
+// nil in shared interceptors. [Request.HTTP] gives read-only access to the
+// HTTP request. Pass a derived context with [Request.WithContext]. A non-nil
+// [Response.Err] takes precedence over the payload. [Response.HTTPStatus]
+// overrides the status from a response field or error code when nonzero.
+// Headers added with [Response.Header] are sent with successes and errors.
+//
 // # Tracing
 //
 // When running under Encore (or with [sdk.encore.dev/v2.Run]), the server

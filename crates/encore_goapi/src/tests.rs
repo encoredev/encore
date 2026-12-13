@@ -62,11 +62,13 @@ func (s *Service) Webhook(w http.ResponseWriter, r *http.Request) {}
 
 var API = api.Service[*Service]{
 	Use: []api.Middleware{logging},
+	Intercept: []api.AnyInterceptor{audit},
 	Routes: api.Routes[*Service]{
 		"GET /users/{id}": {
 			Expose: []string{"api"},
 			Tags:   api.Tags{"access": "public", "tier": "edge"},
-			Handle: api.Handler((*Service).Get),
+			Intercept: []api.AnyInterceptor{cache},
+			Handle: api.Handler((*Service).Get, redact, enrich),
 		},
 		"POST /webhooks/{provider}": {
 			Expose: []string{"api"},
@@ -75,12 +77,13 @@ var API = api.Service[*Service]{
 	},
 	Groups: api.Groups[*Service]{
 		"/admin": {
+			Intercept: []api.AnyInterceptor{authorize},
 			Expose: []string{"admin"},
 			Tags:   api.Tags{"access": "admin", "tier": "internal"},
 			Routes: api.Routes[*Service]{
 				"DELETE /users/{id}": {
 					Tags:   api.Tags{"tier": "destructive"},
-					Handle: api.NoResp((*Service).Delete),
+					Handle: api.NoResp((*Service).Delete, check),
 				},
 			},
 		},
@@ -343,7 +346,7 @@ func Health(ctx context.Context) (*HealthResp, error) { return nil, nil }
 
 var API = api.Stateless{
 	Routes: {
-		"GET /health": {Expose: {"api"}, Handle: api.FuncNoReq(Health)},
+		"GET /health": {Expose: {"api"}, Handle: api.FuncNoReq(Health, cache)},
 	},
 }
 "#;
@@ -351,6 +354,30 @@ var API = api.Stateless{
     assert_eq!(sapi.endpoints.len(), 1);
     assert_eq!(sapi.endpoints[0].name, "Health");
     assert_eq!(sapi.endpoints[0].handler.qualified(), "main.Health");
+}
+
+#[test]
+fn rejects_missing_handlers_and_interceptors_on_raw_and_stream_adapters() {
+    for call in [
+        "api.Func()",
+        "api.FuncRaw(H, extra)",
+        "api.FuncStreamOut(H, extra)",
+    ] {
+        let src = format!(
+            r#"package users
+import "framework.encore.dev/v2/api"
+var API = api.Stateless{{Routes: {{"/test": {{Handle: {call}}}}}}}
+"#
+        );
+        let a = run(&[("users/users.go", &src)], "users", "users");
+        assert!(
+            a.diagnostics
+                .iter()
+                .any(|d| d.message.contains("expects a handler")),
+            "{call}: {:#?}",
+            a.diagnostics
+        );
+    }
 }
 
 #[test]

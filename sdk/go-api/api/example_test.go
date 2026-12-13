@@ -2,9 +2,11 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"time"
 
 	"framework.encore.dev/v2/api"
@@ -114,4 +116,33 @@ func ExampleServer_mount() {
 	if err := encore.Run(mux); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// Set a default locale for Get and add a header to every exposed unary endpoint.
+func ExampleInterceptor() {
+	localize := func(req api.Request[*GetParams], next api.Next[*GetParams, *UserResponse]) api.Response[*UserResponse] {
+		if req.Payload.Locale == "" {
+			req.Payload.Locale = "sv"
+		}
+		return next(req)
+	}
+	srv := api.Service[*Users]{
+		Routes: api.Routes[*Users]{
+			"GET /users/{id}": {
+				Expose: []string{"api"},
+				Handle: api.Handler((*Users).Get, localize),
+			},
+		},
+	}.Bind(&Users{users: map[int64]*User{1: {ID: 1, Name: "Anna"}}})
+
+	srv.InterceptFor(api.Exposed(), func(req api.AnyRequest, next api.AnyNext) api.AnyResponse {
+		resp := next(req)
+		resp.Header().Set("X-Served-By", req.Endpoint().Name)
+		return resp
+	})
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest("GET", "/users/1", nil))
+	fmt.Println(w.Result().Header.Get("X-Served-By"), w.Result().Header.Get("X-Greeting"))
+	// Output: Get hej
 }

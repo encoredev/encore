@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strings"
 
 	"framework.encore.dev/v2/errs"
 )
@@ -226,18 +227,60 @@ func newResponse(t reflect.Type) (*response, error) {
 	return resp, nil
 }
 
+// write commits the final result only after the whole chain has returned.
+func (resp Response[T]) write(ep *endpoint, codec *response, w http.ResponseWriter, r *http.Request) {
+	status := resp.HTTPStatus
+	if status != 0 && (status < 100 || status > 999) {
+		ep.fail(w, r, fmt.Errorf("api: interceptor returned invalid HTTP status %d", status))
+		return
+	}
+	for name := range resp.header {
+		if strings.HasPrefix(strings.ToLower(name), "x-encore-") {
+			ep.fail(w, r, fmt.Errorf("api: interceptor set reserved header %q", name))
+			return
+		}
+	}
+	switch {
+	case resp.Err != nil:
+		addHeaders(w, resp.header)
+		errs.HTTPErrorWithCode(w, ep.answer(r, resp.Err), status)
+	case codec == nil:
+		addHeaders(w, resp.header)
+		if status == 0 {
+			status = http.StatusOK
+		}
+		w.WriteHeader(status)
+	default:
+		if err := codec.write(w, reflect.ValueOf(resp.Payload), status, resp.header); err != nil {
+			ep.fail(w, r, err)
+		}
+	}
+}
+
+func addHeaders(w http.ResponseWriter, headers http.Header) {
+	for name, values := range headers {
+		for _, v := range values {
+			w.Header().Add(name, v)
+		}
+	}
+}
+
 // write writes v, a pointer to the response: its header fields as headers,
 // its cookie fields as cookies, its status code field as the status (200
 // when it has none, or it is zero), and the rest as the JSON body, encoded
 // with encoding/json/v2. A nil response is the JSON null.
-func (p *response) write(w http.ResponseWriter, v reflect.Value) error {
+func (p *response) write(w http.ResponseWriter, v reflect.Value, status int, headers http.Header) error {
 	body, err := json.Marshal(v.Interface())
 	if err != nil {
 		return fmt.Errorf("api: the response cannot be encoded as JSON: %w", err)
 	}
 	if v.IsNil() {
+		addHeaders(w, headers)
+		if status == 0 {
+			status = http.StatusOK
+		}
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(status)
 		_, _ = w.Write(body)
 		return nil
 	}
@@ -248,8 +291,7 @@ func (p *response) write(w http.ResponseWriter, v reflect.Value) error {
 			return fmt.Errorf("api: the response cannot be encoded as JSON: %w", err)
 		}
 	}
-	status := http.StatusOK
-	if p.status != nil {
+	if status == 0 && p.status != nil {
 		if fv, ok := fieldByIndexRead(v.Elem(), p.status.index); ok {
 			var code int64
 			if fv.CanInt() {
@@ -266,6 +308,10 @@ func (p *response) write(w http.ResponseWriter, v reflect.Value) error {
 			}
 		}
 	}
+	if status == 0 {
+		status = http.StatusOK
+	}
+	addHeaders(w, headers)
 	for _, f := range p.cookies {
 		fv, ok := fieldByIndexRead(v.Elem(), f.index)
 		if !ok {
