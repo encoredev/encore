@@ -403,9 +403,8 @@ pub trait Driver: Send + Sync {
     async fn check_requirements(&self) -> Result<()>;
 
     /// Reports whether the cluster clones a database by sharing its storage —
-    /// its blocks (reflinks), or its files (the page store) — which makes a
-    /// clone instant and free until written to. `false` when the driver cannot
-    /// tell.
+    /// its blocks (reflinks), or its files (the page store). Returns `false`
+    /// when the driver cannot tell.
     async fn clones_by_reflink(&self, _id: &ClusterId) -> bool {
         false
     }

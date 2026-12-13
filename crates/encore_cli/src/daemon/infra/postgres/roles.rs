@@ -1068,7 +1068,7 @@ mod tests {
         postgis: bool,
     ) {
         use super::super::setup::{
-            DatabaseSetup, PostgresProvisioner, clone_database_from_template,
+            DatabaseSetup, PostgresProvisioner, clone_database_from_template, connect_maintenance,
             create_template_database, ensure_app_roles,
         };
         use super::super::{
@@ -1353,12 +1353,13 @@ mod tests {
         // A test database's template and its clones are the admin's too, and
         // share its roles.
         drop((superuser, reader, writer, admin, none, app));
-        create_template_database(&setup("main_tmpl", Some(roles.clone())))
+        let template = setup("main_tmpl", Some(roles.clone()));
+        create_template_database(&template).await.unwrap();
+        let client = connect_maintenance(&template).await.unwrap();
+        clone_database_from_template(&client, "main_clone", "main_tmpl", Some(&roles), None)
             .await
             .unwrap();
-        clone_database_from_template(&setup("main_clone", Some(roles.clone())), "main_tmpl", None)
-            .await
-            .unwrap();
+        drop(client);
         let writer = connect(&conn, "svc_writer", "main_clone").await;
         writer
             .batch_execute("INSERT INTO legacy (v) VALUES ('clone')")
