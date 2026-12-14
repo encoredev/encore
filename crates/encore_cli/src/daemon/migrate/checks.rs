@@ -694,25 +694,36 @@ fn exposed_routes(meta: &AppProto, service: &str) -> Vec<(String, Vec<String>, S
                         true => &r.path,
                         false => &r.service_path,
                     };
-                    let key = exposure_key(&route_key(on_service));
+                    let key = exposure_key(on_service);
                     (name.clone(), r.methods.clone(), key)
                 })
         })
         .collect()
 }
 
-/// A route key where a fallback is a wildcard, as a gateway routes both.
-fn exposure_key(key: &str) -> String {
-    key.replace("/!", "/*")
+/// The route key of `path` where a fallback is a wildcard, as a gateway
+/// routes both, and a trailing slash is kept: `/api/` is the empty rest of
+/// `/api/*`, which `/api` is not.
+fn exposure_key(path: &str) -> String {
+    let mut key = route_key(path).replace("/!", "/*");
+    if path.len() > 1 && path.ends_with('/') {
+        key.push('/');
+    }
+    key
 }
 
+/// A key's segments; a trailing slash is a last, empty one.
 fn segments(key: &str) -> Vec<&str> {
-    key.split('/').filter(|s| !s.is_empty()).collect()
+    let mut segments: Vec<&str> = key.split('/').skip(1).collect();
+    if segments == [""] {
+        segments.clear();
+    }
+    segments
 }
 
 /// The paths both route keys match, as the segments of a key: a parameter
-/// (`:`) matches any one segment, and a wildcard (`*`) one segment or more.
-/// None when no path matches both.
+/// (`:`) matches any one non-empty segment, and a wildcard (`*`) the rest,
+/// an empty one after a slash included. None when no path matches both.
 fn meet(a: &str, b: &str) -> Option<Vec<String>> {
     let (a, b) = (segments(a), segments(b));
     let rest = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -723,8 +734,8 @@ fn meet(a: &str, b: &str) -> Option<Vec<String>> {
             (Some(&"*"), Some(_)) => return Some([out, rest(&b[n..])].concat()),
             (Some(_), Some(&"*")) => return Some([out, rest(&a[n..])].concat()),
             (Some(x), Some(y)) if x == y => out.push(x.to_string()),
-            (Some(&":"), Some(y)) => out.push(y.to_string()),
-            (Some(x), Some(&":")) => out.push(x.to_string()),
+            (Some(&":"), Some(y)) if !y.is_empty() => out.push(y.to_string()),
+            (Some(x), Some(&":")) if !x.is_empty() => out.push(x.to_string()),
             _ => return None,
         }
     }
@@ -738,7 +749,7 @@ fn covers(q: &str, paths: &[String]) -> bool {
         match (*segment, paths.get(n).map(String::as_str)) {
             ("*", Some(_)) => return true,
             (_, None | Some("*")) => return false,
-            (":", Some(_)) => {}
+            (":", Some(path)) if !path.is_empty() => {}
             (literal, Some(path)) if literal == path => {}
             _ => return false,
         }
@@ -803,15 +814,25 @@ pub(crate) fn judge_parses(
             let keys: Vec<(String, &V1Endpoint)> = v1
                 .endpoints
                 .iter()
-                .map(|e| (exposure_key(&route_key(&e.path)), e))
+                .map(|e| (exposure_key(&e.path), e))
                 .collect();
             for (key, endpoint) in keys.iter().filter(|(_, e)| e.access == Access::Private) {
                 // A path both match reaches it, unless a more specific
-                // endpoint for the same methods matches every such path.
-                let shadowed = |paths: &[String]| {
+                // endpoint takes every method the route sends it there and
+                // matches every such path.
+                let shadowed = |paths: &[String], route: &[String]| {
+                    let takes_all = |e: &V1Endpoint| match every_method(&endpoint.methods) {
+                        true if every_method(route) => every_method(&e.methods),
+                        true => route.iter().all(|m| takes(&e.methods, m)),
+                        false => endpoint
+                            .methods
+                            .iter()
+                            .filter(|m| takes(route, m))
+                            .all(|m| takes(&e.methods, m)),
+                    };
                     keys.iter().any(|(other, e)| {
                         !std::ptr::eq(*e, *endpoint)
-                            && endpoint.methods.iter().all(|m| takes(&e.methods, m))
+                            && takes_all(e)
                             && specificity(other) > specificity(key)
                             && covers(other, paths)
                     })
@@ -819,7 +840,7 @@ pub(crate) fn judge_parses(
                 let on = exposed.iter().find(|(_, methods, path)| {
                     (every_method(&endpoint.methods)
                         || endpoint.methods.iter().any(|m| takes(methods, m)))
-                        && meet(path, key).is_some_and(|paths| !shadowed(&paths))
+                        && meet(path, key).is_some_and(|paths| !shadowed(&paths, methods))
                 });
                 if let Some((gateway, _, _)) = on {
                     failures.push(format!(
@@ -1389,7 +1410,10 @@ mod tests {
             .split('/')
             .map(
                 |s| match s.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
-                    Some(param) => segment(SegmentType::Param, param),
+                    Some(param) => match param.strip_prefix('*') {
+                        Some(rest) => segment(SegmentType::Wildcard, rest),
+                        None => segment(SegmentType::Param, param),
+                    },
                     None => segment(SegmentType::Literal, s),
                 },
             )
@@ -1527,8 +1551,10 @@ mod tests {
         assert_eq!(meet("/orders/:", "/orders/:").as_deref(), Some("orders/:"));
         assert_eq!(meet("/files/*", "/files/a/b").as_deref(), Some("files/a/b"));
         assert_eq!(meet("/", "/").as_deref(), Some(""));
-        // A wildcard takes one segment or more.
+        // A wildcard takes the rest after a slash, an empty one too.
         assert_eq!(meet("/api/*", "/api"), None);
+        assert_eq!(meet("/api/*", "/api/").as_deref(), Some("api/"));
+        assert_eq!(meet("/api/:", "/api/"), None);
         assert_eq!(meet("/orders", "/orders/:"), None);
         assert_eq!(meet("/orders/latest", "/users/:"), None);
     }
@@ -1586,6 +1612,72 @@ mod tests {
                 "/users/:id is private on v1, but gateway api exposes it".to_string()
             ])
         );
+    }
+
+    #[test]
+    fn a_gateway_route_reaching_a_private_endpoint_by_its_edges_exposes_it() {
+        let endpoint = |path: &str, methods: &[&str], access: Access| V1Endpoint {
+            name: path.into(),
+            methods: methods.iter().map(|m| m.to_string()).collect(),
+            path: path.into(),
+            access,
+            raw: false,
+        };
+        let v1 = V1Service {
+            name: "users".into(),
+            root: "users".into(),
+            endpoints: vec![
+                endpoint("/users/me", &["GET"], Access::Public),
+                // Declared with no method: every method.
+                endpoint("/users/:id", &[], Access::Private),
+                endpoint("/files/*rest", &["GET"], Access::Private),
+            ],
+            calls: vec![],
+        };
+        let meta = |path: &str, method: &str| {
+            let mut meta = meta_with(
+                "users",
+                vec![
+                    v2_endpoint("me", "GET", "/users/me"),
+                    v2_endpoint("get", "*", "/users/{id}"),
+                    v2_endpoint("files", "GET", "/files/{*rest}"),
+                ],
+            );
+            let gateway = encore_lib::metapb::Gateway {
+                name: "api".into(),
+                routes: vec![encore_lib::metapb::GatewayRoute {
+                    path: path.into(),
+                    methods: vec![method.into()],
+                    service: "users".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let resources = meta.data.resources.as_mut().unwrap();
+            resources.gateways.insert("api".into(), gateway);
+            meta
+        };
+        let roots = vec!["users".to_string()];
+        let judge = |path: &str, method: &str| {
+            judge_parses(
+                &meta(path, method),
+                &[],
+                "users",
+                &v1,
+                &roots,
+                &still_v1(&[]),
+            )
+        };
+        let exposes = |path: &str| {
+            Err(vec![format!(
+                "{path} is private on v1, but gateway api exposes it"
+            )])
+        };
+        // GET /users/me is the public endpoint's; a POST there is the private one's.
+        assert_eq!(judge("/users/me", "GET"), Ok(()));
+        assert_eq!(judge("/users/me", "POST"), exposes("/users/:id"));
+        // `/files/` is the catch-all's empty rest.
+        assert_eq!(judge("/files/", "GET"), exposes("/files/*rest"));
     }
 
     #[test]
