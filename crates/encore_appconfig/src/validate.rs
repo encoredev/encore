@@ -218,23 +218,55 @@ impl<'a> Validator<'a> {
     }
 
     fn any_of(&mut self, branches: &[Value], value: &Value, at: &str, partial: bool) {
-        let mut failures = Vec::new();
-        for branch in branches {
+        // A single non-null branch (e.g. T | null) explains a failure
+        // through T. For other unions, only whether a branch passes matters.
+        let mut non_null = branches
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.get("type").and_then(Value::as_str) != Some("null"));
+        let explain = match (non_null.next(), non_null.next()) {
+            (Some((i, _)), None) => Some(i),
+            _ => None,
+        };
+        let mut failure = None;
+        for (i, branch) in branches.iter().enumerate() {
+            if explain.is_none()
+                && !partial
+                && let Value::Object(members) = value
+                && self.conflicting_tag(branch, members)
+            {
+                continue;
+            }
             let errors = self.trial(branch, value, at, partial);
             if errors.is_empty() {
                 return;
             }
-            failures.push((branch, errors));
+            if explain == Some(i) {
+                failure = Some(errors);
+            }
         }
-        // `T | null` (an optional value) explains itself through `T`.
-        let not_null: Vec<_> = failures
-            .into_iter()
-            .filter(|(b, _)| b.get("type").and_then(Value::as_str) != Some("null"))
-            .collect();
-        match not_null.as_slice() {
-            [(_, errors)] => self.errors.extend(errors.iter().cloned()),
-            _ => self.error(at, "does not match any allowed type"),
+        match failure {
+            Some(errors) => self.errors.extend(errors),
+            None => self.error(at, "does not match any allowed type"),
         }
+    }
+
+    /// A literal property can rule out an object branch before we descend
+    /// into its children. For recursive unions, several branches can share
+    /// the same child schema, repeating the whole traversal at each level.
+    fn conflicting_tag(&self, branch: &Value, members: &Map<String, Value>) -> bool {
+        let branch = match branch.get("$ref").and_then(Value::as_str) {
+            Some(r) => self.resolve(r).unwrap_or(branch),
+            None => branch,
+        };
+        let Some(properties) = branch.get("properties").and_then(Value::as_object) else {
+            return false;
+        };
+        properties.iter().any(|(name, schema)| {
+            schema
+                .get("const")
+                .is_some_and(|tag| members.get(name).is_some_and(|v| v != tag))
+        })
     }
 
     fn one_of(&mut self, branches: &[Value], value: &Value, at: &str, partial: bool) {
@@ -763,6 +795,57 @@ mod tests {
 
     fn messages(errors: &[ValidationError]) -> Vec<String> {
         errors.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn any_of_skips_children_of_branches_with_conflicting_tags() {
+        let schema = json!({
+            "anyOf": [{"$ref": "#/$defs/a"}, {"properties": {
+                "kind": {"const": "b"}, "data": {"pattern": "^b"}
+            }}],
+            "$defs": {"a": {"properties": {
+                "kind": {"const": "a"}, "data": {"pattern": "^a"}
+            }}}
+        });
+        let mut patterns = PatternCache::default();
+        let value = json!({"kind": "b", "data": "blue"});
+        assert!(patterns.validate(&schema, &value, Mode::Full).is_empty());
+        // Compiling a pattern tells us whether its branch was visited.
+        let compiled = patterns.compiled.get_mut().unwrap();
+        assert!(!compiled.contains_key("^a"));
+        assert!(compiled.contains_key("^b"));
+
+        // The tag alone cannot accept a branch. Its other fields must pass.
+        let invalid = json!({"kind": "a", "data": "blue"});
+        assert_eq!(
+            messages(&validate(&schema, &invalid, Mode::Full)),
+            ["does not match any allowed type"]
+        );
+    }
+
+    #[test]
+    fn any_of_preserves_optional_tags_and_layer_deletions() {
+        let schema = json!({"anyOf": [
+            {"properties": {"tag": {"const": 1}}},
+            {"properties": {"tag": {"const": 2}}}
+        ]});
+        assert!(validate(&schema, &json!({}), Mode::Full).is_empty());
+        let deletion = json!({"tag": null});
+        assert!(validate(&schema, &deletion, Mode::Layer).is_empty());
+        assert!(!validate(&schema, &deletion, Mode::Full).is_empty());
+    }
+
+    #[test]
+    fn nullable_object_reports_all_errors_even_when_its_tag_conflicts() {
+        let schema = json!({"anyOf": [
+            {"type": "null"},
+            {"type": "object", "properties": {"kind": {"const": "a"}}, "required": ["id"]}
+        ]});
+        let errors = validate(&schema, &json!({"kind": "b"}), Mode::Full);
+        assert_eq!(
+            messages(&errors),
+            [r#"`kind`: must be "a""#, "`id`: is required"]
+        );
     }
 
     #[test]
