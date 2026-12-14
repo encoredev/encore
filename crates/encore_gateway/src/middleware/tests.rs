@@ -621,6 +621,17 @@ fn residuals_evaluate_paths_by_segment() {
         (r#"{"path": {"glob": "/**/posts/*"}}"#, "/posts/7", true),
         (r#"{"path": {"glob": "/**/posts/*"}}"#, "/a/posts", false),
         (r#"{"path": {"glob": "/**/**/x"}}"#, "/x", true),
+        (r#"{"path": {"glob": "/**"}}"#, "/", true),
+        (r#"{"path": {"glob": "/"}}"#, "/a", false),
+        (r#"{"path": {"glob": "/a/**/a"}}"#, "/a", false),
+        (r#"{"path": {"glob": "/a/**/a"}}"#, "/a/a", true),
+        (r#"{"path": {"glob": "/a/*/b"}}"#, "/a//b", true),
+        // Interior runs must match in order without consuming the suffix.
+        (r#"{"path": {"glob": "/**/a/**/b/**/c"}}"#, "/b/a/c", false),
+        (r#"{"path": {"glob": "/**/a/**/b/**/c"}}"#, "/a/a/b/c", true),
+        (r#"{"path": {"glob": "/**/a/*/**/b"}}"#, "/a/b", false),
+        (r#"{"path": {"glob": "/**/a/*/**/b"}}"#, "/x/a/y/b/", true),
+        (r#"{"path": {"glob": "/**/a/b/**"}}"#, "/a/a/b/c", true),
     ];
     for (m, path, want) in cases {
         assert_eq!(holds(m, &header("GET", path, &[])), *want, "{m} on {path}");
