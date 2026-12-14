@@ -663,12 +663,35 @@ enum Member {
 
 impl Json {
     /// Reads `chunk`, the next of the body.
-    pub fn read(&mut self, chunk: &[u8]) {
-        for &b in chunk {
+    pub fn read(&mut self, mut chunk: &[u8]) {
+        while let Some((&b, rest)) = chunk.split_first() {
             if self.bad {
                 return;
             }
-            self.byte(b);
+            match self.lex {
+                JsonLex::Between => self.between(b),
+                JsonLex::Scalar => {
+                    if matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r') {
+                        self.lex = JsonLex::Between;
+                        self.between(b);
+                    }
+                }
+                JsonLex::Str {
+                    to: To::Nowhere,
+                    escape: Escape::None,
+                } => {
+                    // In a string we discard, only its end or an escape changes
+                    // the reader's state. Leave escapes to the usual decoder.
+                    let Some(i) = memchr::memchr2(b'"', b'\\', chunk) else {
+                        return;
+                    };
+                    self.string(To::Nowhere, Escape::None, chunk[i]);
+                    chunk = &chunk[i + 1..];
+                    continue;
+                }
+                JsonLex::Str { to, escape } => self.string(to, escape, b),
+            }
+            chunk = rest;
         }
     }
 
@@ -685,19 +708,6 @@ impl Json {
             return None;
         }
         std::str::from_utf8(name).ok()
-    }
-
-    fn byte(&mut self, b: u8) {
-        match self.lex {
-            JsonLex::Between => self.between(b),
-            JsonLex::Scalar => {
-                if matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r') {
-                    self.lex = JsonLex::Between;
-                    self.between(b);
-                }
-            }
-            JsonLex::Str { to, escape } => self.string(to, escape, b),
-        }
     }
 
     fn between(&mut self, b: u8) {
@@ -947,6 +957,37 @@ mod tests {
             doc.select(json.operation_name()),
             op("query", Some("GetProduct"))
         );
+    }
+
+    #[test]
+    fn discarded_strings_keep_their_escapes_across_chunks() {
+        let body = br#"{"variables":{"text":"a long string with \"quotes\", \\ and \u0022 inside"},"query":"query A { a } query B { b }","operationName":"B","errors":[{"message":"a\"b"},{}]}"#;
+        for split in 0..=body.len() {
+            let mut json = Json::default();
+            json.read(&body[..split]);
+            json.read(&body[split..]);
+            assert_eq!(json.errors(), Some(2), "split at {split}");
+            assert_eq!(json.operation_name(), Some("B"));
+            assert_eq!(
+                json.query.as_ref().unwrap().select(json.operation_name()),
+                op("query", Some("B"))
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_escapes_in_discarded_strings_still_fail() {
+        for body in [
+            br#"{"data":"some text before \z"}"#.as_slice(),
+            br#"{"data":"some text before \u00x0"}"#,
+        ] {
+            for split in 0..=body.len() {
+                let mut json = Json::default();
+                json.read(&body[..split]);
+                json.read(&body[split..]);
+                assert_eq!(json.errors(), None, "split at {split}");
+            }
+        }
     }
 
     #[test]

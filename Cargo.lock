@@ -3553,6 +3553,7 @@ dependencies = [
  "http 1.5.0",
  "httpdate",
  "libc",
+ "memchr",
  "mimalloc",
  "pingora",
  "prost",
