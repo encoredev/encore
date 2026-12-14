@@ -85,13 +85,30 @@ fn cut<'a>(
     out
 }
 
+/// Limit simultaneous requests per ordered batch even when every key differs.
+const MAX_CONCURRENT_RUNS: usize = 32;
+
+/// How many consecutive runs can be sent together.
+fn independent_runs<T>(runs: &[Vec<(T, Option<String>)>]) -> usize {
+    let mut keys = HashSet::new();
+    for (i, run) in runs.iter().take(MAX_CONCURRENT_RUNS).enumerate() {
+        let in_run = run.iter().filter_map(|(_, key)| key.as_deref());
+        // A provider can take several messages of one key in a single
+        // request. Only a key in an earlier request makes this one wait.
+        if in_run.clone().any(|key| keys.contains(key)) {
+            return i;
+        }
+        keys.extend(in_run);
+    }
+    runs.len().min(MAX_CONCURRENT_RUNS)
+}
+
 /// Publishes `batch` in the given runs of it with `send`, which answers for
 /// each message of a run, in order.
 ///
-/// Without ordering keys the runs are sent at once. With them they are sent
-/// one after another, so the messages of one key are published in the order
-/// given; once one of a key fails, the later ones of that key are not sent,
-/// and fail saying so, so that they are never published out of order.
+/// Unordered runs are sent at once. Ordered runs can overlap when they
+/// share no keys. Wait for earlier messages of each key to succeed before
+/// sending later runs with that key, skipping the key after a failure.
 pub(super) async fn publish_in_chunks<T, F, Fut>(
     batch: Vec<(T, Option<String>)>,
     ranges: Vec<Range<usize>>,
@@ -102,6 +119,10 @@ where
     Fut: Future<Output = Vec<Result<MessageId>>>,
 {
     let total = batch.len();
+    if ranges.len() == 1 {
+        return fill(send(batch).await, total);
+    }
+
     let ordered = batch.iter().any(|(_, key)| key.is_some());
     let mut rest = batch.into_iter();
     let runs: Vec<Vec<(T, Option<String>)>> = ranges
@@ -120,38 +141,44 @@ where
     }
 
     let mut failed: HashSet<String> = HashSet::new();
-    for run in runs {
-        // The messages of a key that already failed stay out of the run.
-        let mut slots: Vec<Option<Result<MessageId>>> = Vec::with_capacity(run.len());
-        let mut keys = Vec::with_capacity(run.len());
-        let mut sent = Vec::with_capacity(run.len());
-        for (msg, key) in run {
-            match &key {
-                Some(k) if failed.contains(k) => slots.push(Some(Err(skipped(k)))),
-                _ => {
-                    slots.push(None);
-                    keys.push(key.clone());
-                    sent.push((msg, key));
+    let mut runs = runs.into_iter();
+    while runs.len() > 0 {
+        let count = independent_runs(runs.as_slice());
+        let mut pending = Vec::with_capacity(count);
+        let mut slots = Vec::new();
+        for run in runs.by_ref().take(count) {
+            let mut sent = Vec::with_capacity(run.len());
+            for (msg, key) in run {
+                match &key {
+                    Some(k) if failed.contains(k) => slots.push(Err(skipped(k))),
+                    _ => {
+                        slots.push(Ok(key.clone()));
+                        sent.push((msg, key));
+                    }
                 }
             }
-        }
-        let count = sent.len();
-        let mut answers = if count == 0 {
-            Vec::new()
-        } else {
-            fill(send(sent).await, count)
-        }
-        .into_iter();
-        let mut keys = keys.into_iter();
-        for slot in slots.iter_mut().filter(|s| s.is_none()) {
-            let answer = answers.next().expect("one answer for each message sent");
-            let key = keys.next().expect("one key for each message sent");
-            if let (Err(_), Some(key)) = (&answer, key) {
-                failed.insert(key);
+            if !sent.is_empty() {
+                let len = sent.len();
+                let answers = send(sent);
+                pending.push(async move { fill(answers.await, len) });
             }
-            *slot = Some(answer);
         }
-        results.extend(slots.into_iter().map(|s| s.expect("every slot answered")));
+
+        // join_all keeps input order. Fill each run separately so a short
+        // reply cannot shift the next run's answers into its slots.
+        let mut answers = futures::future::join_all(pending)
+            .await
+            .into_iter()
+            .flatten();
+        for slot in slots {
+            results.push(slot.and_then(|key| {
+                let answer = answers.next().expect("one answer for each message sent");
+                if answer.is_err() {
+                    failed.extend(key);
+                }
+                answer
+            }));
+        }
     }
     results
 }
@@ -244,6 +271,68 @@ mod tests {
         .await;
         let ids: Vec<_> = results.into_iter().map(Result::unwrap).collect();
         assert_eq!(ids, ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn only_a_key_in_another_run_makes_a_run_wait() {
+        let runs = vec![
+            vec![msg("a1", Some("a")), msg("a2", Some("a"))],
+            vec![msg("b1", Some("b"))],
+            vec![msg("a3", Some("a"))],
+        ];
+        assert_eq!(independent_runs(&runs), 2);
+
+        let distinct: Vec<_> = (0..=MAX_CONCURRENT_RUNS)
+            .map(|i| vec![msg("m", Some(&i.to_string()))])
+            .collect();
+        assert_eq!(independent_runs(&distinct), MAX_CONCURRENT_RUNS);
+    }
+
+    #[tokio::test]
+    async fn independent_runs_overlap_and_a_short_reply_only_fails_its_key() {
+        let batch = vec![
+            msg("a1", Some("a")),
+            msg("b1", Some("b")),
+            msg("c1", Some("c")),
+            msg("b2", Some("b")),
+            msg("a2", Some("a")),
+        ];
+        let sent = Mutex::new(Vec::new());
+        let release = tokio::sync::Notify::new();
+        let publish = publish_in_chunks(batch, vec![0..2, 2..3, 3..5], |run| {
+            let sent = &sent;
+            let release = &release;
+            async move {
+                let ids: Vec<_> = run.iter().map(body).collect();
+                sent.lock().unwrap().extend(ids.iter().cloned());
+                if ids[0] == "a1" {
+                    release.notified().await;
+                    // The provider did not answer for b1.
+                    return vec![Ok("a1".into())];
+                }
+                ids.into_iter().map(Ok).collect()
+            }
+        });
+        tokio::pin!(publish);
+
+        // c1 can finish while the first request waits, but neither a2 nor
+        // b2 can start before its key's outcome is known.
+        assert!(futures::poll!(&mut publish).is_pending());
+        assert_eq!(*sent.lock().unwrap(), ["a1", "b1", "c1"]);
+        release.notify_one();
+        let results = publish.await;
+        assert_eq!(*sent.lock().unwrap(), ["a1", "b1", "c1", "a2"]);
+        assert_eq!(results[0].as_deref().unwrap(), "a1");
+        assert!(results[1].is_err());
+        assert_eq!(results[2].as_deref().unwrap(), "c1");
+        assert!(
+            results[3]
+                .as_ref()
+                .unwrap_err()
+                .to_string()
+                .contains("out of order")
+        );
+        assert_eq!(results[4].as_deref().unwrap(), "a2");
     }
 
     #[tokio::test]
