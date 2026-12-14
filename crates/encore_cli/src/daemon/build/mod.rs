@@ -1030,6 +1030,15 @@ async fn run_all(params: StartParams, tx: Tx, cancel: CancellationToken) -> i32 
 
     // A failed build delivered nothing to deploy, so it has no metadata.
     if let (0, Some(dir)) = (worst, metadata_out) {
+        if parsed.meta.resources.as_ref().is_some_and(|resources| {
+            !resources.dotenv.is_empty()
+                || resources
+                    .services
+                    .values()
+                    .any(|svc| svc.def.as_ref().is_some_and(|def| !def.dotenv.is_empty()))
+        }) {
+            tx.status("warning: build metadata includes values from app and service dotenv files, including gitignored files. Use Encore Secret references for credentials before sharing the metadata or generated infrastructure config.").await;
+        }
         let info = metadata::build_info(revision, &cx.platform, delivered, built_frontends);
         let (written_to, app_root) = (dir.clone(), app_root.clone());
         let written = tokio::task::spawn_blocking(move || {
