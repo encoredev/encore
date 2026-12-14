@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import struct
 
 import pytest
 from opentelemetry import context, trace
@@ -21,6 +22,7 @@ from opentelemetry.trace import (
 from encore.internal import reqfields
 from encore.tracing import TracerProvider, tracer_provider
 from encore.tracing._context import active_ctx_bytes
+from encore.tracing._encode import MAX_COUNT
 from encore.tracing._span import Span
 from fake_tracing import FakeBackend, decode_span
 
@@ -174,8 +176,27 @@ def test_links_and_start_time(backend: FakeBackend):
     sc = SpanContext(0x1, 0x2, is_remote=False, trace_flags=TraceFlags(1))
     span = tracer.start_span("op", links=[Link(sc, {"l": 1})], start_time=5)
     assert backend.starts[0].start_unix_nanos == 5
+    assert struct.unpack_from("<I", backend.starts[0].packed, 20)[0] == 0
     span.end(end_time=9)
     assert backend.only_span().end_unix_nanos == 9
+    assert struct.unpack_from("<I", backend.ends[0], 20)[0] == 1
+
+
+def test_only_roots_send_the_endpoint_for_sampling_within_the_limit(
+    backend: FakeBackend,
+):
+    attrs = {"encore.endpoint.name": "checkout"}
+    with tracer.start_as_current_span("root", attributes=attrs):
+        tracer.start_span("child", attributes=attrs).end()
+    assert decode_span(backend.starts[0].packed).attributes == attrs
+    assert decode_span(backend.starts[1].packed).attributes == {}
+    assert backend.spans()[0].attributes == attrs
+
+    full = {f"k{i}": i for i in range(MAX_COUNT)}
+    tracer.start_span("full", attributes={**full, **attrs}).end()
+    assert (
+        "encore.endpoint.name" not in decode_span(backend.starts[2].packed).attributes
+    )
 
 
 def test_a_failing_end_does_not_raise(backend: FakeBackend, monkeypatch):
@@ -235,8 +256,6 @@ def _unsampled_parent() -> SpanContext:
     )
 
 
-# The runtime records nothing of a span whose flags are 00; the host crosses
-# as usual.
 def test_a_span_under_an_unsampled_parent_is_not_recording(backend: FakeBackend):
     parent = _unsampled_parent()
     ctx = trace.set_span_in_context(NonRecordingSpan(parent))
@@ -248,7 +267,14 @@ def test_a_span_under_an_unsampled_parent_is_not_recording(backend: FakeBackend)
     assert not sc.trace_flags.sampled
     start = backend.starts[0]
     assert start.parent is not None and start.parent[24] == 0
-    assert decode_span(start.packed).attributes == {"a": 1}
+    assert decode_span(start.packed).attributes == {}
+    assert struct.unpack_from("<I", start.packed, 20)[0] == 0
+
+    class UnformattedError(Exception):
+        def __str__(self):
+            raise AssertionError("an unsampled span must not format exceptions")
+
+    span.record_exception(UnformattedError())
 
     with trace.use_span(span):
         child = tracer.start_span("c")
@@ -257,7 +283,7 @@ def test_a_span_under_an_unsampled_parent_is_not_recording(backend: FakeBackend)
     assert not child.is_recording()
     child.end()
     span.end()
-    assert len(backend.ends) == 2
+    assert backend.ends == []
 
 
 def test_a_root_the_runtime_did_not_sample_is_not_recording(backend: FakeBackend):
@@ -266,7 +292,7 @@ def test_a_root_the_runtime_did_not_sample_is_not_recording(backend: FakeBackend
     assert not span.is_recording()
     assert not span.get_span_context().trace_flags.sampled
     span.end()
-    assert len(backend.ends) == 1
+    assert backend.ends == []
 
 
 def test_a_span_under_a_sampled_parent_records(backend: FakeBackend):
