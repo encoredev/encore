@@ -1073,7 +1073,7 @@ impl ProxyHttp for External {
                 remote.target.clone(),
                 path,
             )?;
-            let peer = forward.peer(http2).await?;
+            let peer = forward.peer(&tables.lookups, http2).await?;
             ctx.forward = Some(forward);
             return Ok(peer);
         }
@@ -1111,7 +1111,7 @@ impl ProxyHttp for External {
         if let Some(span) = ctx.edge.as_mut() {
             forward.start_upstream(span, session.req_header().method.as_str());
         }
-        let peer = forward.peer(http2).await?;
+        let peer = forward.peer(&tables.lookups, http2).await?;
         ctx.middleware.upstream_started();
         ctx.forward = Some(forward);
         Ok(peer)

@@ -36,6 +36,7 @@ pub struct Tables {
     pub remote_gateways: Vec<RemoteGateway>,
     /// Where each service is reached, by name.
     pub services: HashMap<String, ServiceTarget>,
+    pub(super) lookups: super::forward::Lookups,
     /// The services this container runs.
     pub local: BTreeSet<String>,
     /// The service whose process this gateway is: a gateway program's own,
@@ -411,6 +412,7 @@ impl Tables {
         }
 
         let tables = Tables {
+            lookups: Default::default(),
             gateways,
             remote_gateways,
             services,
