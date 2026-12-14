@@ -1573,12 +1573,13 @@ impl Runner {
         Ok(text)
     }
 
-    /// Writes the session's notes.
+    /// Writes the session's notes, in a live turn of its own.
     pub(super) fn write_notes(&self, session: &str, notes: &str) -> Result<(), String> {
+        self.turn_of(session)?;
         self.journal
             .write_notes(session, notes)
             .map_err(|e| format!("write the notes: {e}"))?;
-        self.keep(|_| {
+        self.keep_as(session, |_| {
             Ok(vec![Event::NoteWritten {
                 session: session.to_string(),
             }])
@@ -6692,6 +6693,12 @@ mod tests {
             .await
             .unwrap_err();
         assert!(refused.contains("has no turn now"), "{refused}");
+        // Its notes too.
+        let refused = call(&runner, LEAD, "write_notes", json!({ "notes": "late" }))
+            .await
+            .unwrap_err();
+        assert!(refused.contains("has no turn now"), "{refused}");
+        assert!(!runner.record().notes.contains(LEAD));
 
         // Paused, with the turn still unwinding: nothing is kept either.
         runner
