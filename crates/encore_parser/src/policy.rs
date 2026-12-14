@@ -949,7 +949,7 @@ fn resource_parts(
             }),
         ),
         Resource::PubSubSubscription(s) => {
-            let topic = s.topic.clone().unwrap_or_default();
+            let topic = s.topic.as_deref()?;
             let service = location
                 .and_then(|l| roots.owner(&l.path))
                 .unwrap_or_default()

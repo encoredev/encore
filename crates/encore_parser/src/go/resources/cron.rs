@@ -29,7 +29,7 @@ pub(super) fn run_cron_jobs(sink: &mut Sink) {
             );
             continue;
         }
-        let Some(name_arg) = r.args.first() else {
+        let [name_arg, cfg_arg] = r.args.as_slice() else {
             sink.err(
                 ErrorCode::InvalidConstructorArguments,
                 "cron.NewJob requires a job name and a config object",
@@ -46,20 +46,33 @@ pub(super) fn run_cron_jobs(sink: &mut Sink) {
             continue;
         };
 
-        let cfg = r
-            .args
-            .get(1)
-            .and_then(|&arg| ConfigLit::from_expr(ast, arg));
-        let title = cfg.as_ref().and_then(|c| c.string("Title"));
-        let Some(path) = cron_path(sink, cfg.as_ref(), &r.call) else {
+        let Some(cfg) = sink.config_literal(
+            *cfg_arg,
+            "cron.JobConfig",
+            &["Title", "Path", "Every", "Schedule", "Tags", "RunIn"],
+        ) else {
+            continue;
+        };
+        let title = match cfg.string("Title") {
+            Ok(title) => title,
+            Err(node) => {
+                sink.err(
+                    ErrorCode::InvalidFieldValue,
+                    "Title must be a string literal",
+                    &node,
+                );
+                continue;
+            }
+        };
+        let Some(path) = cron_path(sink, &cfg, &r.call) else {
             continue;
         };
 
-        let Some(schedule) = cron_schedule(sink, cfg.as_ref(), &r.call) else {
+        let Some(schedule) = cron_schedule(sink, &cfg, &r.call) else {
             continue;
         };
-        let tags = config_tags(sink, cfg.as_ref());
-        let Some(run_in) = cron_run_in(sink, cfg.as_ref()) else {
+        let tags = config_tags(sink, Some(&cfg));
+        let Some(run_in) = cron_run_in(sink, &cfg) else {
             continue;
         };
 
@@ -85,8 +98,8 @@ pub(super) fn run_cron_jobs(sink: &mut Sink) {
 
 /// Reads a job's `Path`: a string literal starting with `/`. Emits a diagnostic
 /// (and returns `None`) when it is missing or malformed.
-fn cron_path(sink: &mut Sink, cfg: Option<&ConfigLit>, call: &dyn Spanned) -> Option<String> {
-    let Some(node) = cfg.and_then(|c| c.get("Path")) else {
+fn cron_path(sink: &mut Sink, cfg: &ConfigLit, call: &dyn Spanned) -> Option<String> {
+    let Some(node) = cfg.get("Path") else {
         sink.err(
             ErrorCode::InvalidConstructorArguments,
             "a cron job must set `Path`, the path it requests of its service, \
@@ -117,11 +130,11 @@ fn cron_path(sink: &mut Sink, cfg: Option<&ConfigLit>, call: &dyn Spanned) -> Op
 /// Reads a job's `RunIn`: a `cron.RunIn{…}` literal whose fields are
 /// `true` or `false`. Emits a diagnostic (and returns `None`) when it is
 /// something else.
-fn cron_run_in(sink: &mut Sink, cfg: Option<&ConfigLit>) -> Option<ir::CronRunIn> {
-    let Some(node) = cfg.and_then(|c| c.get("RunIn")) else {
+fn cron_run_in(sink: &mut Sink, cfg: &ConfigLit) -> Option<ir::CronRunIn> {
+    let Some(node) = cfg.get("RunIn") else {
         return Some(ir::CronRunIn::default());
     };
-    let Some(run_in) = ConfigLit::from_expr(sink.file, node) else {
+    let Some(mut run_in) = ConfigLit::from_expr(sink.file, node) else {
         sink.err(
             ErrorCode::InvalidConfig,
             "a cron job's `RunIn` must be a literal, as in `RunIn: cron.RunIn{Local: true}`",
@@ -129,6 +142,10 @@ fn cron_run_in(sink: &mut Sink, cfg: Option<&ConfigLit>) -> Option<ir::CronRunIn
         );
         return None;
     };
+    if let Some(extra) = run_in.name_unkeyed(&["Local"]).first() {
+        sink.err(ErrorCode::InvalidConfig, "cron.RunIn has 1 field", extra);
+        return None;
+    }
     let local = match run_in.get("Local") {
         None => None,
         Some(node) => match run_in.bool("Local") {
@@ -151,11 +168,11 @@ fn cron_run_in(sink: &mut Sink, cfg: Option<&ConfigLit>) -> Option<ir::CronRunIn
 /// schedule. Mirrors the TypeScript `cron_schedule`, but reads Go values.
 fn cron_schedule(
     sink: &mut Sink,
-    cfg: Option<&ConfigLit>,
+    cfg: &ConfigLit,
     call: &dyn Spanned,
 ) -> Option<ir::CronJobSchedule> {
-    let every = cfg.and_then(|c| c.get("Every"));
-    let schedule = cfg.and_then(|c| c.get("Schedule"));
+    let every = cfg.get("Every");
+    let schedule = cfg.get("Schedule");
 
     match (every, schedule) {
         (None, Some(schedule_node)) => {
@@ -175,10 +192,10 @@ fn cron_schedule(
                 );
                 return None;
             };
-            if secs % 60 != 0 {
+            if secs < 0 || secs % 60 != 0 {
                 sink.err(
                     ErrorCode::InvalidCronSchedule,
-                    "`Every` must be a multiple of 60 seconds",
+                    "`Every` must be a positive multiple of 60 seconds",
                     &every_node,
                 );
                 return None;

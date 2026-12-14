@@ -3,7 +3,6 @@
 //! A Redis database is a resource of its own: there is no cluster above it,
 //! and no keyspaces below it for the frontend to extract.
 
-use crate::go::litparse::ConfigLit;
 use crate::go::parseutil::{TrackedFuncs, iter_constructor_refs, string_lit};
 use crate::ir::{self, ErrorCode, Resource, ResourceKind};
 
@@ -40,12 +39,9 @@ pub(super) fn run_redis_databases(sink: &mut Sink) {
             );
             continue;
         };
-        let Some(cfg) = ConfigLit::from_expr(ast, *cfg_arg) else {
-            sink.err(
-                ErrorCode::InvalidConstructorArguments,
-                "the configuration must be a redis.DatabaseConfig literal",
-                cfg_arg,
-            );
+        let Some(cfg) =
+            sink.config_literal(*cfg_arg, "redis.DatabaseConfig", &["Persistent", "Tags"])
+        else {
             continue;
         };
 

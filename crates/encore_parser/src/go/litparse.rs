@@ -86,9 +86,11 @@ impl<'a> ConfigLit<'a> {
         self.fields.get(field).copied()
     }
 
-    /// A string-literal field value.
-    pub fn string(&self, field: &str) -> Option<String> {
-        as_string(self.ast, self.get(field)?)
+    /// A string-literal field, or the expression that was not a literal.
+    pub fn string(&self, field: &str) -> Result<Option<String>, ExprId> {
+        self.get(field)
+            .map(|expr| as_string(self.ast, expr).ok_or(expr))
+            .transpose()
     }
 
     /// A boolean-literal field value (`true`/`false` as identifiers).
@@ -155,7 +157,8 @@ pub fn duration_ms(
         })
     };
     let ns = eval_int(ast, expr, &resolve)?;
-    Some((ns / 1_000_000).max(0) as u64)
+    let ns = u64::try_from(ns).ok()?;
+    ns.is_multiple_of(1_000_000).then_some(ns / 1_000_000)
 }
 
 /// Evaluate a `cron.Duration` expression (e.g. `15 * cron.Minute`) to whole

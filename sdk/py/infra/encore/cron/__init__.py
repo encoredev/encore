@@ -79,9 +79,11 @@ class Job:
             name: The cron job's resource name.
             path: The service endpoint path to invoke via ``POST`` (must start
                 with ``/``).
-            title: Optional human-readable title.
-            every: Fixed interval between runs (for example, ``"24h"``).
-                Mutually exclusive with ``schedule``.
+            title: Optional human-readable title, written as a string literal.
+            every: Fixed interval between runs, written as a string literal
+                such as ``"30m"`` or ``"24h"``. Must be a positive whole number
+                of minutes that divides 24 hours evenly. Mutually exclusive
+                with ``schedule``.
             schedule: Cron expression defining the schedule. Mutually exclusive
                 with ``every``.
             tags: Optional key-value metadata for Encore policies (for example,

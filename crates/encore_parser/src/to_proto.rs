@@ -271,7 +271,11 @@ pub fn app_metadata_to_proto(
                 );
             }
             Resource::PubSubSubscription(s) => {
-                let topic = s.topic.clone().unwrap_or_default();
+                // Validation reports unresolved expressions. Never emit a
+                // subscription under an empty topic in partial metadata.
+                let Some(topic) = s.topic.clone() else {
+                    continue;
+                };
                 let key = format!("{topic}.{}", s.name);
                 // The service a subscription delivers to is the one that
                 // declares it, which the usage records as receiving from it.

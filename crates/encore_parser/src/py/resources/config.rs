@@ -41,6 +41,14 @@ pub(super) fn run_configs(sink: &mut Sink) {
             );
             continue;
         };
+        if let Some(extra) = r.args.get(1) {
+            sink.err(
+                ErrorCode::InvalidConstructorArguments,
+                "Config takes one positional name. Write scope and tags as keyword arguments",
+                extra.range(),
+            );
+            continue;
+        }
         // The value's type is the subscript: `Config[Checkout]("checkout")`.
         if !matches!(r.call.func.as_ref(), Expr::Subscript(_)) {
             sink.err(

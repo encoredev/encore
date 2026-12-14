@@ -17,8 +17,8 @@ struct DecodedSubscriptionConfig<'a> {
     #[allow(dead_code)]
     decode: Option<&'a ast::Expression<'a>>,
     maxConcurrency: Option<Sp<i64>>,
-    ackDeadline: Option<std::time::Duration>,
-    messageRetention: Option<std::time::Duration>,
+    ackDeadline: Option<Sp<std::time::Duration>>,
+    messageRetention: Option<Sp<std::time::Duration>>,
     retryPolicy: Option<DecodedRetryPolicy<'a>>,
     /// A string, or a template literal with nothing interpolated: see
     /// [`filter`].
@@ -31,8 +31,8 @@ struct DecodedSubscriptionConfig<'a> {
 
 #[derive(LitParser)]
 struct DecodedRetryPolicy<'a> {
-    minBackoff: Option<std::time::Duration>,
-    maxBackoff: Option<std::time::Duration>,
+    minBackoff: Option<Sp<std::time::Duration>>,
+    maxBackoff: Option<Sp<std::time::Duration>>,
     maxAttempts: Option<Sp<i32>>,
     /// What `maxAttempts` replaced: read to say so.
     maxRetries: Option<&'a ast::Expression<'a>>,
@@ -78,7 +78,6 @@ fn worker(expr: &ast::Expression) -> Result<String, EncError> {
 }
 
 pub(super) fn run_subscriptions(sink: &mut Sink) {
-    use std::time::Duration;
     let names = TrackedNames::new(&[("@encore.dev/sdk/pubsub", "Subscription")]);
     // new Subscription(topic, "name", { ...config })
     for r in iter_references::<NamedClassResource<DecodedSubscriptionConfig, 1, 2>>(
@@ -95,7 +94,24 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
             .and_then(ident_text);
         let cfg = &r.config;
         let retry = cfg.retryPolicy.as_ref();
-        let ms = |d: Duration| d.as_millis() as u64;
+        let ms = |value: Option<&Sp<std::time::Duration>>, default: u64| {
+            let Some(d) = value else { return Ok(default) };
+            if d.as_millis() > u128::from(ir::MAX_SUBSCRIPTION_DURATION_MS)
+                || d.subsec_nanos() % 1_000_000 != 0
+            {
+                return Err(d.enc_err(
+                    ErrorCode::InvalidFieldValue,
+                    "subscription durations must fit in signed 64-bit nanoseconds and use whole milliseconds",
+                ));
+            }
+            Ok(d.as_millis() as u64)
+        };
+        let ack_deadline_ms = cont!(sink, ms(cfg.ackDeadline.as_ref(), 30_000));
+        let message_retention_ms = cont!(sink, ms(cfg.messageRetention.as_ref(), 7 * 86_400_000));
+        let min_retry_backoff_ms =
+            cont!(sink, ms(retry.and_then(|p| p.minBackoff.as_ref()), 10_000));
+        let max_retry_backoff_ms =
+            cont!(sink, ms(retry.and_then(|p| p.maxBackoff.as_ref()), 600_000));
         if let Some(expr) = retry.and_then(|p| p.maxRetries) {
             sink.err(expr.span().enc_err(
                 ErrorCode::InvalidFieldValue,
@@ -145,16 +161,10 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
                 name: r.resource_name.take(),
                 topic,
                 topic_target: None,
-                ack_deadline_ms: ms(cfg.ackDeadline.unwrap_or(Duration::from_secs(30))),
-                message_retention_ms: ms(cfg
-                    .messageRetention
-                    .unwrap_or(Duration::from_secs(7 * 24 * 60 * 60))),
-                min_retry_backoff_ms: ms(retry
-                    .and_then(|p| p.minBackoff)
-                    .unwrap_or(Duration::from_secs(10))),
-                max_retry_backoff_ms: ms(retry
-                    .and_then(|p| p.maxBackoff)
-                    .unwrap_or(Duration::from_secs(10 * 60))),
+                ack_deadline_ms,
+                message_retention_ms,
+                min_retry_backoff_ms,
+                max_retry_backoff_ms,
                 max_attempts,
                 max_concurrency,
                 filter,

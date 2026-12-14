@@ -1419,3 +1419,161 @@ fn a_clickhouse_databases_migrations_are_a_path_alone() {
     );
     assert!(metadata.resources.is_empty(), "{metadata:#?}");
 }
+
+#[test]
+fn an_unresolved_topic_expression_is_reported_on_its_own_declaration() {
+    // The same names in another file must not mask a missing topic.
+    let app = encore_parser::parse_app_with_usage(vec![
+        FileInput::python(
+            "topics.py",
+            r#"from encore import pubsub
+ORDERS = pubsub.Topic("orders")
+SUB = pubsub.Subscription(ORDERS, "sub", handler=h)
+"#,
+        ),
+        FileInput::python(
+            "jobs.py",
+            r#"from encore import pubsub
+import topics
+SUB = pubsub.Subscription(topics.MISSING, "sub", handler=h)
+"#,
+        ),
+        FileInput::typescript(
+            "jobs.ts",
+            r#"import { Subscription } from "@encore.dev/sdk/pubsub";
+export const consume = new Subscription(getTopic(), "consume", { handler: async () => {} });
+"#,
+        ),
+        FileInput::python(
+            "missing.py",
+            r#"from encore import pubsub
+SUB = pubsub.Subscription(ORDERS, "sub", handler=h)
+"#,
+        ),
+    ]);
+    assert_eq!(app.diagnostics.len(), 3, "{:#?}", app.diagnostics);
+    for file_id in [1, 2, 3] {
+        assert!(
+            app.diagnostics
+                .iter()
+                .any(|d| d.code == ErrorCode::UnknownTopic && d.range.unwrap().file_id == file_id)
+        );
+    }
+    let subs = app.to_proto().data.resources.unwrap().pubsub_subscriptions;
+    assert!(!subs.contains_key(".sub"));
+    assert!(!subs.contains_key(".consume"));
+    assert!(subs.contains_key("orders.sub"));
+}
+
+#[test]
+fn subscription_uniqueness_uses_the_resolved_topic() {
+    let (_, diagnostics) = parse_app(vec![
+        FileInput::python(
+            "orders.py",
+            r#"from encore import pubsub
+T = pubsub.Topic("orders")
+S = pubsub.Subscription(T, "send", handler=h)
+"#,
+        ),
+        FileInput::python(
+            "receipts.py",
+            r#"from encore import pubsub
+T = pubsub.Topic("receipts")
+S = pubsub.Subscription(T, "send", handler=h)
+OTHER = pubsub.Topic.named("orders")
+DUP = pubsub.Subscription(OTHER, "send", handler=h)
+"#,
+        ),
+    ]);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    assert_eq!(diagnostics[0].code, ErrorCode::DuplicateResource);
+    assert_eq!(diagnostics[0].range.unwrap().file_id, 1);
+    assert_eq!(diagnostics[0].related[0].range.unwrap().file_id, 0);
+}
+
+#[test]
+fn subscription_durations_must_be_representable_in_metadata() {
+    for file in [
+        FileInput::go(
+            "app.go",
+            r#"package app
+import ("sdk.encore.dev/v2/pubsub"; "time")
+var T = pubsub.NewTopic[string]("orders", pubsub.TopicConfig{})
+var S = pubsub.NewSubscription(T, "sub", pubsub.SubscriptionConfig[string]{Handler: h, AckDeadline: -time.Second})
+"#,
+        ),
+        FileInput::typescript(
+            "app.ts",
+            r#"import { Topic, Subscription } from "@encore.dev/sdk/pubsub";
+const t = new Topic("orders", {});
+const s = new Subscription(t, "sub", { handler: async () => {}, retryPolicy: { minBackoff: "500us" } });
+"#,
+        ),
+    ] {
+        let (metadata, diagnostics) = parse_app(vec![file]);
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+        assert_eq!(diagnostics[0].code, ErrorCode::InvalidFieldValue);
+        assert!(diagnostics[0].message.contains("whole milliseconds"));
+        assert_eq!(metadata.resources.len(), 1);
+    }
+}
+
+#[test]
+fn cron_jobs_reject_unreadable_titles_and_fractional_minutes() {
+    for (lang, file, code) in [
+        (
+            "python",
+            FileInput::python(
+                "jobs/app.py",
+                r#"from encore import cron
+TITLE = "Cleanup"
+J = cron.Job("cleanup", title=TITLE, path="/a", every="1h")
+"#,
+            ),
+            ErrorCode::InvalidFieldValue,
+        ),
+        (
+            "go",
+            FileInput::go(
+                "jobs/app.go",
+                r#"package jobs
+import "sdk.encore.dev/v2/cron"
+const title = "Cleanup"
+var J = cron.NewJob("cleanup", cron.JobConfig{Title: title, Path: "/a", Every: cron.Hour})
+"#,
+            ),
+            ErrorCode::InvalidFieldValue,
+        ),
+        (
+            "python",
+            FileInput::python(
+                "jobs/app.py",
+                r#"from encore import cron
+J = cron.Job("cleanup", path="/a", every="1m500ms")
+"#,
+            ),
+            ErrorCode::InvalidCronSchedule,
+        ),
+        (
+            "typescript",
+            FileInput::typescript(
+                "jobs/app.ts",
+                r#"import { CronJob } from "@encore.dev/sdk/cron";
+const j = new CronJob("cleanup", { path: "/a", every: "1m500ms" });
+"#,
+            ),
+            ErrorCode::InvalidCronSchedule,
+        ),
+    ] {
+        let (meta, diagnostics) = parse_app(vec![
+            FileInput::encore_service(
+                "jobs/encore.service.json",
+                format!(r#"{{"name":"jobs","lang":"{lang}"}}"#),
+            ),
+            file,
+        ]);
+        assert_eq!(diagnostics.len(), 1, "{lang}: {diagnostics:#?}");
+        assert_eq!(diagnostics[0].code, code, "{lang}");
+        assert!(meta.resources.is_empty(), "{lang}");
+    }
+}

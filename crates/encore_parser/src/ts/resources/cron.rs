@@ -87,7 +87,7 @@ fn cron_schedule(
         }
         (Some(every), None) => {
             let secs = every.as_secs();
-            if secs % 60 != 0 {
+            if every.subsec_nanos() != 0 || secs % 60 != 0 {
                 return Err(err(
                     every.span(),
                     "`every` must be a multiple of 60 seconds",

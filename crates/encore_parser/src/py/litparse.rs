@@ -35,9 +35,9 @@ impl Kwargs {
         self.fields.get(field)
     }
 
-    /// A string-literal field value.
-    pub fn string(&self, field: &str) -> Option<String> {
-        as_string(self.get(field)?)
+    /// An option for which the SDK treats explicit `None` as omitted.
+    pub fn optional(&self, field: &str) -> Option<&Expr> {
+        self.get(field).filter(|e| !e.is_none_literal_expr())
     }
 
     /// A boolean-literal field value.
@@ -46,12 +46,6 @@ impl Kwargs {
             Expr::BooleanLiteral(b) => Some(b.value),
             _ => None,
         }
-    }
-
-    /// A duration-string field value (`"30s"`, `"24h"`), converted to whole
-    /// milliseconds.
-    pub fn duration_ms(&self, field: &str) -> Option<u64> {
-        parse_duration_ms(&as_string(self.get(field)?)?)
     }
 }
 
@@ -114,8 +108,8 @@ pub fn as_int(expr: &Expr) -> Option<i64> {
 }
 
 /// Parse a duration string (a sequence of `<number><unit>` terms, e.g. `"24h"`,
-/// `"1h30m"`, `"100ms"`) into whole milliseconds. Units: `ms`, `s`, `m`, `h`, `d`.
-/// `None` on malformed input. Mirrors [`crate::rs::litparse::parse_duration_ms`].
+/// `"1h30m"`, `"100ms"`) into whole milliseconds. Units: `ms`, `s`, `m`, `h`, `d`, `w`.
+/// `None` on malformed input.
 pub fn parse_duration_ms(s: &str) -> Option<u64> {
     let s = s.trim();
     if s.is_empty() {
@@ -145,6 +139,7 @@ pub fn parse_duration_ms(s: &str) -> Option<u64> {
             "m" => 60_000,
             "h" => 3_600_000,
             "d" => 86_400_000,
+            "w" => 604_800_000,
             _ => return None,
         };
         total = total.checked_add(n.checked_mul(ms)?)?;

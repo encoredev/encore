@@ -51,6 +51,7 @@ pub fn duration_ms(expr: &syn::Expr) -> Option<u64> {
     u64::try_from(int_value(&call.args[0])?)
         .ok()?
         .checked_mul(unit_ms)
+        .filter(|&ms| ms <= crate::ir::MAX_SUBSCRIPTION_DURATION_MS)
 }
 
 /// Parse a humantime-style duration string (a sequence of `<number><unit>` terms,

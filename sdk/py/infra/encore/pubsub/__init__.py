@@ -885,8 +885,11 @@ class Subscription(Generic[_T]):
     ) -> None:
         """Declare a subscription and register its handler for startup.
 
-        Timing and retry options configure provisioning through Encore's parser.
-        Passing ``None`` leaves an option at its platform default.
+        Encore reads timing and retry options from source when provisioning.
+        Write durations as string literals with whole numbers and units
+        (``ms``, ``s``, ``m``, ``h``, ``d``, ``w``). For example, use ``"1m30s"``
+        for 90 seconds or ``"2w"`` for 14 days. Omit an option or pass ``None``
+        to keep its platform default.
 
         Args:
             topic: The topic to subscribe to.

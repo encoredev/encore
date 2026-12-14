@@ -42,11 +42,30 @@ pub(super) fn run_cron_jobs(sink: &mut Sink) {
             continue;
         };
 
-        let cfg = Kwargs::from_keywords(&r.call.arguments.keywords);
+        let Some(cfg) = sink.options(
+            &r,
+            1,
+            &["path", "title", "every", "schedule", "tags", "run_in"],
+        ) else {
+            continue;
+        };
         let Some(tags) = sink.tags(cfg.get("tags")) else {
             continue;
         };
-        let title = cfg.string("title");
+        let title = match cfg.optional("title") {
+            None => None,
+            Some(expr) => {
+                let Some(title) = string_lit(expr) else {
+                    sink.err(
+                        ErrorCode::InvalidFieldValue,
+                        "title must be a string literal or None",
+                        expr.range(),
+                    );
+                    continue;
+                };
+                Some(title)
+            }
+        };
         let Some(path) = cron_path(sink, &cfg, r.call.range()) else {
             continue;
         };
@@ -167,8 +186,8 @@ fn cron_schedule(
     cfg: &Kwargs,
     call_range: TextRange,
 ) -> Option<ir::CronJobSchedule> {
-    let every = cfg.get("every");
-    let schedule = cfg.get("schedule");
+    let every = cfg.optional("every");
+    let schedule = cfg.optional("schedule");
 
     match (every, schedule) {
         (None, Some(schedule_node)) => {
@@ -198,8 +217,7 @@ fn cron_schedule(
                 );
                 return None;
             };
-            let secs = (ms / 1000) as i64;
-            if secs == 0 || secs % 60 != 0 {
+            if ms == 0 || ms % 60_000 != 0 {
                 sink.err(
                     ErrorCode::InvalidCronSchedule,
                     "`every` must be a positive multiple of 60 seconds",
@@ -207,7 +225,7 @@ fn cron_schedule(
                 );
                 return None;
             }
-            let minutes = secs / 60;
+            let minutes = ms / 60_000;
             if minutes > 24 * 60 {
                 sink.err(
                     ErrorCode::InvalidCronSchedule,

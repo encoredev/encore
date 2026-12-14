@@ -66,6 +66,18 @@ pub(super) fn run_named(sink: &mut Sink) {
             );
             continue;
         };
+        if let Some(extra) = r
+            .args
+            .get(1)
+            .or_else(|| r.call.arguments.keywords.first().map(|kw| &kw.value))
+        {
+            sink.err(
+                ErrorCode::InvalidConstructorArguments,
+                format!("`{callee}` takes only the resource name"),
+                extra.range(),
+            );
+            continue;
+        }
         let Some(name_arg) = r.args.first() else {
             sink.err(
                 ErrorCode::InvalidConstructorArguments,

@@ -3,7 +3,6 @@
 //! `MinBackoff`, `MaxBackoff`, `MaxAttempts`, `MaxConcurrency` and `Filter`;
 //! and `Worker`, the Worker of the service that consumes it (ADR 0014).
 
-use crate::go::litparse::ConfigLit;
 use crate::go::parseutil::{GoNameResolver, TrackedFuncs, iter_constructor_refs, string_lit};
 use crate::ir::{self, ErrorCode, Resource, ResourceKind};
 
@@ -49,12 +48,22 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
             );
             continue;
         };
-        let Some(cfg) = ConfigLit::from_expr(ast, *cfg_arg) else {
-            sink.err(
-                ErrorCode::InvalidConstructorArguments,
-                "the configuration must be a pubsub.SubscriptionConfig literal",
-                cfg_arg,
-            );
+        let Some(cfg) = sink.config_literal(
+            *cfg_arg,
+            "pubsub.SubscriptionConfig",
+            &[
+                "Handler",
+                "AckDeadline",
+                "MessageRetention",
+                "MinBackoff",
+                "MaxBackoff",
+                "MaxAttempts",
+                "MaxConcurrency",
+                "Filter",
+                "Worker",
+                "Tags",
+            ],
+        ) else {
             continue;
         };
 
@@ -75,7 +84,7 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
                 None => {
                     sink.err(
                         ErrorCode::InvalidFieldValue,
-                        format!("{field} must be a constant duration, such as 30 * time.Second"),
+                        format!("{field} must be a non-negative constant duration in whole milliseconds, such as 30 * time.Second"),
                         &node,
                     );
                     continue 'subscriptions;
@@ -143,11 +152,15 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
                     );
                     continue;
                 };
-                if let Err(message) = ir::check_subscription_filter(&source) {
-                    sink.err(ErrorCode::InvalidPubSubFilter, message, &node);
-                    continue;
+                if source.is_empty() {
+                    None
+                } else {
+                    if let Err(message) = ir::check_subscription_filter(&source) {
+                        sink.err(ErrorCode::InvalidPubSubFilter, message, &node);
+                        continue;
+                    }
+                    Some(source)
                 }
-                Some(source)
             }
         };
 
@@ -155,7 +168,7 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
         let worker = match cfg.get("Worker") {
             None => None,
             Some(node) => match string_lit(ast, node) {
-                Some(worker) => Some(worker),
+                Some(worker) => (!worker.is_empty()).then_some(worker),
                 None => {
                     sink.err(
                         ErrorCode::InvalidFieldValue,

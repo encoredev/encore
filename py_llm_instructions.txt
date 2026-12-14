@@ -276,11 +276,12 @@ startup. A handler that raises is retried:
 
 Publish with `await events.publish(event, attributes={"region": "eu"})`.
 `Message` has `data`, `attributes`, `id`, and `delivery_attempt` (from 1).
-Options are keyword-only literals: `ack_deadline`, `message_retention`,
-`min_backoff`, `max_backoff` (durations), `max_attempts` (1-100 deliveries
-including the first, then dead-lettered; there is no `max_retries`),
-`max_concurrency`, `worker`, and `filter` (CEL over `attrs`: `==`, `!=`,
-`in [...]`, `.startsWith("x")`, `has(attrs.k)`, `&&`, `||`, `!`).
+Use keyword-only literals for `ack_deadline`, `message_retention`,
+`min_backoff`, `max_backoff` (duration strings with whole numbers and units
+ms/s/m/h/d/w, e.g. `"1m30s"` or `"2w"`), `max_attempts` (1-100 deliveries
+including the first, then dead-lettered, no `max_retries`), `max_concurrency`,
+`worker`, and `filter` (CEL over `attrs` supporting `==`, `!=`, `in [...]`,
+`.startsWith("x")`, `has(attrs.k)`, `&&`, `||`, `!`).
 
 Serve an ASGI app (FastAPI, Starlette, Django's ASGI app) with `encore.run(app)`
 under `if __name__ == "__main__":`; wrap Flask with
