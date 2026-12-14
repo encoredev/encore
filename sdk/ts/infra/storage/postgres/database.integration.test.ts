@@ -37,6 +37,21 @@ test.skipIf(!process.env.ENCORE_TS_POSTGRES_TEST_HOST)(
           e => e.sqlState === "22012",
         );
 
+        // A row that doesn't decode (an infinite timestamp) fails after the
+        // rows before it, though it arrives in the same batch as them.
+        const decoded = [];
+        await assert.rejects(async () => {
+          for await (const row of conn.rawQuery("SELECT i, CASE WHEN i = 3000 THEN 'infinity'::timestamp ELSE '2026-01-02'::timestamp END AS at FROM generate_series(1, 5000) AS i")) {
+            decoded.push(row);
+          }
+        }, /unable to parse column at/);
+        assert.equal(decoded.length, 2999);
+        assert.ok(decoded.every((r, i) => r.i === i + 1 && r.at instanceof Date));
+        assert.deepEqual(await conn.rawQueryRow("SELECT 1 AS id"), { id: 1 });
+        // exec discards its rows without decoding them, so they need not decode.
+        const undecodable = await conn.rawExec("SELECT 'infinity'::timestamp FROM generate_series(1, 1000)");
+        assert.equal(undecodable.rowsAffected, 1000n);
+
         const stream = conn.rawQuery("SELECT id FROM encore_ts_sql_test");
         await stream.next();
         await assert.rejects(conn.begin(), /active operation/);

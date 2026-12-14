@@ -432,6 +432,8 @@ impl Cursor {
 
 /// Keep the rows in Rust until JS asks for each one. An early exit need
 /// not decode later columns, and their errors can't hide earlier rows.
+/// An `int8` is a number, or a `bigint` outside the integers a JS number
+/// holds exactly, so it is never rounded.
 #[napi]
 pub struct PostgresRowBatch {
     rows: std::vec::IntoIter<postgres::Row>,
@@ -445,21 +447,6 @@ impl PostgresRowBatch {
             .next()
             .map(|row| row_values(env, &row))
             .transpose()
-    }
-}
-
-#[napi]
-pub struct Row {
-    row: postgres::Row,
-}
-
-#[napi]
-impl Row {
-    /// The row's values by column name. An `int8` is a number, or a `bigint`
-    /// outside the integers a JS number holds exactly, so it is never rounded.
-    #[napi]
-    pub fn values(&self, env: Env) -> napi::Result<HashMap<String, JsUnknown>> {
-        row_values(env, &self.row)
     }
 }
 
@@ -531,26 +518,6 @@ impl Cursor {
         state.stream.take();
         state.owner.take();
         result.map(|_| None).map_err(client_err)
-    }
-
-    #[napi]
-    pub async fn next(&self) -> napi::Result<Option<Row>> {
-        let mut state = self.state.lock().await;
-        let Some(stream) = state.stream.as_mut() else {
-            return Ok(None);
-        };
-        match stream.next().await {
-            Some(Ok(row)) => Ok(Some(Row { row })),
-            result => {
-                state.rows_affected = stream.rows_affected();
-                state.stream.take();
-                state.owner.take();
-                match result {
-                    Some(Err(err)) => Err(client_err(err)),
-                    _ => Ok(None),
-                }
-            }
-        }
     }
 
     /// Discard RETURNING rows without handing their buffers to the JS GC.
