@@ -79,8 +79,9 @@ export class Span implements ApiSpan {
     this.startMonoNanos = init.startMonoNanos;
     this.sampled = (init.ctxBytes[24]! & TraceFlags.SAMPLED) !== 0;
     this.attrs = {};
-    if (init.attributes) this.setAttributes(init.attributes);
-    this.links = init.links ? init.links.slice(0, MAX_COUNT) : [];
+    if (this.sampled && init.attributes) this.setAttributes(init.attributes);
+    this.links =
+      this.sampled && init.links ? init.links.slice(0, MAX_COUNT) : [];
   }
 
   spanContext(): SpanContext {
@@ -107,7 +108,7 @@ export class Span implements ApiSpan {
       diag.warn(`encore: ${op} on ended span ${this.name}`);
       return false;
     }
-    return true;
+    return this.sampled;
   }
 
   setAttribute(key: string, value: AttributeValue): this {
@@ -121,6 +122,7 @@ export class Span implements ApiSpan {
   }
 
   setAttributes(attributes: Attributes): this {
+    if (!this.sampled) return this;
     for (const [k, v] of Object.entries(attributes)) {
       if (v !== undefined) this.setAttribute(k, v);
     }
@@ -156,6 +158,7 @@ export class Span implements ApiSpan {
   }
 
   addLinks(links: Link[]): this {
+    if (!this.sampled) return this;
     for (const l of links) this.addLink(l);
     return this;
   }
@@ -179,6 +182,7 @@ export class Span implements ApiSpan {
   }
 
   recordException(exception: Exception, time?: TimeInput): void {
+    if (!this.sampled) return;
     const attributes: Attributes = {};
     if (typeof exception === 'string') {
       attributes['exception.message'] = exception;
@@ -202,6 +206,8 @@ export class Span implements ApiSpan {
       return;
     }
     this.ended = true;
+    // The runtime keeps no state between start and end.
+    if (!this.sampled) return;
     try {
       this.backend.endSpan(
         encodeEnd({

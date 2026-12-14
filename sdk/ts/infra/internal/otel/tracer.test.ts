@@ -14,6 +14,7 @@ import {
   HEADER_LEN,
   ITEM_LEN,
   LINK_LEN,
+  MAX_COUNT,
   TYPE_I64,
   TYPE_STR,
 } from './encode';
@@ -232,7 +233,7 @@ describe('Tracer', () => {
     );
   });
 
-  test('start attributes, links, and time cross at start', () => {
+  test('only the scope and time are needed up front without a root endpoint', () => {
     const link = {
       context: {
         traceId: 'a'.repeat(32),
@@ -240,15 +241,37 @@ describe('Tracer', () => {
         traceFlags: 1,
       },
     };
-    tracer.startSpan('s', {
+    const span = tracer.startSpan('s', {
       attributes: {a: 1},
       links: [link],
       startTime: [2, 5],
     });
     const start = backend.starts[0]!;
     expect(start.startUnixNanos).toBe(2_000_000_005n);
-    expect(start.packed.readUInt32LE(4)).toBe(1);
-    expect(start.packed.readUInt32LE(20)).toBe(1);
+    expect(decodeAttributes(start.packed)).toEqual({});
+    expect(start.packed.readUInt32LE(20)).toBe(0);
+    span.end();
+    expect(decodeAttributes(backend.ends[0]!)).toEqual({a: 1});
+    expect(backend.ends[0]!.readUInt32LE(20)).toBe(1);
+  });
+
+  test('only roots send the endpoint for sampling, within the attribute limit', () => {
+    const attributes = {'encore.endpoint.name': 'checkout'};
+    const root = tracer.startSpan('root', {attributes});
+    const ctx = trace.setSpan(ROOT_CONTEXT, root);
+    tracer.startSpan('child', {attributes}, ctx).end();
+    root.end();
+    expect(decodeAttributes(backend.starts[0]!.packed)).toEqual(attributes);
+    expect(decodeAttributes(backend.starts[1]!.packed)).toEqual({});
+    expect(decodeAttributes(backend.ends[0]!)).toEqual(attributes);
+
+    const full = Object.fromEntries(
+      Array.from({length: MAX_COUNT}, (_, i) => ['k' + i, i]),
+    );
+    tracer.startSpan('full', {attributes: {...full, ...attributes}}).end();
+    expect(decodeAttributes(backend.starts[2]!.packed)).not.toHaveProperty(
+      'encore.endpoint.name',
+    );
   });
 
   test('end twice packs once', () => {
@@ -295,8 +318,6 @@ describe('non-recording spans', () => {
     isRemote: true,
   };
 
-  // The runtime records nothing of a span whose flags are 00; the host
-  // crosses as usual.
   test('a span under an unsampled parent is not recording', () => {
     const ctx = trace.setSpanContext(ROOT_CONTEXT, unsampled);
     const span = tracer.startSpan(
@@ -313,7 +334,14 @@ describe('non-recording spans', () => {
     expect(start.parent!.toString('hex')).toBe(
       unsampled.traceId + unsampled.spanId + '00',
     );
-    expect(start.packed.readUInt32LE(4)).toBe(1);
+    expect(decodeAttributes(start.packed)).toEqual({});
+    expect(start.packed.readUInt32LE(20)).toBe(0);
+    span.recordException({
+      name: 'Error',
+      get stack(): string {
+        throw new Error('an unsampled span must not read the stack');
+      },
+    });
 
     // Propagation keeps the flag.
     const child = tracer.startSpan('c', {}, trace.setSpan(ROOT_CONTEXT, span));
@@ -322,7 +350,7 @@ describe('non-recording spans', () => {
     expect(child.isRecording()).toBe(false);
     child.end();
     span.end();
-    expect(backend.ends.length).toBe(2);
+    expect(backend.ends).toHaveLength(0);
   });
 
   test('a root the runtime did not sample is not recording', () => {
@@ -331,7 +359,7 @@ describe('non-recording spans', () => {
     expect(span.isRecording()).toBe(false);
     expect(span.spanContext().traceFlags).toBe(0);
     span.end();
-    expect(backend.ends.length).toBe(1);
+    expect(backend.ends).toHaveLength(0);
   });
 
   test('a span under a sampled parent records', () => {
@@ -342,7 +370,7 @@ describe('non-recording spans', () => {
     const span = tracer.startSpan('s', {attributes: {a: 1}}, ctx);
     expect(span.isRecording()).toBe(true);
     expect(span.spanContext().traceFlags).toBe(1);
-    expect(backend.starts[0]!.packed.readUInt32LE(4)).toBe(1);
+    expect(backend.starts[0]!.packed.readUInt32LE(4)).toBe(0);
     span.end();
     expect(backend.ends.length).toBe(1);
   });
@@ -353,14 +381,12 @@ describe('Request Context', () => {
     const tenant = new Field<string>('test-tenant', {trace: true});
     const user = new Field<{id: string}>('test-user');
     const ctx = tenant.context('acme', user.context({id: 'u1'}, ROOT_CONTEXT));
-    tracer.startSpan('s', {attributes: {own: 1}}, ctx);
-    tracer.startSpan(
-      'wins',
-      {attributes: {'encore.ctx.test-tenant': 'x'}},
-      ctx,
-    );
-    tracer.startSpan('none', {}, ROOT_CONTEXT);
-    const attrs = (i: number) => decodeAttributes(backend.starts[i]!.packed);
+    tracer.startSpan('s', {attributes: {own: 1}}, ctx).end();
+    tracer
+      .startSpan('wins', {attributes: {'encore.ctx.test-tenant': 'x'}}, ctx)
+      .end();
+    tracer.startSpan('none', {}, ROOT_CONTEXT).end();
+    const attrs = (i: number) => decodeAttributes(backend.ends[i]!);
     expect(attrs(0)).toEqual({'encore.ctx.test-tenant': '"acme"', own: 1});
     expect(attrs(1)).toEqual({'encore.ctx.test-tenant': 'x'});
     expect(attrs(2)).toEqual({});

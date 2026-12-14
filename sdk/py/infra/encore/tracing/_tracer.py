@@ -25,6 +25,7 @@ class Tracer(trace.Tracer):
     def __init__(self, backend: Backend, scope: Scope) -> None:
         self._backend = backend
         self._scope = scope
+        self._scope_start = encode_start(scope, None, None)
 
     def start_span(
         self,
@@ -45,13 +46,18 @@ class Tracer(trace.Tracer):
         parent = trace.get_current_span(context)
         parent_ctx = parent.get_span_context()
         parent_bytes = span_ctx_bytes(parent) if parent_ctx.is_valid else None
+        # Only the root endpoint can affect sampling. When present, keep the
+        # original attribute order and limit. Everything else goes with end().
+        start = self._scope_start
+        if not parent_bytes and attributes and "encore.endpoint.name" in attributes:
+            start = encode_start(self._scope, attributes, None)
         ctx, tracestate, start_unix, start_mono = self._backend.start_span(
             name,
             kind.value,
             parent_bytes,
             parent_ctx.trace_state.to_header() if parent_bytes else None,
             start_time,
-            encode_start(self._scope, attributes, links),
+            start,
         )
         return Span(
             backend=self._backend,

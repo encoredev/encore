@@ -71,15 +71,15 @@ class Span(trace.Span):
         self._parent_span_id = parent_span_id
         self._start_unix_nanos = start_unix_nanos
         self._start_mono_nanos = start_mono_nanos
+        self._sampled = bool(ctx_bytes[24] & TraceFlags.SAMPLED)
         self._attrs: dict[str, Any] = {}
-        self._links: list[Link] = list(links or ())[:MAX_COUNT]
+        self._links: list[Link] = list(links or ())[:MAX_COUNT] if self._sampled else []
         self._events: list[Event] = []
         self._status = Status(StatusCode.UNSET)
         self._ended = False
         self._lock = threading.Lock()
         self._ctx: SpanContext | None = None
-        self._sampled = bool(ctx_bytes[24] & TraceFlags.SAMPLED)
-        if attributes:
+        if self._sampled and attributes:
             self.set_attributes(attributes)
 
     # `name` and `kind` mirror the SDK's `ReadableSpan`; instrumentations read them.
@@ -116,7 +116,7 @@ class Span(trace.Span):
         return True
 
     def set_attribute(self, key: str, value: types.AttributeValue) -> None:
-        if not self._mutable("set_attribute"):
+        if not self._sampled or not self._mutable("set_attribute"):
             return
         if not key or value is None:
             return
@@ -125,6 +125,8 @@ class Span(trace.Span):
         self._attrs[key] = value
 
     def set_attributes(self, attributes: Mapping[str, types.AttributeValue]) -> None:
+        if not self._sampled:
+            return
         for k, v in attributes.items():
             self.set_attribute(k, v)
 
@@ -134,7 +136,7 @@ class Span(trace.Span):
         attributes: types.Attributes = None,
         timestamp: int | None = None,
     ) -> None:
-        if not self._mutable("add_event"):
+        if not self._sampled or not self._mutable("add_event"):
             return
         if len(self._events) >= MAX_COUNT:
             return
@@ -145,7 +147,7 @@ class Span(trace.Span):
     def add_link(
         self, context: SpanContext, attributes: types.Attributes = None
     ) -> None:
-        if not self._mutable("add_link"):
+        if not self._sampled or not self._mutable("add_link"):
             return
         if not context.is_valid:
             return
@@ -160,7 +162,7 @@ class Span(trace.Span):
     def set_status(
         self, status: Status | StatusCode, description: str | None = None
     ) -> None:
-        if not self._mutable("set_status"):
+        if not self._sampled or not self._mutable("set_status"):
             return
         if isinstance(status, StatusCode):
             status = Status(status, description)
@@ -178,6 +180,8 @@ class Span(trace.Span):
         timestamp: int | None = None,
         escaped: bool = False,
     ) -> None:
+        if not self._sampled:
+            return
         attrs: dict[str, Any] = {
             "exception.type": type(exception).__qualname__,
             "exception.message": str(exception),
@@ -197,6 +201,9 @@ class Span(trace.Span):
                 logger.warning("encore: end called twice on span %s", self._name)
                 return
             self._ended = True
+        # The runtime keeps no state between start and end.
+        if not self._sampled:
+            return
         status = self._status
         try:
             self._backend.end_span(

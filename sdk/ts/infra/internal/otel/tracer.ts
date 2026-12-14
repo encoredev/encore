@@ -17,10 +17,14 @@ import {spanAttributes} from '../reqfields';
  * and clocks. Spans are parented on, and made active in, the context
  * `activeContext` and `withContext` track. */
 export class Tracer implements ApiTracer {
+  private readonly scopeStart: Buffer;
+
   constructor(
     private readonly backend: Backend,
     private readonly scope: Scope,
-  ) {}
+  ) {
+    this.scopeStart = encodeStart(scope, undefined, undefined);
+  }
 
   startSpan(name: string, options: SpanOptions = {}, ctx?: Context): ApiSpan {
     const parentCtx = ctx ?? activeContext();
@@ -39,6 +43,12 @@ export class Tracer implements ApiTracer {
     const parentBytes = parent && spanCtxBytes(parent);
     const kind = options.kind ?? SpanKind.INTERNAL;
 
+    // Only the root endpoint can affect sampling. When present, keep the
+    // original attribute order and limit. Everything else goes with end().
+    const start =
+      !parent && attributes && 'encore.endpoint.name' in attributes
+        ? encodeStart(this.scope, attributes, undefined)
+        : this.scopeStart;
     const res = this.backend.startSpan(
       name,
       kind,
@@ -47,7 +57,7 @@ export class Tracer implements ApiTracer {
       options.startTime === undefined
         ? undefined
         : timeToUnixNanos(options.startTime),
-      encodeStart(this.scope, attributes, options.links),
+      start,
     );
 
     return new Span({
