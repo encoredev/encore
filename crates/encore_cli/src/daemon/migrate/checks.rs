@@ -22,7 +22,7 @@ use std::time::Duration;
 use super::record::{
     CheckInfo, CheckWhy, Service, Smoke, SmokeResult, Started, TestsResult, V1Tests,
 };
-use super::v1meta::{V1App, V1Service};
+use super::v1meta::{Access, V1App, V1Service};
 use crate::daemon::DaemonService;
 use crate::daemon::jobs::TestSpec;
 use crate::daemon::pb::{self, CallRequest};
@@ -674,8 +674,39 @@ fn v2_routes(meta: &AppProto, service: &str) -> Vec<(Vec<String>, String)> {
     routes
 }
 
+/// The routes of `service` a gateway exposes: the gateway, the methods and
+/// the route key, a fallback keyed as a wildcard.
+fn exposed_routes(meta: &AppProto, service: &str) -> Vec<(String, Vec<String>, String)> {
+    let Some(resources) = meta.data.resources.as_ref() else {
+        return Vec::new();
+    };
+    resources
+        .gateways
+        .iter()
+        .flat_map(|(name, gateway)| {
+            gateway
+                .routes
+                .iter()
+                .filter(|r| r.service == service)
+                .map(|r| {
+                    (
+                        name.clone(),
+                        r.methods.clone(),
+                        exposure_key(&route_key(&r.path)),
+                    )
+                })
+        })
+        .collect()
+}
+
+/// A route key where a fallback is a wildcard, as a gateway routes both.
+fn exposure_key(key: &str) -> String {
+    key.replace("/!", "/*")
+}
+
 /// Whether a ported service parses on v2: it is in `meta` with every
-/// endpoint `v1` listed (same methods and paths), and no error is in its
+/// endpoint `v1` listed (same methods and paths), none that v1 kept private
+/// exposed on a gateway, and no error is in its
 /// files but an unknown dependency on a service in `still_v1` or an unknown
 /// topic one declares. Its files
 /// are those whose innermost service root among `roots` (every service's)
@@ -710,6 +741,21 @@ pub(crate) fn judge_parses(
                             endpoint.path
                         ));
                     }
+                }
+            }
+            let exposed = exposed_routes(meta, service);
+            for endpoint in v1.endpoints.iter().filter(|e| e.access == Access::Private) {
+                let key = exposure_key(&route_key(&endpoint.path));
+                let on = exposed.iter().find(|(_, methods, path)| {
+                    *path == key
+                        && (every_method(&endpoint.methods)
+                            || endpoint.methods.iter().any(|m| takes(methods, m)))
+                });
+                if let Some((gateway, _, _)) = on {
+                    failures.push(format!(
+                        "{} is private on v1, but gateway {gateway} exposes it",
+                        endpoint.path
+                    ));
                 }
             }
         }
@@ -1229,7 +1275,7 @@ mod tests {
         assert!(!in_meta(&meta, "users"));
     }
 
-    use super::super::v1meta::{Access, V1Endpoint, V1Service};
+    use super::super::v1meta::{V1Endpoint, V1Service};
     use encore_lib::apipb;
     use std::collections::BTreeSet;
 
@@ -1345,6 +1391,39 @@ mod tests {
     fn with_topics(mut still_v1: StillV1, topics: &[&str]) -> StillV1 {
         still_v1.topics = topics.iter().map(|t| t.to_string()).collect();
         still_v1
+    }
+
+    #[test]
+    fn fails_when_a_private_v1_endpoint_is_exposed() {
+        let mut v1 = v1_orders();
+        v1.endpoints[1].access = Access::Private;
+        let mut meta = ported_orders();
+        let route = |path: &str, method: &str| encore_lib::metapb::GatewayRoute {
+            path: path.into(),
+            methods: vec![method.into()],
+            service: "orders".into(),
+            ..Default::default()
+        };
+        let gateway = encore_lib::metapb::Gateway {
+            name: "api".into(),
+            routes: vec![route("/orders/{id}", "GET")],
+            ..Default::default()
+        };
+        let resources = meta.data.resources.as_mut().unwrap();
+        resources.gateways.insert("api".into(), gateway);
+        let judge =
+            |meta: &AppProto| judge_parses(meta, &[], "orders", &v1, &roots(), &still_v1(&[]));
+        // The public one is exposed, the private one isn't.
+        assert_eq!(judge(&meta), Ok(()));
+        let resources = meta.data.resources.as_mut().unwrap();
+        let api = resources.gateways.get_mut("api").unwrap();
+        api.routes.push(route("/orders", "POST"));
+        assert_eq!(
+            judge(&meta),
+            Err(vec![
+                "/orders is private on v1, but gateway api exposes it".to_string()
+            ])
+        );
     }
 
     #[test]

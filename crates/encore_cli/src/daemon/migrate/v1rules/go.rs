@@ -122,7 +122,8 @@ pub(super) const GO: &[Rule] = &[
         text: "v1's `auth.UserID()` and `auth.Data()` become one Request Context field \
                declared once in a shared package that is not a service (`identity/identity.go`), \
                holding a struct of the user's ID and v1's auth data with JSON tags: \
-               `var User = reqctx.NewField[UserInfo](\"user\", reqctx.FieldConfig{PubSub: true})`. \
+               `var User = reqctx.NewField[UserInfo](\"user\", reqctx.FieldConfig{})`: \
+               not on Pub/Sub messages, as v1's subscribers got no auth data. \
                Only the gateway sets it; services read it with \
                `user, ok := identity.User.Get(ctx)`, where `ok` says whether the request has one.",
     },

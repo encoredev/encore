@@ -3238,20 +3238,16 @@ fn no_v1_start(detail: &str, tests_passed: bool) -> QuestionInfo {
     }
 }
 
-/// The values of the app's secrets a run of it gets: `secrets.user.toml` over
-/// what Encore Cloud shares for the linked app, fetched now, or else as last
-/// fetched. By name, whatever their scope.
+/// The shared values of the app's secrets a run of it gets:
+/// `secrets.user.toml` over what Encore Cloud shares for the linked app,
+/// fetched now, or else as last fetched. Only shared ones count, as the
+/// upgrade declares every v1 secret shared.
 async fn secret_values(app_root: &Path, manager: Arc<SecretManager>) -> HashMap<String, String> {
     let secrets = SecretsForRun::new(app_root.to_path_buf(), manager);
     if let Some(warning) = secrets.prime().await {
         tracing::debug!("the app's secrets from Encore Cloud: {warning}");
     }
-    let values = secrets.current();
-    values
-        .shared
-        .into_iter()
-        .chain(values.services.into_values().flatten())
-        .collect()
+    secrets.current().shared.into_iter().collect()
 }
 
 /// The secrets the v1 app declares that have none of `values`, sorted.
@@ -4248,14 +4244,15 @@ mod tests {
         b.rule(|r| r.answer(&question.id, answer_with("continue")));
         assert_eq!(next_idle(&b.record), turns(vec![turn(LEAD, Step::Setup)]));
 
-        // The file's values count, in any table.
+        // The file's shared values count; a service's don't, as v2 reads the
+        // secret as shared.
         std::fs::write(
             dir.path().join("secrets.user.toml"),
             "[shared]\nA = \"x\"\n\n[slack]\nB = \"y\"\n",
         )
         .unwrap();
         let found = secret_values(dir.path(), offline()).await;
-        assert!(missing_secrets(&b.record, &found).is_empty());
+        assert_eq!(missing_secrets(&b.record, &found), ["B"]);
     }
 
     #[tokio::test]

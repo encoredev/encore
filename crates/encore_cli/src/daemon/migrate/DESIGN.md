@@ -841,8 +841,8 @@ the CLI bundles:
    `set_smoke` is refused. Approved by the developer, as today.
 
    Before the setup, the daemon looks for values of the secrets v1's
-   metadata declares, as a v2 run gets them (`secrets.user.toml` over Encore
-   Cloud's for the linked app, or its last fetch), and records the look
+   metadata declares, as a v2 run gets shared ones (`secrets.user.toml` over
+   Encore Cloud's for the linked app, or its last fetch), and records the look
    (`secrets.checked`). Those with none are the developer's question: set
    them in `secrets.user.toml` or Encore Cloud (the daemon looks again, and
    asks again about those still without one), or continue without them.
@@ -900,9 +900,9 @@ unknown topic (`ENC0032`, `ENC0036`) its files declare.
   v1, and `encore.app.json` keeps the id of v1's `encore.app`.
 - **Parses** (a service): parse-only, in its worktree. The service is in the
   v2 metadata with every endpoint v1 read for it (same methods and paths),
-  and no error is in its own files except an unknown dependency on a service
-  still on v1. Its files are those whose innermost service
-  directory is its own.
+  none v1 kept private is exposed on a gateway, and no error is in its own
+  files except an unknown dependency on a service still on v1. Its files are
+  those whose innermost service directory is its own.
 - **Final** (each service, in the checkout): the whole app runs on v2. The
   smoke requests go through the gateway `api`, as the baseline's went
   through v1's public port (an app without it fails them), after a `GET /`
