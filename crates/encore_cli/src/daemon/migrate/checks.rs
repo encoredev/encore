@@ -723,14 +723,16 @@ fn segments(key: &str) -> Vec<&str> {
 
 /// The paths both route keys match, as the segments of a key: a parameter
 /// (`:`) matches any one non-empty segment, and a wildcard (`*`) the rest,
-/// an empty one after a slash included. None when no path matches both.
+/// an empty one after a slash included. A trailing slash is otherwise the
+/// same route, as a service's router serves both. None when no path matches
+/// both.
 fn meet(a: &str, b: &str) -> Option<Vec<String>> {
     let (a, b) = (segments(a), segments(b));
     let rest = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let mut out = Vec::new();
     for n in 0.. {
         match (a.get(n), b.get(n)) {
-            (None, None) => return Some(out),
+            (None, None) | (Some(&""), None) | (None, Some(&"")) => return Some(out),
             (Some(&"*"), Some(_)) => return Some([out, rest(&b[n..])].concat()),
             (Some(_), Some(&"*")) => return Some([out, rest(&a[n..])].concat()),
             (Some(x), Some(y)) if x == y => out.push(x.to_string()),
@@ -742,9 +744,18 @@ fn meet(a: &str, b: &str) -> Option<Vec<String>> {
     unreachable!()
 }
 
-/// Whether route key `q` matches every path `paths` (from [`meet`]) matches.
+/// Whether route key `q` matches every path `paths` (from [`meet`]) matches,
+/// a trailing slash the same route.
 fn covers(q: &str, paths: &[String]) -> bool {
     let q = segments(q);
+    let paths = match paths.last().map(String::as_str) {
+        Some("") if q.last() != Some(&"*") => &paths[..paths.len() - 1],
+        _ => paths,
+    };
+    let q = match q.last() {
+        Some(&"") => &q[..q.len() - 1],
+        _ => &q[..],
+    };
     for (n, segment) in q.iter().enumerate() {
         match (*segment, paths.get(n).map(String::as_str)) {
             ("*", Some(_)) => return true,
@@ -1555,6 +1566,9 @@ mod tests {
         assert_eq!(meet("/api/*", "/api"), None);
         assert_eq!(meet("/api/*", "/api/").as_deref(), Some("api/"));
         assert_eq!(meet("/api/:", "/api/"), None);
+        // Otherwise a trailing slash is the same route.
+        assert_eq!(meet("/orders/", "/orders").as_deref(), Some("orders"));
+        assert_eq!(meet("/orders", "/orders/").as_deref(), Some("orders"));
         assert_eq!(meet("/orders", "/orders/:"), None);
         assert_eq!(meet("/orders/latest", "/users/:"), None);
     }
@@ -1678,6 +1692,9 @@ mod tests {
         assert_eq!(judge("/users/me", "POST"), exposes("/users/:id"));
         // `/files/` is the catch-all's empty rest.
         assert_eq!(judge("/files/", "GET"), exposes("/files/*rest"));
+        // `/users/me/` is `/users/me`.
+        assert_eq!(judge("/users/me/", "GET"), Ok(()));
+        assert_eq!(judge("/users/me/", "POST"), exposes("/users/:id"));
     }
 
     #[test]

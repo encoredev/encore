@@ -996,7 +996,7 @@ impl Breadcrumb {
 }
 
 /// Whether `root` is the root of an app, or of an Encore v1 app to upgrade.
-fn is_app(root: &Path) -> bool {
+pub(crate) fn is_app(root: &Path) -> bool {
     encore_lib::paths::is_app_root(root) || is_v1_app(root)
 }
 

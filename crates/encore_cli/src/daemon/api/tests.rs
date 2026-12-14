@@ -494,6 +494,19 @@ async fn a_v1_app_being_upgraded_is_reached_by_its_ref() {
             .unwrap()
             .into_owned();
         assert_eq!(migration.app_root, root.to_string_lossy());
+
+        // `encore dashboard` tracks it as any app.
+        let tracked = daemon
+            .client
+            .apps
+            .track(v3::TrackAppRequest {
+                workspace: workspace_at(&root),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .into_owned();
+        assert_eq!(tracked.app_id, daemon.apps.identify(&root).app_id());
     })
     .await;
 }

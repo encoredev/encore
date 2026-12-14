@@ -99,7 +99,7 @@ impl v3::Apps for Api {
     ) -> ServiceResult<v3::TrackAppResponse> {
         let request = request.to_owned_message();
         let target = self.target(&request.workspace)?;
-        if !encore_lib::paths::is_app_root(&target.app_root) {
+        if !app_registry::is_app(&target.app_root) {
             return Err(ConnectError::invalid_argument(format!(
                 "{} is not an Encore app",
                 target.app_root.display()

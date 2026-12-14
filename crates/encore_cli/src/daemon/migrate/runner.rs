@@ -1510,7 +1510,7 @@ impl Runner {
 
     /// What is checked has to be what is recorded: the session's tree, unless
     /// files changed since its last recorded change.
-    async fn recorded(&self, session: &str) -> Result<Option<String>, String> {
+    pub(super) async fn recorded(&self, session: &str) -> Result<Option<String>, String> {
         let Some(repo) = self.repo_of(session).await? else {
             return Ok(None);
         };
@@ -5875,6 +5875,12 @@ mod tests {
                             change(3).await;
                             let passed = checked(LEAD, CheckWhy::Setup, true);
                             runner.keep_as(LEAD, |_| Ok(vec![passed])).unwrap();
+                            // Not with an edit the check didn't see.
+                            let root = runner.root_of(LEAD).await.unwrap();
+                            std::fs::write(root.join("after.ts"), "x").unwrap();
+                            let err = call(&runner, LEAD, "advance", json!({})).await.unwrap_err();
+                            assert!(err.contains("after.ts"), "{err}");
+                            std::fs::remove_file(root.join("after.ts")).unwrap();
                             call(&runner, LEAD, "advance", json!({})).await.unwrap();
                         }
                         ("hello", "port", 1) => {

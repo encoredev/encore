@@ -176,6 +176,11 @@ async fn changing(
             Ok("smoke requests set".to_string())
         }
         "advance" => {
+            // A v1 upgrade's check is of the recorded tree: nothing may have
+            // changed since.
+            if super::record::is_v1(&runner.record()) {
+                runner.recorded(session).await?;
+            }
             let events = runner.keep_as(session, |r| r.advance(session))?;
             let stage = events.iter().find_map(|e| match e {
                 super::record::Event::StageChanged { stage, .. } => Some(stage.name()),
