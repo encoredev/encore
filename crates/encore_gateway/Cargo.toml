@@ -51,6 +51,7 @@ encore-call-signing = { path = "../encore_call_signing", version = "0.1.0", feat
 # and pingora's (`log`, through `tracing-log`), in the Encore log format.
 encore-telemetry = { path = "../encore_telemetry", version = "0.1.0", features = ["pipeline", "console-tracing", "redaction"] }
 http = "1.0"
+memchr = "2"
 serde = { version = "1.0", features = ["derive"] }
 # Using workspace version to make sure it's consistent with encore_parser
 # With rustls, not OpenSSL: the images carry no OpenSSL, and a gateway program
