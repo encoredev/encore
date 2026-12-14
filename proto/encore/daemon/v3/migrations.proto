@@ -5,7 +5,7 @@ package encore.daemon.v3;
 import "encore/daemon/v3/common.proto";
 
 // Migrations is `encore migrate`: moving an existing backend's services onto
-// Encore's Infra SDK phase by phase, the services of a phase side by side in
+// the Encore Cloud SDK phase by phase, the services of a phase side by side in
 // git worktrees, with coding agents the daemon runs over ACP and the
 // developer deciding what moves and when.
 //

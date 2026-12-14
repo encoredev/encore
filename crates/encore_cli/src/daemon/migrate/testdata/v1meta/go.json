@@ -1,0 +1,444 @@
+{
+  "module_path": "example.com/goapp",
+  "app_revision": "",
+  "uncommitted_changes": true,
+  "decls": [
+    {
+      "id": 0,
+      "name": "Resp",
+      "type": {
+        "struct": {
+          "fields": [
+            {
+              "typ": {
+                "builtin": "STRING"
+              },
+              "name": "Message",
+              "doc": "",
+              "json_name": "",
+              "optional": false,
+              "query_string_name": "message",
+              "raw_tag": "",
+              "tags": [
+              ]
+            }
+          ]
+        }
+      },
+      "type_params": [
+      ],
+      "doc": "",
+      "loc": {
+        "pkg_path": "example.com/goapp/hello",
+        "pkg_name": "hello",
+        "filename": "hello.go",
+        "start_pos": 96,
+        "end_pos": 125,
+        "src_line_start": 11,
+        "src_line_end": 11,
+        "src_col_start": 6,
+        "src_col_end": 6
+      }
+    },
+    {
+      "id": 1,
+      "name": "Resp",
+      "type": {
+        "struct": {
+          "fields": [
+            {
+              "typ": {
+                "builtin": "STRING"
+              },
+              "name": "Message",
+              "doc": "",
+              "json_name": "",
+              "optional": false,
+              "query_string_name": "message",
+              "raw_tag": "",
+              "tags": [
+              ]
+            }
+          ]
+        }
+      },
+      "type_params": [
+      ],
+      "doc": "",
+      "loc": {
+        "pkg_path": "example.com/goapp/world",
+        "pkg_name": "world",
+        "filename": "world.go",
+        "start_pos": 55,
+        "end_pos": 84,
+        "src_line_start": 8,
+        "src_line_end": 8,
+        "src_col_start": 6,
+        "src_col_end": 6
+      }
+    }
+  ],
+  "pkgs": [
+    {
+      "rel_path": "hello",
+      "name": "hello",
+      "doc": "",
+      "service_name": "hello",
+      "secrets": [
+      ],
+      "rpc_calls": [
+        {
+          "pkg": "world",
+          "name": "World"
+        }
+      ],
+      "trace_nodes": [
+        {
+          "id": 1,
+          "filepath": "hello/hello.go",
+          "start_pos": 165,
+          "end_pos": 224,
+          "src_line_start": 14,
+          "src_line_end": 14,
+          "src_col_start": 1,
+          "src_col_end": 60,
+          "rpc_def": {
+            "service_name": "hello",
+            "rpc_name": "Hello",
+            "context": "func Hello(ctx context.Context, name string) (*Resp, error) {\n\tr, err := world.World(ctx)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn \u0026Resp{Message: \"hello \" + r.Message}, nil\n}"
+          }
+        },
+        {
+          "id": 2,
+          "filepath": "hello/hello.go",
+          "start_pos": 388,
+          "end_pos": 426,
+          "src_line_start": 23,
+          "src_line_end": 23,
+          "src_col_start": 1,
+          "src_col_end": 39,
+          "rpc_def": {
+            "service_name": "hello",
+            "rpc_name": "Create",
+            "context": "func Create(ctx context.Context) error { return nil }"
+          }
+        },
+        {
+          "id": 5,
+          "filepath": "hello/hello.go",
+          "start_pos": 464,
+          "end_pos": 533,
+          "src_line_start": 26,
+          "src_line_end": 26,
+          "src_col_start": 1,
+          "src_col_end": 70,
+          "auth_handler_def": {
+            "service_name": "hello",
+            "name": "AuthHandler",
+            "context": "func AuthHandler(ctx context.Context, token string) (auth.UID, error) { return \"u\", nil }"
+          }
+        }
+      ]
+    },
+    {
+      "rel_path": "world",
+      "name": "world",
+      "doc": "",
+      "service_name": "world",
+      "secrets": [
+      ],
+      "rpc_calls": [
+      ],
+      "trace_nodes": [
+        {
+          "id": 3,
+          "filepath": "world/world.go",
+          "start_pos": 107,
+          "end_pos": 153,
+          "src_line_start": 11,
+          "src_line_end": 11,
+          "src_col_start": 1,
+          "src_col_end": 47,
+          "rpc_def": {
+            "service_name": "world",
+            "rpc_name": "World",
+            "context": "func World(ctx context.Context) (*Resp, error) { return \u0026Resp{Message: \"world\"}, nil }"
+          }
+        },
+        {
+          "id": 4,
+          "filepath": "world/world.go",
+          "start_pos": 245,
+          "end_pos": 295,
+          "src_line_start": 14,
+          "src_line_end": 14,
+          "src_col_start": 1,
+          "src_col_end": 51,
+          "rpc_def": {
+            "service_name": "world",
+            "rpc_name": "Raw",
+            "context": "func Raw(w http.ResponseWriter, req *http.Request) {}"
+          }
+        }
+      ]
+    }
+  ],
+  "svcs": [
+    {
+      "name": "hello",
+      "rel_path": "hello",
+      "rpcs": [
+        {
+          "name": "Create",
+          "service_name": "hello",
+          "access_type": "AUTH",
+          "proto": "REGULAR",
+          "loc": {
+            "pkg_path": "example.com/goapp/hello",
+            "pkg_name": "hello",
+            "filename": "hello.go",
+            "start_pos": 388,
+            "end_pos": 441,
+            "src_line_start": 23,
+            "src_line_end": 23,
+            "src_col_start": 1,
+            "src_col_end": 1
+          },
+          "path": {
+            "segments": [
+              {
+                "type": "LITERAL",
+                "value": "hello",
+                "value_type": "STRING"
+              }
+            ],
+            "type": "URL"
+          },
+          "http_methods": [
+            "POST"
+          ],
+          "tags": [
+          ],
+          "sensitive": false,
+          "allow_unauthenticated": false,
+          "expose": {
+            "api-gateway": {
+
+            }
+          },
+          "streaming_request": false,
+          "streaming_response": false
+        },
+        {
+          "name": "Hello",
+          "service_name": "hello",
+          "access_type": "PUBLIC",
+          "response_schema": {
+            "named": {
+              "id": 0,
+              "type_arguments": [
+              ]
+            }
+          },
+          "proto": "REGULAR",
+          "loc": {
+            "pkg_path": "example.com/goapp/hello",
+            "pkg_name": "hello",
+            "filename": "hello.go",
+            "start_pos": 165,
+            "end_pos": 344,
+            "src_line_start": 14,
+            "src_line_end": 14,
+            "src_col_start": 1,
+            "src_col_end": 1
+          },
+          "path": {
+            "segments": [
+              {
+                "type": "LITERAL",
+                "value": "hello",
+                "value_type": "STRING"
+              },
+              {
+                "type": "PARAM",
+                "value": "name",
+                "value_type": "STRING"
+              }
+            ],
+            "type": "URL"
+          },
+          "http_methods": [
+            "GET",
+            "POST"
+          ],
+          "tags": [
+          ],
+          "sensitive": false,
+          "allow_unauthenticated": true,
+          "expose": {
+            "api-gateway": {
+
+            }
+          },
+          "streaming_request": false,
+          "streaming_response": false
+        }
+      ],
+      "migrations": [
+      ],
+      "databases": [
+      ],
+      "has_config": false,
+      "buckets": [
+      ],
+      "metrics": [
+      ]
+    },
+    {
+      "name": "world",
+      "rel_path": "world",
+      "rpcs": [
+        {
+          "name": "Raw",
+          "service_name": "world",
+          "access_type": "PUBLIC",
+          "proto": "RAW",
+          "loc": {
+            "pkg_path": "example.com/goapp/world",
+            "pkg_name": "world",
+            "filename": "world.go",
+            "start_pos": 245,
+            "end_pos": 298,
+            "src_line_start": 14,
+            "src_line_end": 14,
+            "src_col_start": 1,
+            "src_col_end": 1
+          },
+          "path": {
+            "segments": [
+              {
+                "type": "LITERAL",
+                "value": "raw",
+                "value_type": "STRING"
+              }
+            ],
+            "type": "URL"
+          },
+          "http_methods": [
+            "GET",
+            "POST"
+          ],
+          "tags": [
+          ],
+          "sensitive": false,
+          "allow_unauthenticated": true,
+          "expose": {
+            "api-gateway": {
+
+            }
+          },
+          "streaming_request": false,
+          "streaming_response": false
+        },
+        {
+          "name": "World",
+          "service_name": "world",
+          "access_type": "PRIVATE",
+          "response_schema": {
+            "named": {
+              "id": 1,
+              "type_arguments": [
+              ]
+            }
+          },
+          "proto": "REGULAR",
+          "loc": {
+            "pkg_path": "example.com/goapp/world",
+            "pkg_name": "world",
+            "filename": "world.go",
+            "start_pos": 107,
+            "end_pos": 193,
+            "src_line_start": 11,
+            "src_line_end": 11,
+            "src_col_start": 1,
+            "src_col_end": 1
+          },
+          "path": {
+            "segments": [
+              {
+                "type": "LITERAL",
+                "value": "world.World",
+                "value_type": "STRING"
+              }
+            ],
+            "type": "URL"
+          },
+          "http_methods": [
+            "GET",
+            "POST"
+          ],
+          "tags": [
+          ],
+          "sensitive": false,
+          "allow_unauthenticated": true,
+          "expose": {
+          },
+          "streaming_request": false,
+          "streaming_response": false
+        }
+      ],
+      "migrations": [
+      ],
+      "databases": [
+      ],
+      "has_config": false,
+      "buckets": [
+      ],
+      "metrics": [
+      ]
+    }
+  ],
+  "auth_handler": {
+    "name": "AuthHandler",
+    "doc": "",
+    "pkg_path": "example.com/goapp/hello",
+    "pkg_name": "hello",
+    "loc": {
+      "pkg_path": "example.com/goapp/hello",
+      "pkg_name": "hello",
+      "filename": "hello.go",
+      "start_pos": 464,
+      "end_pos": 553,
+      "src_line_start": 26,
+      "src_line_end": 26,
+      "src_col_start": 1,
+      "src_col_end": 1
+    },
+    "params": {
+      "builtin": "STRING"
+    },
+    "service_name": "hello"
+  },
+  "cron_jobs": [
+  ],
+  "pubsub_topics": [
+  ],
+  "middleware": [
+  ],
+  "cache_clusters": [
+  ],
+  "experiments": [
+  ],
+  "metrics": [
+  ],
+  "sql_databases": [
+  ],
+  "gateways": [
+    {
+      "encore_name": "api-gateway"
+    }
+  ],
+  "language": "GO",
+  "buckets": [
+  ]
+}

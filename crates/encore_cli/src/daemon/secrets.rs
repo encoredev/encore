@@ -554,7 +554,8 @@ impl Drop for Enrolled {
 /// nothing warns about a login there was never going to be.
 ///
 /// Settings that cannot be read leave the fetch on, the default: a run reports
-/// them where it reads the rest of its settings.
+/// them where it reads the rest of its settings. An Encore v1 checkout not yet
+/// upgraded has its id in `encore.app`.
 pub(crate) fn cloud_app_id(app_root: &std::path::Path) -> String {
     let fetch = encore_lib::settings::ResolvedSettings::for_app(app_root)
         .map_err(|err| err.to_string())
@@ -566,9 +567,12 @@ pub(crate) fn cloud_app_id(app_root: &std::path::Path) -> String {
     if !fetch {
         return String::new();
     }
-    encore_lib::manifest::AppManifest::load(app_root)
-        .map(|manifest| manifest.app_id)
-        .unwrap_or_default()
+    use encore_lib::manifest::AppManifest;
+    let manifest = match app_root.join(AppManifest::RELATIVE_PATH).is_file() {
+        true => AppManifest::load(app_root),
+        false => AppManifest::load_file(&app_root.join(AppManifest::LEGACY_RELATIVE_PATH)),
+    };
+    manifest.map(|manifest| manifest.app_id).unwrap_or_default()
 }
 
 /// One app's secret values, for as long as a command needs them.

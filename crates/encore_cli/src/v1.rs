@@ -155,14 +155,47 @@ fn version_command(args: &[OsString]) -> Option<Version> {
 /// so after `installing` when given. Doesn't return unless Encore v1 can't run.
 fn exec(entry: &Entry, args: &[OsString], installing: Option<&str>) -> anyhow::Result<()> {
     let encore = install(entry, installing.unwrap_or("Installing"))?;
-    let mut command = std::process::Command::new(&encore);
+    let err = encore_os::process::run_foreground(std_command(&encore, args));
+    Err(anyhow::Error::new(err).context(format!("running Encore v1 ({})", encore.display())))
+}
+
+/// A command running `args` on the Encore v1 at `encore`, with the
+/// environment Encore v1 is run in.
+fn std_command<S: AsRef<OsStr>>(encore: &Path, args: &[S]) -> std::process::Command {
+    let mut command = std::process::Command::new(encore);
     command.args(args);
     for var in UNSET {
         command.env_remove(var);
     }
     command.env("ENCORE_DEVDASH_LISTEN_ADDR", DASHBOARD_ADDR);
-    let err = encore_os::process::run_foreground(command);
-    Err(anyhow::Error::new(err).context(format!("running Encore v1 ({})", encore.display())))
+    command
+}
+
+/// [`std_command`], for the daemon to run: the Encore v1 at `bin`, as
+/// [`binary`] gives it, in `environ` (`KEY=value` entries) instead of the
+/// daemon's environment.
+pub(crate) fn command_in(bin: &Path, args: &[&str], environ: &[String]) -> tokio::process::Command {
+    let mut command = std_command(bin, args);
+    command.env_clear().envs(
+        environ
+            .iter()
+            .filter_map(|entry| entry.split_once('='))
+            .filter(|(key, _)| !UNSET.contains(key)),
+    );
+    command.env("ENCORE_DEVDASH_LISTEN_ADDR", DASHBOARD_ADDR);
+    command.into()
+}
+
+/// The Encore v1 this build pins, installed now if it isn't, without saying
+/// so: for the daemon, which has no terminal to say it on.
+pub(crate) async fn binary() -> anyhow::Result<PathBuf> {
+    let Some(entry) = Manifest::current().get(COMPONENT) else {
+        anyhow::bail!("this build of Encore pins no Encore v1 to run");
+    };
+    let installer = Installer::global();
+    let platform = Platform::host();
+    let installed = installer.need_entry(entry, platform).await?;
+    Ok(executable(&installed.dir))
 }
 
 /// Whether `args` (the command line without the program) name one of
@@ -221,20 +254,36 @@ fn v1_app_root(dir: &Path) -> Option<PathBuf> {
 /// Whether the app at `root` requires Encore v1's SDK, as every Encore v1 app
 /// does at its root: a Go app's `go.mod` the module `encore.dev`, a TypeScript
 /// app's `package.json` the package `encore.dev`.
-fn requires_encore_v1(root: &Path) -> bool {
+pub(crate) fn requires_encore_v1(root: &Path) -> bool {
+    let (typescript, go) = encore_v1_sdks(root);
+    typescript || go
+}
+
+/// Whether `root` is an Encore v1 app to upgrade: it [requires Encore v1's
+/// SDK](requires_encore_v1), or holds the journal of an upgrade that has
+/// begun, which may have switched the dependencies already.
+pub(crate) fn is_v1_upgrade_root(root: &Path) -> bool {
+    use crate::daemon::migrate::record::{Journal, Record, is_v1};
+    requires_encore_v1(root)
+        || Journal::at(root)
+            .read()
+            .is_ok_and(|lines| !lines.is_empty() && is_v1(&Record::fold(&lines)))
+}
+
+/// Whether the app at `root` requires Encore v1's SDK in its `package.json`
+/// (TypeScript) and in its `go.mod` (Go).
+pub(crate) fn encore_v1_sdks(root: &Path) -> (bool, bool) {
     let go_mod = std::fs::read_to_string(root.join("go.mod"));
-    if go_mod.is_ok_and(|text| go_mod_requires_encore_v1(&text)) {
-        return true;
-    }
-    let Ok(package) = std::fs::read(root.join("package.json")) else {
-        return false;
-    };
-    let Ok(package) = serde_json::from_slice::<serde_json::Value>(&package) else {
-        return false;
-    };
-    ["dependencies", "devDependencies"]
-        .iter()
-        .any(|deps| package[deps].get("encore.dev").is_some())
+    let go = go_mod.is_ok_and(|text| go_mod_requires_encore_v1(&text));
+    let typescript = std::fs::read(root.join("package.json"))
+        .ok()
+        .and_then(|package| serde_json::from_slice::<serde_json::Value>(&package).ok())
+        .is_some_and(|package| {
+            ["dependencies", "devDependencies"]
+                .iter()
+                .any(|deps| package[deps].get("encore.dev").is_some())
+        });
+    (typescript, go)
 }
 
 /// Whether a `go.mod` requires the module `encore.dev`, on a `require` line of
@@ -503,6 +552,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(v1_app_root(app.path()), None);
+    }
+
+    #[test]
+    fn encore_v1_runs_in_its_environment() {
+        let command = std_command(Path::new("encore"), &["run"]);
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs.contains(&(
+            OsStr::new("ENCORE_DEVDASH_LISTEN_ADDR"),
+            Some(OsStr::new(DASHBOARD_ADDR))
+        )));
+        for var in UNSET {
+            assert!(envs.contains(&(OsStr::new(var), None)), "{var}");
+        }
     }
 
     #[test]

@@ -1,0 +1,11 @@
+{
+  "name": "users",
+  "lang": "typescript",
+  "type": "encore-api",
+  "api": {
+    "expose": [
+      { "gateway": "api", "path": "/users/{id}" },
+      { "gateway": "api", "path": "/users/health" }
+    ]
+  }
+}

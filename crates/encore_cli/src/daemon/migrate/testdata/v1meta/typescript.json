@@ -1,0 +1,300 @@
+{
+  "module_path": "app",
+  "app_revision": "",
+  "uncommitted_changes": true,
+  "decls": [
+  ],
+  "pkgs": [
+    {
+      "rel_path": "hello",
+      "name": "hello",
+      "doc": "",
+      "service_name": "hello",
+      "secrets": [
+      ],
+      "rpc_calls": [
+        {
+          "pkg": "world",
+          "name": "world"
+        }
+      ],
+      "trace_nodes": [
+      ]
+    },
+    {
+      "rel_path": "world",
+      "name": "world",
+      "doc": "",
+      "service_name": "world",
+      "secrets": [
+      ],
+      "rpc_calls": [
+      ],
+      "trace_nodes": [
+      ]
+    }
+  ],
+  "svcs": [
+    {
+      "name": "hello",
+      "rel_path": "hello",
+      "rpcs": [
+        {
+          "name": "create",
+          "service_name": "hello",
+          "access_type": "AUTH",
+          "proto": "REGULAR",
+          "loc": {
+            "pkg_path": "hello",
+            "pkg_name": "hello",
+            "filename": "hello.ts",
+            "start_pos": 327,
+            "end_pos": 423,
+            "src_line_start": 9,
+            "src_line_end": 9,
+            "src_col_start": 22,
+            "src_col_end": 118
+          },
+          "path": {
+            "segments": [
+              {
+                "type": "LITERAL",
+                "value": "hello",
+                "value_type": "STRING"
+              }
+            ],
+            "type": "URL"
+          },
+          "http_methods": [
+            "POST"
+          ],
+          "tags": [
+          ],
+          "sensitive": false,
+          "allow_unauthenticated": false,
+          "expose": {
+            "api-gateway": {
+
+            }
+          },
+          "body_limit": "2097152",
+          "streaming_request": false,
+          "streaming_response": false
+        },
+        {
+          "name": "hello",
+          "service_name": "hello",
+          "access_type": "PUBLIC",
+          "response_schema": {
+            "struct": {
+              "fields": [
+                {
+                  "typ": {
+                    "builtin": "STRING"
+                  },
+                  "name": "message",
+                  "doc": "",
+                  "json_name": "message",
+                  "optional": false,
+                  "query_string_name": "",
+                  "raw_tag": "",
+                  "tags": [
+                  ]
+                }
+              ]
+            }
+          },
+          "proto": "REGULAR",
+          "loc": {
+            "pkg_path": "hello",
+            "pkg_name": "hello",
+            "filename": "hello.ts",
+            "start_pos": 101,
+            "end_pos": 302,
+            "src_line_start": 4,
+            "src_line_end": 7,
+            "src_col_start": 21,
+            "src_col_end": 2
+          },
+          "path": {
+            "segments": [
+              {
+                "type": "LITERAL",
+                "value": "hello",
+                "value_type": "STRING"
+              },
+              {
+                "type": "PARAM",
+                "value": "name",
+                "value_type": "STRING"
+              }
+            ],
+            "type": "URL"
+          },
+          "http_methods": [
+            "GET"
+          ],
+          "tags": [
+          ],
+          "sensitive": false,
+          "allow_unauthenticated": true,
+          "expose": {
+            "api-gateway": {
+
+            }
+          },
+          "body_limit": "2097152",
+          "streaming_request": false,
+          "streaming_response": false
+        }
+      ],
+      "migrations": [
+      ],
+      "databases": [
+      ],
+      "has_config": false,
+      "buckets": [
+      ],
+      "metrics": [
+      ]
+    },
+    {
+      "name": "world",
+      "rel_path": "world",
+      "rpcs": [
+        {
+          "name": "raw",
+          "service_name": "world",
+          "access_type": "PUBLIC",
+          "proto": "RAW",
+          "loc": {
+            "pkg_path": "world",
+            "pkg_name": "world",
+            "filename": "world.ts",
+            "start_pos": 155,
+            "end_pos": 261,
+            "src_line_start": 5,
+            "src_line_end": 5,
+            "src_col_start": 19,
+            "src_col_end": 125
+          },
+          "path": {
+            "segments": [
+              {
+                "type": "LITERAL",
+                "value": "raw",
+                "value_type": "STRING"
+              }
+            ],
+            "type": "URL"
+          },
+          "http_methods": [
+            "GET",
+            "POST"
+          ],
+          "tags": [
+          ],
+          "sensitive": false,
+          "allow_unauthenticated": true,
+          "expose": {
+            "api-gateway": {
+
+            }
+          },
+          "body_limit": "2097152",
+          "streaming_request": false,
+          "streaming_response": false
+        },
+        {
+          "name": "world",
+          "service_name": "world",
+          "access_type": "PRIVATE",
+          "response_schema": {
+            "struct": {
+              "fields": [
+                {
+                  "typ": {
+                    "builtin": "STRING"
+                  },
+                  "name": "message",
+                  "doc": "",
+                  "json_name": "message",
+                  "optional": false,
+                  "query_string_name": "",
+                  "raw_tag": "",
+                  "tags": [
+                  ]
+                }
+              ]
+            }
+          },
+          "proto": "REGULAR",
+          "loc": {
+            "pkg_path": "world",
+            "pkg_name": "world",
+            "filename": "world.ts",
+            "start_pos": 60,
+            "end_pos": 133,
+            "src_line_start": 3,
+            "src_line_end": 3,
+            "src_col_start": 21,
+            "src_col_end": 94
+          },
+          "path": {
+            "segments": [
+              {
+                "type": "LITERAL",
+                "value": "world.world",
+                "value_type": "STRING"
+              }
+            ],
+            "type": "URL"
+          },
+          "http_methods": [
+            "POST"
+          ],
+          "tags": [
+          ],
+          "sensitive": false,
+          "allow_unauthenticated": true,
+          "expose": {
+          },
+          "body_limit": "2097152",
+          "streaming_request": false,
+          "streaming_response": false
+        }
+      ],
+      "migrations": [
+      ],
+      "databases": [
+      ],
+      "has_config": false,
+      "buckets": [
+      ],
+      "metrics": [
+      ]
+    }
+  ],
+  "cron_jobs": [
+  ],
+  "pubsub_topics": [
+  ],
+  "middleware": [
+  ],
+  "cache_clusters": [
+  ],
+  "experiments": [
+  ],
+  "metrics": [
+  ],
+  "sql_databases": [
+  ],
+  "gateways": [
+    {
+      "encore_name": "api-gateway"
+    }
+  ],
+  "language": "TYPESCRIPT",
+  "buckets": [
+  ]
+}

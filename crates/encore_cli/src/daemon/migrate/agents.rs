@@ -202,6 +202,22 @@ pub fn custom_agents(app_root: &Path) -> Result<BTreeMap<String, Custom>, String
         .unwrap_or_default())
 }
 
+/// How many service sessions may run at once: `migrate.max_sessions` in the
+/// settings. Unset, 0 or unreadable is the default.
+pub fn max_sessions(app_root: &Path) -> usize {
+    use encore_lib::settings::SettingsResultExt as _;
+    encore_lib::settings::ResolvedSettings::for_app(app_root)
+        .ok()
+        .and_then(|settings| {
+            settings
+                .get::<usize>("migrate.max_sessions")
+                .optional()
+                .ok()?
+        })
+        .filter(|n| *n > 0)
+        .unwrap_or(super::runner::MAX_SESSIONS)
+}
+
 /// The files agents keep their settings for a project in, as they write
 /// them in the checkout (Claude Code's "always allow" goes to
 /// `.claude/settings.local.json`): the defaults, unless the settings name
