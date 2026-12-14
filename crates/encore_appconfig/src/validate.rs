@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Mutex;
 
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -57,14 +58,40 @@ impl fmt::Display for ValidationError {
 /// Every reason `value` does not satisfy `schema`, which is a JSON Schema as
 /// [`crate::schema::Document::to_json`] renders one. Empty when it does.
 pub fn validate(schema: &Value, value: &Value, mode: Mode) -> Vec<ValidationError> {
-    let mut v = Validator {
-        root: schema,
-        errors: Vec::new(),
-        patterns: HashMap::new(),
-        depth: 0,
-    };
-    v.check(schema, value, "", mode == Mode::Layer);
-    v.errors
+    PatternCache::default().validate(schema, value, mode)
+}
+
+/// Compiled patterns for a fixed set of schemas, such as a request decoder's.
+/// Only patterns reached during validation are compiled. Keep this cache with
+/// the schemas so their patterns are released together.
+#[derive(Debug, Default)]
+pub struct PatternCache {
+    compiled: Mutex<HashMap<String, Option<Regex>>>,
+}
+
+impl PatternCache {
+    /// Like [`validate`], reusing compiled patterns across calls.
+    pub fn validate(&self, schema: &Value, value: &Value, mode: Mode) -> Vec<ValidationError> {
+        let mut v = Validator {
+            root: schema,
+            errors: Vec::new(),
+            patterns: self,
+            depth: 0,
+        };
+        v.check(schema, value, "", mode == Mode::Layer);
+        v.errors
+    }
+
+    fn matches(&self, pattern: &str, value: &str) -> Option<bool> {
+        let mut compiled = self.compiled.lock().unwrap();
+        let re = match compiled.get(pattern) {
+            Some(re) => re,
+            None => compiled
+                .entry(pattern.to_owned())
+                .or_insert_with(|| Regex::new(pattern).ok()),
+        };
+        re.as_ref().map(|re| re.is_match(value))
+    }
 }
 
 /// How deep `$ref`s may nest before a schema is taken to refer to itself
@@ -74,7 +101,7 @@ const MAX_DEPTH: u32 = 128;
 struct Validator<'a> {
     root: &'a Value,
     errors: Vec<ValidationError>,
-    patterns: HashMap<String, Option<Regex>>,
+    patterns: &'a PatternCache,
     depth: u32,
 }
 
@@ -368,13 +395,9 @@ impl<'a> Validator<'a> {
             );
         }
         if let Some(pattern) = schema.get("pattern").and_then(Value::as_str) {
-            let compiled = self
-                .patterns
-                .entry(pattern.to_string())
-                .or_insert_with(|| Regex::new(pattern).ok());
-            match compiled {
-                Some(re) if re.is_match(s) => {}
-                Some(_) => {
+            match self.patterns.matches(pattern, s) {
+                Some(true) => {}
+                Some(false) => {
                     let message = match schema.get(FORMAT_KEYWORD).and_then(Value::as_str) {
                         Some("duration") => {
                             "must be a duration such as \"30s\", \"250ms\", or \"1h30m\""
@@ -740,6 +763,40 @@ mod tests {
 
     fn messages(errors: &[ValidationError]) -> Vec<String> {
         errors.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn patterns_are_cached_but_results_are_per_value() {
+        let mut patterns = PatternCache::default();
+        let schema = json!({"properties": {
+            "id": {"pattern": "^x-"},
+            "alias": {"pattern": "^x-"},
+            "unused": {"pattern": "["},
+        }});
+        for value in [
+            json!({"id": "x-one", "alias": "other"}),
+            json!({"id": "bad"}),
+            json!({"alias": "x-two"}),
+        ] {
+            assert_eq!(
+                patterns.validate(&schema, &value, Mode::Full),
+                validate(&schema, &value, Mode::Full)
+            );
+        }
+        let compiled = patterns.compiled.get_mut().unwrap();
+        assert_eq!(compiled.len(), 1);
+        assert!(compiled["^x-"].is_some());
+
+        let invalid = json!({"unused": "x"});
+        for _ in 0..2 {
+            let errors = patterns.validate(&schema, &invalid, Mode::Full);
+            assert_eq!(errors[0].pointer, "/unused");
+            assert_eq!(
+                errors[0].message,
+                "schema pattern `[` is not a valid regular expression"
+            );
+        }
+        assert!(patterns.compiled.get_mut().unwrap()["["].is_none());
     }
 
     #[test]

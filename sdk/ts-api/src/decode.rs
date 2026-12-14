@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
-use encore_appconfig::validate::{Mode, validate};
+use encore_appconfig::validate::{Mode, PatternCache};
 use serde::Deserialize;
 use serde_json::{Map, Number, Value};
 
@@ -175,6 +175,7 @@ impl fmt::Display for EncodingError {
 pub struct Decoder {
     params: Vec<CompiledParam>,
     schema: Option<Value>,
+    patterns: PatternCache,
 }
 
 #[derive(Debug)]
@@ -236,6 +237,7 @@ impl Decoder {
         Ok(Self {
             params,
             schema: encoding.schema,
+            patterns: PatternCache::default(),
         })
     }
 
@@ -296,7 +298,9 @@ impl Decoder {
 
         let value = Value::Object(obj);
         match &self.schema {
-            Some(schema) => conform(schema, value, |path| self.describe_path(path)),
+            Some(schema) => conform(schema, &self.patterns, value, |path| {
+                self.describe_path(path)
+            }),
             None => Ok(Decoded {
                 value,
                 dates: Dates::None,
@@ -319,6 +323,7 @@ impl Decoder {
 #[derive(Debug)]
 pub struct MessageDecoder {
     schema: Value,
+    patterns: PatternCache,
 }
 
 impl MessageDecoder {
@@ -328,14 +333,17 @@ impl MessageDecoder {
                 "message schema must be a JSON Schema object, got: {schema}"
             )));
         }
-        Ok(Self { schema })
+        Ok(Self {
+            schema,
+            patterns: PatternCache::default(),
+        })
     }
 
     /// Decodes a message into what the handler receives.
     pub fn decode(&self, data: &[u8]) -> Result<Decoded, DecodeError> {
         let value = serde_json::from_slice(data)
             .map_err(|e| DecodeError::one("the message", format!("is not valid JSON: {e}")))?;
-        conform(&self.schema, value, |path| {
+        conform(&self.schema, &self.patterns, value, |path| {
             describe_field(path, "the message")
         })
     }
@@ -346,10 +354,11 @@ impl MessageDecoder {
 /// for what is wrong with it.
 fn conform(
     schema: &Value,
+    patterns: &PatternCache,
     mut value: Value,
     describe: impl Fn(&[String]) -> String,
 ) -> Result<Decoded, DecodeError> {
-    let errors = validate(schema, &value, Mode::Full);
+    let errors = patterns.validate(schema, &value, Mode::Full);
     if !errors.is_empty() {
         return Err(DecodeError {
             issues: sorted(
@@ -366,6 +375,7 @@ fn conform(
     let mut dates = Dates::None;
     let mut walk = Walk {
         root: schema,
+        patterns,
         dates: &mut dates,
         issues: Vec::new(),
         path: Vec::new(),
@@ -704,6 +714,7 @@ const MAX_DEPTH: u32 = 128;
 /// verify string formats not enforced by the validator.
 struct Walk<'a> {
     root: &'a Value,
+    patterns: &'a PatternCache,
     dates: &'a mut Dates,
     issues: Vec<(Vec<String>, String)>,
     path: Vec<String>,
@@ -774,7 +785,10 @@ impl<'a> Walk<'a> {
                 let Value::Array(alternatives) = group else {
                     continue;
                 };
-                if !alternatives.iter().any(|alt| rules_hold(alt, value)) {
+                if !alternatives
+                    .iter()
+                    .any(|alt| rules_hold(self.patterns, alt, value))
+                {
                     let wanted: Vec<String> = alternatives.iter().map(describe_rules).collect();
                     self.issue(format!(
                         "{} is none of what it may be: {}",
@@ -883,8 +897,8 @@ const ANY_OF_RULES: &str = "x-encore-any-of";
 
 /// Whether `value` satisfies every rule of the alternative `rules`: what the
 /// validator checks, and the formats and nested alternatives it does not.
-fn rules_hold(rules: &Value, value: &Value) -> bool {
-    if !validate(rules, value, Mode::Full).is_empty() {
+fn rules_hold(patterns: &PatternCache, rules: &Value, value: &Value) -> bool {
+    if !patterns.validate(rules, value, Mode::Full).is_empty() {
         return false;
     }
     if let Value::String(text) = value {
@@ -896,9 +910,11 @@ fn rules_hold(rules: &Value, value: &Value) -> bool {
     }
     match rules.get(ANY_OF_RULES) {
         Some(Value::Array(groups)) => groups.iter().all(|group| {
-            group
-                .as_array()
-                .is_none_or(|alternatives| alternatives.iter().any(|alt| rules_hold(alt, value)))
+            group.as_array().is_none_or(|alternatives| {
+                alternatives
+                    .iter()
+                    .any(|alt| rules_hold(patterns, alt, value))
+            })
         }),
         _ => true,
     }
