@@ -453,8 +453,18 @@ def test_the_runtime_gives_each_config_its_value():
     assert Config[Flags]("flags", scope="shared").value == Flags(new_checkout=True)
 
 
+def test_the_native_handle_reuses_json_for_the_same_revision():
+    handle = config.runtime().config("checkout")
+    assert handle is not None
+    revision, text = handle.current()
+    again, same_text = handle.current()
+    assert again == revision
+    assert same_text is text
+
+
 def test_a_new_value_in_the_live_file_reaches_on_change():
     checkout = Config[RealCheckout]("checkout")
+    assert checkout.value.max_items == 50
     seen = []
     arrived = threading.Event()
 
@@ -462,7 +472,9 @@ def test_a_new_value_in_the_live_file_reaches_on_change():
         seen.append(value.max_items)
         arrived.set()
 
-    stop = checkout.on_change(listen)
+    # Listen on a separate handle so the callback cannot refresh the
+    # snapshot cached by the reader above.
+    stop = Config[RealCheckout]("checkout").on_change(listen)
     # The session's live file, which every test reads, and the processes
     # they start: what this test writes there is put back as it was found.
     path = os.environ["ENCORE_TEST_CONFIG_FILE"]

@@ -2,19 +2,26 @@
 //! waiting for the next one. The typed API, which builds the declared type
 //! from the value, is the pure-Python `encore.config`.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pyo3::prelude::*;
+use pyo3::types::PyString;
 
 #[pyclass(frozen)]
 pub struct Config {
     inner: Arc<encore_sdk_core::config::Config>,
+    // Config.value checks the revision on every read. Share the immutable
+    // JSON string across those checks, just as Python shares the typed value.
+    cached: Mutex<Option<(u64, Py<PyString>)>>,
 }
 
 impl Config {
     pub fn new(inner: Arc<encore_sdk_core::config::Config>) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            cached: Mutex::new(None),
+        }
     }
 }
 
@@ -24,9 +31,28 @@ impl Config {
     /// changes, and the value as JSON text, with a placeholder where each
     /// secret field goes.
     #[pyo3(signature = () -> "tuple[int, str]")]
-    fn current(&self) -> (u64, String) {
+    fn current(&self, py: Python<'_>) -> (u64, Py<PyString>) {
         let revision = self.inner.current();
-        (revision.number, revision.value.to_string())
+        {
+            let cached = self.cached.lock().unwrap();
+            if let Some((number, text)) = cached.as_ref()
+                && *number == revision.number
+            {
+                return (*number, text.clone_ref(py));
+            }
+        }
+
+        // Allocate outside the lock. Another reader may have installed a
+        // newer revision in the meantime.
+        let text = PyString::new(py, &revision.value.to_string()).unbind();
+        let mut cached = self.cached.lock().unwrap();
+        if cached
+            .as_ref()
+            .is_none_or(|(number, _)| *number < revision.number)
+        {
+            *cached = Some((revision.number, text.clone_ref(py)));
+        }
+        (revision.number, text)
     }
 
     /// Waits up to `timeout` seconds for a revision after `after`, and returns
