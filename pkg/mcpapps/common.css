@@ -67,8 +67,11 @@ html, body {
 
 main { padding: 12px 14px; }
 
+/* On a narrow frame what follows the title goes to a line of its own
+   rather than leaving the title no room. */
 header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
@@ -78,12 +81,13 @@ header h1 {
   font-size: 14px;
   font-weight: 600;
   margin: 0;
-  flex: 1;
+  flex: 1 1 10em;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+header > span { white-space: nowrap; }
 
 /* Buttons: outlined; .primary is filled in the text colour. */
 button {

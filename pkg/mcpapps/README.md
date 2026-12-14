@@ -22,3 +22,10 @@ platform's tests fail on a copy edited there instead.
 
 The views themselves are not shared: each server's data is its own, so each
 server has its own views, written with the same classes and bridge.
+
+A view fits a phone, where a client draws it about 320–380px wide. The
+shared header wraps what follows the title onto a line of its own. A view
+with tables has a `@media (max-width: 520px)` block in which they drop the
+columns an opened row repeats, or stack each row, so no column is left too
+narrow for a word. Its charts are drawn at the frame's width rather than scaled to
+it.
