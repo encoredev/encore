@@ -22,7 +22,7 @@ use std::time::Duration;
 use super::record::{
     CheckInfo, CheckWhy, Service, Smoke, SmokeResult, Started, TestsResult, V1Tests,
 };
-use super::v1meta::{Access, V1App, V1Service};
+use super::v1meta::{Access, V1App, V1Endpoint, V1Service};
 use crate::daemon::DaemonService;
 use crate::daemon::jobs::TestSpec;
 use crate::daemon::pb::{self, CallRequest};
@@ -706,19 +706,58 @@ fn exposure_key(key: &str) -> String {
     key.replace("/!", "/*")
 }
 
-/// Whether some path matches both route keys: segment by segment, a
-/// parameter (`:`) matches any one segment and a wildcard (`*`) the rest.
-fn overlaps(a: &str, b: &str) -> bool {
-    let mut a = a.split('/').filter(|s| !s.is_empty());
-    let mut b = b.split('/').filter(|s| !s.is_empty());
-    loop {
-        match (a.next(), b.next()) {
-            (Some("*"), _) | (_, Some("*")) => return true,
-            (None, None) => return true,
-            (Some(x), Some(y)) if x == y || x == ":" || y == ":" => {}
+fn segments(key: &str) -> Vec<&str> {
+    key.split('/').filter(|s| !s.is_empty()).collect()
+}
+
+/// The paths both route keys match, as the segments of a key: a parameter
+/// (`:`) matches any one segment, and a wildcard (`*`) one segment or more.
+/// None when no path matches both.
+fn meet(a: &str, b: &str) -> Option<Vec<String>> {
+    let (a, b) = (segments(a), segments(b));
+    let rest = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    for n in 0.. {
+        match (a.get(n), b.get(n)) {
+            (None, None) => return Some(out),
+            (Some(&"*"), Some(_)) => return Some([out, rest(&b[n..])].concat()),
+            (Some(_), Some(&"*")) => return Some([out, rest(&a[n..])].concat()),
+            (Some(x), Some(y)) if x == y => out.push(x.to_string()),
+            (Some(&":"), Some(y)) => out.push(y.to_string()),
+            (Some(x), Some(&":")) => out.push(x.to_string()),
+            _ => return None,
+        }
+    }
+    unreachable!()
+}
+
+/// Whether route key `q` matches every path `paths` (from [`meet`]) matches.
+fn covers(q: &str, paths: &[String]) -> bool {
+    let q = segments(q);
+    for (n, segment) in q.iter().enumerate() {
+        match (*segment, paths.get(n).map(String::as_str)) {
+            ("*", Some(_)) => return true,
+            (_, None | Some("*")) => return false,
+            (":", Some(_)) => {}
+            (literal, Some(path)) if literal == path => {}
             _ => return false,
         }
     }
+    q.len() == paths.len()
+}
+
+/// How specific a route key is, segment by segment, as a router picks
+/// between routes that match a path: a literal over a parameter over a
+/// wildcard.
+fn specificity(key: &str) -> Vec<u8> {
+    segments(key)
+        .iter()
+        .map(|s| match *s {
+            "*" => 0,
+            ":" => 1,
+            _ => 2,
+        })
+        .collect()
 }
 
 /// Whether a ported service parses on v2: it is in `meta` with every
@@ -761,12 +800,26 @@ pub(crate) fn judge_parses(
                 }
             }
             let exposed = exposed_routes(meta, service);
-            for endpoint in v1.endpoints.iter().filter(|e| e.access == Access::Private) {
-                let key = exposure_key(&route_key(&endpoint.path));
+            let keys: Vec<(String, &V1Endpoint)> = v1
+                .endpoints
+                .iter()
+                .map(|e| (exposure_key(&route_key(&e.path)), e))
+                .collect();
+            for (key, endpoint) in keys.iter().filter(|(_, e)| e.access == Access::Private) {
+                // A path both match reaches it, unless a more specific
+                // endpoint for the same methods matches every such path.
+                let shadowed = |paths: &[String]| {
+                    keys.iter().any(|(other, e)| {
+                        !std::ptr::eq(*e, *endpoint)
+                            && endpoint.methods.iter().all(|m| takes(&e.methods, m))
+                            && specificity(other) > specificity(key)
+                            && covers(other, paths)
+                    })
+                };
                 let on = exposed.iter().find(|(_, methods, path)| {
-                    overlaps(path, &key)
-                        && (every_method(&endpoint.methods)
-                            || endpoint.methods.iter().any(|m| takes(methods, m)))
+                    (every_method(&endpoint.methods)
+                        || endpoint.methods.iter().any(|m| takes(methods, m)))
+                        && meet(path, key).is_some_and(|paths| !shadowed(&paths))
                 });
                 if let Some((gateway, _, _)) = on {
                     failures.push(format!(
@@ -1292,7 +1345,7 @@ mod tests {
         assert!(!in_meta(&meta, "users"));
     }
 
-    use super::super::v1meta::{V1Endpoint, V1Service};
+    use super::super::v1meta::V1Service;
     use encore_lib::apipb;
     use std::collections::BTreeSet;
 
@@ -1465,13 +1518,74 @@ mod tests {
     }
 
     #[test]
-    fn route_keys_overlap_where_one_path_matches_both() {
-        assert!(overlaps("/orders/latest", "/orders/:"));
-        assert!(overlaps("/orders/:", "/orders/:"));
-        assert!(overlaps("/files/*", "/files/a/b"));
-        assert!(overlaps("/", "/"));
-        assert!(!overlaps("/orders", "/orders/:"));
-        assert!(!overlaps("/orders/latest", "/users/:"));
+    fn route_keys_meet_in_the_paths_both_match() {
+        let meet = |a: &str, b: &str| meet(a, b).map(|s| s.join("/"));
+        assert_eq!(
+            meet("/orders/latest", "/orders/:").as_deref(),
+            Some("orders/latest")
+        );
+        assert_eq!(meet("/orders/:", "/orders/:").as_deref(), Some("orders/:"));
+        assert_eq!(meet("/files/*", "/files/a/b").as_deref(), Some("files/a/b"));
+        assert_eq!(meet("/", "/").as_deref(), Some(""));
+        // A wildcard takes one segment or more.
+        assert_eq!(meet("/api/*", "/api"), None);
+        assert_eq!(meet("/orders", "/orders/:"), None);
+        assert_eq!(meet("/orders/latest", "/users/:"), None);
+    }
+
+    #[test]
+    fn a_route_reaching_a_more_specific_endpoint_does_not_expose_a_private_one() {
+        let endpoint = |path: &str, access: Access| V1Endpoint {
+            name: path.into(),
+            methods: vec!["GET".into()],
+            path: path.into(),
+            access,
+            raw: false,
+        };
+        let v1 = V1Service {
+            name: "users".into(),
+            root: "users".into(),
+            endpoints: vec![
+                endpoint("/users/me", Access::Public),
+                endpoint("/users/:id", Access::Private),
+                endpoint("/api", Access::Private),
+            ],
+            calls: vec![],
+        };
+        let meta = |path: &str| {
+            let mut meta = meta_with(
+                "users",
+                vec![
+                    v2_endpoint("me", "GET", "/users/me"),
+                    v2_endpoint("get", "GET", "/users/{id}"),
+                    v2_endpoint("api", "GET", "/api"),
+                ],
+            );
+            let gateway = encore_lib::metapb::Gateway {
+                name: "api".into(),
+                routes: vec![encore_lib::metapb::GatewayRoute {
+                    path: path.into(),
+                    methods: vec!["GET".into()],
+                    service: "users".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let resources = meta.data.resources.as_mut().unwrap();
+            resources.gateways.insert("api".into(), gateway);
+            meta
+        };
+        let roots = vec!["users".to_string()];
+        let judge =
+            |path: &str| judge_parses(&meta(path), &[], "users", &v1, &roots, &still_v1(&[]));
+        assert_eq!(judge("/users/me"), Ok(()));
+        assert_eq!(judge("/api/{*rest}"), Ok(()));
+        assert_eq!(
+            judge("/users/{id}"),
+            Err(vec![
+                "/users/:id is private on v1, but gateway api exposes it".to_string()
+            ])
+        );
     }
 
     #[test]
