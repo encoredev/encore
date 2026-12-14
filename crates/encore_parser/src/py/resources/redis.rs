@@ -4,7 +4,6 @@
 use ruff_text_size::Ranged;
 
 use crate::ir::{self, ErrorCode, Resource, ResourceKind};
-use crate::py::litparse::Kwargs;
 use crate::py::parseutil::{TrackedCtors, string_lit};
 
 use super::Sink;
@@ -21,7 +20,9 @@ pub(super) fn run_databases(sink: &mut Sink) {
             );
             continue;
         }
-        let kwargs = Kwargs::from_keywords(&r.call.arguments.keywords);
+        let Some(kwargs) = sink.options(&r, 1, &["name", "persistent", "tags"]) else {
+            continue;
+        };
         let Some(tags) = sink.tags(kwargs.get("tags")) else {
             continue;
         };

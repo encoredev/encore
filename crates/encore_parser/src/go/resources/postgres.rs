@@ -1,10 +1,9 @@
 //! `postgres.NewDatabase("name", postgres.DatabaseConfig{ Migrations: "..." })`.
 
-use crate::go::litparse::ConfigLit;
 use crate::go::parseutil::{TrackedFuncs, iter_constructor_refs, string_lit};
 use crate::ir::{self, ErrorCode, Resource, ResourceKind};
 
-use super::{Sink, config_tags};
+use super::{Sink, database_config};
 
 pub(super) fn run_databases(sink: &mut Sink) {
     let funcs: &[&str] = &["NewDatabase"];
@@ -21,7 +20,7 @@ pub(super) fn run_databases(sink: &mut Sink) {
             );
             continue;
         }
-        let Some(name_arg) = r.args.first() else {
+        let [name_arg, cfg_arg] = r.args.as_slice() else {
             sink.err(
                 ErrorCode::InvalidConstructorArguments,
                 "postgres.NewDatabase requires a database name and a config object",
@@ -38,12 +37,11 @@ pub(super) fn run_databases(sink: &mut Sink) {
             continue;
         };
 
-        let cfg = r
-            .args
-            .get(1)
-            .and_then(|&arg| ConfigLit::from_expr(ast, arg));
-        let migrations_path = cfg.as_ref().and_then(|c| c.string("Migrations"));
-        let tags = config_tags(sink, cfg.as_ref());
+        let Some((migrations_path, tags)) =
+            database_config(sink, *cfg_arg, "postgres.DatabaseConfig")
+        else {
+            continue;
+        };
 
         sink.push(
             ResourceKind::SqlDatabase,

@@ -45,7 +45,21 @@ pub(super) fn run_buckets(sink: &mut Sink) {
             continue;
         };
 
-        let cfg = Kwargs::from_keywords(&r.call.arguments.keywords);
+        let Some(cfg) = sink.options(
+            &r,
+            1,
+            &[
+                "versioned",
+                "public",
+                "object_retention",
+                "storage_class",
+                "lifecycle",
+                "retention",
+                "tags",
+            ],
+        ) else {
+            continue;
+        };
         let mut written = WrittenBucket::new(Lang::Python, name.clone());
         let Some(tags) = sink.tags(cfg.get("tags")) else {
             continue;
@@ -97,18 +111,13 @@ pub(super) fn run_buckets(sink: &mut Sink) {
 
 type ReadError = (ErrorCode, String, TextRange);
 
-/// A keyword's value, unless it is absent or `None`.
-fn given<'a>(cfg: &'a Kwargs, field: &str) -> Option<&'a Expr> {
-    cfg.get(field).filter(|e| !e.is_none_literal_expr())
-}
-
 /// Reads the storage class, lifecycle rules and retention into `written`.
 fn read_config(
     sink: &Sink,
     cfg: &Kwargs,
     written: &mut WrittenBucket<TextRange>,
 ) -> Result<(), ReadError> {
-    if let Some(expr) = given(cfg, "storage_class") {
+    if let Some(expr) = cfg.optional("storage_class") {
         let class = as_string(expr)
             .and_then(|s| StorageClass::from_name(&s))
             .ok_or_else(|| {
@@ -122,7 +131,7 @@ fn read_config(
             })?;
         written.storage_class = Some((class, expr.range()));
     }
-    if let Some(expr) = given(cfg, "lifecycle") {
+    if let Some(expr) = cfg.optional("lifecycle") {
         let elts = match expr {
             Expr::List(l) => &l.elts,
             Expr::Tuple(t) => &t.elts,
@@ -141,7 +150,7 @@ fn read_config(
         }
         written.lifecycle = Some((rules, expr.range()));
     }
-    if let Some(expr) = given(cfg, "retention") {
+    if let Some(expr) = cfg.optional("retention") {
         let call = sdk_call(sink, expr, "Retention").ok_or_else(|| {
             (
                 ErrorCode::InvalidConfig,
@@ -212,10 +221,10 @@ fn read_rule(sink: &Sink, elt: &Expr) -> Result<WrittenRule<TextRange>, ReadErro
             ));
         };
         let value = &kw.value;
-        if value.is_none_literal_expr() {
-            continue;
-        }
         if field.as_str() == "prefix" {
+            if value.is_none_literal_expr() {
+                continue;
+            }
             let prefix = as_string(value).ok_or_else(|| {
                 (
                     ErrorCode::InvalidConfig,
@@ -227,8 +236,15 @@ fn read_rule(sink: &Sink, elt: &Expr) -> Result<WrittenRule<TextRange>, ReadErro
             continue;
         }
         let Some(action) = LifecycleField::from_name(Lang::Python, field.as_str()) else {
-            continue;
+            return Err((
+                ErrorCode::InvalidConstructorArguments,
+                format!("LifecycleRule has no option `{field}`"),
+                value.range(),
+            ));
         };
+        if value.is_none_literal_expr() {
+            continue;
+        }
         let days = as_int(value).ok_or_else(|| {
             (
                 ErrorCode::InvalidConfig,

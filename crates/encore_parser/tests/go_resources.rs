@@ -1514,3 +1514,89 @@ var Reserved = clickhouse.NewDatabase("encore_events", clickhouse.DatabaseConfig
         "{invalid}"
     );
 }
+
+#[test]
+fn databases_reject_unreadable_configs_and_migrations() {
+    use encore_parser::ir::ErrorCode::*;
+    for pkg in ["postgres", "clickhouse"] {
+        for (config, code, value) in [
+            ("cfg".to_string(), InvalidConstructorArguments, "cfg"),
+            (
+                format!("{pkg}.DatabaseConfig{{Migrations: dir}}"),
+                InvalidFieldValue,
+                "dir",
+            ),
+            (
+                format!("{pkg}.DatabaseConfig{{dir, nil}}"),
+                InvalidFieldValue,
+                "dir",
+            ),
+        ] {
+            let src = format!(
+                r#"package app
+import "sdk.encore.dev/v2/storage/{pkg}"
+const dir = "migrations"
+var cfg = {pkg}.DatabaseConfig{{Migrations: "migrations", Tags: map[string]string{{"data": "pci"}}}}
+var DB = {pkg}.NewDatabase("db", {config})
+"#
+            );
+            let (metadata, diagnostics) = parse_app(vec![FileInput::go("app.go", &src)]);
+            assert!(metadata.resources.is_empty(), "{src}");
+            assert_eq!(diagnostics.len(), 1, "{src}: {diagnostics:#?}");
+            assert_eq!(diagnostics[0].code, code);
+            let range = diagnostics[0].range.unwrap();
+            assert_eq!(&src[range.lo as usize..range.hi as usize], value);
+        }
+    }
+}
+
+#[test]
+fn unkeyed_options_are_read_in_sdk_order() {
+    let root = app_root("migrations");
+    let src = r#"package app
+import (
+    "time"
+    "sdk.encore.dev/v2/pubsub"
+    "sdk.encore.dev/v2/storage/postgres"
+    "sdk.encore.dev/v2/storage/clickhouse"
+    "sdk.encore.dev/v2/storage/redis"
+)
+var DB = postgres.NewDatabase("db", postgres.DatabaseConfig{"migrations", map[string]string{"data":"pci"}})
+var Logs = clickhouse.NewDatabase("logs", clickhouse.DatabaseConfig{"migrations", nil})
+var Cache = redis.NewDatabase("cache", redis.DatabaseConfig{true, nil})
+var Orders = pubsub.NewTopic[string]("orders", pubsub.TopicConfig{true, nil})
+var Sub = pubsub.NewSubscription(Orders, "sub", pubsub.SubscriptionConfig[string]{
+    handle, time.Minute, 24*time.Hour, time.Second, 5*time.Minute, 8, 3, "", "", nil,
+})
+"#;
+    let path = root.path().join("app.go");
+    let (metadata, diagnostics) = parse_app(vec![FileInput::go(path.to_string_lossy(), src)]);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    assert_eq!(metadata.resources.len(), 5);
+    for r in metadata.resources {
+        match r.resource {
+            Resource::SqlDatabase(db) => {
+                assert_eq!(db.migrations_path.as_deref(), Some("migrations"));
+                assert_eq!(db.tags["data"], "pci");
+            }
+            Resource::ClickHouseDatabase(db) => {
+                assert_eq!(db.migrations_path.as_deref(), Some("migrations"))
+            }
+            Resource::RedisDatabase(db) => assert!(db.persistent),
+            Resource::PubSubTopic(t) => assert_eq!(
+                t.delivery_guarantee,
+                encore_parser::ir::DeliveryGuarantee::ExactlyOnce
+            ),
+            Resource::PubSubSubscription(s) => {
+                assert_eq!(s.ack_deadline_ms, 60_000);
+                assert_eq!(s.message_retention_ms, 86_400_000);
+                assert_eq!(s.min_retry_backoff_ms, 1000);
+                assert_eq!(s.max_retry_backoff_ms, 300_000);
+                assert_eq!(s.max_attempts, 8);
+                assert_eq!(s.max_concurrency, Some(3));
+                assert_eq!((s.filter, s.worker), (None, None));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}

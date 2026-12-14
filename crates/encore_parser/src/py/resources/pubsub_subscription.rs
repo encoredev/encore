@@ -7,7 +7,7 @@
 use ruff_text_size::Ranged;
 
 use crate::ir::{self, ErrorCode, Resource, ResourceKind};
-use crate::py::litparse::{Kwargs, as_int};
+use crate::py::litparse::{as_int, parse_duration_ms};
 use crate::py::parseutil::{TrackedCtors, ident_text, string_lit};
 
 use super::Sink;
@@ -48,17 +48,61 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
             continue;
         };
 
-        let cfg = Kwargs::from_keywords(&r.call.arguments.keywords);
+        let Some(cfg) = sink.options(
+            &r,
+            2,
+            &[
+                "handler",
+                "ack_deadline",
+                "message_retention",
+                "min_backoff",
+                "max_backoff",
+                "max_attempts",
+                "max_retries",
+                "max_concurrency",
+                "filter",
+                "worker",
+                "tags",
+            ],
+        ) else {
+            continue;
+        };
         let Some(tags) = sink.tags(cfg.get("tags")) else {
             continue;
         };
-        let dur = |field: &str, default: u64| cfg.duration_ms(field).unwrap_or(default);
+        let mut duration = |field: &str, default: u64| {
+            let Some(expr) = cfg.optional(field) else {
+                return Some(default);
+            };
+            let message = match string_lit(expr).as_deref().and_then(parse_duration_ms) {
+                Some(ms) if ms <= ir::MAX_SUBSCRIPTION_DURATION_MS => return Some(ms),
+                Some(_) => format!("{field} is too large to represent in nanoseconds"),
+                None => format!(
+                    r#"{field} must be a duration string literal such as "30s" or "1h30m". Use whole numbers with ms, s, m, h, d or w"#
+                ),
+            };
+            sink.err(ErrorCode::InvalidFieldValue, message, expr.range());
+            None
+        };
+        let (
+            Some(ack_deadline_ms),
+            Some(message_retention_ms),
+            Some(min_retry_backoff_ms),
+            Some(max_retry_backoff_ms),
+        ) = (
+            duration("ack_deadline", DEFAULT_ACK_DEADLINE_MS),
+            duration("message_retention", DEFAULT_RETENTION_MS),
+            duration("min_backoff", DEFAULT_MIN_BACKOFF_MS),
+            duration("max_backoff", DEFAULT_MAX_BACKOFF_MS),
+        )
+        else {
+            continue;
+        };
 
         // One out of range is reported, and the subscription recorded with the
         // default, as `None` is.
-        let max_concurrency = match cfg.get("max_concurrency") {
+        let max_concurrency = match cfg.optional("max_concurrency") {
             None => None,
-            Some(expr) if expr.is_none_literal_expr() => None,
             Some(expr) => {
                 let n = as_int(expr).and_then(ir::check_max_concurrency);
                 if n.is_none() {
@@ -80,7 +124,7 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
             );
             continue;
         }
-        let max_attempts = match cfg.get("max_attempts") {
+        let max_attempts = match cfg.optional("max_attempts") {
             None => ir::DEFAULT_MAX_ATTEMPTS,
             Some(expr) => as_int(expr)
                 .and_then(ir::check_max_attempts)
@@ -95,7 +139,7 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
         };
 
         // A string written out, which both clouds can take.
-        let filter = match cfg.get("filter") {
+        let filter = match cfg.optional("filter") {
             None => None,
             Some(expr) => {
                 let Some(source) = string_lit(expr) else {
@@ -115,7 +159,7 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
         };
 
         // A name written out, which validation checks the service declares.
-        let worker = match cfg.get("worker") {
+        let worker = match cfg.optional("worker") {
             None => None,
             Some(expr) => match string_lit(expr) {
                 Some(worker) => Some(worker),
@@ -130,6 +174,15 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
             },
         };
 
+        if cfg.optional("handler").is_none() {
+            sink.err(
+                ErrorCode::InvalidConstructorArguments,
+                "Subscription requires a handler, as in `handler=handle_order`",
+                cfg.get("handler").map_or(r.call.range(), Ranged::range),
+            );
+            continue;
+        }
+
         sink.push(
             ResourceKind::PubSubSubscription,
             name.clone(),
@@ -141,10 +194,10 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
                 name,
                 topic,
                 topic_target: None,
-                ack_deadline_ms: dur("ack_deadline", DEFAULT_ACK_DEADLINE_MS),
-                message_retention_ms: dur("message_retention", DEFAULT_RETENTION_MS),
-                min_retry_backoff_ms: dur("min_backoff", DEFAULT_MIN_BACKOFF_MS),
-                max_retry_backoff_ms: dur("max_backoff", DEFAULT_MAX_BACKOFF_MS),
+                ack_deadline_ms,
+                message_retention_ms,
+                min_retry_backoff_ms,
+                max_retry_backoff_ms,
                 max_attempts,
                 max_concurrency,
                 filter,

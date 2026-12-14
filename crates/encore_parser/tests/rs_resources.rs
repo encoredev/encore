@@ -645,6 +645,10 @@ fn a_pubsub_declaration_that_cannot_be_read_is_rejected() {
             "`ack_deadline` takes a duration",
         ),
         (
+            r#"static S: Subscription<i32> = Subscription::new(&TOPIC, "s", h).ack_deadline(Duration::from_secs(10_000_000_000));"#,
+            "`ack_deadline` takes a duration",
+        ),
+        (
             r#"static S: Subscription<i32> = Subscription::new(&TOPIC, "s", h).ack_deadline(TIMEOUT);"#,
             "`ack_deadline` takes a duration",
         ),

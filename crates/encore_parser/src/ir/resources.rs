@@ -178,6 +178,9 @@ pub struct Subscription {
     pub tags: Tags,
 }
 
+/// The metadata encodes subscription durations as signed nanoseconds.
+pub(crate) const MAX_SUBSCRIPTION_DURATION_MS: u64 = i64::MAX as u64 / 1_000_000;
+
 /// Checks a subscription's filter, as written, is one both clouds can take:
 /// the diagnostic's message if not.
 pub fn check_subscription_filter(source: &str) -> Result<(), String> {

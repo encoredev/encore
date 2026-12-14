@@ -70,9 +70,11 @@ Declare a cron job with either an interval or a cron schedule.
 - `name` (`str`): The cron job's resource name.
 - `path` (`str`): The service endpoint path to invoke via `POST` (must start
   with `/`).
-- `title` (`str | None`): Optional human-readable title.
-- `every` (`str | None`): Fixed interval between runs (for example, `"24h"`).
-  Mutually exclusive with `schedule`.
+- `title` (`str | None`): Optional human-readable title, written as a string literal.
+- `every` (`str | None`): Fixed interval between runs, written as a string literal
+  such as `"30m"` or `"24h"`. Must be a positive whole number
+  of minutes that divides 24 hours evenly. Mutually exclusive
+  with `schedule`.
 - `schedule` (`str | None`): Cron expression defining the schedule. Mutually exclusive
   with `every`.
 - `tags` (`Mapping[str, str] | None`): Optional key-value metadata for Encore policies (for example,

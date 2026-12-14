@@ -28,6 +28,7 @@ use crate::ir::{
 };
 
 use super::ids::SpanIndex;
+use super::litparse::Kwargs;
 use super::parseutil::{ConstructorRef, ImportTable, TrackedCtors, iter_constructor_refs};
 
 /// Output sink shared by all extractors during a file walk. Everything it produces
@@ -148,6 +149,37 @@ impl<'a> Sink<'a> {
             true
         });
         refs
+    }
+
+    /// Reject arguments that a keyword lookup alone would silently ignore.
+    fn options(&mut self, r: &ConstructorRef, positional: usize, names: &[&str]) -> Option<Kwargs> {
+        if let Some(extra) = r.args.get(positional) {
+            self.err(
+                ErrorCode::InvalidConstructorArguments,
+                format!(
+                    "unexpected positional argument to {}. Write options as keyword arguments",
+                    r.type_name()
+                ),
+                extra.range(),
+            );
+            return None;
+        }
+        let keywords = &r.call.arguments.keywords;
+        for kw in keywords {
+            let name = kw
+                .arg
+                .as_deref()
+                .expect("constructor_refs rejects unpacking");
+            if !names.contains(&name) {
+                self.err(
+                    ErrorCode::InvalidConstructorArguments,
+                    format!("{} has no option `{name}`", r.type_name()),
+                    kw.value.range(),
+                );
+                return None;
+            }
+        }
+        Some(Kwargs::from_keywords(keywords))
     }
 
     /// The tags of a declaration whose `tags=` keyword is `value`, as

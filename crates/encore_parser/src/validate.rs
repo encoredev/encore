@@ -783,65 +783,69 @@ fn shared_config_hint(role: FileRole) -> &'static str {
     }
 }
 
-/// Validation of Pub/Sub subscriptions: every one is on a topic the app
-/// declares.
-///
-/// The reference a subscription is written with is a *variable*, which
-/// [`crate::queries::app_metadata`] resolves to the topic it holds. One that
-/// resolves to nothing is reported here — otherwise the app starts, the
-/// subscription is created against a topic nobody publishes to, and no message
-/// is ever delivered.
-///
-/// The resolved names are what this reads, so it asks the metadata rather than
-/// re-deriving them.
+/// Check the topic and uniqueness together. Only a resolved topic gives a
+/// subscription a scope. Two files can use the same local names for different
+/// topics, and two different names can refer to the same topic.
 #[salsa::tracked]
 pub fn validate_pubsub_subscriptions(db: &dyn Db, ws: Workspace) {
     let metadata = crate::queries::app_metadata(db, ws);
-    // A resolved reference names the topic; an unresolved one still carries the
-    // variable it was written as, so a binding that holds a topic counts as
-    // naming it. What is left over is a reference to something that is not a
-    // topic at all, which is the case worth reporting.
-    let mut topics: HashSet<&str> = HashSet::new();
-    for r in &metadata.resources {
-        if let Resource::PubSubTopic(topic) = &r.resource {
-            topics.insert(topic.name.as_str());
-            if let Some(bind) = &r.bind_name {
-                topics.insert(bind.as_str());
-            }
-        }
-    }
-
+    let topics: HashSet<_> = metadata
+        .resources
+        .iter()
+        .filter_map(|r| match &r.resource {
+            Resource::PubSubTopic(topic) => Some(topic.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut seen = HashMap::new();
     for &file in ws.files(db) {
-        for &item in module_items(db, ws, file) {
-            if item.kind(db) != ResourceKind::PubSubSubscription {
-                continue;
-            }
-            // The item's own (unresolved) reference names the resolved topic
-            // through the metadata, which is keyed by the same identity.
-            let resolved = metadata.resources.iter().find_map(|r| match &r.resource {
-                Resource::PubSubSubscription(sub)
-                    if r.bind_name == *item.bind_name(db) && sub.name == *item.name(db) =>
-                {
-                    Some(sub.topic.clone())
-                }
-                _ => None,
-            });
-            let Some(topic) = resolved.flatten() else {
+        let items = module_items(db, ws, file);
+        let resolved = crate::usage::subscription_topics(db, ws, file);
+        for (&item, target) in items.iter().zip(resolved) {
+            let Resource::PubSubSubscription(sub) = item.data(db) else {
                 continue;
             };
-            if topics.contains(topic.as_str()) {
+            let topic = match &target {
+                Some(t) => topics.get(t.name.as_str()).copied(),
+                // A standalone Go file without a module only has syntactic
+                // bindings. Look up the variable in that file alone.
+                None if file.role(db) == FileRole::Go
+                    && crate::go::queries::go_file_context(db, ws)
+                        .context_of(file.file_id(db))
+                        .is_none() =>
+                {
+                    items.iter().find_map(|other| match other.data(db) {
+                        Resource::PubSubTopic(t)
+                            if sub.topic.is_some() && *other.bind_name(db) == sub.topic =>
+                        {
+                            Some(t.name.as_str())
+                        }
+                        _ => None,
+                    })
+                }
+                None => None,
+            };
+            if let Some(topic) = topic {
+                check_unique_name(db, &mut seen, topic, item, file.role(db));
                 continue;
             }
+            let message = match target
+                .as_ref()
+                .map(|t| t.name.as_str())
+                .or(sub.topic.as_deref())
+            {
+                Some(name) => format!(
+                    "Pub/Sub subscription \"{}\" references unknown topic \"{name}\"",
+                    sub.name
+                ),
+                None => format!(
+                    "cannot resolve the topic of Pub/Sub subscription \"{}\". Pass the topic variable directly",
+                    sub.name
+                ),
+            };
             Diag(
-                Diagnostic::error(
-                    ErrorCode::UnknownTopic,
-                    format!(
-                        "Pub/Sub subscription \"{}\" references unknown topic \"{topic}\"",
-                        item.name(db),
-                    ),
-                    Some(item.name_range(db)),
-                )
-                .with_context(item.context_range(db)),
+                Diagnostic::error(ErrorCode::UnknownTopic, message, Some(item.name_range(db)))
+                    .with_context(item.context_range(db)),
             )
             .accumulate(db);
         }
@@ -1127,7 +1131,7 @@ pub fn validate_metrics(db: &dyn Db, ws: Workspace) {
                         Some(svc) => format!("in service \"{svc}\""),
                         None => "as a shared or global metric".to_string(),
                     };
-                    duplicate_metric(
+                    report_duplicate(
                         db,
                         item,
                         *first,
@@ -1143,7 +1147,7 @@ pub fn validate_metrics(db: &dyn Db, ws: Workspace) {
     validate_named_metrics(db, ws);
     for (item, service) in local {
         if let Some(first) = seen.get(&(None, item.name(db).clone())) {
-            duplicate_metric(
+            report_duplicate(
                 db,
                 item,
                 *first,
@@ -1412,7 +1416,7 @@ fn sorted_metric_labels(
     Some(labels)
 }
 
-fn duplicate_metric<'db>(db: &'db dyn Db, item: Item<'db>, first: Item<'db>, message: String) {
+fn report_duplicate<'db>(db: &'db dyn Db, item: Item<'db>, first: Item<'db>, message: String) {
     Diag(
         Diagnostic::error(
             ErrorCode::DuplicateResource,
@@ -1448,9 +1452,8 @@ fn duplicate_metric<'db>(db: &'db dyn Db, item: Item<'db>, first: Item<'db>, mes
 /// name one. A Bind to a name the app declares no secret of is
 /// [`crate::usage::validate_named_binds`]'s to report.
 ///
-/// This needs every service's root directory at once to answer the
-/// file-location question, so it lives here rather than in the per-item checks
-/// (which is why [`uniqueness_scope`] returns `None` for secrets).
+/// Checking the owning service needs every service's root directory, so
+/// [`validate_app`] leaves secret names to this check.
 #[salsa::tracked]
 pub fn validate_secrets(db: &dyn Db, ws: Workspace) {
     let roots = crate::queries::service_roots(db, ws);
@@ -2011,50 +2014,53 @@ enum NameConvention {
     Instrument,
 }
 
-/// Cross-resource validation: a resource name must be unique within its scope,
-/// counting `-` and `_` as one character.
-///
-/// Most kinds are unique app-wide; subscriptions are unique per topic. This
-/// reads each item's identity (`kind`/`name`) and, for subscriptions, its
-/// span-free `data` — never `name_range` except to position a duplicate's
-/// diagnostic (and the matching "previously defined here" note). Adding/
-/// removing/renaming a resource re-runs it; a config-only or cosmetic edit does
-/// not. Note: when a duplicate *does* exist, the first definition's `name_range`
-/// is read to place the note, so a cosmetic edit shifting that span re-runs this
-/// query — acceptable, since it only happens while an error is outstanding.
+/// Check names that are unique app-wide. This reads only item identities
+/// until a duplicate needs a diagnostic, so cosmetic edits stay cheap.
 #[salsa::tracked]
-pub fn validate_app<'db>(db: &'db dyn Db, ws: Workspace) {
-    let mut seen: HashMap<(ResourceKind, String, String), Item<'db>> = HashMap::new();
-    for file in ws.files(db) {
-        for &item in module_items(db, ws, *file) {
-            let Some(scope) = uniqueness_scope(db, item) else {
-                continue;
-            };
-            // `-` and `_` are one character here: a deployment maps one to
-            // the other where a cloud takes only one of them (ADR 0017).
-            let key = (item.kind(db), scope, item.name(db).replace('-', "_"));
-            match seen.get(&key) {
-                Some(first) => {
-                    Diag(
-                        Diagnostic::error(
-                            ErrorCode::DuplicateResource,
-                            duplicate_message(db, item, first.name(db), file.role(db)),
-                            Some(item.name_range(db)),
-                        )
-                        .with_context(item.context_range(db))
-                        .with_note(
-                            "previously defined here",
-                            Some(first.name_range(db)),
-                            Some(first.context_range(db)),
-                        ),
-                    )
-                    .accumulate(db);
-                }
-                None => {
-                    seen.insert(key, item);
+pub fn validate_app(db: &dyn Db, ws: Workspace) {
+    let mut seen = HashMap::new();
+    for &file in ws.files(db) {
+        for &item in module_items(db, ws, file) {
+            match item.kind(db) {
+                // These have their own scope-aware checks.
+                ResourceKind::PubSubSubscription
+                | ResourceKind::Secret
+                | ResourceKind::Metric
+                | ResourceKind::Config => continue,
+                ResourceKind::PubSubTopic
+                | ResourceKind::SqlDatabase
+                | ResourceKind::ClickHouseDatabase
+                | ResourceKind::Bucket
+                | ResourceKind::CronJob
+                | ResourceKind::RedisDatabase
+                | ResourceKind::ContextField => {
+                    check_unique_name(db, &mut seen, item.kind(db), item, file.role(db))
                 }
             }
         }
+    }
+}
+
+/// Names are unique within a resource kind or, for subscriptions, a topic.
+fn check_unique_name<'db, S: Eq + std::hash::Hash>(
+    db: &'db dyn Db,
+    seen: &mut HashMap<(S, String), Item<'db>>,
+    scope: S,
+    item: Item<'db>,
+    role: FileRole,
+) {
+    // A deployment maps hyphens and underscores to one character where a
+    // cloud takes only one of them (ADR 0017).
+    let key = (scope, item.name(db).replace('-', "_"));
+    if let Some(&first) = seen.get(&key) {
+        report_duplicate(
+            db,
+            item,
+            first,
+            duplicate_message(db, item, first.name(db), role),
+        );
+    } else {
+        seen.insert(key, item);
     }
 }
 
@@ -3342,47 +3348,6 @@ fn did_you_mean<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Op
         .filter(|(d, c)| *d <= (name.len().max(c.len()) / 3).max(2))
         .min()
         .map(|(_, c)| c)
-}
-
-/// The scope within which a resource's name must be unique, or `None` if the
-/// kind has no app-wide uniqueness rule (secrets, metrics). The empty
-/// string is the app-global scope; subscriptions are scoped to their topic.
-fn uniqueness_scope<'db>(db: &'db dyn Db, item: Item<'db>) -> Option<String> {
-    match item.kind(db) {
-        ResourceKind::PubSubTopic
-        | ResourceKind::SqlDatabase
-        // Unique among ClickHouse databases: one may share a Postgres
-        // database's name, since the kind is part of the key.
-        | ResourceKind::ClickHouseDatabase
-        | ResourceKind::Bucket
-        | ResourceKind::CronJob
-        | ResourceKind::RedisDatabase
-        // App-wide: a field is one value of the request, however many
-        // services read it.
-        | ResourceKind::ContextField => Some(String::new()),
-        ResourceKind::PubSubSubscription => {
-            // Read `data` (not `range`) only for the kind that needs the topic.
-            match item.data(db) {
-                // The resolved declaration when the frontend supplied one —
-                // two variables naming one topic are one topic — falling back
-                // to the reference's spelling.
-                Resource::PubSubSubscription(sub) => Some(
-                    sub.topic_target
-                        .as_ref()
-                        .map(|t| format!("{}::{}", t.package, t.name))
-                        .or_else(|| sub.topic.clone())
-                        .unwrap_or_default(),
-                ),
-                _ => Some(String::new()),
-            }
-        }
-        // Unique within their scope, which for a service-scoped secret is the
-        // owning service — a file-location question, so it is checked in
-        // [`validate_secrets`], not here. A metric's scopes are the same:
-        // [`validate_metrics`].
-        // A config's scopes are a secret's: [`validate_configs`].
-        ResourceKind::Secret | ResourceKind::Metric | ResourceKind::Config => None,
-    }
 }
 
 /// What a duplicate `item`, declared in a file of `role`, reports: that its

@@ -144,6 +144,27 @@ impl<'a> Sink<'a> {
         });
     }
 
+    /// Read a config in the SDK's field order, including unkeyed literals.
+    fn config_literal(&mut self, expr: ExprId, ty: &str, fields: &[&str]) -> Option<ConfigLit<'a>> {
+        let Some(mut cfg) = ConfigLit::from_expr(self.file, expr) else {
+            self.err(
+                ErrorCode::InvalidConstructorArguments,
+                format!("the configuration must be a {ty} literal"),
+                &expr,
+            );
+            return None;
+        };
+        if let Some(extra) = cfg.name_unkeyed(fields).first() {
+            self.err(
+                ErrorCode::InvalidConstructorArguments,
+                format!("{ty} has {} fields", fields.len()),
+                extra,
+            );
+            return None;
+        }
+        Some(cfg)
+    }
+
     /// Record a diagnostic pointing at `node` (resolved to its id).
     pub(super) fn err(&mut self, code: ErrorCode, message: impl Into<String>, node: &dyn Spanned) {
         self.diagnostics.push(DiagDescriptor {
@@ -234,9 +255,29 @@ pub(super) fn optional_config<'a>(
     }
 }
 
+/// Postgres and ClickHouse both take a migrations directory and tags.
+fn database_config(sink: &mut Sink, expr: ExprId, ty: &str) -> Option<(Option<String>, Tags)> {
+    let cfg = sink.config_literal(expr, ty, &["Migrations", "Tags"])?;
+    let migrations = match cfg.string("Migrations") {
+        Ok(path) => path,
+        Err(node) => {
+            sink.err(
+                ErrorCode::InvalidFieldValue,
+                "Migrations must be a string literal",
+                &node,
+            );
+            return None;
+        }
+    };
+    Some((migrations, config_tags(sink, Some(&cfg))))
+}
+
 /// The `Tags` field of a constructor's config, if it has one: see [`tags`].
 pub(super) fn config_tags(sink: &mut Sink, config: Option<&ConfigLit>) -> Tags {
     match config.and_then(|c| c.get("Tags")) {
+        Some(expr) if matches!(sink.file.expr(expr), Expr::Ident(id) if sink.file.str(id.name) == "nil") => {
+            Tags::new()
+        }
         Some(expr) => tags(sink, expr),
         None => Tags::new(),
     }

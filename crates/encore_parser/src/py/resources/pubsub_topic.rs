@@ -4,7 +4,6 @@
 use ruff_text_size::Ranged;
 
 use crate::ir::{self, ErrorCode, Resource, ResourceKind};
-use crate::py::litparse::Kwargs;
 use crate::py::parseutil::{TrackedCtors, string_lit};
 
 use super::Sink;
@@ -38,7 +37,9 @@ pub(super) fn run_topics(sink: &mut Sink) {
             continue;
         };
 
-        let cfg = Kwargs::from_keywords(&r.call.arguments.keywords);
+        let Some(cfg) = sink.options(&r, 1, &["exactly_once", "tags", "ordering_attribute"]) else {
+            continue;
+        };
         let Some(tags) = sink.tags(cfg.get("tags")) else {
             continue;
         };

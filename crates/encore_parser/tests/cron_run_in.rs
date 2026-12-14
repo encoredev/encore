@@ -199,3 +199,14 @@ static J: Job = Job::new("j", "/a", Schedule::Every("1h")).run_in_local(true).ru
         );
     }
 }
+
+#[test]
+fn go_reads_unkeyed_run_in() {
+    let src = r#"package reports
+import "sdk.encore.dev/v2/cron"
+var Job = cron.NewJob("job", cron.JobConfig{Path: "/a", Every: cron.Hour, RunIn: cron.RunIn{true}})
+"#;
+    let (jobs, diagnostics) = run_in("go", FileInput::go("reports/jobs.go", src));
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    assert_eq!(jobs, [("job".to_string(), local(Some(true)))]);
+}

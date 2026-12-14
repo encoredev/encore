@@ -198,6 +198,7 @@ ORDERED_ORDERS = pubsub.OrderedTopic(
 ORDERS_SUB = pubsub.Subscription(
     ORDERS,
     "process-orders",
+    handler=handle,
     ack_deadline="30s",
     max_concurrency=5,
     min_backoff="10s",
@@ -417,7 +418,7 @@ fn max_concurrency_is_at_least_1() {
 
 T = pubsub.Topic("orders")
 
-S = pubsub.Subscription(T, "s", max_concurrency={n})
+S = pubsub.Subscription(T, "s", handler=handle, max_concurrency={n})
 "#
         );
         parse_app(vec![FileInput::python("app.py", src.as_str())]).1
@@ -443,7 +444,7 @@ fn max_attempts_is_between_1_and_100() {
 
 T = pubsub.Topic("orders")
 
-S = pubsub.Subscription(T, "s", {option})
+S = pubsub.Subscription(T, "s", handler=handle, {option})
 "#
         );
         let (metadata, diagnostics) = parse_app(vec![FileInput::python("app.py", src.as_str())]);
@@ -1679,7 +1680,7 @@ class Checkout:
 
 
 ORDERS = pubsub.Topic("orders", tags={"data": "pii"})
-ORDERS_SUB = pubsub.Subscription(ORDERS, "process-orders", tags={"data": "pii"})
+ORDERS_SUB = pubsub.Subscription(ORDERS, "process-orders", handler=handle, tags={"data": "pii"})
 DB = postgres.Database("orders_db", tags={"data": "pci", "tier": "core"})
 UPLOADS = objects.Bucket("uploads", versioned=True, tags={"data": "pii"})
 CLEANUP = cron.Job("cleanup", path="/cleanup", every="24h", tags={"owner": "ops"})
@@ -1819,4 +1820,104 @@ fn python_tags_follow_the_tag_rules() {
         diagnostics[0].message.contains("invalid tag key \"Data\""),
         "{diagnostics:#?}"
     );
+}
+
+#[test]
+fn subscription_durations_are_read_or_reported_at_the_value() {
+    for (field, value) in [
+        ("ack_deadline", "ACK"),
+        ("ack_deadline", "'1.5m'"),
+        ("message_retention", "'2months'"),
+        ("min_backoff", "30"),
+        ("max_backoff", "''"),
+        ("max_backoff", "'18446744073709551615ms'"),
+    ] {
+        let src = format!(
+            "{TOPIC_APP}\nACK = '60s'\nS = pubsub.Subscription(ORDERS, 's', handler=h, {field}={value})\n"
+        );
+        let (metadata, diagnostics) = parse_app(vec![FileInput::python("app.py", &src)]);
+        assert_eq!(metadata.resources.len(), 1, "{src}");
+        assert_eq!(diagnostics.len(), 1, "{src}: {diagnostics:#?}");
+        let d = &diagnostics[0];
+        assert_eq!(d.code, ErrorCode::InvalidFieldValue);
+        assert!(d.message.contains(field), "{d:?}");
+        let range = d.range.unwrap();
+        assert_eq!(&src[range.lo as usize..range.hi as usize], value);
+    }
+}
+
+#[test]
+fn subscription_duration_literals_and_defaults_reach_the_proto() {
+    let src = r#"from encore import pubsub
+T = pubsub.Topic("orders")
+S = pubsub.Subscription(T, "custom", handler=h, ack_deadline="60s",
+    message_retention="2w", min_backoff="250ms", max_backoff="1h30m")
+D = pubsub.Subscription(T, "defaults", handler=h)
+N = pubsub.Subscription(T, "none", handler=h, ack_deadline=None,
+    message_retention=None, min_backoff=None, max_backoff=None,
+    max_attempts=None, max_concurrency=None, filter=None, worker=None)
+"#;
+    let app = encore_parser::parse_app_with_usage(vec![FileInput::python("app.py", src)]);
+    assert!(app.diagnostics.is_empty(), "{:#?}", app.diagnostics);
+    let subs = app.to_proto().data.resources.unwrap().pubsub_subscriptions;
+    let durations = |name: &str| {
+        let sub = &subs[name];
+        let retry = sub.retry_policy.as_ref().unwrap();
+        [
+            sub.ack_deadline,
+            sub.message_retention,
+            retry.min_backoff,
+            retry.max_backoff,
+        ]
+    };
+    assert_eq!(
+        durations("orders.custom"),
+        [60_000, 1_209_600_000, 250, 5_400_000].map(|ms| ms * 1_000_000)
+    );
+    let defaults = [30_000, 604_800_000, 10_000, 600_000].map(|ms| ms * 1_000_000);
+    assert_eq!(durations("orders.defaults"), defaults);
+    assert_eq!(durations("orders.none"), defaults);
+}
+
+#[test]
+fn constructors_reject_ignored_arguments_and_missing_handlers() {
+    for (call, message) in [
+        ("pubsub.Topic('t', exactly_onc=True)", "exactly_onc"),
+        (
+            "pubsub.Topic.named('t', exactly_once=True)",
+            "only the resource name",
+        ),
+        ("config.Config[str]('x', 'global')", "positional"),
+        ("pubsub.OrderedTopic('t', True)", "positional"),
+        (
+            "pubsub.Subscription(T, 's', handler=h, ack_deadine='60s')",
+            "ack_deadine",
+        ),
+        ("pubsub.Subscription(T, 's')", "handler"),
+        ("pubsub.Subscription(T, 's', handler=None)", "handler"),
+        ("pubsub.Subscription(T, 's', h)", "positional"),
+        ("redis.Database('db', persistant=True)", "persistant"),
+        ("redis.Database('db', True)", "positional"),
+        ("objects.Bucket('b', versioning=True)", "versioning"),
+        ("objects.Bucket('b', True)", "positional"),
+        (
+            "objects.Bucket('b', lifecycle=[objects.LifecycleRule(prefx='tmp/', delete_after_days=1)])",
+            "prefx",
+        ),
+        (
+            "cron.Job('j', path='/j', every='1h', run_inn={})",
+            "run_inn",
+        ),
+    ] {
+        let src = format!(
+            "from encore import pubsub, cron, config\nfrom encore.storage import objects, redis\nR = {call}\n"
+        );
+        let (metadata, diagnostics) = parse_app(vec![FileInput::python("app.py", src)]);
+        assert!(metadata.resources.is_empty(), "{call}");
+        assert_eq!(diagnostics.len(), 1, "{call}: {diagnostics:#?}");
+        let d = &diagnostics[0];
+        assert_eq!(d.code, ErrorCode::InvalidConstructorArguments);
+        assert!(d.message.contains(message), "{call}: {d:?}");
+        assert!(d.range.is_some());
+    }
 }

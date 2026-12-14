@@ -2,7 +2,6 @@
 //! `pubsub.NewOrderedTopic[Msg](…)`, as the Rust SDK's `Topic::new` and
 //! `OrderedTopic::new`.
 
-use crate::go::litparse::ConfigLit;
 use crate::go::parseutil::{TrackedFuncs, iter_constructor_refs, string_lit};
 use crate::ir::{self, ErrorCode, Resource, ResourceKind};
 
@@ -42,12 +41,9 @@ pub(super) fn run_topics(sink: &mut Sink) {
             );
             continue;
         };
-        let Some(cfg) = ConfigLit::from_expr(ast, *cfg_arg) else {
-            sink.err(
-                ErrorCode::InvalidConstructorArguments,
-                "the configuration must be a pubsub.TopicConfig literal",
-                cfg_arg,
-            );
+        let Some(cfg) =
+            sink.config_literal(*cfg_arg, "pubsub.TopicConfig", &["ExactlyOnce", "Tags"])
+        else {
             continue;
         };
         // A value Encore cannot read is not taken as the default.
