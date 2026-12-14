@@ -572,6 +572,76 @@ impl std::fmt::Display for Key {
     }
 }
 
+/// A key is required wherever any of its declarations requires it.
+#[derive(Debug, Clone)]
+pub(crate) enum Requirement {
+    Always,
+    Optional(Vec<encore_envset::EnvSet>),
+}
+
+impl Requirement {
+    pub(crate) fn add(&mut self, optional: bool, required_in: Option<&str>) {
+        if !optional {
+            *self = Self::Always;
+        } else if let Self::Optional(sets) = self
+            && let Some(expr) = required_in
+        {
+            match encore_envset::EnvSet::parse(expr) {
+                Ok(set) => sets.push(set),
+                // A malformed condition must not hide a missing value.
+                Err(_) => *self = Self::Always,
+            }
+        }
+    }
+
+    fn matches(&self, name: &str, env_type: encore_envset::EnvType) -> bool {
+        let env = encore_envset::EnvInfo { name, env_type };
+        match self {
+            Self::Always => true,
+            Self::Optional(sets) => sets.iter().any(|set| set.matches(&env)),
+        }
+    }
+
+    pub(crate) fn required_in_env(&self, name: &str, ty: Option<cloud_secrets::EnvType>) -> bool {
+        match ty {
+            Some(ty) => self.matches(name, envset_type(ty)),
+            // For an unfamiliar platform kind, keep the known name and
+            // conservatively consider every deployed type.
+            None => encore_envset::EnvType::DEPLOYED
+                .into_iter()
+                .any(|ty| self.matches(name, ty)),
+        }
+    }
+
+    /// Platform tests receive the same secret values as local runs.
+    pub(crate) fn required_for_tests(&self) -> bool {
+        self.matches("local", encore_envset::EnvType::Local)
+            || self.matches("test", encore_envset::EnvType::Test)
+    }
+
+    pub(crate) fn may_match_type(
+        &self,
+        env_type: cloud_secrets::EnvType,
+        covered_names: &[&str],
+    ) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Optional(sets) => sets.iter().any(|set| {
+                set.may_match_type_excluding_names(envset_type(env_type), covered_names)
+            }),
+        }
+    }
+}
+
+fn envset_type(ty: cloud_secrets::EnvType) -> encore_envset::EnvType {
+    match ty {
+        cloud_secrets::EnvType::Production => encore_envset::EnvType::Production,
+        cloud_secrets::EnvType::Development => encore_envset::EnvType::Development,
+        cloud_secrets::EnvType::Preview => encore_envset::EnvType::Preview,
+        cloud_secrets::EnvType::Local => encore_envset::EnvType::Local,
+    }
+}
+
 /// The secrets an app declares, as far as it could be read.
 pub(crate) struct Declared {
     root: PathBuf,
@@ -582,7 +652,7 @@ pub(crate) struct Declared {
 
 impl Declared {
     /// The key a declaration is read through.
-    fn key_of(decl: &SecretDecl) -> Key {
+    pub(crate) fn key_of(decl: &SecretDecl) -> Key {
         Key {
             service: match decl.scope {
                 SecretScope::Service => decl.service.clone(),
@@ -660,21 +730,15 @@ impl Declared {
         if !self.is_optional(key) {
             return true;
         }
-        let ty = match env_type {
-            encore_platform::secrets::EnvType::Production => encore_envset::EnvType::Production,
-            encore_platform::secrets::EnvType::Development => encore_envset::EnvType::Development,
-            encore_platform::secrets::EnvType::Preview => encore_envset::EnvType::Preview,
-            encore_platform::secrets::EnvType::Local => encore_envset::EnvType::Local,
-        };
-        self.declarations
+        let mut requirement = Requirement::Optional(Vec::new());
+        for decl in self
+            .declarations
             .iter()
             .filter(|decl| Self::key_of(decl) == *key)
-            .filter_map(|decl| decl.required_in.as_deref())
-            .any(|expr| {
-                encore_envset::EnvSet::parse(expr)
-                    .map(|set| set.may_match_type_excluding_names(ty, covered_names))
-                    .unwrap_or(true)
-            })
+        {
+            requirement.add(decl.optional, decl.required_in.as_deref());
+        }
+        requirement.may_match_type(env_type, covered_names)
     }
 
     fn place(&self, decl: &SecretDecl) -> String {
