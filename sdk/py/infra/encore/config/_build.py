@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import functools
 import re
 import sys
 import types
@@ -62,6 +63,42 @@ class ConfigMismatchError(RuntimeError):
     """
 
 
+@functools.lru_cache(maxsize=256)
+def _hints(cls: type) -> Dict[str, Any]:
+    """Share resolved annotations between union tag checks and field decoding."""
+    return typing.get_type_hints(cls, include_extras=True)
+
+
+@functools.lru_cache(maxsize=256)
+def _fields(cls: type) -> Dict[str, Tuple[Any, bool]]:
+    """Map each input field to its hint and whether it must be supplied.
+
+    Cache only the declaration. Type variables, defaults and values are
+    resolved afresh for each instance.
+    """
+    hints = _hints(cls)
+    if dataclasses.is_dataclass(cls):
+        return {
+            f.name: (
+                hints.get(f.name, Any),
+                f.default is dataclasses.MISSING
+                and f.default_factory is dataclasses.MISSING,
+            )
+            for f in dataclasses.fields(cls)
+            if f.init
+        }
+    # TypedDict's __required_keys__ can miss Required or NotRequired in
+    # string annotations. The resolved hints tell us about those.
+    required = set(getattr(cls, "__required_keys__", hints))
+    for name, hint in hints.items():
+        marks = _marks(hint)
+        if "NotRequired" in marks:
+            required.discard(name)
+        elif "Required" in marks:
+            required.add(name)
+    return {name: (hint, name in required) for name, hint in hints.items()}
+
+
 class _Builder:
     def __init__(self, config: str) -> None:
         self.config = config
@@ -74,6 +111,10 @@ class _Builder:
         )
 
     def build(self, tp: Any, data: Any, path: List[str], tvars: Dict[Any, Any]) -> Any:
+        # Plain classes need no typing introspection. Use the exact type:
+        # on Python 3.9, even list[int] passes isinstance(tp, type).
+        if type(tp) is type:
+            return self.concrete(tp, data, path, tvars)
         if isinstance(tp, typing.TypeVar):
             if tp not in tvars:
                 raise self.fail(path, f"has unbound type variable {tp}")
@@ -111,6 +152,17 @@ class _Builder:
         if origin is OptionalSecret:
             return self.secret(data, path, optional=True)
 
+        return self.concrete(tp, data, path, tvars, origin, args)
+
+    def concrete(
+        self,
+        tp: Any,
+        data: Any,
+        path: List[str],
+        tvars: Dict[Any, Any],
+        origin: Any = None,
+        args: Tuple[Any, ...] = (),
+    ) -> Any:
         if tp is Any:
             return data
         if tp is Secret:
@@ -150,9 +202,11 @@ class _Builder:
                     path, f"is {data!r}, not a member of {cls.__name__}"
                 ) from None
         if isinstance(cls, type) and dataclasses.is_dataclass(cls):
-            return self.dataclass(cls, args, data, path, tvars)
+            if args:
+                tvars = {**tvars, **dict(zip(getattr(cls, "__parameters__", ()), args))}
+            return cls(**self.record(cls, data, path, tvars, "fields"))
         if typing_extensions.is_typeddict(cls):
-            return self.typeddict(cls, data, path, tvars)
+            return self.record(cls, data, path, tvars, "keys")
         raise self.fail(path, f"has unsupported type {tp!r}")
 
     def union(
@@ -178,7 +232,7 @@ class _Builder:
                 is_dataclass = isinstance(cls, type) and dataclasses.is_dataclass(cls)
                 if not (is_dataclass or typing_extensions.is_typeddict(cls)):
                     continue
-                hints = typing.get_type_hints(cls, include_extras=True)
+                hints = _hints(cls)
                 for name, hint in hints.items():
                     hint = _unwrap(hint)
                     if typing.get_origin(hint) in _LITERAL:
@@ -194,78 +248,25 @@ class _Builder:
             raise self.fail(path, "is a secret field missing the runtime placeholder")
         return _optional_config_field(name) if optional else _config_field(name)
 
-    def dataclass(
-        self,
-        cls: Any,
-        args: Tuple[Any, ...],
-        data: Any,
-        path: List[str],
-        tvars: Dict[Any, Any],
-    ) -> Any:
+    def record(
+        self, cls: type, data: Any, path: List[str], tvars: Dict[Any, Any], kind: str
+    ) -> Dict[str, Any]:
         if not isinstance(data, dict):
-            raise self.fail(path, f"is not a mapping of fields for {cls.__name__}")
-        params = getattr(cls, "__parameters__", ())
-        if args:
-            tvars = {**tvars, **dict(zip(params, args))}
-        hints = typing.get_type_hints(cls, include_extras=True)
-        known = set()
-        kwargs = {}
-        for field in dataclasses.fields(cls):
-            if not field.init:
-                continue
-            known.add(field.name)
-            hint = hints.get(field.name, Any)
-            if field.name in data:
-                kwargs[field.name] = self.build(
-                    hint, data[field.name], [*path, field.name], tvars
-                )
-            elif (
-                field.default is not dataclasses.MISSING
-                or field.default_factory is not dataclasses.MISSING  # type: ignore[misc]
-            ):
-                continue
-            elif _optional(hint):
-                # A config file can't write `None`: a field left out is it.
-                kwargs[field.name] = None
-            else:
-                raise self.fail([*path, field.name], "is missing")
-        extra = set(data) - known
-        if extra:
-            raise self.fail(
-                path, f"has unexpected fields for {cls.__name__}: {sorted(extra)}"
-            )
-        return cls(**kwargs)
-
-    def typeddict(
-        self, cls: Any, data: Any, path: List[str], tvars: Dict[Any, Any]
-    ) -> Any:
-        if not isinstance(data, dict):
-            raise self.fail(path, f"is not a mapping of keys for {cls.__name__}")
-        hints = typing.get_type_hints(cls, include_extras=True)
-        # `__required_keys__` has each class's totality right, but misses a
-        # `Required` or `NotRequired` written in a string annotation (as
-        # `from __future__ import annotations` makes them all): the resolved
-        # hints say those.
-        required = set(getattr(cls, "__required_keys__", hints))
-        for name, hint in hints.items():
-            marks = _marks(hint)
-            if "NotRequired" in marks:
-                required.discard(name)
-            elif "Required" in marks:
-                required.add(name)
+            raise self.fail(path, f"is not a mapping of {kind} for {cls.__name__}")
+        fields = _fields(cls)
         out = {}
-        for name, hint in hints.items():
+        for name, (hint, required) in fields.items():
             if name in data:
                 out[name] = self.build(hint, data[name], [*path, name], tvars)
-            elif _optional(hint):
-                if name in required:
-                    out[name] = None
-            elif name in required:
-                raise self.fail([*path, name], "is missing")
-        extra = set(data) - set(hints)
+            elif required:
+                if not _optional(hint):
+                    raise self.fail([*path, name], "is missing")
+                # A config file can't write None: a field left out is it.
+                out[name] = None
+        extra = data.keys() - fields.keys()
         if extra:
             raise self.fail(
-                path, f"has unexpected keys for {cls.__name__}: {sorted(extra)}"
+                path, f"has unexpected {kind} for {cls.__name__}: {sorted(extra)}"
             )
         return out
 

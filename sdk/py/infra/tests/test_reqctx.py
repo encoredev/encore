@@ -5,6 +5,7 @@ from __future__ import annotations
 import enum
 import json
 import logging
+import typing
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Literal, Optional, TypedDict, cast
@@ -52,6 +53,31 @@ def test_a_field_reads_what_was_set_in_its_block():
             assert user.get() == User(id="u2", admin=True)
         assert user.get() == User(id="u1")
     assert user.get() is None
+
+
+def test_reads_reuse_type_hints_but_build_fresh_values(monkeypatch):
+    @dataclass
+    class Team:
+        name: str
+
+    teams = reqctx.Field[list[Team]]("test-teams")
+    original = typing.get_type_hints
+    resolutions = 0
+
+    def counted(cls, **kwargs):
+        nonlocal resolutions
+        if cls is Team:
+            resolutions += 1
+        return original(cls, **kwargs)
+
+    monkeypatch.setattr(typing, "get_type_hints", counted)
+    ctx = teams.context([Team("a"), Team("b")])
+    first = teams.get(ctx)
+    assert first is not None
+    first[0].name = "changed"
+    assert teams.get(ctx) == [Team("a"), Team("b")]
+    assert teams.get(teams.context([Team("c")])) == [Team("c")]
+    assert resolutions == 1
 
 
 def test_values_round_trip_as_their_type():

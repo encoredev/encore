@@ -1,5 +1,7 @@
 """Configure the real runtime before test modules import the SDK."""
 
+from __future__ import annotations
+
 import json
 import os
 import subprocess
