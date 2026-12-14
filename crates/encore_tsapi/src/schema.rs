@@ -822,6 +822,7 @@ impl<'db> Lowerer<'db> {
             _ => self.lower(body, &context),
         };
         TypeDecl {
+            enum_values: Vec::new(),
             ty,
             doc,
             type_params,

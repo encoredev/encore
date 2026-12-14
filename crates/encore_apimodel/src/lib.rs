@@ -458,12 +458,23 @@ pub struct TypeRef {
 /// A named type an endpoint's schemas refer to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, salsa::Update)]
 pub struct TypeDecl {
+    /// Package constants advertised by a defined Go scalar type in its OpenAPI schema.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub enum_values: Vec<EnumValue>,
     pub ty: TypeRef,
     pub doc: Option<String>,
     /// Its type parameters' names, for a generic type.
     pub type_params: Vec<String>,
     /// Its definition, with [`SchemaKind::TypeParam`] for its parameters.
     pub schema: Schema,
+}
+
+/// A JSON scalar in a Go enum declaration.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, salsa::Update)]
+#[serde(untagged)]
+pub enum EnumValue {
+    String(String),
+    Integer(i128),
 }
 
 /// An analysis of one service: its API, where its endpoints are, and what is

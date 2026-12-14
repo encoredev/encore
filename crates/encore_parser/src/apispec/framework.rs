@@ -192,6 +192,9 @@ impl<'a> Schemas<'a> {
     fn finish(mut self) -> Map<String, Value> {
         while let Some((decl, args, name)) = self.todo.pop() {
             let mut schema = self.schema(&decl.schema, &args);
+            if !decl.enum_values.is_empty() {
+                schema["enum"] = json!(decl.enum_values);
+            }
             if let (Some(doc), Value::Object(s)) = (&decl.doc, &mut schema) {
                 s.insert("description".into(), json!(doc));
             }
@@ -386,6 +389,86 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn go_constants_reach_named_openapi_schemas() {
+        use encore_gotypes::testing::{TestDatabase, TestWorkspace};
+
+        let db = TestDatabase::new();
+        let (ws, _) = TestWorkspace::new()
+            .file(
+                "orders/types.go",
+                r#"package orders
+type Status string
+type Alias = Status
+const Open Status = "op" + "en"
+const Duplicate Alias = Open
+const Closed = Status("closed")
+const Other = "unrelated"
+type Priority int16
+const (
+    Low Priority = iota - 1
+    _
+    High
+)
+type Mask uint64
+const All Mask = 0xffffffffffffffff
+type Label string
+type OpenInt int
+const Known OpenInt = 1
+const Unknown OpenInt = len([3]int{})
+"#,
+            )
+            .file(
+                "orders/api.go",
+                r#"package orders
+import (
+    "context"
+    "framework.encore.dev/v2/api"
+)
+type Service struct{}
+type Order struct { Status Alias; Priority Priority; Mask Mask; Label Label; OpenInt OpenInt }
+var API = api.Service[*Service]{Routes: api.Routes[*Service]{
+    "/orders.Get": {Handle: api.NoReq((*Service).Get)},
+}}
+func (s *Service) Get(ctx context.Context) (*Order, error) { return nil, nil }
+"#,
+            )
+            .build(&db);
+        let key =
+            encore_goapi::ServiceKey::new(&db, "orders".to_string(), "/app/orders".to_string());
+        let analysis = encore_goapi::analyze(&db, ws, key);
+        assert!(
+            analysis.diagnostics.is_empty(),
+            "{:?}",
+            analysis.diagnostics
+        );
+        let doc: Value = serde_json::from_str(&document(&analysis.api).unwrap()).unwrap();
+        let types = &doc["components"]["schemas"];
+        assert_eq!(
+            types["Status"],
+            json!({"type":"string", "enum":["open", "closed"]})
+        );
+        assert_eq!(
+            types["Priority"],
+            json!({"type":"integer", "format":"int32", "enum":[-1, 1]})
+        );
+        assert_eq!(
+            types["Mask"],
+            json!({"type":"integer", "format":"uint64", "enum":[u64::MAX]})
+        );
+        let public = published(&analysis.api, |ep| Some(ep.path.template())).unwrap();
+        assert_eq!(public["components"]["schemas"], *types);
+        assert_eq!(
+            types["OpenInt"],
+            json!({"type":"integer", "format":"int64"})
+        );
+        assert_eq!(types["Label"], json!({"type":"string"}));
+        assert_eq!(
+            types["Order"]["properties"]["Status"],
+            json!({"$ref":"#/components/schemas/Status"})
+        );
+    }
+
     fn ty(name: &str) -> TypeRef {
         TypeRef {
             package: "app/users".into(),
@@ -413,6 +496,7 @@ mod tests {
 
     fn decl(name: &str, params: &[&str], schema: Schema) -> TypeDecl {
         TypeDecl {
+            enum_values: Vec::new(),
             ty: ty(name),
             doc: None,
             type_params: params.iter().map(|p| p.to_string()).collect(),

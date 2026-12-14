@@ -40,8 +40,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::model::EnumValue;
 use encore_gotypes::items::DeclSyntax;
 use encore_gotypes::{Basic, Def, Ty, TyKind, method_set, own_fields, underlying};
+use encore_gotypes::{ConstValue, DefKind, const_value, package_defs};
 
 use crate::model::{Schema, SchemaKind, StringFormat, StructField, TypeDecl, TypeRef};
 use crate::tags::{EncoreTag, JsonTag};
@@ -110,7 +112,14 @@ impl<'db> Lowerer<'db> {
             TyKind::Struct(_) => self.object(ty, &context),
             _ => self.lower_unnamed(expanded, &context),
         };
+        let enum_values = match &schema.kind {
+            kind @ (SchemaKind::String(StringFormat::Plain) | SchemaKind::Int { .. }) => {
+                enum_values(db, def, kind)
+            }
+            _ => Vec::new(),
+        };
         TypeDecl {
+            enum_values,
             ty: type_ref(db, def),
             doc: crate::endpoint::doc_text(def.doc(db).as_deref()),
             type_params,
@@ -310,6 +319,45 @@ impl<'db> Lowerer<'db> {
             }
         }
     }
+}
+
+/// Collect constants in package declaration order. If a member cannot be
+/// evaluated, keep the scalar open instead of publishing an incomplete enum.
+fn enum_values<'db>(
+    db: &'db dyn salsa::Database,
+    def: Def<'db>,
+    kind: &SchemaKind,
+) -> Vec<EnumValue> {
+    let ty = encore_gotypes::def_type(db, def);
+    let mut values = Vec::new();
+    let mut seen = HashSet::new();
+    for &member in package_defs(db, def.package(db)) {
+        if member.key(db).kind != DefKind::Const
+            || !encore_gotypes::consts::const_type(db, member).is_some_and(|t| unalias(db, t) == ty)
+        {
+            continue;
+        }
+        let value = match (kind, const_value(db, member)) {
+            (SchemaKind::String(_), ConstValue::Str(s)) => EnumValue::String(s.to_string()),
+            (SchemaKind::Int { bits, unsigned, .. }, ConstValue::Int(i)) => {
+                let width = 1_i128 << bits;
+                let range = if *unsigned {
+                    0..width
+                } else {
+                    -width / 2..width / 2
+                };
+                if !range.contains(&i) {
+                    return Vec::new();
+                }
+                EnumValue::Integer(i)
+            }
+            _ => return Vec::new(),
+        };
+        if seen.insert(value.clone()) {
+            values.push(value);
+        }
+    }
+    values
 }
 
 /// How a type's own methods encode it.

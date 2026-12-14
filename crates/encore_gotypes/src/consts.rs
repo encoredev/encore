@@ -69,6 +69,66 @@ pub enum ConstError {
     Cyclic,
 }
 
+/// The explicit or inherited type of a constant, including a type carried
+/// through a conversion, reference or arithmetic expression.
+#[salsa::tracked(cycle_result = const_type_cycle)]
+pub fn const_type<'db>(db: &'db dyn salsa::Database, def: Def<'db>) -> Option<crate::Ty<'db>> {
+    let DeclSyntax::Const(c) = &**def.syntax(db) else {
+        return None;
+    };
+    if c.ty.is_some() {
+        return Some(crate::def_type(db, def));
+    }
+    expr_type(db, def, c.expr.as_ref()?)
+}
+
+fn const_type_cycle<'db>(
+    _: &'db dyn salsa::Database,
+    _: salsa::Id,
+    _: Def<'db>,
+) -> Option<crate::Ty<'db>> {
+    None
+}
+
+fn expr_type<'db>(
+    db: &'db dyn salsa::Database,
+    def: Def<'db>,
+    expr: &ConstExpr,
+) -> Option<crate::Ty<'db>> {
+    let pkg = def.package(db);
+    let resolve = |expr: &ConstExpr| {
+        let ws = pkg.ws(db);
+        let scope = file_scope(db, ws, pkg, def.file(db));
+        match expr {
+            ConstExpr::Name(n) => resolve_name(db, ws, pkg, scope, n),
+            ConstExpr::Qualified { pkg: q, name } => resolve_qualified(db, ws, pkg, scope, q, name),
+            _ => Resolution::Unresolved,
+        }
+    };
+    match expr {
+        ConstExpr::Name(_) | ConstExpr::Qualified { .. } => match resolve(expr) {
+            Resolution::Def(target) => const_type(db, target),
+            _ => None,
+        },
+        ConstExpr::Call { fun, args } => match resolve(fun) {
+            Resolution::Def(target) if target.key(db).kind == DefKind::Type => {
+                Some(crate::def_type(db, target))
+            }
+            Resolution::Universe if matches!(fun.as_ref(), ConstExpr::Name(n) if matches!(n.as_ref(), "min" | "max")) => {
+                args.iter().find_map(|arg| expr_type(db, def, arg))
+            }
+            _ => None,
+        },
+        ConstExpr::Unary { expr, .. } => expr_type(db, def, expr),
+        ConstExpr::Binary { op, lhs, rhs } => match op.as_ref() {
+            "==" | "!=" | "<" | "<=" | ">" | ">=" => None,
+            "<<" | ">>" => expr_type(db, def, lhs),
+            _ => expr_type(db, def, lhs).or_else(|| expr_type(db, def, rhs)),
+        },
+        _ => None,
+    }
+}
+
 /// The value of a constant declaration.
 #[salsa::tracked(cycle_result = const_cycle)]
 pub fn const_value<'db>(db: &'db dyn salsa::Database, def: Def<'db>) -> ConstValue {
@@ -211,7 +271,7 @@ fn literal(kind: LitKind, text: &str) -> ConstValue {
         LitKind::Rune => parse_rune(text)
             .map(|c| V::Int(c as i128))
             .unwrap_or(V::Unresolved(E::Unsupported)),
-        LitKind::String => parse_string(text)
+        LitKind::String => encore_goparser::strconv::unquote(text)
             .map(|s| V::Str(Arc::from(s)))
             .unwrap_or(V::Unresolved(E::Unsupported)),
         LitKind::Imag => V::Unresolved(E::Unsupported),
@@ -424,41 +484,6 @@ fn parse_go_int(text: &str) -> Option<i128> {
 fn parse_rune(text: &str) -> Option<char> {
     let inner = text.strip_prefix('\'')?.strip_suffix('\'')?;
     parse_char_escape(inner)
-}
-
-/// Parses a string literal: back-quoted raw, or double-quoted with the
-/// common escapes. An exotic escape yields `None` — better no value than a
-/// wrong one.
-fn parse_string(text: &str) -> Option<String> {
-    if let Some(raw) = text.strip_prefix('`') {
-        return Some(raw.strip_suffix('`')?.to_string());
-    }
-    let inner = text.strip_prefix('"')?.strip_suffix('"')?;
-    let mut out = String::with_capacity(inner.len());
-    let mut chars = inner.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        let esc = chars.next()?;
-        let rest: String = format!("\\{esc}");
-        match parse_char_escape(&rest) {
-            Some(decoded) => out.push(decoded),
-            None => {
-                // \u / \x escapes need lookahead; collect the run.
-                let mut seq = rest;
-                match esc {
-                    'x' => (0..2).try_for_each(|_| chars.next().map(|c| seq.push(c)))?,
-                    'u' => (0..4).try_for_each(|_| chars.next().map(|c| seq.push(c)))?,
-                    'U' => (0..8).try_for_each(|_| chars.next().map(|c| seq.push(c)))?,
-                    _ => return None,
-                }
-                out.push(parse_char_escape(&seq)?);
-            }
-        }
-    }
-    Some(out)
 }
 
 fn parse_char_escape(text: &str) -> Option<char> {
