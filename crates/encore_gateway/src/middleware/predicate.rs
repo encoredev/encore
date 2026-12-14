@@ -172,7 +172,7 @@ impl Pred {
             // Only a route answering every method leaves a method to the
             // request, and that route answers `GET` too.
             Pred::Method(methods) => methods.iter().any(|m| takes(m, req.method, true)),
-            Pred::Path(path) => path.eval(req.path),
+            Pred::Path(path) => path.eval_cached(req.path, &req.segments),
             Pred::Header(name, cond) => cond.eval(
                 req.headers
                     .get_all(name.as_str())
@@ -362,13 +362,18 @@ impl PathPred {
 
     /// Whether `path` (trimmed) satisfies it.
     pub(crate) fn eval(&self, path: &str) -> bool {
+        self.eval_cached(path, &OnceCell::new())
+    }
+
+    fn eval_cached<'p>(&self, path: &'p str, parts: &OnceCell<Vec<&'p str>>) -> bool {
+        let parts = || parts.get_or_init(|| segments(path));
         match self {
             PathPred::Exact(want) => path == want,
             PathPred::Prefix(prefix) => {
-                let segs = segments(path);
-                segs.len() >= prefix.len() && prefix.iter().zip(&segs).all(|(p, s)| p == s)
+                let segs = parts();
+                segs.len() >= prefix.len() && prefix.iter().zip(segs).all(|(p, s)| p == s)
             }
-            PathPred::Glob(globs) => glob(globs, &segments(path)),
+            PathPred::Glob(globs) => glob(globs, parts()),
         }
     }
 
@@ -416,22 +421,44 @@ impl PathPred {
 }
 
 /// Whether `path` matches `globs`, `**` taking any number of segments.
-fn glob(globs: &[GlobSeg], path: &[&str]) -> bool {
-    // `reach[j]`: the globs so far can match the first `j` segments.
-    let mut reach = vec![false; path.len() + 1];
-    reach[0] = true;
-    for g in globs {
-        let mut next = vec![false; path.len() + 1];
-        for j in 0..=path.len() {
-            next[j] = match g {
-                GlobSeg::Any => reach[j] || (j > 0 && next[j - 1]),
-                GlobSeg::One => j > 0 && reach[j - 1],
-                GlobSeg::Literal(lit) => j > 0 && reach[j - 1] && path[j - 1] == lit,
-            };
-        }
-        reach = next;
+fn glob(globs: &[GlobSeg], mut path: &[&str]) -> bool {
+    // Split at each `**` into runs of fixed length. The first and last
+    // runs are anchored at the ends of the path.
+    let mut runs = globs.split(|g| *g == GlobSeg::Any);
+    let prefix = runs.next().unwrap();
+    if path.len() < prefix.len() || !matches_run(prefix, path) {
+        return false;
     }
-    reach[path.len()]
+    path = &path[prefix.len()..];
+    let Some(suffix) = runs.next_back() else {
+        return path.is_empty();
+    };
+    let Some(end) = path.len().checked_sub(suffix.len()) else {
+        return false;
+    };
+    if !matches_run(suffix, &path[end..]) {
+        return false;
+    }
+    path = &path[..end];
+
+    // The earliest match leaves the most room for later runs. Compilation
+    // collapses adjacent `**` wildcards, so every interior run is nonempty.
+    for run in runs {
+        let Some(i) = path.windows(run.len()).position(|w| matches_run(run, w)) else {
+            return false;
+        };
+        path = &path[i + run.len()..];
+    }
+    true
+}
+
+/// Whether the first `run.len()` segments of `path` match a run without `**`.
+fn matches_run(run: &[GlobSeg], path: &[&str]) -> bool {
+    run.iter().zip(path).all(|(g, s)| match g {
+        GlobSeg::Literal(lit) => lit == s,
+        GlobSeg::One => true,
+        GlobSeg::Any => unreachable!("runs are split at **"),
+    })
 }
 
 /// `path` without the one trailing slash the router ignores; `/` stays.
@@ -515,6 +542,7 @@ pub(super) struct Probe<'r> {
     pub method: &'r str,
     /// Trimmed.
     pub path: &'r str,
+    segments: OnceCell<Vec<&'r str>>,
     pub headers: &'r HeaderMap,
     pub raw_query: Option<&'r str>,
     query: OnceCell<Vec<(String, String)>>,
@@ -531,6 +559,7 @@ impl<'r> Probe<'r> {
         Probe {
             method,
             path: trim(path),
+            segments: OnceCell::new(),
             headers,
             raw_query,
             query: OnceCell::new(),
