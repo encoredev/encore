@@ -14,12 +14,14 @@
   /* Wrapped, not squeezed to a letter a line by the columns that can't. */
   #metrics td.name { min-width: 160px; }
   #metrics td.services { min-width: 90px; }
-  /* A phone keeps the name, the window and the trend; an opened metric's
-     series show the services and attributes. */
+  /* A phone keeps the name (with its kind after it), the window and the
+     trend; an opened metric's series show the services and attributes. */
+  #metrics .kind { display: none; }
   @media (max-width: 520px) {
     #metrics tr > :nth-child(2), #metrics tr > :nth-child(3), #metrics tr > :nth-child(4), #metrics .attrs { display: none; }
     #metrics td.name { min-width: 0; }
     #metrics td.num { white-space: normal; }
+    #metrics .kind { display: inline; }
   }
   td.name .muted { font-size: var(--text-xs); }
   .attrs { font-family: var(--font-mono); font-size: var(--text-xs); }
@@ -220,7 +222,7 @@
     }
     const rows = data.metrics.map((m, i) => `
       <tr data-i="${i}" tabindex="0" title="${esc(m.description || "")}">
-        <td class="name">${esc(m.name).replace(/\./g, ".<wbr>")}${m.built_in ? ' <span class="muted">built-in</span>' : ""}${attributes(m.attributes)}</td>
+        <td class="name">${esc(m.name).replace(/\./g, ".<wbr>")}${m.built_in ? ' <span class="muted">built-in</span>' : ""}<span class="kind muted"> · ${esc(m.kind)}</span>${attributes(m.attributes)}</td>
         <td class="muted services">${esc((m.services || []).join(", "))}</td>
         <td class="muted">${esc(m.kind)}</td>
         <td class="muted">${esc(unit(m.unit))}</td>
@@ -359,7 +361,11 @@
     resized = setTimeout(() => {
       if (window.innerWidth === drawnWidth) return;
       drawnWidth = window.innerWidth;
-      if (shownMetric && !$("metric").classList.contains("hidden")) renderMetric(shownMetric);
+      if (!shownMetric || $("metric").classList.contains("hidden")) return;
+      // Drawing the series again hides an exemplar's trace opened under them.
+      const exemplar = !$("exemplar").classList.contains("hidden");
+      renderMetric(shownMetric);
+      if (exemplar) $("exemplar").classList.remove("hidden");
     }, 150);
   });
   app.on("ui/notifications/tool-cancelled", ({ reason }) => say(`Cancelled${reason ? `: ${reason}` : "."}`));
