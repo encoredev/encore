@@ -259,3 +259,40 @@ fn map_keys_and_values_use_original_keys() {
         r#"[{"[REDACTED]":1},[{"[REDACTED]":2}]]"#
     );
 }
+
+#[test]
+fn string_runs_preserve_the_copy_across_chunk_boundaries() {
+    let paths = [fields(&["secret"])];
+    let text = format!(r#"{}\"é\\{}😀\u0041"#, "a".repeat(63), "b".repeat(130));
+    let doc = format!(r#"{{"keep":"{text}","secret":["{text}"],"after":"{text}"}}"#);
+    let want = format!(r#"{{"keep":"{text}","secret":"[REDACTED]","after":"{text}"}}"#);
+    for size in 1..=doc.len() {
+        assert_eq!(
+            in_chunks(doc.as_bytes(), &paths, size).unwrap(),
+            want.as_bytes(),
+            "{size}"
+        );
+    }
+}
+
+#[test]
+fn errors_in_kept_and_redacted_strings_count_the_failing_byte() {
+    let paths = [fields(&["secret"])];
+    for key in ["keep", "secret"] {
+        for len in [0, 63, 64, 65, 127, 128] {
+            let prefix = format!(r#"{{"{key}":"{}"#, "x".repeat(len));
+            for bad in [&b"\x1f"[..], b"\xff", b"\xe2\x82x", b"\\q"] {
+                let doc = [prefix.as_bytes(), bad, b"more\"}"].concat();
+                for size in [1, 64, doc.len()] {
+                    let mut json = Json::new(&paths);
+                    let mut out = Vec::new();
+                    let result = doc
+                        .chunks(size)
+                        .try_for_each(|chunk| json.push(&paths, chunk, &mut out));
+                    assert_eq!(result, Err(Error::Syntax));
+                    assert_eq!(json.read(), prefix.len() + bad.len());
+                }
+            }
+        }
+    }
+}

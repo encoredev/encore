@@ -148,7 +148,27 @@ impl Json {
     /// Reads `chunk`, the document's next bytes, writing its recorded copy
     /// to `out`.
     pub fn push(&mut self, paths: &[Path], chunk: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
-        for &c in chunk {
+        let mut chunk = chunk;
+        while !chunk.is_empty() {
+            // An unescaped run of complete characters leaves the reader in
+            // the same state. Keys still need to be matched against paths.
+            if let Lex::Str {
+                key: false,
+                esc: Esc::None,
+            } = self.lex
+                && self.utf8.need == 0
+            {
+                let n = plain_prefix(chunk);
+                if self.skip.is_none() {
+                    out.extend_from_slice(&chunk[..n]);
+                }
+                self.read += n;
+                chunk = &chunk[n..];
+            }
+            let Some((&c, rest)) = chunk.split_first() else {
+                break;
+            };
+            chunk = rest;
             self.read += 1;
             if !self.utf8.push(c) {
                 return Err(Error::Syntax);
@@ -486,6 +506,38 @@ fn check_shape(paths: &[Path], active: &Active, c: u8) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// The valid UTF-8 prefix that needs no special handling in a JSON string.
+fn plain_prefix(input: &[u8]) -> usize {
+    let mut bytes = input;
+    let special = |&c: &u8| (c < 0x20) | (c == b'"') | (c == b'\\');
+
+    // Most fields end within a few bytes.
+    for (i, c) in input.iter().take(8).enumerate() {
+        if !c.is_ascii() {
+            break;
+        }
+        if special(c) {
+            return i;
+        }
+    }
+
+    // Check whole blocks without a branch per byte so the compiler can
+    // vectorize the comparisons.
+    while let Some((block, rest)) = bytes.split_first_chunk::<64>() {
+        if block.iter().fold(false, |any, c| any | special(c)) {
+            break;
+        }
+        bytes = rest;
+    }
+    let end = input.len() - bytes.len() + bytes.iter().position(special).unwrap_or(bytes.len());
+    // Leave invalid or incomplete sequences to the streaming validator, which
+    // tracks the exact failing byte and carries partial characters across chunks.
+    match std::str::from_utf8(&input[..end]) {
+        Ok(_) => end,
+        Err(e) => e.valid_up_to(),
+    }
 }
 
 /// A UTF-8 validator, fed a byte at a time.
