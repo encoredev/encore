@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::Error;
 use crate::error::exception_in;
-use crate::rowbinary::{Reader, Short};
+use crate::rowbinary::{PartialRow, Reader, Short};
 use crate::types::Type;
 use crate::value::Value;
 
@@ -632,6 +632,9 @@ impl Rows {
 
     /// The next row's values, in column order.
     pub async fn next(&mut self) -> Result<Option<Vec<Value>>, Error> {
+        // Keep the bytes until the row is complete so cancelling next()
+        // while waiting for a chunk leaves the row readable.
+        let mut partial = PartialRow::default();
         loop {
             if !self.buf.is_empty() {
                 // Only a row within the limit can be decoded: a larger one
@@ -640,25 +643,19 @@ impl Rows {
                     Some(max) => &self.buf[..self.buf.len().min(max)],
                     None => &self.buf[..],
                 };
-                let mut r = Reader::new(window);
-                let mut row = Vec::with_capacity(self.columns.len());
-                let mut short = None;
-                for c in self.columns.iter() {
-                    match r.value(&c.ty) {
-                        Ok(v) => row.push(v),
-                        Err(e) => {
-                            short = Some(e);
-                            break;
-                        }
-                    }
-                }
-                match short {
-                    None => {
+                let mut r = Reader::resume(window, partial);
+                let result = match &*self.columns {
+                    [column] => r.value(&column.ty).map(|v| vec![v]),
+                    columns => r.values(columns.iter().map(|c| &c.ty)),
+                };
+                match result {
+                    Ok(row) => {
                         let used = r.pos;
                         self.consume(used);
                         return Ok(Some(row));
                     }
-                    Some(Short::Incomplete) => {
+                    Err(Short::Incomplete) => {
+                        partial = r.partial;
                         // Incomplete with a full window: the row doesn't fit.
                         if let Some(max) = self.max_row_bytes
                             && self.buf.len() >= max
@@ -668,7 +665,7 @@ impl Rows {
                             )));
                         }
                     }
-                    Some(Short::Invalid(e)) => {
+                    Err(Short::Invalid(e)) => {
                         return Err(self.exception.take().unwrap_or(e));
                     }
                 }
@@ -680,6 +677,10 @@ impl Rows {
                 return Err(self.ended("truncated row"));
             }
             self.fill().await?;
+            // A split exception marker can shorten the previously read bytes.
+            if self.exception.is_some() {
+                partial = PartialRow::default();
+            }
         }
     }
 
@@ -715,4 +716,64 @@ fn header_of(r: &mut Reader<'_>) -> Result<Vec<Column>, Short> {
         });
     }
     Ok(cols)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::{FutureExt, stream};
+
+    fn rows(first: &'static [u8], rest: &'static [u8]) -> Rows {
+        Rows {
+            columns: Arc::from([Column {
+                name: "a".into(),
+                type_name: "Array(UInt16)".into(),
+                ty: Type::Array(Box::new(Type::UInt16)),
+            }]),
+            stream: Box::pin(stream::once(async move {
+                tokio::task::yield_now().await;
+                Ok(Bytes::from_static(rest))
+            })),
+            buf: BytesMut::from(first),
+            done: false,
+            summary: Summary::default(),
+            marker: None,
+            scanned: 0,
+            exception: None,
+            max_row_bytes: None,
+            _permit: Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_read_keeps_the_whole_row_and_its_limit() {
+        let mut rows = rows(&[2, 1, 0], &[2, 0, 0]);
+        assert!(rows.next().now_or_never().is_none());
+        rows.max_row_bytes(4);
+        assert!(matches!(rows.next().await, Err(Error::InvalidArgument(_))));
+        rows.max_row_bytes(5);
+        assert_eq!(
+            rows.next().await.unwrap(),
+            Some(vec![Value::Array(vec![Value::UInt(1), Value::UInt(2)])])
+        );
+        assert_eq!(rows.next().await.unwrap(), Some(vec![Value::Array(vec![])]));
+        assert_eq!(rows.next().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn incomplete_array_at_end_of_stream() {
+        let mut truncated = rows(&[3, 1, 0], &[2, 0]);
+        assert_eq!(
+            truncated.next().await,
+            Err(Error::Decode("truncated row".into()))
+        );
+
+        // A partial marker initially looks like more elements of the array.
+        let mut failed = rows(
+            b"\x20\x01\x00\r\n__excep",
+            b"tion__\r\ntag\nCode: 60. DB::Exception: failed",
+        );
+        failed.marker = Some(b"__exception__\r\ntag".to_vec());
+        assert_eq!(failed.next().await.unwrap_err().code(), Some(60));
+    }
 }
