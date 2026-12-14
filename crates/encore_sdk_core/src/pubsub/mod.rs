@@ -126,8 +126,8 @@ trait Topic: Debug + Send + Sync {
     /// messages of one ordering key are published in order, and none after
     /// one of them fails. Not atomic: some can fail and the rest be published.
     ///
-    /// By default, one [`publish`](Topic::publish) for each: at once without
-    /// keys, one after another with them.
+    /// By default, one [`publish`](Topic::publish) for each, allowing calls
+    /// with different ordering keys to run concurrently.
     fn publish_batch(
         &self,
         batch: batch::Batch,
