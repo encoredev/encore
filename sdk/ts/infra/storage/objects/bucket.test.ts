@@ -104,14 +104,20 @@ function nativeObject(bucket: string, name: string) {
 
 const markDone = mock(() => {});
 let entries: unknown[] = [];
-const list = mock(async (_options: unknown, _source: unknown) => ({
-  next: async () => entries.shift() ?? null,
-  markDone,
-}));
-const listVersions = mock(async (_options: unknown, _source: unknown) => ({
-  next: async () => entries.shift() ?? null,
-  markDone,
-}));
+const nextPage = mock(async () => entries.shift() ?? null);
+async function listing(_options: unknown, _source: unknown) {
+  let loaded = false;
+  return {
+    nextBuffered: () => (loaded ? (entries.shift() ?? null) : null),
+    next: () => {
+      loaded = true;
+      return nextPage();
+    },
+    markDone,
+  };
+}
+const list = mock(listing);
+const listVersions = mock(listing);
 
 mock.module('../../internal/runtime/mod', () => ({
   RT: {
@@ -154,6 +160,7 @@ beforeEach(() => {
     extendRetention,
     remove,
     attrs,
+    nextPage,
     markDone,
     list,
     listVersions,
@@ -599,6 +606,8 @@ test('list says when each object was written, and a prefix has no time', async (
   for await (const entry of bucket.list({prefix: 'users/', delimiter: '/'})) {
     listed.push(entry);
   }
+  // One asynchronous read for the page and one for exhaustion.
+  expect(nextPage).toHaveBeenCalledTimes(2);
   expect(listed).toEqual([
     {
       name: 'users/1/',
@@ -635,6 +644,7 @@ test('listVersions yields versions with dates', async () => {
     versions.push(v);
   }
   expect(listVersions.mock.lastCall?.[0]).toEqual({prefix: 'a', limit: 10});
+  expect(nextPage).toHaveBeenCalledTimes(2);
   expect(versions).toEqual([
     {
       name: 'a',

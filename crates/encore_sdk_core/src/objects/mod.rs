@@ -16,6 +16,7 @@ pub use pipe::{UploadReader, UploadWriter, upload_pipe};
 
 use crate::EncoreName;
 use crate::encore::runtime::v1 as pb;
+use crate::resource_lifecycle::Lifecycle;
 use crate::telemetry::semconv::attr;
 use crate::telemetry::semconv::value::encore_bucket_operation as Op;
 use crate::telemetry::{self, Span, Tracer, result_status};
@@ -69,8 +70,9 @@ trait BucketImpl: Debug + Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<VersionStream, Error>> + Send + 'static>>;
 }
 
-type ListStream = Box<dyn Stream<Item = Result<ListEntry, Error>> + Send>;
-type VersionStream = Box<dyn Stream<Item = Result<ObjectVersion, Error>> + Send>;
+type PageStream<T> = Box<dyn Stream<Item = Result<Vec<T>, Error>> + Send>;
+type ListStream = PageStream<ListEntry>;
+type VersionStream = PageStream<ObjectVersion>;
 
 trait ObjectImpl: Debug + Send + Sync {
     fn bucket_name(&self) -> &EncoreName;
@@ -165,6 +167,7 @@ fn err_status(err: &impl std::fmt::Display) -> Status {
 
 #[derive(Debug)]
 pub struct Bucket {
+    lifecycle: Lifecycle,
     tracer: Tracer,
     /// The `encore.bucket.provider` value.
     provider: Option<&'static str>,
@@ -172,8 +175,9 @@ pub struct Bucket {
 }
 
 impl Bucket {
-    fn new(imp: Arc<dyn BucketImpl>, telemetry: telemetry::Pipeline) -> Self {
+    fn new(imp: Arc<dyn BucketImpl>, telemetry: telemetry::Pipeline, lifecycle: Lifecycle) -> Self {
         Bucket {
+            lifecycle,
             tracer: telemetry.tracer(),
             provider: imp.provider(),
             imp,
@@ -195,6 +199,7 @@ impl Bucket {
         if options.delimiter.as_deref() == Some("") {
             options.delimiter = None;
         }
+        let limit = options.limit;
         let stream = match self.imp.clone().list(options).await {
             Ok(stream) => stream,
             Err(err) => {
@@ -204,11 +209,12 @@ impl Bucket {
             }
         };
 
-        Ok(ListIterator {
-            stream: stream.into(),
+        Ok(ListIterator::new(
+            stream,
+            limit,
             span,
-            err: None,
-        })
+            self.lifecycle.clone(),
+        ))
     }
 
     /// Every stored version of the objects under `options.prefix`, sorted by
@@ -223,6 +229,7 @@ impl Bucket {
             None,
         );
 
+        let limit = options.limit;
         let res = if options.delimiter.as_deref().is_some_and(|d| !d.is_empty()) {
             Err(Error::invalid("listing versions takes no delimiter"))
         } else {
@@ -233,11 +240,12 @@ impl Bucket {
             self.imp.clone().list_versions(options).await
         };
         match res {
-            Ok(stream) => Ok(VersionIterator {
-                stream: stream.into(),
+            Ok(stream) => Ok(VersionIterator::new(
+                stream,
+                limit,
                 span,
-                err: None,
-            }),
+                self.lifecycle.clone(),
+            )),
             Err(err) => {
                 span.set_status(err_status(&err));
                 span.end();
@@ -898,81 +906,84 @@ pub struct ListOptions {
     pub delimiter: Option<String>,
 }
 
-pub struct ListIterator {
-    stream: Pin<Box<dyn Stream<Item = Result<ListEntry, Error>> + Send>>,
+pub type ListIterator = Listing<ListEntry>;
+pub type VersionIterator = Listing<ObjectVersion>;
+
+/// A provider returns pages. Keep the current page here so language bindings
+/// can consume it without scheduling a task for every entry.
+pub struct Listing<T> {
+    stream: Pin<PageStream<T>>,
+    lifecycle: Lifecycle,
+    buffered: std::vec::IntoIter<T>,
+    remaining: u64,
     span: Span,
     err: Option<String>,
 }
 
-impl ListIterator {
-    pub async fn next(&mut self) -> Option<Result<ListEntry, Error>> {
+impl<T: Unpin> Listing<T> {
+    fn new(stream: PageStream<T>, limit: Option<u64>, span: Span, lifecycle: Lifecycle) -> Self {
+        Self {
+            stream: stream.into(),
+            lifecycle,
+            buffered: Default::default(),
+            remaining: limit.unwrap_or(u64::MAX),
+            span,
+            err: None,
+        }
+    }
+
+    /// Take an entry without starting I/O. If empty, call next to fetch
+    /// another page or determine that the listing is exhausted.
+    pub fn next_buffered(&mut self) -> Option<T> {
+        // The managed stream reports shutdown on its next poll. Don't let
+        // a partially consumed page bypass that check.
+        if self.lifecycle.is_closed() {
+            self.buffered = Default::default();
+            return None;
+        }
+        self.buffered.next()
+    }
+
+    pub async fn next(&mut self) -> Option<Result<T, Error>> {
         std::future::poll_fn(|cx| Pin::new(&mut *self).poll_next(cx)).await
     }
 }
 
-impl Stream for ListIterator {
-    type Item = Result<ListEntry, Error>;
+impl<T: Unpin> Stream for Listing<T> {
+    type Item = Result<T, Error>;
 
     fn poll_next(
         self: Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
+        use std::task::Poll;
         let this = self.get_mut();
-        let res = std::task::ready!(this.stream.as_mut().poll_next(cx));
-
-        if let Some(Err(err)) = &res
-            && this.err.is_none()
-        {
-            this.err = Some(err.to_string());
+        loop {
+            if let Some(item) = this.next_buffered() {
+                return Poll::Ready(Some(Ok(item)));
+            }
+            if this.remaining == 0 && !this.lifecycle.is_closed() {
+                return Poll::Ready(None);
+            }
+            match std::task::ready!(this.stream.as_mut().poll_next(cx)) {
+                Some(Ok(mut page)) => {
+                    let count = this.remaining.min(page.len() as u64);
+                    this.remaining -= count;
+                    page.truncate(count as usize);
+                    this.buffered = page.into_iter();
+                }
+                Some(Err(err)) => {
+                    this.err.get_or_insert_with(|| err.to_string());
+                    return Poll::Ready(Some(Err(err)));
+                }
+                None => return Poll::Ready(None),
+            }
         }
-
-        std::task::Poll::Ready(res)
-    }
-}
-
-/// Sets the list span's error status; the span ends when dropped.
-impl Drop for ListIterator {
-    fn drop(&mut self) {
-        if let Some(err) = self.err.take() {
-            self.span.set_status(Status::error(err));
-        }
-    }
-}
-
-pub struct VersionIterator {
-    stream: Pin<Box<dyn Stream<Item = Result<ObjectVersion, Error>> + Send>>,
-    span: Span,
-    err: Option<String>,
-}
-
-impl VersionIterator {
-    pub async fn next(&mut self) -> Option<Result<ObjectVersion, Error>> {
-        std::future::poll_fn(|cx| Pin::new(&mut *self).poll_next(cx)).await
-    }
-}
-
-impl Stream for VersionIterator {
-    type Item = Result<ObjectVersion, Error>;
-
-    fn poll_next(
-        self: Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<Self::Item>> {
-        let this = self.get_mut();
-        let res = std::task::ready!(this.stream.as_mut().poll_next(cx));
-
-        if let Some(Err(err)) = &res
-            && this.err.is_none()
-        {
-            this.err = Some(err.to_string());
-        }
-
-        std::task::Poll::Ready(res)
     }
 }
 
 /// Sets the listing span's error status; the span ends when dropped.
-impl Drop for VersionIterator {
+impl<T> Drop for Listing<T> {
     fn drop(&mut self) {
         if let Some(err) = self.err.take() {
             self.span.set_status(Status::error(err));
@@ -1015,6 +1026,45 @@ fn public_url(base_url: String, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn listing_drains_each_page_before_polling_for_more() {
+        let (pipeline, _) = telemetry::Pipeline::for_test();
+        let listing = |limit| {
+            let pages = futures::stream::iter([
+                Ok(vec![1, 2]),
+                Ok(vec![]),
+                Ok(vec![3, 4]),
+                Err(Error::NotFound),
+            ]);
+            Listing::new(
+                Box::new(pages),
+                limit,
+                pipeline.tracer().start("list"),
+                Lifecycle::new(),
+            )
+        };
+
+        let mut list = listing(None);
+        assert_eq!(list.next_buffered(), None);
+        assert_eq!(list.next().await.unwrap().unwrap(), 1);
+        assert_eq!(list.next_buffered(), Some(2));
+        assert_eq!(list.next_buffered(), None);
+        assert_eq!(list.next().await.unwrap().unwrap(), 3);
+        assert_eq!(list.next_buffered(), Some(4));
+        assert!(matches!(list.next().await, Some(Err(Error::NotFound))));
+
+        // A limit can end on a page boundary or partway through a page.
+        // In either case it must suppress the later provider error.
+        for limit in 0..=4 {
+            let mut list = listing(Some(limit));
+            for expected in 1..=limit {
+                assert_eq!(list.next().await.unwrap().unwrap(), expected);
+            }
+            assert_eq!(list.next_buffered(), None);
+            assert!(list.next().await.is_none());
+        }
+    }
 
     mod spans {
         use super::*;
@@ -1066,7 +1116,7 @@ mod tests {
                 .start_with_context("req", &Context::new())
                 .into_start()
                 .ctx;
-            let bucket = Bucket::new(Arc::new(FakeBucket("avatars".into())), p);
+            let bucket = Bucket::new(Arc::new(FakeBucket("avatars".into())), p, Lifecycle::new());
             (bucket, req, exp)
         }
 

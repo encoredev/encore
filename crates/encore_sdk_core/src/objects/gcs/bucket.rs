@@ -241,7 +241,6 @@ impl objects::BucketImpl for Bucket {
                 let mut req = self.list_page_request(&options);
                 req.max_results = Some(options.limit.unwrap_or(DEFAULT_MAX_RESULTS).min(DEFAULT_MAX_RESULTS) as i32);
 
-                'PageLoop:
                 loop {
                     let resp = clients.storage.list_objects(&req).await.map_err(map_err)?;
 
@@ -265,13 +264,8 @@ impl objects::BucketImpl for Bucket {
                         .collect();
                     entries.sort_by(|a, b| a.name.cmp(&b.name));
 
-                    for entry in entries {
-                        total_seen += 1;
-                        if options.limit.is_some_and(|limit| total_seen > limit) {
-                            break 'PageLoop;
-                        }
-                        yield entry;
-                    }
+                    total_seen += entries.len() as u64;
+                    yield entries;
 
                     req.page_token = resp.next_page_token;
 
@@ -279,7 +273,7 @@ impl objects::BucketImpl for Bucket {
                     // to avoid over-fetching.
                     if let Some(limit) = options.limit {
                         if total_seen >= limit {
-                            break 'PageLoop;
+                            break;
                         }
                         let remaining = limit - total_seen;
                         req.max_results = Some(remaining.min(DEFAULT_MAX_RESULTS) as i32);
@@ -307,15 +301,14 @@ impl objects::BucketImpl for Bucket {
                 let mut req = self.list_page_request(&options);
                 req.versions = Some(versioned);
                 req.max_results = Some(1000);
-                let mut total_seen = 0u64;
 
                 // GCS lists one name's versions together; buffer them to
                 // put the newest first.
                 let mut pending: Vec<ObjectVersion> = Vec::new();
 
-                'PageLoop:
                 loop {
                     let resp = clients.storage.list_objects(&req).await.map_err(map_err)?;
+                    let mut page = Vec::new();
                     for obj in resp.items.unwrap_or_default() {
                         let version = ObjectVersion {
                             name: self.strip_prefix(Cow::Owned(obj.name)).into_owned(),
@@ -326,26 +319,17 @@ impl objects::BucketImpl for Bucket {
                             last_modified: obj.time_created.map(SystemTime::from),
                         };
                         if pending.first().is_some_and(|p| p.name != version.name) {
-                            for v in take_newest_first(&mut pending) {
-                                total_seen += 1;
-                                if options.limit.is_some_and(|limit| total_seen > limit) {
-                                    break 'PageLoop;
-                                }
-                                yield v;
-                            }
+                            page.extend(take_newest_first(&mut pending));
                         }
                         pending.push(version);
                     }
 
                     req.page_token = resp.next_page_token;
                     if req.page_token.is_none() {
-                        for v in take_newest_first(&mut pending) {
-                            total_seen += 1;
-                            if options.limit.is_some_and(|limit| total_seen > limit) {
-                                break 'PageLoop;
-                            }
-                            yield v;
-                        }
+                        page.extend(take_newest_first(&mut pending));
+                    }
+                    yield page;
+                    if req.page_token.is_none() {
                         break;
                     }
                 }

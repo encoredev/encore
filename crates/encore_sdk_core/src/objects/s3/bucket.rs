@@ -200,23 +200,19 @@ impl Bucket {
                 .into_paginator()
                 .page_size(options.limit.unwrap_or(1000).min(1000) as i32)
                 .send();
-            let mut total_seen = 0;
-            'PageLoop:
             while let Some(resp) = stream.try_next().await.map_err(map_sdk_err)? {
-                for obj in resp.contents.unwrap_or_default() {
-                    total_seen += 1;
-                    if options.limit.is_some_and(|limit| total_seen > limit) {
-                        break 'PageLoop;
-                    }
-                    yield ObjectVersion {
+                yield resp.contents
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|obj| ObjectVersion {
                         name: self.strip_prefix(Cow::Owned(obj.key.unwrap_or_default())).into_owned(),
                         version: None,
                         size: obj.size.unwrap_or_default().max(0) as u64,
                         etag: parse_etag(obj.e_tag),
                         latest: true,
                         last_modified: obj.last_modified.and_then(to_system_time),
-                    };
-                }
+                    })
+                    .collect();
             }
         })
     }
@@ -345,7 +341,6 @@ impl objects::BucketImpl for Bucket {
     ) -> Pin<Box<dyn Future<Output = Result<objects::ListStream, objects::Error>> + Send + 'static>>
     {
         Box::pin(async move {
-            let mut total_seen = 0;
             let client = self.client.get().await.clone();
             let s: objects::ListStream = Box::new(try_stream! {
                 let req = client.list_objects_v2()
@@ -363,7 +358,6 @@ impl objects::BucketImpl for Bucket {
                     .page_size(page_size)
                     .send();
 
-                'PageLoop:
                 while let Some(resp) = stream.try_next().await.map_err(map_sdk_err)? {
                     // Each page's objects and prefixes are sorted, and pages
                     // split in key order, so merging each page keeps the
@@ -385,14 +379,7 @@ impl objects::BucketImpl for Bucket {
                         .collect();
                     entries.sort_by(|a, b| a.name.cmp(&b.name));
 
-                    for entry in entries {
-                        total_seen += 1;
-                        if options.limit.is_some_and(|limit| total_seen > limit) {
-                            // We've reached the limit, stop the stream.
-                            break 'PageLoop;
-                        }
-                        yield entry;
-                    }
+                    yield entries;
                 }
             });
 
@@ -414,8 +401,6 @@ impl objects::BucketImpl for Bucket {
             let s: objects::VersionStream = Box::new(try_stream! {
                 let mut key_marker: Option<String> = None;
                 let mut version_marker: Option<String> = None;
-                let mut total_seen = 0;
-                'PageLoop:
                 loop {
                     let resp = client
                         .list_object_versions()
@@ -430,20 +415,18 @@ impl objects::BucketImpl for Bucket {
 
                     // S3 lists by key, newest first; delete markers come
                     // separately and are left out.
-                    for v in resp.versions.unwrap_or_default() {
-                        total_seen += 1;
-                        if options.limit.is_some_and(|limit| total_seen > limit) {
-                            break 'PageLoop;
-                        }
-                        yield ObjectVersion {
+                    yield resp.versions
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|v| ObjectVersion {
                             name: self.strip_prefix(Cow::Owned(v.key.unwrap_or_default())).into_owned(),
                             version: v.version_id,
                             size: v.size.unwrap_or_default().max(0) as u64,
                             etag: parse_etag(v.e_tag),
                             latest: v.is_latest.unwrap_or_default(),
                             last_modified: v.last_modified.and_then(to_system_time),
-                        };
-                    }
+                        })
+                        .collect();
 
                     if resp.is_truncated != Some(true) {
                         break;

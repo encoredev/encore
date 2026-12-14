@@ -726,6 +726,16 @@ impl ListIterator {
         }
     }
 
+    #[napi]
+    pub fn next_buffered(&self) -> Option<ListEntry> {
+        self.stream
+            .try_lock()
+            .ok()?
+            .as_mut()?
+            .next_buffered()
+            .map(Into::into)
+    }
+
     #[napi(ts_return_type = "Promise<ListEntry | null | TypedObjectError>")]
     pub async fn next(&self) -> napi::Result<napi::Either<Option<ListEntry>, TypedObjectError>> {
         let mut stream = self.stream.lock().await;
@@ -756,6 +766,16 @@ impl VersionIterator {
         Self {
             stream: tokio::sync::Mutex::new(Some(stream)),
         }
+    }
+
+    #[napi]
+    pub fn next_buffered(&self) -> Option<ObjectVersion> {
+        self.stream
+            .try_lock()
+            .ok()?
+            .as_mut()?
+            .next_buffered()
+            .map(Into::into)
     }
 
     #[napi(ts_return_type = "Promise<ObjectVersion | null | TypedObjectError>")]
