@@ -1,6 +1,9 @@
 //! What both endpoints do once they know the target service: dial it, and
 //! rewrite the request for the hop.
 
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -11,6 +14,7 @@ use pingora::protocols::ALPN;
 use pingora::proxy::Session;
 use pingora::upstreams::peer::HttpPeer;
 use pingora::{ErrorSource, ErrorType, OrErr};
+use tokio::sync::OnceCell;
 
 use super::auth::{Signer, Signing};
 use super::tables::{ServiceTarget, Tables};
@@ -35,6 +39,47 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long a connection may take with its TLS handshake.
 const TOTAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+type Lookup = OnceCell<Result<SocketAddr, String>>;
+
+/// Overlapping requests to a configured authority share one OS lookup.
+/// The keys come only from service discovery, never request headers.
+#[derive(Default)]
+pub(super) struct Lookups(Mutex<HashMap<String, Weak<Lookup>>>);
+
+impl Lookups {
+    fn pending(&self, authority: &str) -> Arc<Lookup> {
+        let mut pending = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(lookup) = pending.get(authority).and_then(Weak::upgrade)
+            && !lookup.initialized()
+        {
+            return lookup;
+        }
+        let lookup = Arc::new(OnceCell::new());
+        pending.insert(authority.to_string(), Arc::downgrade(&lookup));
+        lookup
+    }
+
+    async fn resolve(&self, authority: &str) -> Result<SocketAddr, String> {
+        if let Ok(addr) = authority.parse() {
+            return Ok(addr);
+        }
+        let lookup = self.pending(authority);
+        // Each caller has its own deadline. If the caller doing the lookup
+        // goes away, OnceCell lets a waiter take over.
+        let result = lookup.get_or_init(|| async {
+            tokio::net::lookup_host(authority)
+                .await
+                .map_err(|e| e.to_string())?
+                .next()
+                .ok_or_else(|| "it has no addresses".to_string())
+        });
+        tokio::time::timeout(CONNECT_TIMEOUT, result)
+            .await
+            .map_err(|_| format!("timed out after {CONNECT_TIMEOUT:?}"))?
+            .clone()
+    }
+}
 
 /// What a hop is addressed to, which the next container's gateway routes on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,12 +154,11 @@ impl Forward {
     /// The peer to dial for this hop. The client's protocol is carried
     /// through, so a gRPC call stays HTTP/2 end to end.
     ///
-    /// The target's host is resolved for every request, so a target that
-    /// moves is found at its new address. A host that does not resolve is an
-    /// upstream failure, like one that refuses the connection.
-    pub async fn peer(&self, http2: bool) -> pingora::Result<Box<HttpPeer>> {
+    /// Never reuse a completed lookup: a target that moves must be found
+    /// at its new address, even when a previous connection is still open.
+    pub async fn peer(&self, lookups: &Lookups, http2: bool) -> pingora::Result<Box<HttpPeer>> {
         let authority = self.target.authority();
-        let unresolved = |why: String| {
+        let addr = lookups.resolve(&authority).await.map_err(|why| {
             pingora::Error::explain(
                 ErrorType::ConnectNoRoute,
                 format!(
@@ -123,19 +167,7 @@ impl Forward {
                 ),
             )
             .into_up()
-        };
-        let addr = match tokio::time::timeout(
-            CONNECT_TIMEOUT,
-            tokio::net::lookup_host(authority.as_str()),
-        )
-        .await
-        {
-            Ok(Ok(mut addrs)) => addrs
-                .next()
-                .ok_or_else(|| unresolved("it has no addresses".to_string()))?,
-            Ok(Err(err)) => return Err(unresolved(err.to_string())),
-            Err(_) => return Err(unresolved(format!("timed out after {CONNECT_TIMEOUT:?}"))),
-        };
+        })?;
         let mut peer = HttpPeer::new(addr, self.target.tls, self.target.host.clone());
         peer.options.connection_timeout = Some(CONNECT_TIMEOUT);
         peer.options.total_connection_timeout = Some(TOTAL_CONNECT_TIMEOUT);
@@ -338,4 +370,52 @@ pub(super) async fn respond_with(
         .write_response_body(Some(Bytes::copy_from_slice(body)), true)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_overlapping_lookups_for_the_same_authority_are_shared() {
+        let lookups = Lookups::default();
+        let authority = "localhost:8080";
+        let first = lookups.pending(authority);
+        assert!(!Arc::ptr_eq(&first, &lookups.pending("localhost:8081")));
+        assert!(!Arc::ptr_eq(&first, &lookups.pending("other:8080")));
+
+        // Keep the lookup pending until both callers have joined it. Return
+        // a distinct address so the system resolver cannot satisfy the test.
+        let addr = "192.0.2.1:8080".parse().unwrap();
+        let (_, a, b) = tokio::join!(
+            biased;
+            first.get_or_init(|| async {
+                tokio::task::yield_now().await;
+                Ok(addr)
+            }),
+            lookups.resolve(authority),
+            lookups.resolve(authority),
+        );
+        assert_eq!(a, Ok(addr));
+        assert_eq!(b, Ok(addr));
+
+        // Even while previous callers hold the result, the next request
+        // must resolve again. Failures aren't cached either.
+        let next = lookups.pending(authority);
+        assert!(!Arc::ptr_eq(&first, &next));
+        next.set(Err("lookup failed".into())).unwrap();
+        assert!(!Arc::ptr_eq(&next, &lookups.pending(authority)));
+    }
+
+    #[tokio::test]
+    async fn literal_addresses_bypass_lookups() {
+        let lookups = Lookups::default();
+        for authority in ["127.0.0.1:8000", "[::1]:8000"] {
+            assert_eq!(
+                lookups.resolve(authority).await,
+                Ok(authority.parse().unwrap())
+            );
+        }
+        assert!(lookups.0.lock().unwrap().is_empty());
+    }
 }

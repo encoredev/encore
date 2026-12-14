@@ -143,7 +143,7 @@ impl ProxyHttp for Egress {
         if let Some(span) = ctx.span.as_mut() {
             forward.start_upstream(span, session.req_header().method.as_str());
         }
-        let peer = forward.peer(session.is_http2()).await?;
+        let peer = forward.peer(&tables.lookups, session.is_http2()).await?;
         ctx.forward = Some(forward);
         Ok(peer)
     }
