@@ -1,9 +1,8 @@
-"""Build typed Python config objects from schema-validated runtime values.
+"""Build typed Python values for config and Request Context fields.
 
-The runtime supplies values already validated against the schema that Encore's
-parser derived from the same type hints. A mismatch here therefore indicates a
-disagreement between Encore's parser and this SDK, which is reported as an
-Encore bug.
+The runtime validates config against a schema derived from the same type
+hints, so a mismatch indicates an Encore bug. Request Context fields can come
+from other services, so their decoder reports mismatches as invalid values.
 """
 
 from __future__ import annotations
