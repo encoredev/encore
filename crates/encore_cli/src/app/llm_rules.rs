@@ -110,13 +110,8 @@ fn body(languages: &[Lang]) -> String {
     body_from(languages, embedded)
 }
 
-/// The same version-matched instructions offered by the CLI and the local MCP.
-pub(crate) fn guidance(app_root: Option<&Path>, languages: &[Lang]) -> io::Result<String> {
-    Ok(body(&covered(app_root, languages)?))
-}
-
-/// The languages [`guidance`] covers: `languages`, or else those the app at
-/// `app_root` uses, or else all of them. Never empty.
+/// Project instructions and MCP guides cover the requested languages, falling
+/// back to the app's languages, then to all supported languages.
 pub(crate) fn covered(app_root: Option<&Path>, languages: &[Lang]) -> io::Result<Vec<Lang>> {
     if !languages.is_empty() {
         return Ok(languages.to_vec());
@@ -301,7 +296,7 @@ fn write_with(
     if tools.is_empty() || tools.contains(&LlmRules::None) {
         return Ok(Vec::new());
     }
-    let instructions = guidance(Some(app_root), languages)?;
+    let instructions = body(&covered(Some(app_root), languages)?);
     let mut done = Vec::new();
     // Sorted and deduplicated so `--llm-rules cursor --llm-rules cursor` is one
     // file, and the report reads the same however the flags were ordered.
@@ -491,9 +486,7 @@ mod tests {
 
     #[test]
     fn no_mcp_configuration_is_written() {
-        // Until `encore mcp run` exists, a config naming it points an editor at
-        // nothing. When the command lands this test is the one to change — and
-        // the module docs say what to be careful of when changing it.
+        // Point to user-level setup without changing the project's MCP configuration.
         let tmp = tempfile::tempdir().unwrap();
         write(tmp.path(), &writing_tools()).unwrap();
 
@@ -514,6 +507,31 @@ mod tests {
         for &lang in LANGUAGES {
             // Also guards against silently dropping divergent shared guidance.
             assert_eq!(body(&[lang]), source(lang));
+        }
+    }
+
+    #[test]
+    fn empty_app_rules_stay_short_and_point_to_on_demand_help() {
+        let tmp = tempfile::tempdir().unwrap();
+        for file in write(tmp.path(), &writing_tools()).unwrap() {
+            let path = file.path();
+            let rules = std::fs::read_to_string(tmp.path().join(path)).unwrap();
+            // An empty app includes every language. Even with editor-specific
+            // front matter, the always-loaded instructions should fit in 2 KiB.
+            assert!(rules.len() <= 2048, "{path}: {} bytes", rules.len());
+            for pointer in [
+                "encore mcp",
+                "docs_search",
+                "docs_get",
+                "encore-getting-started",
+                "https://encore.dev/docs/go",
+                "https://encore.dev/docs/ts",
+                "https://encore.dev/docs/py",
+                "https://encore.dev/docs/rs",
+                "encore service new",
+            ] {
+                assert!(rules.contains(pointer), "{path} missing {pointer}");
+            }
         }
     }
 
@@ -563,7 +581,7 @@ mod tests {
         }
         write(tmp.path(), &[LlmRules::AgentsMd]).unwrap();
         let text = std::fs::read_to_string(tmp.path().join("AGENTS.md")).unwrap();
-        assert_eq!(text.matches("## Application model").count(), 1);
+        assert_eq!(text.matches("# Encore Cloud SDK").count(), 1);
         assert_eq!(text.matches("## Rust\n").count(), 1);
         assert_eq!(text.matches("## Python\n").count(), 1);
         assert!(!text.contains("## Go\n"));

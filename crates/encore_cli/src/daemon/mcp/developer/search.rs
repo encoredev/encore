@@ -148,7 +148,7 @@ fn installed_results(query: &str, language: Option<&str>) -> Result<String, Stri
         ranked.push((score, hit));
     };
     let langs: Vec<_> = selected.iter().map(|(_, _, lang, _)| *lang).collect();
-    let guide = crate::app::llm_rules::guidance(None, &langs).map_err(|e| e.to_string())?;
+    let guide = super::sdk_guide(&langs);
     let mut title = "Encore v2";
     let mut lang = "all";
     let mut paragraph = Vec::new();

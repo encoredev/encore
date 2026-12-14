@@ -37,18 +37,15 @@ impl Tools {
                     .transpose()?
                     .into_iter()
                     .collect::<Vec<_>>();
-                let (langs, guide) = tokio::task::spawn_blocking(move || {
-                    use crate::app::llm_rules::{covered, guidance};
-                    let langs = covered(root.as_deref(), &langs)?;
-                    let guide = guidance(None, &langs)?;
-                    std::io::Result::Ok((langs, guide))
+                let langs = tokio::task::spawn_blocking(move || {
+                    crate::app::llm_rules::covered(root.as_deref(), &langs)
                 })
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;
                 Ok(guide_response(
                     &crate::version::VERSION,
-                    &guide,
+                    &sdk_guide(&langs),
                     langs.len(),
                 ))
             }
@@ -87,6 +84,22 @@ impl Tools {
     }
 }
 
+/// Keep full examples available to docs_get and the installed search index
+/// without loading them into every project's agent instructions.
+fn sdk_guide(languages: &[Lang]) -> String {
+    let mut guide = include_str!("developer/guides/common.md").to_owned();
+    for lang in languages {
+        guide.push('\n');
+        guide.push_str(match lang {
+            Lang::Go => include_str!("developer/guides/go.md"),
+            Lang::Typescript => include_str!("developer/guides/ts.md"),
+            Lang::Python => include_str!("developer/guides/py.md"),
+            Lang::Rust => include_str!("developer/guides/rs.md"),
+        });
+    }
+    guide.replace("\r\n", "\n")
+}
+
 /// `docs_get`'s answer: `guide`, covering `languages` languages, under the
 /// CLI's `version`.
 ///
@@ -120,20 +133,19 @@ pub(super) fn tools() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::llm_rules::guidance;
 
     /// A longer version string than any release has: a nightly with a build ID.
     const LONG_VERSION: &str = "2.0.10-nightly.20261210.1234";
 
     #[test]
     fn oversized_guidance_points_to_complete_language_guides() {
-        let combined = guidance(None, &[]).unwrap();
+        let combined = sdk_guide(Lang::value_variants());
         let response = guide_response(LONG_VERSION, &combined, Lang::value_variants().len());
         assert!(response.contains("one language at a time"));
         for &lang in Lang::value_variants() {
-            let guide = guidance(None, &[lang]).unwrap();
+            let guide = sdk_guide(&[lang]);
             // A guide over the limit is a bug in the guide, not something
-            // docs_get can work around: trim the language's rules file.
+            // docs_get can work around: trim the SDK guide.
             assert!(
                 guide.len() <= MAX_TEXT,
                 "the {lang:?} guide is {} bytes, over docs_get's limit of {MAX_TEXT}",
