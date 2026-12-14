@@ -2,7 +2,6 @@ import {beforeEach, expect, mock, test} from 'bun:test';
 
 let rows: Record<string, unknown>[];
 let affected: bigint;
-let reads: number;
 let closes: number;
 let failAt: number;
 let failWith: Error;
@@ -75,20 +74,21 @@ async function query(sql: string, args: {params: unknown[]}) {
   calls.push({sql, params: args.params});
   let index = 0;
   return {
-    async next() {
-      reads++;
+    async nextBatch() {
       if (index === failAt) throw failWith;
       if (index === rows.length) return null;
-      const row = rows[index++];
+      const batch = rows.slice(index, failAt > index ? failAt : rows.length);
+      index += batch.length;
+      let i = 0;
       return {
-        values() {
+        next() {
           if (conversionFails) throw new Error('invalid column');
-          return row;
+          return batch[i++] ?? null;
         },
       };
     },
-    async rowsAffected() {
-      if (reads <= rows.length) throw new Error('query not drained');
+    async drain() {
+      if (failAt >= 0 && failAt <= rows.length) throw failWith;
       return affected;
     },
     async close() {
@@ -119,7 +119,6 @@ const {
 beforeEach(() => {
   rows = [];
   affected = 0n;
-  reads = 0;
   closes = 0;
   failAt = -1;
   failWith = new Error('query failed');
@@ -321,11 +320,11 @@ test('ErrorCode has every code the core has', async () => {
 test('exec drains RETURNING rows and preserves exact affected counts', async () => {
   const db = new Database('orders');
   rows = [{id: 1}, {id: 2}];
+  conversionFails = true;
   affected = 9007199254740993n;
   expect(
     await db.write().exec`UPDATE orders SET paid = ${true} RETURNING id`,
   ).toEqual({rowsAffected: affected});
-  expect(reads).toBe(3);
   expect(closes).toBe(1);
 });
 

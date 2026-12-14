@@ -8,12 +8,13 @@ use std::sync::Arc;
 
 use encore_sdk_core::EncoreName;
 use encore_sdk_core::postgres::{
-    Access, Connection, Cursor, Database, IsolationLevel, Pool, RowValue, Transaction,
+    Access, Connection, Cursor, Database, IsolationLevel, Pool, Row, RowValue, Transaction,
     TransactionOptions,
 };
 use encore_sdk_core::telemetry::opentelemetry::trace::FutureExt as _;
 use encore_sdk_core::test_scope::TestScope;
 use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use tokio::sync::{Mutex, OnceCell, OwnedMutexGuard};
@@ -173,6 +174,7 @@ impl Target {
                 let cursor = conn.query_raw(sql, values).await.map_err(pg_to_pyerr)?;
                 Ok(QueryState {
                     cursor,
+                    buffered: Default::default(),
                     _owner: CursorOwner::Pool(conn),
                 })
             }
@@ -182,6 +184,7 @@ impl Target {
                 let cursor = conn.query_raw(sql, values).await.map_err(pg_to_pyerr)?;
                 Ok(QueryState {
                     cursor,
+                    buffered: Default::default(),
                     _owner: CursorOwner::Connection(lease),
                 })
             }
@@ -191,6 +194,7 @@ impl Target {
                 let cursor = tx.query_raw(sql, values).await.map_err(pg_to_pyerr)?;
                 Ok(QueryState {
                     cursor,
+                    buffered: Default::default(),
                     _owner: CursorOwner::Transaction(lease),
                 })
             }
@@ -570,6 +574,7 @@ enum CursorOwner {
 
 struct QueryState {
     cursor: Cursor,
+    buffered: std::vec::IntoIter<Row>,
     _owner: CursorOwner,
 }
 
@@ -598,24 +603,31 @@ impl PostgresCursor {
     ///     EncoreError: Decoding a row fails, or another read is active.
     #[pyo3(signature = () -> "typing.Awaitable[typing.Optional[dict[str, typing.Any]]]")]
     fn next<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let state = self.state.clone();
+        // A ready row needs no round trip through Tokio and the event
+        // loop. Decode only the row requested, then unlock before calling Python.
+        let mut guard = self.state.clone().try_lock_owned().map_err(|_| busy())?;
+        if let Some(row) = guard.as_mut().and_then(|query| query.buffered.next()) {
+            let values = decode_row(&mut guard, row)?;
+            drop(guard);
+            let event_loop = pyo3_async_runtimes::tokio::get_current_loop(py)?;
+            let future = event_loop.call_method0(intern!(py, "create_future"))?;
+            future.call_method1(intern!(py, "set_result"), (values,))?;
+            return Ok(future);
+        }
+
         future_into_py(py, async move {
-            let mut guard = state.try_lock().map_err(|_| busy())?;
             let Some(query) = guard.as_mut() else {
                 return Ok(None);
             };
-            match query.cursor.next().await {
-                Some(Ok(row)) => match row.values() {
-                    Ok(values) => Ok(Some(QueryRow(values))),
-                    Err(err) => {
-                        guard.take();
-                        Err(to_pyerr(err))
-                    }
-                },
-                Some(Err(err)) => {
+            match query.cursor.next_batch().await {
+                Ok(rows) => query.buffered = rows.into_iter(),
+                Err(err) => {
                     guard.take();
-                    Err(pg_to_pyerr(err.into()))
+                    return Err(pg_to_pyerr(err.into()));
                 }
+            }
+            match query.buffered.next() {
+                Some(row) => decode_row(&mut guard, row).map(Some),
                 None => {
                     guard.take();
                     Ok(None)
@@ -670,6 +682,13 @@ fn busy() -> PyErr {
 
 fn to_row_values(params: &[Bound<'_, PyAny>]) -> PyResult<Vec<RowValue>> {
     params.iter().map(py_to_rowvalue).collect()
+}
+
+fn decode_row(state: &mut Option<QueryState>, row: Row) -> PyResult<QueryRow> {
+    row.values().map(QueryRow).map_err(|err| {
+        state.take();
+        to_pyerr(err)
+    })
 }
 
 struct QueryRow(HashMap<String, RowValue>);

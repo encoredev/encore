@@ -126,9 +126,11 @@ class BaseQueryExecutor<I extends SQLQueryExecutor = SQLQueryExecutor> {
     );
     try {
       while (true) {
-        const row = await native(cursor.next());
-        if (row === null) break;
-        yield row.values() as T;
+        const batch = await native(cursor.nextBatch());
+        if (batch === null) break;
+        for (let row = batch.next(); row !== null; row = batch.next()) {
+          yield row as T;
+        }
       }
     } finally {
       await native(cursor.close());
@@ -241,10 +243,7 @@ class BaseQueryExecutor<I extends SQLQueryExecutor = SQLQueryExecutor> {
       this.impl.query(query, buildQueryArgs(params), activeCtxBytes()),
     );
     try {
-      while ((await native(cursor.next())) !== null) {
-        /* Discard RETURNING rows. */
-      }
-      return {rowsAffected: await native(cursor.rowsAffected())};
+      return {rowsAffected: await native(cursor.drain())};
     } finally {
       await native(cursor.close());
     }

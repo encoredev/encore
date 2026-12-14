@@ -430,6 +430,24 @@ impl Cursor {
     }
 }
 
+/// Keep the rows in Rust until JS asks for each one. An early exit need
+/// not decode later columns, and their errors can't hide earlier rows.
+#[napi]
+pub struct PostgresRowBatch {
+    rows: std::vec::IntoIter<postgres::Row>,
+}
+
+#[napi]
+impl PostgresRowBatch {
+    #[napi]
+    pub fn next(&mut self, env: Env) -> napi::Result<Option<HashMap<String, JsUnknown>>> {
+        self.rows
+            .next()
+            .map(|row| row_values(env, &row))
+            .transpose()
+    }
+}
+
 #[napi]
 pub struct Row {
     row: postgres::Row,
@@ -441,14 +459,18 @@ impl Row {
     /// outside the integers a JS number holds exactly, so it is never rounded.
     #[napi]
     pub fn values(&self, env: Env) -> napi::Result<HashMap<String, JsUnknown>> {
-        let vals = self.row.values()?;
-        let mut map = HashMap::with_capacity(vals.len());
-        for (key, val) in vals {
-            let val = rowvalue_to_js(env, val)?;
-            map.insert(key, val);
-        }
-        Ok(map)
+        row_values(env, &self.row)
     }
+}
+
+fn row_values(env: Env, row: &postgres::Row) -> napi::Result<HashMap<String, JsUnknown>> {
+    let vals = row.values()?;
+    let mut map = HashMap::with_capacity(vals.len());
+    for (key, val) in vals {
+        let val = rowvalue_to_js(env, val)?;
+        map.insert(key, val);
+    }
+    Ok(map)
 }
 
 /// Converts one decoded column value to JS. Recursive so array elements keep
@@ -489,6 +511,28 @@ fn rowvalue_to_js(env: Env, val: postgres::RowValue) -> napi::Result<JsUnknown> 
 
 #[napi]
 impl Cursor {
+    /// One asynchronous handoff for a batch. Keep the lease until JS
+    /// asks past the last batch or closes the cursor.
+    #[napi]
+    pub async fn next_batch(&self) -> napi::Result<Option<PostgresRowBatch>> {
+        let mut state = self.state.lock().await;
+        let Some(stream) = state.stream.as_mut() else {
+            return Ok(None);
+        };
+        let result = match stream.next_batch().await {
+            Ok(rows) if !rows.is_empty() => {
+                return Ok(Some(PostgresRowBatch {
+                    rows: rows.into_iter(),
+                }));
+            }
+            other => other,
+        };
+        state.rows_affected = stream.rows_affected();
+        state.stream.take();
+        state.owner.take();
+        result.map(|_| None).map_err(client_err)
+    }
+
     #[napi]
     pub async fn next(&self) -> napi::Result<Option<Row>> {
         let mut state = self.state.lock().await;
@@ -507,6 +551,23 @@ impl Cursor {
                 }
             }
         }
+    }
+
+    /// Discard RETURNING rows without handing their buffers to the JS GC.
+    #[napi]
+    pub async fn drain(&self) -> napi::Result<BigInt> {
+        let mut state = self.state.lock().await;
+        if let Some(mut stream) = state.stream.take() {
+            let _owner = state.owner.take();
+            while let Some(row) = stream.next().await {
+                row.map_err(client_err)?;
+            }
+            state.rows_affected = stream.rows_affected();
+        }
+        state
+            .rows_affected
+            .map(BigInt::from)
+            .ok_or_else(|| to_napi_err("query has not completed"))
     }
 
     #[napi]

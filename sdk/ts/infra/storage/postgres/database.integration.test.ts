@@ -20,6 +20,23 @@ test.skipIf(!process.env.ENCORE_TS_POSTGRES_TEST_HOST)(
         await assert.rejects(conn.rawQueryRow("SELECT id FROM encore_ts_sql_test"), /more than one row/);
         assert.equal((await conn.rawQueryAll("SELECT id FROM encore_ts_sql_test")).length, 2);
 
+        // A batch boundary must neither lose a row nor swallow a later error.
+        const many = await conn.rawQueryAll("SELECT i FROM generate_series(1, 1000) AS i");
+        assert.deepEqual(many.map(r => r.i), Array.from({length: 1000}, (_, i) => i + 1));
+        const seen = [];
+        await assert.rejects(async () => {
+          for await (const row of conn.rawQuery("SELECT i, 1 / (i - 514) FROM generate_series(1, 600) AS i")) {
+            seen.push(row.i);
+          }
+        }, e => e.sqlState === "22012");
+        assert.deepEqual(seen, many.slice(0, 513).map(r => r.i));
+        const drained = await conn.rawExec("SELECT i FROM generate_series(1, 1000) AS i");
+        assert.equal(drained.rowsAffected, 1000n);
+        await assert.rejects(
+          conn.rawExec("SELECT 1 / (i - 514) FROM generate_series(1, 600) AS i"),
+          e => e.sqlState === "22012",
+        );
+
         const stream = conn.rawQuery("SELECT id FROM encore_ts_sql_test");
         await stream.next();
         await assert.rejects(conn.begin(), /active operation/);
