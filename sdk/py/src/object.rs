@@ -3,7 +3,7 @@
 
 use chrono::{DateTime, Utc};
 use encore_sdk_core::objects as core;
-use futures::StreamExt;
+use futures::{FutureExt as _, StreamExt};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use std::collections::BTreeMap;
@@ -59,8 +59,29 @@ pub struct UploadStream {
 
 struct UploadState {
     writer: Option<core::UploadWriter>,
+    buffered_writes: usize,
     task: tokio::task::JoinHandle<Result<core::ObjectAttrs, core::Error>>,
     finished: bool,
+}
+
+impl UploadState {
+    /// Write what fits immediately. `write_all_buf` advances the slice even
+    /// if the pipe fills partway through, leaving only the unwritten suffix.
+    fn write_buffered(&mut self, data: &mut &[u8]) -> bool {
+        // A producer can yield tiny chunks without suspending. Periodically
+        // take the async path so the event loop can run and cancel it.
+        if self.buffered_writes >= 64 {
+            return false;
+        }
+        let Some(writer) = self.writer.as_mut() else {
+            return false;
+        };
+        if matches!(writer.write_all_buf(data).now_or_never(), Some(Ok(()))) {
+            self.buffered_writes += 1;
+            return true;
+        }
+        false
+    }
 }
 
 impl Drop for UploadState {
@@ -381,6 +402,7 @@ impl BucketObject {
         UploadStream {
             state: Arc::new(tokio::sync::Mutex::new(UploadState {
                 writer: Some(writer),
+                buffered_writes: 0,
                 task: pyo3_async_runtimes::tokio::get_runtime().spawn(fut),
                 finished: false,
             })),
@@ -537,10 +559,29 @@ impl UploadStream {
                 "upload chunks must not exceed 65536 bytes",
             ));
         }
-        let data = data.as_bytes().to_vec();
+        let mut remaining = data.as_bytes();
+        let mut guard = self.state.clone().try_lock_owned().ok();
+        if guard
+            .as_mut()
+            .is_some_and(|state| state.write_buffered(&mut remaining))
+        {
+            drop(guard);
+            let event_loop = pyo3_async_runtimes::tokio::get_current_loop(py)?;
+            let future = event_loop.call_method0(pyo3::intern!(py, "create_future"))?;
+            future.call_method1(pyo3::intern!(py, "set_result"), (py.None(),))?;
+            return Ok(future);
+        }
+
+        // Keep the lock across a partial write so no other write can
+        // interleave. A closed pipe takes this path for the provider's error.
+        let data = remaining.to_vec();
         let state = self.state.clone();
         future_into_py(py, async move {
-            let mut state = state.lock().await;
+            let mut state = match guard {
+                Some(guard) => guard,
+                None => state.lock_owned().await,
+            };
+            state.buffered_writes = 0;
             let writer = state
                 .writer
                 .as_mut()
@@ -1176,4 +1217,65 @@ fn url_ttl(ttl: Option<u64>) -> PyResult<Duration> {
         )));
     }
     Ok(Duration::from_secs(seconds))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+
+    fn upload(capacity: usize) -> (UploadState, core::UploadReader) {
+        let (writer, reader) = core::upload_pipe(capacity);
+        let state = UploadState {
+            writer: Some(writer),
+            buffered_writes: 0,
+            task: tokio::spawn(std::future::pending()),
+            finished: false,
+        };
+        (state, reader)
+    }
+
+    #[tokio::test]
+    async fn a_partial_write_leaves_just_the_unwritten_bytes() {
+        let (mut state, mut reader) = upload(4);
+        assert!(state.write_buffered(&mut &b"ab"[..]));
+        let mut data = &b"cdef"[..];
+        assert!(!state.write_buffered(&mut data));
+        assert_eq!(data, b"ef");
+        // A full pipe accepts nothing more until the upload reads.
+        assert!(!state.write_buffered(&mut data));
+        assert_eq!(data, b"ef");
+
+        let mut writer = state.writer.take().unwrap();
+        let mut got = Vec::new();
+        let (_, read) = tokio::join!(
+            async {
+                writer.write_all(data).await.unwrap();
+                writer.finish();
+            },
+            reader.read_to_end(&mut got)
+        );
+        read.unwrap();
+        assert_eq!(got, b"abcdef");
+    }
+
+    #[tokio::test]
+    async fn tiny_writes_eventually_yield_even_with_space_in_the_pipe() {
+        let (mut state, _reader) = upload(UPLOAD_BUFFER_SIZE);
+        for _ in 0..64 {
+            assert!(state.write_buffered(&mut &b"x"[..]));
+        }
+        let mut next = &b"y"[..];
+        assert!(!state.write_buffered(&mut next));
+        assert_eq!(next, b"y");
+    }
+
+    #[tokio::test]
+    async fn a_closed_pipe_leaves_the_write_for_error_handling() {
+        let (mut state, reader) = upload(4);
+        drop(reader);
+        let mut data = &b"abc"[..];
+        assert!(!state.write_buffered(&mut data));
+        assert_eq!(data, b"abc");
+    }
 }
