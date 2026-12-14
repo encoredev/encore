@@ -1837,6 +1837,13 @@ async fn stage(
         // service's release whichever strategy built it.
         strategy::stage_ts_native_modules(&bcx, &mut output).await?;
         hooks.run(hooks::Hook::Postbuild, &spec.hooks).await?;
+        if matches!(spec.build, encore_parser::ir::BuildConfig::Script(_))
+            && !strategy::holds_a_file(dest)
+        {
+            return Err(strategy::BuildError::EmptyOutput {
+                dir: dest.to_owned(),
+            });
+        }
         Ok::<_, strategy::BuildError>(output)
     }
     .await;
@@ -2271,6 +2278,29 @@ mod tests {
         );
         let artifact = dir.path().join("dist/release/users/artifact");
         assert!(artifact.exists(), "artifact not collected:\n{output}");
+    }
+
+    #[tokio::test]
+    async fn a_package_script_must_populate_the_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = dir.path().join("users");
+        std::fs::create_dir(&service).unwrap();
+        std::fs::write(service.join("index.ts"), "export const hello = 1;").unwrap();
+        std::fs::write(service.join("encore.service.json"),
+            r#"{"name":"users","lang":"typescript","build":{"script":"build","install":false},"start":["node","index.js"]}"#).unwrap();
+        std::fs::write(service.join("package.json"),
+            r#"{"name":"users","scripts":{"build":"node -e \"require('fs').writeFileSync('index.js','1')\""}}"#).unwrap();
+        let params = params(
+            dir.path(),
+            OutputTarget::Dist { output_dir: None },
+            FrontendsParams::default(),
+        );
+        let (output, code) = drain(start(params, CancellationToken::new())).await;
+        assert_eq!(code, Some(1), "{output}");
+        assert!(
+            output.contains("the build command wrote nothing"),
+            "{output}"
+        );
     }
 
     /// An app with a service and two static frontends, one built by a
