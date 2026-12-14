@@ -1995,9 +1995,10 @@ fn next_step(
         format!("git push -u {} HEAD", remote::NAME)
     };
 
+    let first_push = "On an empty Encore remote, the first branch pushed becomes the main branch and can trigger a deploy to the default environment.";
     if !git::has_commits(app_root)? {
         return Ok(Some(format!(
-            "Next: commit your work, then {} to deploy",
+            "{first_push}\nNext: commit your work, then {} to deploy",
             command.apply_to(push)
         )));
     }
@@ -2012,7 +2013,7 @@ fn next_step(
         ));
     }
 
-    Ok(Some(format!("Next: {}", command.apply_to(push))))
+    Ok(Some(format!("{first_push}\nNext: {}", command.apply_to(push))))
 }
 
 /// Whether git could find the remote helper for `scheme`.
