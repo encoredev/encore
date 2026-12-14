@@ -234,3 +234,14 @@ func TestOptionalSecretConfigFieldReadsPlaceholder(t *testing.T) {
 		t.Errorf("Missing.Value = (%q, %v), want (\"\", false)", v, ok)
 	}
 }
+
+func BenchmarkSecretValue(b *testing.B) {
+	key := New[string]("Key")
+	if key.Value() != "own" {
+		b.Fatal("missing test secret")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		key.Value()
+	}
+}
