@@ -15,7 +15,7 @@
 //! Every reason a value fails is reported, each at the JSON pointer it is
 //! about, so a file can point at the line.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Mutex;
 
@@ -479,8 +479,15 @@ impl<'a> Validator<'a> {
             );
         }
         if schema.get("uniqueItems") == Some(&Value::Bool(true)) {
+            // Scanning a short prefix saves allocating a set for small arrays.
+            // For larger ones, borrow the values and check each only once.
+            let mut seen = (items.len() >= 16).then(|| HashSet::with_capacity(items.len()));
             for (i, item) in items.iter().enumerate() {
-                if items[..i].contains(item) {
+                let duplicate = match &mut seen {
+                    Some(seen) => !seen.insert(item),
+                    None => items[..i].contains(item),
+                };
+                if duplicate {
                     self.error(&pointer::push_index(at, i), "duplicates an earlier item");
                 }
             }
@@ -795,6 +802,32 @@ mod tests {
 
     fn messages(errors: &[ValidationError]) -> Vec<String> {
         errors.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn unique_items_reports_each_repeat_in_input_order() {
+        let schema = json!({"properties": {"ids": {"uniqueItems": true}}});
+        // Exercise both the prefix scan and the set with the same duplicates.
+        for padding in [0, 32] {
+            let mut ids = vec![
+                json!({"a": 1, "b": [true]}),
+                json!(null),
+                json!(1),
+                json!(1.0),
+            ];
+            ids.extend((0..padding).map(|i| json!(i.to_string())));
+            ids.extend([json!(null), json!({"b": [true], "a": 1}), json!(null)]);
+            let value = json!({"ids": ids});
+            let expected: Vec<_> = (4..7)
+                .map(|i| ValidationError {
+                    pointer: format!("/ids/{}", i + padding),
+                    message: "duplicates an earlier item".into(),
+                })
+                .collect();
+            for mode in [Mode::Full, Mode::Layer] {
+                assert_eq!(validate(&schema, &value, mode), expected);
+            }
+        }
     }
 
     #[test]
