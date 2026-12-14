@@ -706,6 +706,21 @@ fn exposure_key(key: &str) -> String {
     key.replace("/!", "/*")
 }
 
+/// Whether some path matches both route keys: segment by segment, a
+/// parameter (`:`) matches any one segment and a wildcard (`*`) the rest.
+fn overlaps(a: &str, b: &str) -> bool {
+    let mut a = a.split('/').filter(|s| !s.is_empty());
+    let mut b = b.split('/').filter(|s| !s.is_empty());
+    loop {
+        match (a.next(), b.next()) {
+            (Some("*"), _) | (_, Some("*")) => return true,
+            (None, None) => return true,
+            (Some(x), Some(y)) if x == y || x == ":" || y == ":" => {}
+            _ => return false,
+        }
+    }
+}
+
 /// Whether a ported service parses on v2: it is in `meta` with every
 /// endpoint `v1` listed (same methods and paths), none that v1 kept private
 /// exposed on a gateway, and no error is in its
@@ -749,7 +764,7 @@ pub(crate) fn judge_parses(
             for endpoint in v1.endpoints.iter().filter(|e| e.access == Access::Private) {
                 let key = exposure_key(&route_key(&endpoint.path));
                 let on = exposed.iter().find(|(_, methods, path)| {
-                    *path == key
+                    overlaps(path, &key)
                         && (every_method(&endpoint.methods)
                             || endpoint.methods.iter().any(|m| takes(methods, m)))
                 });
@@ -1432,6 +1447,31 @@ mod tests {
             ..route("/public", "POST")
         };
         assert_eq!(judge(&meta), exposed);
+        // A rewrite to a concrete path reaches the private `/orders/:id` too.
+        v1.endpoints[0].access = Access::Private;
+        v1.endpoints[1].access = Access::Public;
+        let resources = meta.data.resources.as_mut().unwrap();
+        let api = resources.gateways.get_mut("api").unwrap();
+        api.routes = vec![encore_lib::metapb::GatewayRoute {
+            service_path: "/orders/latest".into(),
+            ..route("/latest", "GET")
+        }];
+        assert_eq!(
+            judge_parses(&meta, &[], "orders", &v1, &roots(), &still_v1(&[])),
+            Err(vec![
+                "/orders/:id is private on v1, but gateway api exposes it".to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn route_keys_overlap_where_one_path_matches_both() {
+        assert!(overlaps("/orders/latest", "/orders/:"));
+        assert!(overlaps("/orders/:", "/orders/:"));
+        assert!(overlaps("/files/*", "/files/a/b"));
+        assert!(overlaps("/", "/"));
+        assert!(!overlaps("/orders", "/orders/:"));
+        assert!(!overlaps("/orders/latest", "/users/:"));
     }
 
     #[test]
