@@ -3380,6 +3380,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn docs_get_rejects_invalid_topics_instead_of_returning_a_full_guide() {
+        let server = Server::new().await;
+        for args in [
+            json!({"topic":"unknown","language":"go"}),
+            json!({"topic":"","language":"go"}),
+            json!({"topic":"redis","code":"ENC0005"}),
+        ] {
+            let result = server.call("docs_get", args).await;
+            assert_eq!(result["isError"], true, "{result}");
+            assert!(
+                result["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("topic")
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_tool_about_an_app_is_told_which_by_a_directory_in_it() {
         let server = Server::new().await;
         let said = |result: &Value| {

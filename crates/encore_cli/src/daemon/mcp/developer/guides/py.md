@@ -1,5 +1,6 @@
 ## Python
 
+<!-- topics: service -->
 The distribution is `encore-dev`; imports use `encore`. Keep FastAPI, Django,
 Flask, or the application's existing framework. Respect `pyproject.toml` and the
 lockfile. The service manifest uses `"lang":"python"`. Without a `module`
@@ -18,15 +19,18 @@ response after startup; discovering a service does not prove its Python imports
 succeed. Run scripts that import app modules (seeds, `manage.py migrate`)
 through Encore: `encore exec uv run python seed.py`.
 
+<!-- topics: database bucket clickhouse pubsub redis secret config cron observability -->
 Declare resources at module scope, assigned to a variable, with literal
 arguments. Bind another service's resource by name at module scope
 (`postgres.Database.named("orders")`, likewise `objects.Bucket`,
 `redis.Database`, `pubsub.Topic`); do not import another service's modules.
 
+<!-- topics: database bucket -->
     from encore.storage import postgres, objects
     db = postgres.Database("orders", migrations="./migrations")
     uploads = objects.Bucket("uploads")
 
+<!-- topics: database -->
 Query with `await db.query("SELECT name FROM users WHERE id = $1", user_id).one()`
 (raising `postgres.NoRowsError` if no row is found), `.first()` for an optional
 row, or `.all()`; rows are dicts. Writes use `await db.exec(sql, *params)`.
@@ -37,6 +41,7 @@ Cursors are single-consumption; to stop early, iterate inside
 `DATABASES = {"default": encore_db(db.write())}` (`from encore.django import
 database as encore_db`); other ORMs use `db.write().connection_string`.
 
+<!-- topics: bucket -->
 For object storage, upload with `await uploads.upload(name, data)`. Download with
 `d = await uploads.download(name)` (`last=n` reads the last `n` bytes), then
 `await d.read()` or `async for chunk in d`. Pass `d.revision` to
@@ -46,6 +51,7 @@ responses. Pass helpers `db.read()`, `db.write()`, or
 `uploads.ref(objects.Downloader)`, never the declaration or a method value such
 as `db.query` (ENC0034).
 
+<!-- topics: clickhouse -->
 ClickHouse: `events = clickhouse.Database("events", migrations="./migrations")`
 (`encore.storage`). Parameters are named and typed in SQL, passed as a dict:
 `await events.query("SELECT * FROM e WHERE id = {id:UInt64}", {"id": 5}).all()`;
@@ -54,6 +60,7 @@ per call (no transactions; `SET` does not persist). `events.read()` refuses
 writes; schema changes belong in migrations or `events.admin()`. Wrap a JSON
 column's dict in `clickhouse.Typed(value, "JSON")`.
 
+<!-- topics: pubsub -->
 Use `encore.pubsub.Topic` (or `OrderedTopic`, whose `publish` requires
 `ordering_key=`), `Subscription`, and `Message`. A payload is a JSON value,
 bytes, or a top-level Pydantic v2 model (validated on decode); dataclasses raise
@@ -74,6 +81,7 @@ including the first, then dead-lettered; there is no `max_retries`),
 `max_concurrency`, `worker`, and `filter` (CEL over `attrs`: `==`, `!=`,
 `in [...]`, `.startsWith("x")`, `has(attrs.k)`, `&&`, `||`, `!`).
 
+<!-- topics: service -->
 Serve an ASGI app (FastAPI, Starlette, Django's ASGI app) with `encore.run(app)`
 under `if __name__ == "__main__":`; wrap Flask with
 `encore.run(a2wsgi.WSGIMiddleware(app))`. A worker (no HTTP) calls
@@ -90,6 +98,7 @@ starts no consumers. Once your server has finished its requests, while that loop
 initializes its native runtime, so launch through Encore and never fork after
 import (Gunicorn `--preload`).
 
+<!-- topics: worker -->
 A manifest worker `"workers":{"indexer":{"module":"jobs.indexer"}}` runs
 `python -m jobs.indexer`. A `Subscription(..., worker="indexer")` is consumed
 only by that worker, which imports the subscription's module and calls
@@ -97,18 +106,27 @@ only by that worker, which imports the subscription's module and calls
 (its own handler) it calls `shutdown.begin(cooperative=True)`, finishes, and
 awaits `shutdown.finish()`.
 
+<!-- topics: redis secret config observability cron service -->
 Common declarations and operations (at module scope):
 
 | Import | Declaration | Use |
 |---|---|---|
+<!-- topics: redis -->
 | `from encore.storage import redis` | `cache = redis.Database("cache")` (`persistent=True` to avoid eviction) | `await cache.string.set(key, data, ex=60)`; `await cache.string.get(key)` returns bytes or None (`get[str](key)` decodes); `await cache.generic.delete(key)` |
+<!-- topics: secret -->
 | `from encore.secrets import Secret` | `api_key = Secret[str]("ApiKey", description="...")` | `api_key.value` is a str: `""` if unset locally (`encore run`, `encore test`), `KeyError` if unset when deployed. The constructor requires `[str]`. `scope="shared"` creates an app-wide value shared only with services that read it; `scope="global"` exposes it to every service. Another service binds a shared secret with `Secret[str].named("ApiKey")` |
+<!-- topics: config -->
 | `from encore.config import Config` | `settings = Config[Settings]("settings")` | `settings.value` is the latest snapshot; `Settings` can be a dataclass |
+<!-- topics: observability -->
 | `from encore import metrics` | `orders = metrics.Counter("orders_placed")`; also `UpDownCounter`, `Gauge`, `Histogram`, and groups such as `CounterGroup[Labels]` | Synchronous: `increment()`, `add(n)`, `set(v)`, `record(v)`; groups use `.with_labels(Labels(...))` (a dataclass or TypedDict with `str`, `int`, or `bool` values) |
+<!-- topics: cron -->
 | `from encore import cron` | `cleanup = cron.Job("cleanup", path="/internal/cleanup", every="1h")` (or `schedule="0 4 * * *"`; `run_in={"local": True}` runs it on schedule locally) | Register `POST cleanup.path` on the framework; dedupe on the `cron.IDEMPOTENCY_KEY_HEADER` request header |
+<!-- topics: service -->
 | `from encore import env` | none | `env.service("orders")`, `env.gateway("api")`, `env.frontend("web")` return the component in this environment, its base URL as `.url` (string literal name, ENC0038); `env.app_meta()` has the app and environment |
 
-Config, secrets, and metrics belong to their declaring service by default. Call
+<!-- topics: config secret observability -->
+Config, secrets, and metrics belong to their declaring service by default. <!-- topics: service api -->
+Call
 another service with an `encore.clients` adapter (`httpx`, `requests`,
 `aiohttp`, `niquests`; install e.g. `encore-dev[httpx]`), not a plain client,
 so trace and Request Context propagate. Pass the name as a string literal (ENC0038):
@@ -124,6 +142,7 @@ catalog`, `await catalog.openapi.get_product("x")`; failures raise
 `asyncio` tasks and `asyncio.to_thread` carry trace and Request Context; a
 `threading.Thread` or executor needs `contextvars.copy_context().run(fn)`.
 
+<!-- topics: gateway auth -->
 A service with `"gateway":{}` in its manifest (and no ASGI app) hosts gateway
 middleware that can authenticate and set Request Context fields:
 
@@ -141,6 +160,7 @@ Its entry point awaits `encore.start()` then `gateway.serve(Auth())` under
 `asyncio.run`. Other services bind `current_user = reqctx.Field[User].named("user")` at
 module scope and read `current_user.get()` (None if unset). Middleware sees only public routed requests; keep auth fail-closed.
 
+<!-- topics: testing -->
 `encore test` runs pytest through each Python service's package manager, so
 each needs `pytest` as a dev dependency (and `pytest-asyncio` with
 `asyncio_mode = "auto"`). Each test gets its own migrated database, bucket
@@ -160,6 +180,7 @@ Override per test with `testing.set_secret(api_key, "x")` and
 calls to them return 501, so mock them. A directory with `encore.systest.json`
 (`{"lang":"python"}`) is a system test suite: services start on demand, subscriptions run, and
 `await encore.testing.system.settled()` waits for triggered work.
+<!-- topics: observability -->
 Use the project's lint, typecheck, and test tools. Keep blocking work off async
 handlers. Log with `encore.logs.info("placed", order_id=id)` (keywords become
 fields) or `encore.logs.StructuredLogHandler()`; trace with `encore.tracing.span`.

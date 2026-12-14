@@ -1,5 +1,6 @@
 ## Go
 
+<!-- topics: service -->
 Use the module `sdk.encore.dev/v2` and the Go version in the app's `go.mod`.
 Keep `net/http` or the application's chosen router. A Go service needs no build
 or run settings: Encore builds and runs the `main` package in the service
@@ -30,6 +31,7 @@ Subscriptions start with `encore.Run`, `gateway.Serve`, or
 `<-shutdown.Started()` and pass `shutdown.DrainContext()` to work that must
 finish. Use `http.ResponseController` for flush, hijack, and deadlines.
 
+<!-- topics: observability -->
 ### Telemetry
 
 Log with `slog.InfoContext(ctx, "order placed", "order_id", id)`. Add spans
@@ -47,8 +49,10 @@ Pass metrics to helpers with `.Ref()`. `Run`/`Start` make `tracing.TracerProvide
 and `tracing.Propagator()` OTel's globals unless already set; OTel metrics take
 `metrics.MeterProvider()`.
 
+<!-- topics: database clickhouse bucket -->
 ### Databases and buckets
 
+<!-- topics: database -->
 Declare Postgres (`storage/postgres`) with
 `var db = postgres.NewDatabase("orders", postgres.DatabaseConfig{Migrations: "./migrations"})`.
 Use `db.Exec`, `db.Query` (`defer rows.Close()`, check `rows.Err()`), and
@@ -59,6 +63,7 @@ Transactions use `tx, err := db.Begin(ctx)`, `defer tx.Rollback()`, and
 `tx.Commit()`. Never pass or alias a `*postgres.Database` (ENC0034): pass
 helpers `db.Read()` or `db.Write()`.
 
+<!-- topics: clickhouse -->
 ClickHouse (`storage/clickhouse`) is for analytical data such as events:
 `clickhouse.NewDatabase("events", clickhouse.DatabaseConfig{Migrations: "./migrations"})`.
 Parameters are typed in the SQL and passed by name, never positionally:
@@ -70,12 +75,14 @@ Parameters are typed in the SQL and passed by name, never positionally:
 Bulk-insert with `events.Insert(ctx, "views", rows)` (structs tagged
 `ch:"column"`). There are no transactions.
 
+<!-- topics: bucket -->
 Declare a bucket with `objects.NewBucket("uploads", objects.BucketConfig{})`
 (`storage/objects`). `uploads.Upload(ctx, key)` returns a writer: write, check
 `Close()`, and call `Abort(err)` on failure. `uploads.Download(ctx, key)` returns
 at once; `r.Err()` waits for the provider (missing is
 `errors.Is(err, objects.ErrObjectNotFound)`); read, then close. Pass helpers `objects.BucketRef[objects.Uploader](uploads)` (or `Downloader`, ...).
 
+<!-- topics: pubsub -->
 ### Pub/Sub
 
     var Orders = pubsub.NewTopic[*OrderPlaced]("orders-placed", pubsub.TopicConfig{})
@@ -95,26 +102,35 @@ For ordering use `NewOrderedTopic[T]` and `Publish(ctx, msg, orderingKey)`.
 Pass helpers `pubsub.TopicRef[pubsub.Publisher[T]](Orders)`; other services use
 `pubsub.Named[T]("orders-placed")`.
 
+<!-- topics: redis secret config cron -->
 ### Other resources (under `sdk.encore.dev/v2`)
 
 | Resource / package | Package-scope declaration | Use |
 |---|---|---|
+<!-- topics: redis -->
 | Redis / `storage/redis` | `var cache = redis.NewDatabase("cache", redis.DatabaseConfig{})` | `cache.String.Set(ctx, key, v)`; `SetEx(ctx, key, v, secs)`; `cache.String.Get(ctx, key).Text()`; `cache.Generic.Del(ctx, key)` |
+<!-- topics: secret -->
 | Secret / `secrets` | `var key = secrets.New[string]("ApiKey")` | `key.Value()`; unset reads `""` locally and panics when deployed |
+<!-- topics: config -->
 | Config / `config` | `var settings = config.New[Settings]("settings")` | `settings.Get()` (read-only); `settings.OnChange(fn)` |
+<!-- topics: cron -->
 | Cron / `cron` | `var cleanup = cron.NewJob("cleanup", cron.JobConfig{Path: "/internal/cleanup", Every: cron.Hour})` | `mux.HandleFunc("POST "+cleanup.Path, h)`; `encore cron trigger cleanup` |
 
+<!-- topics: redis -->
 Redis missing reads return `redis.ErrNil`; `Persistent: true` disables
-eviction; helpers take `cache.Read()` or `cache.Write()`. Write `JobConfig`
+eviction; helpers take `cache.Read()` or `cache.Write()`. <!-- topics: cron -->
+Write `JobConfig`
 values inline (`Every` must divide 24h, or set `Schedule: "0 3 * * *"`); add
 `RunIn: cron.RunIn{Local: true}` to schedule under `encore run`, and
-deduplicate on `r.Header.Get(cron.IdempotencyKeyHeader)`. Config, secrets, and
+deduplicate on `r.Header.Get(cron.IdempotencyKeyHeader)`. <!-- topics: config secret observability -->
+Config, secrets, and
 metrics belong to their declaring service; `secrets.Config{Scope: secrets.Shared}` or
 `config.Options{Scope: config.Shared}` shares one value with the services that
 read it, `Global` with every service. A config field is required unless it is a
 pointer, has `omitempty`, or is tagged `config:"optional"`; keys match the
 `json` tag exactly. Use `config.Duration` for `"30s"` values.
 
+<!-- topics: service api -->
 ### Calling services, frontends, and gateways
 
 Call another service through `sdk.encore.dev/v2/clients` so trace and Request
@@ -134,6 +150,7 @@ outlives the request, pass `context.WithoutCancel(ctx)`. Each service in
 
 Translate a `*clients.CallError` before returning it; its code is the upstream call's.
 
+<!-- topics: gateway auth -->
 ### Request Context and gateway middleware
 
     var CurrentUser = reqctx.NewField[User]("user", reqctx.FieldConfig{})
@@ -161,13 +178,16 @@ never set `Trace: true` on secrets. To authenticate at the edge, give a service
 Other hooks: `OnResponse`, `OnComplete` (async, for logging and metering).
 Services still check `ok`: service calls skip middleware.
 
+<!-- topics: worker testing -->
 ### Workers and tests
 
+<!-- topics: worker -->
 Declare a worker as `"workers": {"fulfillment": {"package": "./cmd/fulfillment"}}`
 (`"instances": "one"` for a best-effort single copy). Set `Worker: "fulfillment"`
 on its subscriptions; its `main` imports their package and calls `encore.Run(nil)`,
 or runs a loop as above. Cron jobs can't target a worker; publish a message instead.
 
+<!-- topics: testing -->
 Start each test with `ctx := encoretest.Begin(t)` (`sdk.encore.dev/v2/encoretest`)
 and pass `ctx` everywhere; it isolates resources, so `t.Parallel()` is safe.
 Publishing only records messages; check `encoretest.Published(ctx, Orders)` and
@@ -179,6 +199,7 @@ cross-service flows in a system test: a directory with `encore.systest.json`
 (`{"lang":"go"}`) whose tests call services for real and wait with
 `system.Settled(ctx)` (`encoretest/system`) before asserting.
 
+<!-- topics: api -->
 ### Encore API Framework
 
 A Go service can instead declare `"type": "encore-api"` and one package-level

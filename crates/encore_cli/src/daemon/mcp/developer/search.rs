@@ -147,41 +147,36 @@ fn installed_results(query: &str, language: Option<&str>) -> Result<String, Stri
         });
         ranked.push((score, hit));
     };
-    let langs: Vec<_> = selected.iter().map(|(_, _, lang, _)| *lang).collect();
-    let guide = super::sdk_guide(&langs);
-    let mut title = "Encore v2";
-    let mut lang = "all";
-    let mut paragraph = Vec::new();
-    let mut in_code = false;
-    for line in guide.lines().chain(std::iter::once("")) {
-        let heading = (!in_code)
-            .then(|| {
-                line.strip_prefix("## ")
-                    .or_else(|| line.strip_prefix("### "))
-            })
-            .flatten();
-        if (heading.is_some() || line.trim().is_empty()) && !paragraph.is_empty() {
-            let get = if lang == "all" {
-                json!({})
-            } else {
-                json!({"language":lang})
-            };
-            add(title, &paragraph.join("\n"), lang, get);
-            paragraph.clear();
-        }
-        if let Some(heading) = heading {
-            title = heading.trim();
-            if let Some((_, name, ..)) = selected
-                .iter()
-                .find(|(_, name, ..)| title.eq_ignore_ascii_case(name))
-            {
-                lang = name;
+    let guides = std::iter::once(("all", None)).chain(
+        selected
+            .iter()
+            .map(|(_, name, lang, _)| (*name, Some(*lang))),
+    );
+    for (name, lang) in guides {
+        let source = super::guide_source(lang);
+        let (heading, parts) = super::passages(&source);
+        let mut title = heading.strip_prefix("## ").unwrap_or("Encore v2").trim();
+        for (topics, body) in parts {
+            let mut names = topics.split_whitespace();
+            let first = names.next().unwrap();
+            let topic = names.find(|name| terms.contains(name)).unwrap_or(first);
+            let mut get = json!({"topic":topic});
+            if lang.is_some() {
+                get["language"] = json!(name);
+            } else if let [only] = selected.as_slice() {
+                get["language"] = json!(only.1);
             }
-        } else if !line.trim().is_empty() {
-            paragraph.push(line);
-        }
-        if line.starts_with("```") {
-            in_code = !in_code;
+            for paragraph in body.split("\n\n") {
+                let paragraph = paragraph.trim_end();
+                if let Some(heading) = paragraph
+                    .strip_prefix("## ")
+                    .or_else(|| paragraph.strip_prefix("### "))
+                {
+                    title = heading.trim();
+                } else if !paragraph.is_empty() {
+                    add(title, paragraph, name, get.clone());
+                }
+            }
         }
     }
     for &code in ErrorCode::ALL {
@@ -270,6 +265,23 @@ mod tests {
             }
         }
         server.abort();
+    }
+
+    #[test]
+    fn installed_hits_link_to_the_matching_topic_and_language() {
+        for (query, topic) in [("CACHE.string", "redis"), ("idempotent", "pubsub")] {
+            let answer: Value =
+                serde_json::from_str(&installed_results(query, Some("rs")).unwrap()).unwrap();
+            let hit = answer["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|hit| hit["docs_get"]["topic"] == topic)
+                .unwrap();
+            assert_eq!(hit["docs_get"]["language"], "rust");
+            let guide = super::super::sdk_guide(&[crate::service::Lang::Rust], Some(topic));
+            assert!(guide.contains(hit["excerpt"].as_str().unwrap()));
+        }
     }
 
     #[test]

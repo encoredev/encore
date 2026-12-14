@@ -1,3 +1,4 @@
+<!-- topics: service -->
 # Encore Cloud SDK application development
 
 ## Application model
@@ -8,6 +9,7 @@ Use the Cloud SDK for resources. Do not replace a framework app with Encore v1's
 API framework or copy v1 code from old examples (`encore.app` without `.json`,
 imports from `encore.dev/...` such as `encore.dev/api`).
 
+<!-- topics: service api gateway -->
 The app root contains `encore.app.json` (HuJSON: comments and trailing commas
 allowed). Every service directory contains `encore.service.json` (strict JSON).
 Start a new `encore.service.json`, `encore.gateway.json` or `encore.frontend.json`
@@ -19,6 +21,7 @@ The language values are `go`, `typescript`, `python`, and `rust`.
 Bind the server to `ENCORE_LISTEN_ADDR` supplied by Encore. Do not hardcode a
 port and assume the gateway will find it. Keep existing startup/shutdown handling.
 
+<!-- topics: api gateway -->
 A service's `api` object has `specs` (what the service serves) and `expose` rules
 (what gateways route to it). Exposure controls what a gateway routes, not who may
 call an endpoint. Other services (and the local app port) can reach unexposed
@@ -46,6 +49,7 @@ Two services routed at the same path on one gateway conflict (ENC0029). A spec
 does not expose anything on its own; only expose rules route to it. Omit `api`
 if the main process has no spec; it must still listen (`encore run` waits on
 it). Pub/Sub-only services use `"api": false`: workers, no main process.
+<!-- topics: gateway api auth -->
 Nothing can be exposed until a gateway is declared: `{"name":"api"}` in an
 `encore.gateway.json` file, or a service's `gateway` section (below). Place the
 file in its own directory or in a service's own directory, never inside or above a service's (ENC0020): with a service at the
@@ -57,24 +61,29 @@ without credentials are allowed from any origin, and `"cors": false` turns it of
 A browser's cross-origin write (not GET/HEAD/OPTIONS) gets 403 unless CORS allows
 the origin with its credentials or `csrf.trusted_origins` or
 `csrf.insecure_bypass_patterns` match (`"csrf": false` disables this).
+<!-- topics: auth gateway -->
 For middleware (auth, rate limits, header changes), give a service a `gateway`
 section instead: same keys except `name`, named after the service, which serves
 nothing else. Middleware sees only public requests the gateway routes. Pass the
 authenticated user downstream in a Request Context field, which services receive
 through the SDK's tracing instrumentation or `reqctx` helpers; the service that
 owns a record still decides who may act on it.
+<!-- topics: service gateway frontend -->
 Names of services, gateways, and frontends share one namespace: lowercase
 letters, digits, and hyphens.
+<!-- topics: service api -->
 List the services a service calls in `"clients":["billing"]` to generate typed
 clients into its `encore_gen/` directory (`src/encore_gen/` in Rust);
 `encore gen clients` regenerates them, and `encore run` keeps them current.
 Clients cover typed specs (OpenAPI, gRPC, GraphQL, and the Encore API
 framework); call an `http` prefix spec through the SDK's service client by name.
 
+<!-- topics: worker -->
 Background processes are the manifest's `workers` (the language section shows
 the target key). A worker serves no HTTP but otherwise is the service, and a
 subscription naming it is consumed there. Workers need no feature flag.
 
+<!-- topics: frontend -->
 ## Frontends
 
 A static frontend (browser-only, such as a Vite SPA) is a directory with
@@ -98,6 +107,7 @@ frontend's origins in its CORS. To host static frontends yourself,
 that URL built in (or use `--gateway-url-template`); with neither, the
 variable is unset.
 
+<!-- topics: gateway -->
 ## WebSockets and shared room state
 
 Expose the framework's WebSocket route through a gateway. The gateway forwards
@@ -123,18 +133,22 @@ snapshot on reconnect. When one instance runs the room simulation, acquire a
 time-limited lease and check its owner token atomically on renewal and state
 writes so a previous owner cannot overwrite its successor's updates.
 
+<!-- topics: database bucket clickhouse pubsub redis secret config cron observability -->
 ## Infrastructure and configuration
 
 Declare resources at module/package scope with literal names and configuration
 that Encore's static parser can discover. Import resource modules at startup.
+<!-- topics: database clickhouse -->
 Keep migrations in the configured directory (resolved relative to the file
 declaring the database, without escaping that directory) using numbered SQL
 migration files such as `1_create_users.up.sql`. Parameterize SQL; do not
 interpolate user input.
+<!-- topics: database bucket clickhouse pubsub redis secret config cron observability -->
 Do not replace managed databases, buckets, or topics with process memory or files.
 Use resource access references when passing resources to helpers, following the
 installed SDK's API so Encore can infer permissions.
 
+<!-- topics: pubsub -->
 Pub/Sub is asynchronous and normally at-least-once. Make side effects idempotent
 where required; do not assume delivery order without an ordered topic/key. Inspect
 the language's message wrapper rather than treating it as the raw payload.
@@ -143,6 +157,7 @@ the minimum is 5, so a lower value still retries there.
 Validate untrusted inputs using the application's framework or explicit decoders;
 type annotations alone do not validate incoming data.
 
+<!-- topics: secret -->
 Secret values belong in gitignored `secrets.user.toml` at the app root;
 `encore secret set` reads a value from stdin. For a service's own secret, use
 `encore secret set <service>.<Name>`; its TOML entry belongs in the
@@ -154,6 +169,7 @@ neither gets the value a run would. Never put real credentials in the committed 
 Where a secret is declared, document what it is, who issues it, and how to rotate
 it using the SDK's `description` option (or a doc comment in Go, TypeScript, and
 Rust). This description is shown wherever the secret is managed.
+<!-- topics: config -->
 Config values live in `<name>.config.toml` or `.json` beside the declaring
 service manifest, or beside the app manifest for shared and global config.
 Overlays are `<name>.<type>.config.toml` for an environment type (`local`,
@@ -162,6 +178,7 @@ for a single named environment; developer overrides use `<name>.user.config.toml
 Use `encore config set` to change a value.
 Do not edit generated `.encore/` or `encore_gen/` files.
 
+<!-- topics: run testing -->
 ## Verify changes
 
 Run the app with `encore run`; this supplies runtime configuration and provisions
@@ -192,6 +209,7 @@ Inspect emitted counters with `encore metrics get <service>.<metric> --since 5m`
 Use bounded polling for asynchronous effects, and test error paths and existing
 routes as well as the new behavior. Report commands actually run and any blockers.
 
+<!-- topics: run -->
 Use the APIs below for routine setup. For an unresolved signature or error,
 search the installed package for that symbol and read its declaration/example;
 avoid dumping whole SDK modules or surveying unrelated resources. Batch

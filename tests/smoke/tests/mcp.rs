@@ -111,6 +111,13 @@ smoketest!(
         let guide = invoke("docs_get", json!({}));
         assert!(guide.contains("## Rust"), "{guide}");
         assert!(!guide.contains("## Go\n"), "{guide}");
+        let topic = invoke("docs_get", json!({"topic":"pubsub"}));
+        assert!(topic.contains("idempotent"), "{topic}");
+        assert!(topic.contains("#[encore::pubsub::register]"), "{topic}");
+        assert!(
+            !topic.contains("## Go") && !topic.contains("## Frontends"),
+            "{topic}"
+        );
         let explanation = invoke("docs_get", json!({"code":"ENC0005","language":"go"}));
         assert!(explanation.contains("ENC0005"), "{explanation}");
         let python = call(

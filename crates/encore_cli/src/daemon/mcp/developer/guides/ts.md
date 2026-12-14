@@ -1,5 +1,6 @@
 ## TypeScript
 
+<!-- topics: api -->
 ### Encore API Framework
 
 A service can declare `"type": "encore-api"` in `encore.service.json` and export
@@ -27,6 +28,7 @@ in the service's `index.ts`. There are no auth handlers: authenticate in
 gateway middleware and read a Request Context field. A service listing this one
 in `clients` calls `await users.api.get(1)` from `./encore_gen/clients/index.js`.
 
+<!-- topics: service -->
 ### Services on their own framework
 
 Install `@encore.dev/sdk`. Keep the app's HTTP framework, validation, error
@@ -44,13 +46,16 @@ subscriptions, and drains on shutdown. With your own server, wrap it with
 resources. Context then follows `await`, timers, and callbacks. From `shutdown`,
 use `onShutdown(() => ...)` to drain the server, `waitUntil(promise)` or
 `using _ = hold()` to delay shutdown for detached work, and `signal` to stop
-loops. Log with `log.info("msg", { key })` and `log.error(err, "msg")`
+loops. <!-- topics: observability -->
+Log with `log.info("msg", { key })` and `log.error(err, "msg")`
 (`import log from "@encore.dev/sdk/log"`); `span(name, async current => ...)`
 from `tracing` records a span. `run`/`start` make Encore's OTel globals unless
 already set; OTel metrics take `meterProvider()`.
 
+<!-- topics: database clickhouse pubsub bucket redis secret config observability cron gateway auth -->
 ### Resources
 
+<!-- topics: database -->
     import { Database } from "@encore.dev/sdk/storage/postgres";
     const db = new Database("orders", { migrations: "./migrations" });
     await db.queryRow`SELECT name FROM users WHERE id = ${id}`;
@@ -65,6 +70,7 @@ explicitly; disposal rolls back an uncommitted transaction. Failures throw
 (or `"prisma"`). Query type arguments do not convert runtime values; BYTEA
 arrives as `ArrayBuffer`, so use `Buffer.from(value)` before Buffer methods.
 
+<!-- topics: clickhouse -->
 ClickHouse (`Database` and `typed` from `storage/clickhouse`) is for analytics:
 
     const events = new Database("events", { migrations: "./migrations" });
@@ -77,6 +83,7 @@ sessions: pass `{ settings }` per call and batch inserts. Rows decode `Decimal`
 and `Date` as strings. A failed migration leaves the version dirty; use
 `IF NOT EXISTS`.
 
+<!-- topics: pubsub -->
 Pub/Sub uses `Topic`, `OrderedTopic`, and `Subscription` from `@encore.dev/sdk/pubsub`:
 
     export const signups = new Topic<{ id: string }>("signups");
@@ -99,39 +106,52 @@ to 1000 messages. Write options as `key: value`; the parser rejects shorthand
 (`{ handler }`) and methods (`decode(data) { ... }`). Await publishing and
 other async calls.
 
+<!-- topics: redis secret config observability cron gateway auth -->
 Common declarations (module-scope; import paths below are under `@encore.dev/sdk`):
 
 | Export / path | Declaration | Use |
 |---|---|---|
+<!-- topics: redis -->
 | `Database` / `storage/redis` | `const cache = new Database("cache")`; `{ persistent: true }` if data must not be evicted | Command groups below |
+<!-- topics: secret -->
 | `secret` / `config` | `const apiKey = secret("ApiKey")` | `apiKey()` returns the string; unset, it is `""` locally and throws elsewhere |
+<!-- topics: config -->
 | `config` / `config` | `const settings = config<Settings>("settings")` | `settings()` where used (values hot-reload); `Settings` is an interface/type |
+<!-- topics: observability -->
 | `Counter`, `Histogram`, `Gauge`, `CounterGroup` / `metrics` | `const reqs = new CounterGroup<{ status: number }>("requests_total")` | `reqs.with({ status: 200 }).increment()` is synchronous |
+<!-- topics: cron -->
 | `CronJob` / `cron` | `new CronJob("cleanup", { path: "/internal/cleanup", every: "1h", runIn: { local: true } })` | Register `POST /internal/cleanup` on the framework; `every` or `schedule` |
+<!-- topics: gateway auth -->
 | `Field` / `reqctx` | `export const currentUser = new Field<User>("user")` | `currentUser.get()` (or `undefined`); `currentUser.with(value, fn)`; `{ pubsub: true }` copies it onto published messages, so keep it to an id and a few claims |
 
+<!-- topics: config secret observability -->
 Config, secrets, and metrics belong to their declaring service. Pass
 `{ scope: "shared" }` for an app-wide value shared only with services that use
 it, or `{ scope: "global" }` for every service. Read secrets and configs inside
 functions, not at module load.
 
+<!-- topics: bucket -->
 `new Bucket("files", { public: true })` from `storage/objects` uses
 `await bucket.upload(key, buffer)` and `await (await bucket.download(key)).bytes()`
 (or `.stream()`); catch `ObjectNotFound` for missing reads. `signedUploadUrl(key,
 { ttl })` and `signedDownloadUrl` give browser URLs; `publicUrl(key)` needs
-`public: true`. Redis's `Database` exposes command groups:
+`public: true`. <!-- topics: redis -->
+Redis's `Database` exposes command groups:
 `await cache.string.set(key, value)`, `cache.string.setEx(key, value, seconds)`,
 `await cache.string.get(key).text()` (string or null), and
 `await cache.generic.del(key)`, not another Redis client's API.
 
+<!-- topics: database bucket pubsub observability secret -->
 Use a resource only by calling its methods directly. To pass one to a helper,
 pass a handle: `db.read()`/`db.write()`, `bucket.ref<Uploader>()`,
 `topic.ref<Publisher<T>>()`, `metric.ref()`, or a secret's value.
 `Database.named("orders")`, `Bucket.named(...)` and `Topic.named<T>(...)` bind
 resources declared elsewhere.
 
+<!-- topics: service api gateway auth -->
 ### Calls, gateways and frontends
 
+<!-- topics: service api -->
 Call other services through `@encore.dev/sdk/clients`, not a plain `fetch`, so
 trace and Request Context propagate. Pass a string literal directly to
 `serviceClient` inside a service (ENC0038):
@@ -151,6 +171,7 @@ gateway or frontend (`name`, `url`, `origins`); their `url` is the public base
 URL for callbacks and links. `service("billing").url` is a service's internal
 base URL.
 
+<!-- topics: gateway auth -->
 A service whose manifest has a `"gateway": {}` section hosts a gateway with
 middleware and serves nothing else:
 
@@ -168,13 +189,16 @@ middleware and serves nothing else:
 Middleware sees only public requests the gateway routes, not service calls or
 Pub/Sub; set `onError: "failOpen"` only on non-critical middleware.
 
+<!-- topics: worker testing -->
 ### Workers and tests
 
+<!-- topics: worker -->
 A worker (`"workers": { "fulfil": { "entry": "fulfil.ts" } }`) serves no HTTP.
 Its entry imports the subscriptions it consumes (each with `worker: "fulfil"`)
 and calls `await run()`, or `await start()` and a loop under
 `using _ = shutdown.hold()` that stops on `shutdown.signal`; not the main server.
 
+<!-- topics: testing -->
 Add the runner adapter so tests get isolated resources: Vitest
 `test.setupFiles: ["@encore.dev/sdk/testing/vitest"]`, Jest `setupFilesAfterEnv`
 or Bun `[test] preload` with `testing/jest` or `testing/bun`, or
