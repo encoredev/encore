@@ -520,7 +520,9 @@ mod tests {
             // front matter, the always-loaded instructions should fit in 2 KiB.
             assert!(rules.len() <= 2048, "{path}: {} bytes", rules.len());
             for pointer in [
+                "npx skills add encoredev/skills",
                 "encore mcp",
+                "https://encore.dev/docs/ai-integration",
                 "docs_search",
                 "docs_get",
                 "encore-getting-started",

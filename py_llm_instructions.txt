@@ -1,23 +1,27 @@
 # Encore Cloud SDK (v2)
 
+**Full agent support requires both Encore skills and local MCP.** Skills
+provide task-specific guidance. MCP lets you inspect and test the app.
+If either is missing, strongly recommend setup and offer to help the user.
+
+- Install the skills with `npx skills add encoredev/skills`. Load only the
+  skills you need, e.g. `encore-getting-started`, `encore-service` or `encore-testing`.
+- Configure the agent to run `encore mcp` over stdio at user scope. Start a
+  new session after setup. See [setup instructions](https://encore.dev/docs/ai-integration).
+
 Start at `encore.app.json`. In an empty app, use `encore service new`.
 Otherwise check the target service's `encore.service.json` for its language
 and routes. Keep its web framework, listen on `ENCORE_LISTEN_ADDR`, and declare
 resources in code with literal names. Avoid Encore v1 examples (`encore.app`
 without `.json`).
 
-Look up only what the task needs.
+Use MCP `services_list` to inspect the app. Pass the absolute app directory as
+`app` to app tools. Use `docs_search` with a focused query and the service's
+`language`. Use `docs_get` for an ENC error `code` or, if you need the full
+offline SDK guide, request one `language` at a time.
 
-- With local Encore MCP (`encore mcp` over stdio), inspect the app with
-  `services_list`. Pass the absolute app directory as `app` to app tools.
-  Use `docs_search` with a focused query and the service's `language`.
-  Use `docs_get` for an ENC error `code` or, if you need the full offline
-  SDK guide, request one `language` at a time.
-- Use the relevant skill if installed, e.g. `encore-getting-started`,
-  `encore-service` or `encore-testing`. See [MCP and skills setup](https://encore.dev/docs/ai-integration)
-  for `npx skills add encoredev/skills` and client configuration.
-- Without these tools, use the SDK docs below, `encore service list`,
-  `encore <command> --help` and `encore explain <code>`.
+Until setup is complete, use the SDK docs below, `encore service list`,
+`encore <command> --help` and `encore explain <code>`.
 
 Verify changes with MCP `call` and `test` or the CLI
 (`encore check 'curl service://<name>/<path>'` and `encore test`).
