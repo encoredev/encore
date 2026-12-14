@@ -326,6 +326,31 @@ fn formats_are_checked() {
 }
 
 #[test]
+fn patterns_check_each_request_and_stream_message_independently() {
+    let schema = json!({
+        "type": "object",
+        "properties": {"code": {"$ref": "#/$defs/Code"}},
+        "$defs": {"Code": {
+            "type": "string", "pattern": r"^\w{3,24}$",
+            "x-encore-any-of": [[{"pattern": "^a"}, {"pattern": "^b"}]],
+        }},
+    });
+    let requests = decoder(json!({"methods": ["POST"], "schema": schema}));
+    let messages = MessageDecoder::new(schema).unwrap();
+    for (body, valid) in [
+        (r#"{"code":"abc"}"#, true),
+        (r#"{"code":"a!"}"#, false),
+        (r#"{"code":"xyz"}"#, false),
+        (r#"{"code":"bêta"}"#, true),
+    ] {
+        let request = Req::new("POST").body(body).decode(&requests);
+        let message = messages.decode(body.as_bytes());
+        assert_eq!(request.is_ok(), valid, "{body}");
+        assert_eq!(message.is_ok(), valid, "{body}");
+    }
+}
+
+#[test]
 fn alternative_rules_take_any_one() {
     // `string & (IsEmail | IsURL)`, `string & (MaxLen<3> | (MinLen<10> &
     // StartsWith<"x-">))`, `number & (Max<0> | Min<10>)`.
