@@ -146,6 +146,42 @@ async def test_stream_yields_ready_rows_before_a_later_error(db_state):
         assert [row["i"] for row in rows] == list(range(1, 1001))
 
 
+# Rows 1 to 2999 arrive in the same batches as row 3000, which fails: decoding
+# it (an infinite timestamp), or making it a Python object (an interval beyond
+# timedelta). Either way the rows before it come first.
+@pytest.mark.parametrize(
+    ("bad", "good", "error", "message"),
+    [
+        (
+            "'infinity'::timestamp",
+            "'2026-01-02'::timestamp",
+            EncoreError,
+            "parse column v",
+        ),
+        (
+            "'170000000 years'::interval",
+            "'1 day'::interval",
+            OverflowError,
+            "cast it to text",
+        ),
+    ],
+)
+async def test_a_row_that_does_not_convert_comes_after_the_rows_before_it(
+    db_state, bad, good, error, message
+):
+    db, _ = db_state
+    got = []
+    with pytest.raises(error, match=message):
+        async for row in db.query(
+            f"SELECT x, CASE WHEN x = 3000 THEN {bad} ELSE {good} END AS v"
+            " FROM generate_series(1, 5000) AS x"
+        ):
+            got.append(row["x"])
+    assert got == list(range(1, 3000))
+    # The connection is free again.
+    assert await db.query("SELECT 1 AS id").one() == {"id": 1}
+
+
 async def test_a_callers_mistake_is_not_a_database_error(db_state):
     db, _ = db_state
     with pytest.raises(EncoreError, match="parameters") as caught:
