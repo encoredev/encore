@@ -1027,9 +1027,10 @@ fn canonical(path: &Path) -> PathBuf {
 /// The app's manifest, or the default one for an app whose manifest cannot be
 /// read: that is an app with no id and no namespace of its choosing.
 fn load_manifest(app_root: &Path) -> Manifest {
-    let loaded = match app_root.join(AppManifest::RELATIVE_PATH).is_file() || !is_v1_app(app_root) {
+    let loaded = match !is_v1_app(app_root) {
         true => Manifest::load(app_root),
-        // An Encore v1 app's id is in its `encore.app`.
+        // An Encore v1 app's id is in its `encore.app`, also beside an
+        // `encore.app.json`.
         false => AppManifest::load_file(&app_root.join(AppManifest::LEGACY_RELATIVE_PATH))
             .and_then(|app| {
                 Ok(Manifest {
@@ -1560,7 +1561,7 @@ mod tests {
         let m = Machine::new().await;
         let root = m.path("src/v1both");
         write_v1_app(&root, "automativity");
-        write_manifest(&root, Some("automativity"));
+        write_manifest(&root, Some("other"));
 
         let identity = m.identify(&root);
         assert_eq!(identity.app_ref(), "automativity");

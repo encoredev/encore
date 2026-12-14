@@ -5,10 +5,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use super::record::LEAD;
+use encore_lib::manifest::AppManifest;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct V1App {
+    /// The app's id, from its `encore.app` (empty when it has none); none
+    /// when it wasn't read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub services: Vec<V1Service>,
     /// The secrets the app declares, by the service whose code declares
     /// them; those of code outside any service under `""`.
@@ -193,7 +199,14 @@ pub(crate) fn parse(json: &[u8]) -> Result<V1App, String> {
         })
         .collect();
     services.sort_by(|a, b| a.name.cmp(&b.name));
+    if services.iter().any(|s| s.name == LEAD) {
+        return Err(format!(
+            "the app has a service named {LEAD:?}, a name the migration keeps for its lead: \
+             rename the service to upgrade the app"
+        ));
+    }
     Ok(V1App {
+        id: None,
         services,
         secrets: meta.secrets(),
     })
@@ -205,7 +218,11 @@ pub(crate) async fn read(app_root: &Path, environ: &[String]) -> Result<V1App, S
     let bin = crate::v1::binary()
         .await
         .map_err(|e| format!("install Encore v1: {e:#}"))?;
-    run_meta(&bin, app_root, environ).await
+    let mut app = run_meta(&bin, app_root, environ).await?;
+    app.id = AppManifest::load_file(&app_root.join(AppManifest::LEGACY_RELATIVE_PATH))
+        .map(|m| m.app_id)
+        .ok();
+    Ok(app)
 }
 
 /// Encore v1's `debug meta` for the app in `dir`, in `environ`.
@@ -251,6 +268,7 @@ mod tests {
         let both: &[&str] = if go { &["GET", "POST"] } else { &["GET"] };
         let world: &[&str] = if go { &["GET", "POST"] } else { &["POST"] };
         V1App {
+            id: None,
             secrets: Default::default(),
             services: vec![
                 V1Service {
@@ -360,6 +378,12 @@ mod tests {
     #[test]
     fn rejects_what_is_not_metadata() {
         assert!(parse(b"not json").is_err());
+    }
+
+    #[test]
+    fn refuses_a_service_named_lead() {
+        let lead = br#"{"svcs": [{ "name": "lead", "rel_path": "lead" }], "pkgs": []}"#;
+        assert!(parse(lead).unwrap_err().contains("named \"lead\""));
     }
 
     /// Needs the network (installs Encore v1) and git: `cargo test -- --ignored`.

@@ -897,7 +897,7 @@ unknown topic (`ENC0032`, `ENC0036`) its files declare.
 
 - **Setup** (lead): parse-only. No error in a file outside every v1
   service's directory, except an unknown dependency on a service still on
-  v1.
+  v1, and `encore.app.json` keeps the id of v1's `encore.app`.
 - **Parses** (a service): parse-only, in its worktree. The service is in the
   v2 metadata with every endpoint v1 read for it (same methods and paths),
   and no error is in its own files except an unknown dependency on a service

@@ -29,14 +29,15 @@ const TESTS_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// How many of the app's last output lines a failed start is described with.
 const OUTPUT_LINES: usize = 40;
 
-/// The requests a service's smoke check starts with: a GET for each exposed
-/// endpoint that takes only GET (and HEAD) and has no path parameters. One
-/// that takes another method too is left out, as a GET to it may change data
-/// or call other systems. Status 0: what Encore v1 answers is recorded.
+/// The requests a service's smoke check starts with: a GET for each exposed,
+/// not raw endpoint that takes only GET (and HEAD) and has no path
+/// parameters. One that takes another method too is left out, as a GET to it
+/// may change data or call other systems, and a raw one, which may do
+/// anything. Status 0: what Encore v1 answers is recorded.
 pub(crate) fn smoke_candidates(svc: &V1Service) -> Vec<Smoke> {
     svc.endpoints
         .iter()
-        .filter(|e| e.access != Access::Private)
+        .filter(|e| e.access != Access::Private && !e.raw)
         .filter(|e| {
             !e.path
                 .split('/')
@@ -350,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn smoke_candidates_are_gets_of_exposed_routes_without_parameters() {
+    fn smoke_candidates_are_gets_of_exposed_routes_without_parameters_or_raw_handlers() {
         let svc = V1Service {
             name: "hello".into(),
             root: "hello".into(),
@@ -365,6 +366,10 @@ mod tests {
                 endpoint("all", &["GET"], "/files/*path", Access::Public),
                 endpoint("rest", &["GET"], "/!fallback", Access::Public),
                 endpoint("inner", &["POST"], "/hello.inner", Access::Private),
+                V1Endpoint {
+                    raw: true,
+                    ..endpoint("callback", &["GET"], "/callback", Access::Public)
+                },
             ],
             calls: vec![],
         };

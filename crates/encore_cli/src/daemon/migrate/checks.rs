@@ -28,6 +28,7 @@ use crate::daemon::jobs::TestSpec;
 use crate::daemon::pb::{self, CallRequest};
 use crate::daemon::workspace::{Registry, query};
 use encore_lib::apipb;
+use encore_lib::manifest::AppManifest;
 use encore_parser::ir::{ErrorCode, Severity};
 use encore_parser::{AppProto, FileInput, SessionOutput};
 use encore_telemetry::otlp::common::v1::KeyValue;
@@ -873,7 +874,31 @@ pub(crate) async fn setup(
             judge_setup(&diags, &roots, &still_v1)
         }
     };
+    let judged = match (judged, other_id(app_root, app)) {
+        (judged, None) => judged,
+        (Ok(()), Some(failure)) => Err(vec![failure]),
+        (Err(mut failures), Some(failure)) => {
+            failures.push(failure);
+            Err(failures)
+        }
+    };
     parse_check(id, lead, CheckWhy::Setup, judged)
+}
+
+/// A failure when the `encore.app.json` at `app_root` names another app than
+/// the v1 app's `encore.app` did. One that doesn't parse is the parse's.
+fn other_id(app_root: &Path, app: &V1App) -> Option<String> {
+    let id = app.id.as_deref()?;
+    let manifest = AppManifest::load_file(&app_root.join(AppManifest::RELATIVE_PATH)).ok()?;
+    (manifest.app_id != id).then(|| {
+        failure(
+            AppManifest::RELATIVE_PATH,
+            &format!(
+                "its id is \"{}\", but the v1 app's is \"{}\": keep the v1 app's id",
+                manifest.app_id, id
+            ),
+        )
+    })
 }
 
 /// Whether a check passes. A baseline with no smoke requests has only its
@@ -1622,6 +1647,33 @@ mod tests {
     }
 
     /// A worktree with orders ported to v2 and users still on v1, parsed.
+    #[test]
+    fn setup_fails_when_encore_app_json_names_another_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let app = |id: Option<&str>| V1App {
+            id: id.map(String::from),
+            services: vec![],
+            secrets: Default::default(),
+        };
+        let other = |found: &str, v1: &str| {
+            format!(
+                "encore.app.json: its id is \"{found}\", but the v1 app's is \"{v1}\": keep the v1 app's id"
+            )
+        };
+        assert_eq!(other_id(root, &app(Some("v1-app"))), None);
+        std::fs::write(root.join("encore.app.json"), r#"{"id": "v1-app"}"#).unwrap();
+        assert_eq!(other_id(root, &app(Some("v1-app"))), None);
+        // A record from before the id was read has nothing to compare.
+        assert_eq!(other_id(root, &app(None)), None);
+        assert_eq!(other_id(root, &app(Some(""))), Some(other("v1-app", "")));
+        std::fs::write(root.join("encore.app.json"), r#"{"id": "other"}"#).unwrap();
+        assert_eq!(
+            other_id(root, &app(Some("v1-app"))),
+            Some(other("other", "v1-app"))
+        );
+    }
+
     #[test]
     fn a_ported_service_beside_a_v1_one_parses() {
         let dir = tempfile::tempdir().unwrap();

@@ -3750,6 +3750,7 @@ mod tests {
             raw: false,
         };
         V1App {
+            id: None,
             secrets: Default::default(),
             services: vec![V1Service {
                 name: "hello".into(),
@@ -3930,6 +3931,7 @@ mod tests {
     fn v1_services(names: &[&str]) -> V1App {
         use crate::daemon::migrate::v1meta::{Access, V1Endpoint, V1Service};
         V1App {
+            id: None,
             secrets: Default::default(),
             services: names
                 .iter()
@@ -4191,13 +4193,10 @@ mod tests {
         assert_eq!(question.blocks, Blocks::Migration);
         assert_eq!(question.title, "A secret has no value");
         let body = &question.body;
-        assert!(body.contains("- `B`") && !body.contains("`A`"), "{body}");
-        assert!(
-            body.contains("`secrets.user.toml` at the app root"),
-            "{body}"
-        );
-        assert!(body.contains("[shared]\nB = \"value\"\n"), "{body}");
-        assert!(body.contains("link the app to Encore Cloud"), "{body}");
+        assert!(body.contains("- `B`") && !body.contains("`A`"));
+        assert!(body.contains("`secrets.user.toml` at the app root"));
+        assert!(body.contains("[shared]\nB = \"value\"\n"));
+        assert!(body.contains("link the app to Encore Cloud"));
         assert_eq!(option_ids(&question), ["set", "continue"]);
         assert_eq!(question.options[0].label, "I've set them");
         assert!(question.options[0].suggested);
@@ -4240,7 +4239,7 @@ mod tests {
         let offline = || Arc::new(SecretManager::offline());
         // Linked, with no Encore Cloud to fetch from and no file.
         let found = secret_values(dir.path(), offline()).await;
-        assert!(found.is_empty(), "{found:?}");
+        assert!(found.is_empty());
         let mut b = v1_with_secrets(&["A", "B"]);
         assert_eq!(missing_secrets(&b.record, &found), ["A", "B"]);
         let question = ask_secrets(&mut b, &found).unwrap();
@@ -4256,7 +4255,7 @@ mod tests {
         )
         .unwrap();
         let found = secret_values(dir.path(), offline()).await;
-        assert!(missing_secrets(&b.record, &found).is_empty(), "{found:?}");
+        assert!(missing_secrets(&b.record, &found).is_empty());
     }
 
     #[tokio::test]
@@ -5237,6 +5236,7 @@ mod tests {
     async fn fake_runner_with(app: &Path, act: Act, signed_out: bool) -> Arc<Runner> {
         let v1 = V1::Fake {
             read: Ok(V1App {
+                id: None,
                 secrets: Default::default(),
                 services: Vec::new(),
             }),

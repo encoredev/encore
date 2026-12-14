@@ -180,12 +180,13 @@ fn same_request(a: &Smoke, b: &Smoke) -> bool {
     a.method == b.method && a.path == b.path && a.status == b.status
 }
 
-/// Whether `request` is one Encore v1 answered, with the status it answered.
+/// Whether `request` is one Encore v1 answered, with the body it was sent
+/// and the status it answered.
 fn v1_expects(baseline: &V1BaselineInfo, request: &Smoke) -> bool {
     baseline
         .smoke
         .iter()
-        .any(|b| v1_answered(b.status) && same_request(b, request))
+        .any(|b| v1_answered(b.status) && same_request(b, request) && b.body == request.body)
 }
 
 /// Services that move at the same time, each in a worktree of its own.
@@ -3665,6 +3666,7 @@ mod tests {
             raw: false,
         };
         V1App {
+            id: None,
             secrets: Default::default(),
             services: vec![
                 V1Service {
@@ -3986,6 +3988,11 @@ mod tests {
             ..get("/ok", 200)
         };
         assert!(r.propose_plan(LEAD, plan(vec![post.clone()])).is_err());
+        let with_body = Smoke {
+            body: Some(serde_json::json!({"as": "admin"})),
+            ..get("/ok", 200)
+        };
+        assert!(r.propose_plan(LEAD, plan(vec![with_body])).is_err());
         // The developer's plan holds to the same.
         assert!(r.set_plan(plan(vec![post]), "andre", "dashboard").is_err());
     }
