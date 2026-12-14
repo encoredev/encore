@@ -87,13 +87,22 @@ impl ResolvedSettings {
     /// an explicit opt-out beats whatever it is listed beside, because the other
     /// reading (everything except none) is not what anyone means by it.
     pub fn bootstrap_llm_rules(&self) -> Result<Vec<LlmRules>, SettingsGetError> {
-        let values = self
+        Ok(self.bootstrap_llm_rules_preference()?.unwrap_or_default())
+    }
+
+    /// Keep a saved opt-out distinct from an absent setting when deciding
+    /// whether to ask about agent setup.
+    pub fn bootstrap_llm_rules_preference(
+        &self,
+    ) -> Result<Option<Vec<LlmRules>>, SettingsGetError> {
+        let mut values = self
             .stack
             .get::<Vec<LlmRules>>("bootstrap.llm-rules")
-            .optional()?
-            .unwrap_or_default();
-        if values.contains(&LlmRules::None) {
-            return Ok(Vec::new());
+            .optional()?;
+        if let Some(tools) = &mut values
+            && tools.contains(&LlmRules::None)
+        {
+            tools.clear();
         }
         Ok(values)
     }

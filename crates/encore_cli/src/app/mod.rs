@@ -12,6 +12,7 @@
 //! neither failing stops the command: the manifest is the deliverable, and a
 //! repository is a convenience.
 
+mod agent_setup;
 pub(crate) mod examples;
 pub mod gitignore;
 pub(crate) mod llm_rules;
@@ -53,8 +54,8 @@ pub enum AppCommands {
 
         /// Agent instruction files to write: `agentsmd`, `cursor`, `claudecode`, `vscode`, `zed`, or `none` (repeatable)
         ///
-        /// Defaults to the `bootstrap.llm-rules` setting, or `none` if unset. Existing
-        /// files are never overwritten.
+        /// Uses `bootstrap.llm-rules` or asks on a terminal. Existing files are
+        /// preserved. Pass `none` to skip agent instructions, skills and MCP setup.
         #[arg(long, value_name = "TOOL")]
         llm_rules: Vec<String>,
 
@@ -88,8 +89,8 @@ pub enum AppCommands {
 
         /// Agent instruction files to write: `agentsmd`, `cursor`, `claudecode`, `vscode`, `zed`, or `none` (repeatable)
         ///
-        /// Defaults to the `bootstrap.llm-rules` setting, or `none` if unset. Existing
-        /// files are never overwritten.
+        /// Uses `bootstrap.llm-rules` or asks on a terminal. Existing files are
+        /// preserved. Pass `none` to skip agent instructions, skills and MCP setup.
         #[arg(long, value_name = "TOOL")]
         llm_rules: Vec<String>,
 
@@ -112,8 +113,8 @@ static LLM_RULES_HINT: std::sync::LazyLock<String> =
 enum InitTarget {
     /// A directory with no `encore.app.json` above or at it. The manifest goes here.
     Fresh(PathBuf),
-    /// Already an Encore app. Re-running is a no-op that says so, not a failure:
-    /// an agent that cannot tell "already done" from "broken" retries forever.
+    /// Already an Encore app. Plain init leaves the project alone and can
+    /// offer to finish setting up the user's coding agent.
     Initialised(PathBuf),
 }
 
@@ -443,18 +444,24 @@ fn execute_noting(
         } => {
             created.source = Some("init");
             created.attach = attach.is_some();
-            let (path, mut outcome) = match resolve_init(cwd, dir.as_deref())? {
+            let (path, mut outcome, tools) = match resolve_init(cwd, dir.as_deref())? {
                 InitTarget::Initialised(path) => {
                     created.already_an_app = true;
                     let mut outcome =
                         Outcome::new(format!("{} is already an Encore app", path.display()));
-                    // A plain init stays a no-op; explicit rules work for existing apps.
-                    if !llm_rules.is_empty() {
+                    // Plain init never writes rules in an existing app. It can
+                    // still offer user-level setup without changing the app.
+                    let tools = if llm_rules.is_empty() {
+                        settings
+                            .bootstrap_llm_rules_preference()
+                            .unwrap_or_default()
+                    } else {
                         let (tools, _) = resolve_llm_rules(&llm_rules, settings, ask)?;
                         created.note_llm_rules(&tools);
                         add_llm_rules(&path, &tools, &mut outcome);
-                    }
-                    (path, outcome)
+                        Some(tools)
+                    };
+                    (path, outcome, tools)
                 }
                 InitTarget::Fresh(path) => {
                     // Before `init` makes it a repository, and adds files.
@@ -465,12 +472,13 @@ fn execute_noting(
                     created.note_llm_rules(&tools);
                     let mut outcome = init(&path, &tools)?;
                     remember_llm_rules(remember, &tools, &mut outcome);
-                    (path, outcome)
+                    (path, outcome, Some(tools))
                 }
             };
             if let Some(id) = attach {
                 attach_after_init(&path, dir.as_deref(), &id, &mut outcome)?;
             }
+            offer_agent_setup(ask, &path, tools.as_deref(), &llm_rules);
             Ok(outcome)
         }
         AppCommands::New {
@@ -505,8 +513,17 @@ fn execute_noting(
 
             let mut outcome = new(&target, &name, &tools, attach.as_deref(), template.as_ref())?;
             remember_llm_rules(remember, &tools, &mut outcome);
+            offer_agent_setup(ask, &target, Some(&tools), &llm_rules);
             Ok(outcome)
         }
+    }
+}
+
+/// A flag can select files without enrolling the user in another prompt.
+/// An empty choice (including a saved `none`) skips agent setup altogether.
+fn offer_agent_setup(ask: &dyn Ask, root: &Path, tools: Option<&[LlmRules]>, flags: &[String]) {
+    if ask.interactive() && tools != Some(&[]) {
+        ask.agent_setup(root, tools.unwrap_or_default(), flags.is_empty());
     }
 }
 
@@ -665,8 +682,7 @@ fn resolve_llm_rules(
         return Ok((tools, false));
     }
 
-    let saved = settings.bootstrap_llm_rules()?;
-    if !saved.is_empty() {
+    if let Some(saved) = settings.bootstrap_llm_rules_preference()? {
         return Ok((saved, false));
     }
 
@@ -2215,6 +2231,62 @@ mod tests {
         assert_eq!(tools, vec![LlmRules::Cursor]);
         assert!(remember);
         assert!(ask.asked("remember_llm_rules"));
+    }
+
+    #[test]
+    fn agent_setup_follows_successful_creation_and_can_be_revisited() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ask = Scripted {
+            llm_rules: Some(vec![LlmRules::AgentsMd]),
+            ..interactive()
+        };
+        new_with(tmp.path(), None, &ask, &Fake::default()).unwrap();
+        assert!(ask.asked("agent_setup"));
+        let root = tmp.path().join("shop");
+        let init = |ask: &Scripted, flags: &[&str], settings: &ResolvedSettings| {
+            execute_with(
+                &root,
+                AppCommands::Init {
+                    dir: None,
+                    llm_rules: flags.iter().map(|s| s.to_string()).collect(),
+                    attach: None,
+                },
+                ask,
+                settings,
+                &Fake::default(),
+            )
+            .unwrap();
+        };
+        let ask = interactive();
+        init(&ask, &[], &no_settings());
+        assert_eq!(*ask.asked.borrow(), ["agent_setup"]);
+        let ask = interactive();
+        init(&ask, &["agentsmd"], &no_settings());
+        assert_eq!(*ask.asked.borrow(), ["agent_hint"]);
+        let ask = interactive();
+        init(&ask, &["none"], &no_settings());
+        init(&ask, &[], &settings_saving("\"none\""));
+        assert!(ask.asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn saved_opt_out_skips_both_pickers_when_adopting_a_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ask = interactive();
+        execute_with(
+            tmp.path(),
+            AppCommands::Init {
+                dir: None,
+                llm_rules: vec![],
+                attach: None,
+            },
+            &ask,
+            &settings_saving("\"none\""),
+            &Fake::default(),
+        )
+        .unwrap();
+        assert!(ask.asked.borrow().is_empty());
+        assert!(tmp.path().join("encore.app.json").is_file());
     }
 
     #[test]

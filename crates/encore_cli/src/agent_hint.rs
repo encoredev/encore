@@ -12,7 +12,7 @@ pub(crate) const DAEMON_JOB: &str = "ENCORE_INTERNAL_DAEMON_JOB";
 
 /// A coding agent whose shell we may be running in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Agent {
+pub(crate) enum Agent {
     ClaudeCode,
     Codex,
 }
@@ -35,7 +35,7 @@ impl Agent {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Agent::ClaudeCode => "Claude Code",
             Agent::Codex => "Codex",
@@ -43,12 +43,22 @@ impl Agent {
     }
 
     /// The command that adds the server to the agent, for every project.
-    fn setup_command(self) -> &'static str {
+    pub(crate) fn setup_command(self) -> &'static [&'static str] {
         match self {
-            Agent::ClaudeCode => {
-                "claude mcp add --transport stdio --scope user encore -- encore mcp"
-            }
-            Agent::Codex => "codex mcp add encore -- encore mcp",
+            Agent::ClaudeCode => &[
+                "claude",
+                "mcp",
+                "add",
+                "--transport",
+                "stdio",
+                "--scope",
+                "user",
+                "encore",
+                "--",
+                "encore",
+                "mcp",
+            ],
+            Agent::Codex => &["codex", "mcp", "add", "encore", "--", "encore", "mcp"],
         }
     }
 }
@@ -63,7 +73,7 @@ pub fn print(command: &str) {
 
 fn hint(agent: Agent, command: &str) -> String {
     let name = agent.name();
-    let setup = agent.setup_command();
+    let setup = agent.setup_command().join(" ");
     format!(
         "\
 hint: you are running `encore {command}` from {name}. Encore includes an MCP

@@ -67,6 +67,7 @@ pub fn run(cmd: Commands) -> anyhow::Result<()> {
             .push_str(&format!("\n  {verb}: {}", entry.path()));
     }
     super::remember_llm_rules(remember, &tools, &mut outcome);
+    super::offer_agent_setup(ask.as_ref(), &root, Some(&tools), &llm_rules);
     println!("{}", outcome.report);
     for warning in outcome.warnings {
         eprintln!("warning: {warning}");

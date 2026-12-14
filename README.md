@@ -131,7 +131,9 @@ See the [Development Workflow](https://encore.dev/docs/platform/workflow) docs f
 
 ### Works With Any Coding Agent
 
-Encore integrates with any AI coding agent through skills, language-aware instruction files, and MCP servers:
+We strongly recommend both Encore skills for SDK guidance and local MCP so your agent can inspect the app and run tests. Select your agent in `encore app new` or `encore app init` to see setup options. For an existing Encore app, rerun `encore app init`. The CLI only runs the user-level setup commands you select.
+
+You can also configure each integration manually.
 
 - **Agent skills:** Install [Encore's skills](https://github.com/encoredev/skills) for your agent:
 

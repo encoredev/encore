@@ -16,6 +16,8 @@
 //! happens to the answer — is testable without a terminal. [`Silent`] is what a
 //! pipe gets, and the tests use a scripted double.
 
+use std::path::Path;
+
 use encore_lib::settings::LlmRules;
 use encore_platform::app_templates::AppTemplate;
 
@@ -49,6 +51,9 @@ pub trait Ask {
     /// Whether to save `tools` as `bootstrap.llm-rules`, so the question is
     /// asked once rather than for every app.
     fn remember_llm_rules(&self, tools: &[LlmRules]) -> bool;
+
+    /// Offer optional user-level integrations after the app is ready.
+    fn agent_setup(&self, root: &Path, tools: &[LlmRules], prompt: bool);
 }
 
 /// Answers nothing. What a pipe, a CI job, and an agent get.
@@ -73,6 +78,7 @@ impl Ask for Silent {
     fn remember_llm_rules(&self, _tools: &[LlmRules]) -> bool {
         false
     }
+    fn agent_setup(&self, _root: &Path, _tools: &[LlmRules], _prompt: bool) {}
 }
 
 /// Asks on the terminal.
@@ -140,10 +146,19 @@ impl Ask for Terminal {
             .copied()
             .filter(|t| *t != LlmRules::None)
             .collect();
-        let labels: Vec<&str> = choices.iter().map(|t| t.display_name()).collect();
+        let labels: Vec<&str> = choices
+            .iter()
+            .map(|t| match t {
+                LlmRules::AgentsMd => "AGENTS.md (Codex and other agents)",
+                _ => t.display_name(),
+            })
+            .collect();
 
+        eprintln!(
+            "Select your agent for project instructions and recommended Encore skills and local MCP setup."
+        );
         match dialoguer::MultiSelect::with_theme(&theme())
-            .with_prompt("Agent instruction files (space to select, enter for none)")
+            .with_prompt("Agent instruction files (space to select, enter to skip)")
             .items(&labels)
             .interact_opt()
         {
@@ -158,6 +173,10 @@ impl Ask for Terminal {
             Ok(None) => None,
             Err(err) => unanswered("llm_rules", err),
         }
+    }
+
+    fn agent_setup(&self, root: &Path, tools: &[LlmRules], prompt: bool) {
+        super::agent_setup::offer(root, tools, prompt);
     }
 
     fn remember_llm_rules(&self, tools: &[LlmRules]) -> bool {
@@ -256,6 +275,12 @@ pub(super) mod test_double {
         fn llm_rules(&self) -> Option<Vec<LlmRules>> {
             self.asked.borrow_mut().push("llm_rules");
             self.llm_rules.clone()
+        }
+        fn agent_setup(&self, root: &Path, _tools: &[LlmRules], prompt: bool) {
+            assert!(root.join("encore.app.json").is_file());
+            self.asked
+                .borrow_mut()
+                .push(if prompt { "agent_setup" } else { "agent_hint" });
         }
         fn remember_llm_rules(&self, _tools: &[LlmRules]) -> bool {
             self.asked.borrow_mut().push("remember_llm_rules");
