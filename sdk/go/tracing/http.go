@@ -89,6 +89,13 @@ func serve(w http.ResponseWriter, r *http.Request, req *serverspan.Request, next
 	// A net/http.ServeMux sets the pattern it matched on the request it is
 	// given: this one.
 	r = r.WithContext(ctx)
+	if !raw.IsRecording() {
+		// Keep the span context and writer semantics, but skip redacting
+		// request data for a span the runtime will discard.
+		defer span.End()
+		next.ServeHTTP(writer, r)
+		return
+	}
 	defer func() {
 		p := recover()
 		route := req.Route()

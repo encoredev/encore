@@ -263,73 +263,50 @@ func (s *Server) applyRuntimeRoutes(rtRoutes []route) []*route {
 		ep.info.Sensitive = ep.info.Sensitive || r.Sensitive
 	}
 
-	// Pass 1: match endpoints with an unambiguous (handler, path, methods) match.
-	// In whole-app processes (encore exec, unscoped encore test), rtRoutes contains
-	// routes from multiple services; handler identity distinguishes same-path routes
-	// across services and identifies which service(s) this Server actually serves.
+	// Index framework routes by canonical mux path once. Keep every candidate
+	// in runtime order: several services or methods may share the same path.
+	byPath := make(map[string][]int, len(rtRoutes))
+	allServices := map[string]bool{}
+	for i := range rtRoutes {
+		r := &rtRoutes[i]
+		if r.Handler != "" {
+			path := muxPath(r.Path)
+			byPath[path] = append(byPath[path], i)
+			allServices[r.Service] = true
+		}
+	}
+	candidates := make([][]int, len(s.endpoints))
 	for j, ep := range s.endpoints {
-		if ep.handlerID == "" {
-			continue
-		}
-		matchIdx := -1
-		ambiguous := false
-		for i := range rtRoutes {
-			r := &rtRoutes[i]
-			if matched[i] || r.Handler == "" || r.Handler != ep.handlerID || !routeMatches(r, ep) {
-				continue
-			}
-			if matchIdx >= 0 {
-				ambiguous = true
-				break
-			}
-			matchIdx = i
-		}
-		if matchIdx >= 0 && !ambiguous {
-			r := &rtRoutes[matchIdx]
-			matched[matchIdx] = true
-			epMatched[j] = true
-			servedServices[r.Service] = true
-			overlay(ep, r)
-		}
+		candidates[j] = byPath[muxPath(ep.info.Path)]
 	}
 
-	// Count distinct framework services present in rtRoutes. When a process serves
-	// a single service (encore run, encore build, service-scoped encore test),
-	// all routes belong to that service even if an endpoint used a closure or a
-	// `go test` package-main symbol name differs from "main.<...>".
-	var allServices []string
-	for _, r := range rtRoutes {
-		if r.Handler != "" && !slices.Contains(allServices, r.Service) {
-			allServices = append(allServices, r.Service)
-		}
-	}
-	if len(servedServices) == 0 && len(allServices) == 1 {
-		servedServices[allServices[0]] = true
-	}
-
-	// Pass 2: if no service has been identified yet (for example, all handlers
-	// are closures or `go test` on `package main` uses full import paths instead
-	// of "main"), match endpoints whose (path, methods) is unique across all
-	// runtime routes. Ambiguous same-path routes across services are skipped.
-	if len(servedServices) == 0 {
+	// Each pass takes only unique matches among the remaining routes.
+	// A nil service filter searches the whole app throughout that pass.
+	const byHandler, byRoute = true, false
+	match := func(requireHandler bool, services map[string]bool) {
 		for j, ep := range s.endpoints {
-			if epMatched[j] {
+			if epMatched[j] || (requireHandler && ep.handlerID == "") {
 				continue
 			}
 			matchIdx := -1
-			ambiguous := false
-			for i := range rtRoutes {
+			for _, i := range candidates[j] {
 				r := &rtRoutes[i]
-				if matched[i] || r.Handler == "" || !routeMatches(r, ep) {
+				if matched[i] || (services != nil && !services[r.Service]) {
+					continue
+				}
+				if requireHandler && r.Handler != ep.handlerID {
+					continue
+				}
+				if !sameMethodSet(r.Methods, ep.info.Methods) {
 					continue
 				}
 				if matchIdx >= 0 {
-					ambiguous = true
+					matchIdx = -1 // ambiguous
 					break
 				}
 				matchIdx = i
 			}
-			if matchIdx >= 0 && !ambiguous {
+			if matchIdx >= 0 {
 				r := &rtRoutes[matchIdx]
 				matched[matchIdx] = true
 				epMatched[j] = true
@@ -339,68 +316,22 @@ func (s *Server) applyRuntimeRoutes(rtRoutes []route) []*route {
 		}
 	}
 
-	// Pass 3: resolve remaining handler-matched endpoints restricted to servedServices
-	// (e.g. two `package main` services sharing `main.Service.Health`, once another
-	// route on this server established which service it belongs to).
-	if len(servedServices) > 0 {
-		for j, ep := range s.endpoints {
-			if epMatched[j] || ep.handlerID == "" {
-				continue
-			}
-			matchIdx := -1
-			ambiguous := false
-			for i := range rtRoutes {
-				r := &rtRoutes[i]
-				if matched[i] || r.Handler == "" || !servedServices[r.Service] {
-					continue
-				}
-				if r.Handler != ep.handlerID || !routeMatches(r, ep) {
-					continue
-				}
-				if matchIdx >= 0 {
-					ambiguous = true
-					break
-				}
-				matchIdx = i
-			}
-			if matchIdx >= 0 && !ambiguous {
-				r := &rtRoutes[matchIdx]
-				matched[matchIdx] = true
-				epMatched[j] = true
-				overlay(ep, r)
-			}
+	// Identify the services this server serves by handler. For closures or
+	// package-main symbols that differ under go test, use the only service
+	// or routes unique across the whole app.
+	match(byHandler, nil)
+	if len(servedServices) == 0 {
+		if len(allServices) == 1 {
+			servedServices = allServices
+		} else {
+			match(byRoute, nil)
 		}
 	}
-
-	// Pass 4: route-only fallback within servedServices (handles closures,
-	// wrappers, and `go test` on `package main` where runtime.FuncForPC uses
-	// the full import path instead of "main"). Never crosses into another
-	// service when rtRoutes spans multiple services.
+	// Retry ambiguous handlers (e.g. main.Service.Health) and finally
+	// fall back to path and methods within the identified services only.
 	if len(servedServices) > 0 {
-		for j, ep := range s.endpoints {
-			if epMatched[j] {
-				continue
-			}
-			matchIdx := -1
-			ambiguous := false
-			for i := range rtRoutes {
-				r := &rtRoutes[i]
-				if matched[i] || r.Handler == "" || !servedServices[r.Service] || !routeMatches(r, ep) {
-					continue
-				}
-				if matchIdx >= 0 {
-					ambiguous = true
-					break
-				}
-				matchIdx = i
-			}
-			if matchIdx >= 0 && !ambiguous {
-				r := &rtRoutes[matchIdx]
-				matched[matchIdx] = true
-				epMatched[j] = true
-				overlay(ep, r)
-			}
-		}
+		match(byHandler, servedServices)
+		match(byRoute, servedServices)
 	}
 
 	var unbound []*route
@@ -530,7 +461,6 @@ func (s *Server) serve(next http.Handler) http.Handler {
 				}
 			}
 			span = trace.SpanFromContext(ctx)
-			span.SetAttributes(requestAttrs(r, info)...)
 		} else {
 			ctx = propagator.Extract(ctx, propagation.HeaderCarrier(r.Header))
 			if tracer != nil {
@@ -538,9 +468,14 @@ func (s *Server) serve(next http.Handler) http.Handler {
 				if info != nil {
 					name += " " + info.Path
 				}
-				ctx, span = tracer.Start(ctx, name, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(requestAttrs(r, info)...))
+				ctx, span = tracer.Start(ctx, name, trace.WithSpanKind(trace.SpanKindServer))
 				owned = true
 			}
+		}
+		// Redacting the URL and User-Agent crosses into the runtime. Only
+		// build these attributes once the span's sampling decision is known.
+		if span.IsRecording() {
+			span.SetAttributes(requestAttrs(r, info)...)
 		}
 		st := &state{}
 		ctx = context.WithValue(ctx, stateKey{}, st)

@@ -600,3 +600,29 @@ func TestWholeAppExecDisambiguatesSamePathRoutesByHandler(t *testing.T) {
 		t.Errorf("ambiguous route emitted unexpected unbound warnings: %q", *warnings)
 	}
 }
+
+func TestRuntimeRouteFallbackUsesCanonicalPathAndServedServices(t *testing.T) {
+	// Both services use the same handler name. The other endpoints
+	// identify service a by path and methods alone.
+	routes := []route{
+		{Service: "a", Handler: "main.Get", Path: "/users/{id}", Methods: []string{"GET"}},
+		{Service: "b", Handler: "main.Get", Path: "/users/{id}", Methods: []string{"GET"}},
+		{Service: "a", Handler: "main.Update", Path: "/users/{id}", Methods: []string{"PUT", "PATCH"}},
+		{Service: "a", Handler: "main.List", Path: "/all", Methods: allStandardMethods},
+		{Service: "b", Handler: "main.List", Path: "/other", Methods: []string{"GET"}},
+	}
+	s := &Server{endpoints: []*endpoint{
+		{handlerID: "main.Get", info: EndpointInfo{Path: "/users/:id", Methods: []string{"GET"}}},
+		{info: EndpointInfo{Path: "/users/:id", Methods: []string{"PATCH", "PUT"}}},
+		{info: EndpointInfo{Path: "/all"}},
+	}}
+	unbound := s.applyRuntimeRoutes(routes)
+	if len(unbound) != 0 {
+		t.Errorf("unexpected unbound routes: %v", unbound)
+	}
+	for _, ep := range s.endpoints {
+		if ep.info.Service != "a" {
+			t.Errorf("expected service a for %+v", ep.info)
+		}
+	}
+}
