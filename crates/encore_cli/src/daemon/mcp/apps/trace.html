@@ -67,7 +67,19 @@
   .detail dt { color: var(--text-subdued); font-size: var(--text-xs); }
   .detail dd { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono); font-size: var(--text-xs); max-height: 220px; overflow: auto; }
 
-  td.root { white-space: normal; word-break: break-word; }
+  td.root { white-space: normal; word-break: break-word; min-width: 140px; }
+  #traces td:nth-child(2) { white-space: normal; }
+  /* On a phone: no span count or start time (the list is newest first), a
+     narrower waterfall name column, and the time axis's ends only, which is
+     all its lane has room for. */
+  @media (max-width: 520px) {
+    #traces tr > :nth-child(4), #traces tr > :nth-child(5) { display: none; }
+    #traces th, #traces td { padding-left: 8px; padding-right: 8px; }
+    #traces td.root { min-width: 120px; }
+    .row { grid-template-columns: minmax(110px, 38%) 1fr 64px; }
+    .row .took { white-space: nowrap; }
+    .axis .lane span:not(:first-child):not(:last-child) { display: none; }
+  }
   .row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 </style>
 </head>

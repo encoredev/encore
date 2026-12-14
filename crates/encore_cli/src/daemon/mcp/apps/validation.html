@@ -32,6 +32,13 @@
   .test .rec { font-size: var(--text-xs); white-space: nowrap; color: var(--text-subdued); }
   .test .why { grid-column: 2 / -1; color: color-mix(in srgb, var(--negative) 85%, var(--text-default)); font-size: var(--text-xs); white-space: pre-wrap; }
   .test .num { color: var(--text-subdued); }
+  .test .why { overflow-wrap: anywhere; }
+  /* On a phone the recording goes under the test's name, which wraps. */
+  @media (max-width: 520px) {
+    .test { grid-template-columns: 8px minmax(0, 1fr) auto; row-gap: 2px; }
+    .test .name { white-space: normal; overflow-wrap: anywhere; }
+    .test .rec { grid-row: 2; grid-column: 2 / -1; }
+  }
 
   #player { margin-top: 10px; }
   #player iframe {

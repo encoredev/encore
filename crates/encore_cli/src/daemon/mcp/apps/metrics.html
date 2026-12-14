@@ -11,6 +11,18 @@
   /* Six columns in a narrow frame: tighter cells, and the services wrap. */
   #metrics th, #metrics td, #exemplar th, #exemplar td { padding-left: 8px; padding-right: 8px; }
   td.name, td.services { white-space: normal; overflow-wrap: anywhere; }
+  /* Wrapped, not squeezed to a letter a line by the columns that can't. */
+  #metrics td.name { min-width: 160px; }
+  #metrics td.services { min-width: 90px; }
+  /* A phone keeps the name (with its kind after it), the window and the
+     trend; an opened metric's series show the services and attributes. */
+  #metrics .kind { display: none; }
+  @media (max-width: 520px) {
+    #metrics tr > :nth-child(2), #metrics tr > :nth-child(3), #metrics tr > :nth-child(4), #metrics .attrs { display: none; }
+    #metrics td.name { min-width: 0; }
+    #metrics td.num { white-space: normal; }
+    #metrics .kind { display: inline; }
+  }
   td.name .muted { font-size: var(--text-xs); }
   .attrs { font-family: var(--font-mono); font-size: var(--text-xs); }
 
@@ -141,11 +153,17 @@
     return `<svg width="80" height="18" viewBox="0 0 80 18"><path class="line" d="${line(points)}"/></svg>`;
   }
 
+  // How wide a chart is drawn: as wide as the frame, so that its labels are
+  // drawn at their own size rather than scaled down with it on a phone.
+  function chartWidth() {
+    return Math.max(200, document.querySelector("main").clientWidth - 2 * 14 - 2 * 13);
+  }
+
   // A series' trend as a line chart: time from `start` in steps of
   // `stepMs` across, its value in `yUnit` up.
   function chart(trend, start, stepMs, yUnit) {
     if (!trend.some((v) => v !== null)) return '<p class="muted">No points in the window.</p>';
-    const [w, h, left, bottom] = [560, 110, 46, 16];
+    const [w, h, left, bottom] = [chartWidth(), 110, 46, 16];
     const base = h - bottom;
     const { points, lo, hi } = scaled(trend, w - left, base);
     const at = points.map((p) => p && [p[0] + left, p[1]]);
@@ -155,7 +173,7 @@
       ? `<circle class="dot" r="2" cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}"><title>${esc(time(t0 + i * stepMs))} · ${esc(num(trend[i]))} ${esc(yUnit)}</title></circle>`
       : "").join("");
     return `
-      <svg width="100%" viewBox="0 0 ${w} ${h}">
+      <svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
         <line class="grid" x1="${left}" y1="0" x2="${w}" y2="0"/>
         <line class="grid" x1="${left}" y1="${base}" x2="${w}" y2="${base}"/>
         <text x="${left - 4}" y="8" text-anchor="end">${esc(num(hi))}</text>
@@ -204,7 +222,7 @@
     }
     const rows = data.metrics.map((m, i) => `
       <tr data-i="${i}" tabindex="0" title="${esc(m.description || "")}">
-        <td class="name">${esc(m.name).replace(/\./g, ".<wbr>")}${m.built_in ? ' <span class="muted">built-in</span>' : ""}${attributes(m.attributes)}</td>
+        <td class="name">${esc(m.name).replace(/\./g, ".<wbr>")}${m.built_in ? ' <span class="muted">built-in</span>' : ""}<span class="kind muted"> · ${esc(m.kind)}</span>${attributes(m.attributes)}</td>
         <td class="muted services">${esc((m.services || []).join(", "))}</td>
         <td class="muted">${esc(m.kind)}</td>
         <td class="muted">${esc(unit(m.unit))}</td>
@@ -242,6 +260,7 @@
   }
 
   function renderMetric(data) {
+    shownMetric = data;
     $("title").textContent = picked || args.name || "Metric";
     $("total").textContent = `${data.series.length} series · since ${time(Date.parse(data.start))}`;
     $("back").classList.toggle("hidden", !list);
@@ -331,6 +350,24 @@
     say(args.name ? `Loading ${args.name}…` : "Loading the metrics…");
   });
   app.on("ui/notifications/tool-result", render);
+
+  // The charts drawn again when the frame's width changes (the host changes
+  // its height to fit them, which is no reason to).
+  let shownMetric = null;
+  let resized = null;
+  let drawnWidth = window.innerWidth;
+  window.addEventListener("resize", () => {
+    clearTimeout(resized);
+    resized = setTimeout(() => {
+      if (window.innerWidth === drawnWidth) return;
+      drawnWidth = window.innerWidth;
+      if (!shownMetric || $("metric").classList.contains("hidden")) return;
+      // Drawing the series again hides an exemplar's trace opened under them.
+      const exemplar = !$("exemplar").classList.contains("hidden");
+      renderMetric(shownMetric);
+      if (exemplar) $("exemplar").classList.remove("hidden");
+    }, 150);
+  });
   app.on("ui/notifications/tool-cancelled", ({ reason }) => say(`Cancelled${reason ? `: ${reason}` : "."}`));
 
   app.start("encore-metrics").then(() => {
