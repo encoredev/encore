@@ -675,7 +675,8 @@ fn v2_routes(meta: &AppProto, service: &str) -> Vec<(Vec<String>, String)> {
 }
 
 /// The routes of `service` a gateway exposes: the gateway, the methods and
-/// the route key, a fallback keyed as a wildcard.
+/// the key of the path on the service it sends them to, a fallback keyed as
+/// a wildcard.
 fn exposed_routes(meta: &AppProto, service: &str) -> Vec<(String, Vec<String>, String)> {
     let Some(resources) = meta.data.resources.as_ref() else {
         return Vec::new();
@@ -689,11 +690,12 @@ fn exposed_routes(meta: &AppProto, service: &str) -> Vec<(String, Vec<String>, S
                 .iter()
                 .filter(|r| r.service == service)
                 .map(|r| {
-                    (
-                        name.clone(),
-                        r.methods.clone(),
-                        exposure_key(&route_key(&r.path)),
-                    )
+                    let on_service = match r.service_path.is_empty() {
+                        true => &r.path,
+                        false => &r.service_path,
+                    };
+                    let key = exposure_key(&route_key(on_service));
+                    (name.clone(), r.methods.clone(), key)
                 })
         })
         .collect()
@@ -1418,12 +1420,18 @@ mod tests {
         let resources = meta.data.resources.as_mut().unwrap();
         let api = resources.gateways.get_mut("api").unwrap();
         api.routes.push(route("/orders", "POST"));
-        assert_eq!(
-            judge(&meta),
-            Err(vec![
-                "/orders is private on v1, but gateway api exposes it".to_string()
-            ])
-        );
+        let exposed = Err(vec![
+            "/orders is private on v1, but gateway api exposes it".to_string(),
+        ]);
+        assert_eq!(judge(&meta), exposed);
+        // Also at another public path that the gateway rewrites to it.
+        let resources = meta.data.resources.as_mut().unwrap();
+        let api = resources.gateways.get_mut("api").unwrap();
+        api.routes[1] = encore_lib::metapb::GatewayRoute {
+            service_path: "/orders".into(),
+            ..route("/public", "POST")
+        };
+        assert_eq!(judge(&meta), exposed);
     }
 
     #[test]
