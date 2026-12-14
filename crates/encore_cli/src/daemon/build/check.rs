@@ -27,6 +27,7 @@ use crate::daemon::config;
 use crate::daemon::js_install;
 use crate::daemon::parser;
 use crate::daemon::python::PythonTool;
+use crate::secret::{Declared, Key, Requirement};
 
 /// CLI arguments for `encore build check`.
 #[derive(Debug, Clone, Default, Args)]
@@ -332,8 +333,7 @@ pub struct ParsedSummary {
     /// Whether the parse had zero errors (secrets list is complete).
     pub parse_complete: bool,
     /// Secrets declared in code or referenced by `.env` / app configs.
-    /// Each entry is `(service, name)` (`service = None` for app-wide).
-    pub required_secrets: BTreeSet<(Option<String>, String)>,
+    pub(crate) required_secrets: BTreeMap<Key, Requirement>,
 }
 
 /// Output of [`evaluate`].
@@ -861,53 +861,41 @@ pub fn evaluate(params: &CheckParams) -> CheckOutcome {
 fn collect_required_secrets(
     meta: &metapb::Data,
     decls: &[encore_parser::secrets::SecretDecl],
-) -> BTreeSet<(Option<String>, String)> {
-    let mut required = BTreeSet::new();
-    let mut service_own: HashSet<(String, String)> = HashSet::new();
-
+) -> BTreeMap<Key, Requirement> {
+    let mut required = BTreeMap::new();
     for decl in decls {
-        let svc = match decl.scope {
-            SecretScope::Service => decl.service.clone(),
-            SecretScope::Shared | SecretScope::Global => None,
-        };
-        if let Some(s) = &svc {
-            service_own.insert((s.clone(), decl.name.clone()));
-        }
-        required.insert((svc, decl.name.clone()));
+        required
+            .entry(Declared::key_of(decl))
+            .or_insert_with(|| Requirement::Optional(Vec::new()))
+            .add(decl.optional, decl.required_in.as_deref());
     }
 
     if let Some(resources) = &meta.resources {
-        for secret in resources.secrets.values() {
-            let svc = match &secret.scope {
-                Some(metapb::secret::Scope::Local(local)) => {
-                    service_own.insert((local.service.clone(), secret.name.clone()));
-                    Some(local.service.clone())
-                }
-                _ => None,
-            };
-            required.insert((svc, secret.name.clone()));
+        // Metadata also includes the declarations above, once per key.
+        for (key, secret) in &resources.secrets {
+            required.entry(Key::of_cloud(key)).or_insert_with(|| {
+                let mut requirement = Requirement::Optional(Vec::new());
+                requirement.add(
+                    secret.optional,
+                    secret.required_in.as_ref().map(|set| set.source.as_str()),
+                );
+                requirement
+            });
         }
 
-        // App-root `.env` `${secret:<name>}` references are app-wide unless a
-        // service declares its own secret of that name.
-        for var in &resources.dotenv {
-            let value = encore_lib::dotenv::Value::of_meta(var);
-            for name in value.secrets() {
-                required.insert((None, name.to_string()));
-            }
-        }
-
-        // Per-service `.env` `${secret:<name>}` references resolve to the
-        // service's own secret when declared, else app-wide.
-        for (svc_name, svc) in &resources.services {
-            if let Some(def) = &svc.def {
-                for var in &def.dotenv {
-                    let value = encore_lib::dotenv::Value::of_meta(var);
-                    for name in value.secrets() {
-                        let own = service_own.contains(&(svc_name.clone(), name.to_string()));
-                        required.insert((own.then(|| svc_name.clone()), name.to_string()));
-                    }
+        // A template needs a value even for an optional secret. Resolve root
+        // variables after service overrides, in the scope of each reader.
+        for service in resources.services.keys() {
+            let vars = crate::daemon::meta_dotenv(Some(meta), Some(service));
+            for name in vars.values().flat_map(|value| value.secrets()) {
+                let mut key = Key {
+                    service: Some(service.clone()),
+                    name: name.to_string(),
+                };
+                if !required.contains_key(&key) {
+                    key.service = None;
                 }
+                required.insert(key, Requirement::Always);
             }
         }
     }

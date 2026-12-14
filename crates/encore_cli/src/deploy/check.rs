@@ -635,12 +635,15 @@ fn check_secrets_coverage(
 
     let by_key: HashMap<&str, &SecretKey> = cloud.iter().map(|s| (s.key.as_str(), s)).collect();
 
-    for (service, name) in &parsed.required_secrets {
-        let key = cloud_secrets::key(service.as_deref(), name);
+    for (secret, requirement) in &parsed.required_secrets {
+        let key = secret.cloud_key();
         let found = by_key.get(key.as_str()).copied();
 
         for env in target_envs {
             let (_, env_type) = map_platform_env_kind(&env.kind);
+            if !requirement.required_in_env(&env.name, env_type) {
+                continue;
+            }
             let covered_for_env = found.is_some_and(|sk| covers_env(sk, env, env_type));
             if !covered_for_env {
                 let hint = match env_type {
@@ -666,12 +669,13 @@ fn check_secrets_coverage(
             }
         }
 
+        let covered_names = found.map(SecretKey::specific_envs).unwrap_or_default();
         for &et in hypothetical_types {
             let Some(secret_type) = secret_env_type(et) else {
                 continue;
             };
             let covered = found.is_some_and(|sk| sk.covers(secret_type));
-            if !covered {
+            if !covered && requirement.may_match_type(secret_type, &covered_names) {
                 report.error(
                     "secrets",
                     format!(
@@ -687,7 +691,7 @@ fn check_secrets_coverage(
             }
         }
 
-        if !skip_tests {
+        if !skip_tests && requirement.required_for_tests() {
             let covered_for_local = found.is_some_and(|sk| sk.covers(SecretEnvType::Local));
             if !covered_for_local {
                 report.warn(
@@ -912,6 +916,103 @@ var SharedKey = secrets.New[string]("SharedKey", secrets.Config{Scope: secrets.S
         assert!(json.get("app").is_none(), "unexpected `app` key: {json}");
         assert_eq!(json["env"], "production");
         assert_eq!(json["env_type"], "production");
+    }
+
+    #[test]
+    fn optional_secrets_are_checked_only_where_required() {
+        let dir = tempfile::tempdir().unwrap();
+        make_go_app_with_secret(dir.path(), "shop-1234");
+        std::fs::write(
+            dir.path().join("billing/secrets.go"),
+            r#"package billing
+
+import "sdk.encore.dev/v2/secrets"
+
+var Analytics = secrets.NewOptional[string]("Analytics")
+var Webhook = secrets.NewOptional[string]("Webhook", secrets.OptionalConfig{Scope: secrets.Shared})
+var Payments = secrets.NewOptional[string]("Payments", secrets.OptionalConfig{RequiredIn: "production ~ name(canary)"})
+var LocalOnly = secrets.NewOptional[string]("LocalOnly", secrets.OptionalConfig{RequiredIn: "local"})
+var TestsOnly = secrets.NewOptional[string]("TestsOnly", secrets.OptionalConfig{RequiredIn: "test"})
+"#,
+        )
+        .unwrap();
+        let outcome = build_check::evaluate(&CheckParams::from_args(
+            dir.path().to_path_buf(),
+            &Default::default(),
+            false,
+        ));
+        assert!(outcome.report.valid, "{:?}", outcome.report.findings);
+        let canary = CloudEnv {
+            name: "canary".into(),
+            ..prod_env()
+        };
+
+        let mut report = Report::new();
+        check_secrets_coverage(
+            &outcome.parsed,
+            &[],
+            &[canary],
+            &[EnvType::Preview],
+            true,
+            &mut report,
+        );
+        assert!(report.findings.is_empty(), "{:?}", report.findings);
+
+        check_secrets_coverage(
+            &outcome.parsed,
+            &[],
+            &[prod_env()],
+            &[EnvType::Production, EnvType::Development],
+            false,
+            &mut report,
+        );
+        assert_eq!(
+            (report.errors, report.warnings),
+            (2, 2),
+            "{:?}",
+            report.findings
+        );
+        let has = |secret: &str, target: &str| {
+            report
+                .findings
+                .iter()
+                .any(|f| f.message.contains(secret) && f.message.contains(target))
+        };
+        assert!(has("billing.Payments", "environment \"production\""));
+        assert!(has("billing.Payments", "new production"));
+        assert!(has("billing.LocalOnly", "`local`"));
+        assert!(has("billing.TestsOnly", "`local`"));
+    }
+
+    #[test]
+    fn dotenv_still_needs_a_value_for_an_optional_secret() {
+        let dir = tempfile::tempdir().unwrap();
+        make_go_app_with_secret(dir.path(), "shop-1234");
+        std::fs::write(
+            dir.path().join("billing/secrets.go"),
+            r#"package billing
+import "sdk.encore.dev/v2/secrets"
+var Token = secrets.NewOptional[string]("Token")
+var Unused = secrets.NewOptional[string]("Unused")
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join(".env"),
+            "TOKEN=${secret:Token}\nOVERRIDE=${secret:Unused}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("billing/.env"), "OVERRIDE=public\n").unwrap();
+        let outcome = build_check::evaluate(&CheckParams::from_args(
+            dir.path().to_path_buf(),
+            &Default::default(),
+            false,
+        ));
+        assert!(outcome.report.valid, "{:?}", outcome.report.findings);
+        let mut report = Report::new();
+        check_secrets_coverage(&outcome.parsed, &[], &[prod_env()], &[], true, &mut report);
+        assert_eq!(report.errors, 1, "{:?}", report.findings);
+        assert!(report.findings[0].message.contains("billing.Token"));
     }
 
     #[test]
