@@ -292,6 +292,32 @@ async fn data_that_looks_like_a_multipart_boundary_is_stored_whole() {
 }
 
 #[tokio::test]
+async fn shutdown_stops_partially_buffered_listings() {
+    let env = Env::start(vec![Declared::new("files").versioned()]).await;
+    let files = env.bucket("files");
+    for name in ["a", "b", "c"] {
+        put(&files, name, "x", UploadOptions::default())
+            .await
+            .unwrap();
+    }
+
+    let mut list = files.list(ListOptions::default()).await.unwrap();
+    let mut versions = files.list_versions(ListOptions::default()).await.unwrap();
+    assert_eq!(list.next().await.unwrap().unwrap().name, "a");
+    assert_eq!(versions.next().await.unwrap().unwrap().name, "a");
+    assert_eq!(list.next_buffered().unwrap().name, "b");
+    assert_eq!(versions.next_buffered().unwrap().name, "b");
+
+    env.manager.shutdown().await;
+    assert!(list.next_buffered().is_none());
+    assert!(versions.next_buffered().is_none());
+    assert!(list.next().await.unwrap().is_err());
+    assert!(versions.next().await.unwrap().is_err());
+    assert!(list.next().await.is_none());
+    assert!(versions.next().await.is_none());
+}
+
+#[tokio::test]
 async fn a_delimited_listing_rolls_names_up_into_prefixes() {
     let env = Env::start(vec![Declared::new("files")]).await;
     let files = env.bucket("files");

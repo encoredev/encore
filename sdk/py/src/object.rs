@@ -693,6 +693,41 @@ impl Download {
     }
 }
 
+fn next_listing<'py, T, U>(
+    py: Python<'py>,
+    stream: &Arc<tokio::sync::Mutex<Option<core::Listing<T>>>>,
+    convert: fn(T) -> U,
+) -> PyResult<Bound<'py, PyAny>>
+where
+    T: Send + Unpin + 'static,
+    U: for<'a> IntoPyObject<'a> + Send + 'static,
+{
+    // Release the lock before calling back into Python.
+    let buffered = stream
+        .try_lock()
+        .ok()
+        .and_then(|mut guard| guard.as_mut()?.next_buffered());
+    if let Some(entry) = buffered {
+        let event_loop = pyo3_async_runtimes::tokio::get_current_loop(py)?;
+        let future = event_loop.call_method0(pyo3::intern!(py, "create_future"))?;
+        future.call_method1(pyo3::intern!(py, "set_result"), (convert(entry),))?;
+        return Ok(future);
+    }
+    let stream = stream.clone();
+    future_into_py(py, async move {
+        let mut guard = stream.lock().await;
+        let stream = guard
+            .as_mut()
+            .ok_or_else(|| ObjectsError::new_err("iterator is closed"))?;
+        let result = stream.next().await.transpose().map_err(to_pyerr);
+        // Release the stream on exhaustion or error, even for native callers.
+        if !matches!(&result, Ok(Some(_))) {
+            guard.take();
+        }
+        result.map(|entry| entry.map(convert))
+    })
+}
+
 impl ListIterator {
     fn new(stream: core::ListIterator) -> Self {
         Self {
@@ -705,19 +740,7 @@ impl ListIterator {
 impl ListIterator {
     #[pyo3(signature = () -> "typing.Awaitable[typing.Optional[ListEntry]]")]
     fn next<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let stream = self.stream.clone();
-        future_into_py(py, async move {
-            let mut guard = stream.lock().await;
-            let stream = guard
-                .as_mut()
-                .ok_or_else(|| ObjectsError::new_err("iterator is closed"))?;
-            let result = stream.next().await.transpose().map_err(to_pyerr);
-            // Release the stream on exhaustion or error, even for native callers.
-            if !matches!(&result, Ok(Some(_))) {
-                guard.take();
-            }
-            result.map(|entry| entry.map(ListEntry::from))
-        })
+        next_listing(py, &self.stream, ListEntry::from)
     }
 
     #[pyo3(signature = () -> "typing.Awaitable[None]")]
@@ -734,19 +757,7 @@ impl ListIterator {
 impl VersionIterator {
     #[pyo3(signature = () -> "typing.Awaitable[typing.Optional[ObjectVersion]]")]
     fn next<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let stream = self.stream.clone();
-        future_into_py(py, async move {
-            let mut guard = stream.lock().await;
-            let stream = guard
-                .as_mut()
-                .ok_or_else(|| ObjectsError::new_err("iterator is closed"))?;
-            let result = stream.next().await.transpose().map_err(to_pyerr);
-            // Release the stream on exhaustion or error, even for native callers.
-            if !matches!(&result, Ok(Some(_))) {
-                guard.take();
-            }
-            result.map(|version| version.map(ObjectVersion::from))
-        })
+        next_listing(py, &self.stream, ObjectVersion::from)
     }
 
     #[pyo3(signature = () -> "typing.Awaitable[None]")]

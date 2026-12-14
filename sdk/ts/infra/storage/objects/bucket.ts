@@ -206,7 +206,7 @@ export class Bucket
     );
     try {
       while (true) {
-        const entry = unwrapErr(await iter.next());
+        const entry = iter.nextBuffered() ?? unwrapErr(await iter.next());
         if (entry === null) {
           break;
         }
@@ -240,7 +240,7 @@ export class Bucket
     );
     try {
       while (true) {
-        const version = unwrapErr(await iter.next());
+        const version = iter.nextBuffered() ?? unwrapErr(await iter.next());
         if (version === null) {
           break;
         }

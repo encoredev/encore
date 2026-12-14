@@ -94,7 +94,11 @@ impl Manager {
     /// it via the test-mode resolver on a cache miss.
     pub fn bucket_instance(&self, name: EncoreName, instance_id: &str) -> Option<Bucket> {
         let imp = self.bucket_impl(name, instance_id)?;
-        Some(Bucket::new(imp, self.telemetry.clone()))
+        Some(Bucket::new(
+            imp,
+            self.telemetry.clone(),
+            self.lifecycle.clone(),
+        ))
     }
 
     /// Whether each instance id names an isolated bucket of its own, as in
@@ -133,7 +137,11 @@ impl Manager {
                 imp
             }
         };
-        Ok(Bucket::new(imp, self.telemetry.clone()))
+        Ok(Bucket::new(
+            imp,
+            self.telemetry.clone(),
+            self.lifecycle.clone(),
+        ))
     }
 
     /// Releases a bucket instance (test mode): drops it locally and tells the
