@@ -157,6 +157,17 @@ def test_typed_dicts_generics_and_recursion():
     assert tree == Node("a", [Node("b")])
 
 
+def test_cached_fields_do_not_share_type_arguments_or_default_values():
+    assert build(Page[int], {"items": [1]}, "page") == Page(items=[1])
+    assert build(Page[str], {"items": ["a"]}, "page") == Page(items=["a"])
+    with pytest.raises(ConfigMismatchError, match="is not a string"):
+        build(Page[str], {"items": [1]}, "page")
+
+    first = build(Node, {"name": "root"}, "tree")
+    first.children.append(Node("child"))
+    assert build(Node, {"name": "root"}, "tree").children == []
+
+
 class CardMethod(TypedDict):
     kind: Literal["card"]
     last4: str
