@@ -268,7 +268,7 @@ pub(super) fn build_missing(cfg: &BuildConfig) -> bool {
 struct CustomBuild(encore_parser::ir::CustomCmd);
 
 /// Whether anything but directories is at or below `dir`.
-fn holds_a_file(dir: &Path) -> bool {
+pub(super) fn holds_a_file(dir: &Path) -> bool {
     let mut dirs = vec![dir.to_path_buf()];
     while let Some(dir) = dirs.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
