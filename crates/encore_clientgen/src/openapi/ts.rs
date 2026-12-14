@@ -417,11 +417,7 @@ impl<'m> TsGen<'m> {
                     w.close("}");
                 }
                 NamedKind::Enum(values) => {
-                    let union = values
-                        .iter()
-                        .map(|v| format!("{v:?}"))
-                        .collect::<Vec<_>>()
-                        .join(" | ");
+                    let union = values.literals().join(" | ");
                     w.line(format!("export type {ts_name} = {union};"));
                 }
                 NamedKind::Alias(inner) => {

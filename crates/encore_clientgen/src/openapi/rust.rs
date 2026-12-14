@@ -18,8 +18,8 @@ use crate::emit::{CodeWriter, NamePool, write_rust_doc};
 use crate::{Context, Error, GeneratedFile};
 
 use super::model::{
-    Body, Field, Model, NamedKind, Operation, Param, ParamLocation, PathSeg, Response, Schema,
-    SchemaKind,
+    Body, EnumValues, Field, Model, NamedKind, Operation, Param, ParamLocation, PathSeg, Response,
+    Schema, SchemaKind,
 };
 
 pub(crate) struct Generator;
@@ -219,10 +219,13 @@ impl<'m> RustGen<'m> {
                     }
                     w.close("}");
                 }
-                NamedKind::Enum(values) => {
+                NamedKind::Enum(EnumValues::Strings(values)) => {
                     let variants: Vec<(&str, Option<&str>)> =
                         values.iter().map(|v| (v.as_str(), None)).collect();
                     write_string_enum(w, &rust_name, &variants);
+                }
+                NamedKind::Enum(EnumValues::Integers { base, .. }) => {
+                    w.line(format!("pub type {rust_name} = {};", self.rust_type(base)));
                 }
                 NamedKind::Alias(inner) => {
                     w.line(format!("pub type {rust_name} = {};", self.rust_type(inner)));
@@ -431,7 +434,10 @@ impl<'m> RustGen<'m> {
                 format!("&{place}.to_string()")
             }
             SchemaKind::Ref(name) => match self.model.schemas.get(name).map(|n| &n.kind) {
-                Some(NamedKind::Enum(_)) => format!("{place}.as_str()"),
+                Some(NamedKind::Enum(EnumValues::Strings(_))) => format!("{place}.as_str()"),
+                Some(NamedKind::Enum(EnumValues::Integers { .. })) => {
+                    format!("&{place}.to_string()")
+                }
                 Some(NamedKind::Alias(inner)) => self.str_of(value, inner),
                 _ => format!("&{GENERATED}::http::json_text({reference})"),
             },

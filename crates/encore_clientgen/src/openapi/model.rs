@@ -2,7 +2,7 @@
 //! generation needs, parsed from the canonical JSON text the parser stores.
 //!
 //! The document is normalized so backends only deal in named types:
-//! - inline object and string-enum schemas are hoisted into named schemas,
+//! - inline object and enum schemas are hoisted into named schemas,
 //!   with names derived from their position (`ListUsersResponse`,
 //!   `UserAddress`);
 //! - `allOf` compositions are merged into plain objects (falling back to
@@ -41,11 +41,33 @@ pub(crate) struct NamedSchema {
 
 pub(crate) enum NamedKind {
     Object(ObjectSchema),
-    /// A closed set of string values.
-    Enum(Vec<String>),
-    /// A named schema that is neither an object nor a string enum
+    /// A closed set of scalar values.
+    Enum(EnumValues),
+    /// A named schema that is neither an object nor an enum
     /// (arrays, primitives, unions); backends emit a type alias.
     Alias(Schema),
+}
+
+#[derive(Clone)]
+pub(crate) enum EnumValues {
+    Strings(Vec<String>),
+    Integers {
+        values: Vec<i128>,
+        base: Box<Schema>,
+    },
+}
+
+impl EnumValues {
+    /// JSON string and integer literals are also valid Python and TypeScript literals.
+    pub fn literals(&self) -> Vec<String> {
+        match self {
+            Self::Strings(values) => values
+                .iter()
+                .map(|s| serde_json::to_string(s).unwrap())
+                .collect(),
+            Self::Integers { values, .. } => values.iter().map(ToString::to_string).collect(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -102,12 +124,12 @@ pub(crate) enum SchemaKind {
     DateTime,
     /// `string` + `format: byte` (base64 text on the wire).
     Bytes,
-    /// Anything the model can't type: free-form objects, non-string enums,
+    /// Anything the model can't type: free-form objects,
     /// unmergeable `allOf`s.
     Any,
     // Transient forms, eliminated by normalization; backends never see them.
     InlineObject(ObjectSchema),
-    InlineEnum(Vec<String>),
+    InlineEnum(EnumValues),
     AllOf(Vec<Schema>),
 }
 
@@ -677,7 +699,7 @@ impl<'a> Normalizer<'a> {
             });
         }
 
-        // A string enum; enums of other types fall through to the base type.
+        // Recognize homogeneous string enums, including those with no explicit type.
         if let (Some("string") | None, Some(values)) =
             (ty, obj.get("enum").and_then(Value::as_array))
             && let Some(values) = values
@@ -686,7 +708,7 @@ impl<'a> Normalizer<'a> {
                 .collect::<Option<Vec<_>>>()
         {
             return Ok(Schema {
-                kind: SchemaKind::InlineEnum(values),
+                kind: SchemaKind::InlineEnum(EnumValues::Strings(values)),
                 nullable,
             });
         }
@@ -734,6 +756,41 @@ impl<'a> Normalizer<'a> {
             }
             _ => SchemaKind::Any,
         };
+        if matches!(
+            kind,
+            SchemaKind::Int32 | SchemaKind::Int64 | SchemaKind::Uint64
+        ) && let Some(values) = obj.get("enum").and_then(Value::as_array)
+            && !values.is_empty()
+            && let Some(values) = values
+                .iter()
+                .map(|v| {
+                    v.as_i64()
+                        .map(i128::from)
+                        .or_else(|| v.as_u64().map(i128::from))
+                })
+                .collect::<Option<Vec<_>>>()
+        {
+            // An unformatted integer can exceed int32. Choose a base that can
+            // represent every member before emitting typed constants.
+            let base = match kind {
+                SchemaKind::Int32 if values.iter().all(|v| i32::try_from(*v).is_ok()) => {
+                    SchemaKind::Int32
+                }
+                SchemaKind::Uint64 if values.iter().all(|v| u64::try_from(*v).is_ok()) => {
+                    SchemaKind::Uint64
+                }
+                _ if values.iter().all(|v| i64::try_from(*v).is_ok()) => SchemaKind::Int64,
+                _ if values.iter().all(|v| u64::try_from(*v).is_ok()) => SchemaKind::Uint64,
+                _ => return Ok(Schema { kind, nullable }),
+            };
+            return Ok(Schema {
+                kind: SchemaKind::InlineEnum(EnumValues::Integers {
+                    values,
+                    base: Box::new(Schema::new(base)),
+                }),
+                nullable,
+            });
+        }
         Ok(Schema { kind, nullable })
     }
 
@@ -983,7 +1040,7 @@ impl<'a> Normalizer<'a> {
 
 enum Normalized {
     Object(ObjectSchema),
-    Enum(Vec<String>),
+    Enum(EnumValues),
     Schema(Schema),
 }
 
@@ -1195,7 +1252,9 @@ mod tests {
         assert!(
             matches!(&m.schemas["Meta"].kind, NamedKind::Alias(s) if matches!(s.kind, SchemaKind::Map(_)))
         );
-        assert!(matches!(&m.schemas["Status"].kind, NamedKind::Enum(v) if v.len() == 2));
+        assert!(
+            matches!(&m.schemas["Status"].kind, NamedKind::Enum(EnumValues::Strings(v)) if v.len() == 2)
+        );
         assert!(matches!(m.operations[0].response, Response::Raw));
     }
 }

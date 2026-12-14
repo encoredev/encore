@@ -16,8 +16,8 @@ use crate::emit::{CodeWriter, NamePool, write_go_doc};
 use crate::{Context, Error, GeneratedFile, SpecKind};
 
 use super::model::{
-    Body, Field, Model, NamedKind, Operation, ParamLocation, PathSeg, Response, Schema, SchemaKind,
-    Stream,
+    Body, EnumValues, Field, Model, NamedKind, Operation, ParamLocation, PathSeg, Response, Schema,
+    SchemaKind, Stream,
 };
 
 pub(crate) struct Generator;
@@ -222,13 +222,36 @@ impl GoGen<'_> {
                     w.close("}");
                 }
                 NamedKind::Enum(values) => {
-                    w.line(format!("type {go_name} string"));
+                    let (base, members): (String, Vec<(String, String)>) = match values {
+                        EnumValues::Strings(values) => (
+                            "string".into(),
+                            values
+                                .iter()
+                                .map(|v| (type_ident(v), serde_json::to_string(v).unwrap()))
+                                .collect(),
+                        ),
+                        EnumValues::Integers { values, base } => (
+                            self.go_type(base),
+                            values
+                                .iter()
+                                .map(|v| {
+                                    let suffix = if *v < 0 {
+                                        format!("Neg{}", v.unsigned_abs())
+                                    } else {
+                                        v.to_string()
+                                    };
+                                    (suffix, v.to_string())
+                                })
+                                .collect(),
+                        ),
+                    };
+                    w.line(format!("type {go_name} {base}"));
                     w.blank();
                     w.open("const (");
                     let mut block = Aligned::new();
-                    for v in values {
-                        let const_name = self.pool.unique(&format!("{go_name}{}", type_ident(v)));
-                        block.cells([const_name, go_name.clone(), format!("= {v:?}")]);
+                    for (suffix, literal) in members {
+                        let const_name = self.pool.unique(&format!("{go_name}{suffix}"));
+                        block.cells([const_name, go_name.clone(), format!("= {literal}")]);
                     }
                     block.emit(w);
                     w.close(")");
@@ -654,7 +677,7 @@ impl GoGen<'_> {
                 }
             }
             SchemaKind::Ref(name) => match self.model.schemas.get(name).map(|n| &n.kind) {
-                Some(NamedKind::Enum(_)) => format!("string({expr})"),
+                Some(NamedKind::Enum(EnumValues::Strings(_))) => format!("string({expr})"),
                 Some(NamedKind::Alias(inner)) => {
                     let inner = inner.clone();
                     self.string_expr(expr, &inner)

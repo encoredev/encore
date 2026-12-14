@@ -288,11 +288,7 @@ impl PyGen<'_> {
                     if let Some(doc) = &named.doc {
                         w.line(format!("# {}", doc.lines().next().unwrap_or_default()));
                     }
-                    let union = values
-                        .iter()
-                        .map(|v| format!("{v:?}"))
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                    let union = values.literals().join(", ");
                     w.line(format!("{py_name} = Literal[{union}]"));
                     w.blank();
                 }

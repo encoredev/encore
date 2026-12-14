@@ -127,3 +127,34 @@ fn a_suites_streams_carry_its_test() {
     assert!(ts.contains("headers: encoreSystemTest.headers()"), "{ts}");
     assert!(ts.contains("return { ...options, baseURL: gateway, fetcher, webSocket };"));
 }
+
+#[test]
+fn integer_enums_generate_numeric_client_literals() {
+    let spec = r##"{
+        "openapi":"3.1.0",
+        "paths":{"/priority":{"get":{"operationId":"priority","responses":{"200":{
+            "description":"", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Priority"}}}
+        }}}}},
+        "components":{"schemas":{"Priority":{"type":"integer","format":"int32","enum":[-1,1]}}}
+    }"##;
+    for (lang, expected) in [
+        (Lang::Python, "Priority = Literal[-1, 1]"),
+        (Lang::Go, "type Priority int\n"),
+        (Lang::TypeScript, "export type Priority = -1 | 1;"),
+    ] {
+        let out = generate(&Request {
+            lang,
+            service_name: "orders",
+            spec: SpecInput::Encore { json: spec },
+            options: Options::default(),
+        })
+        .unwrap();
+        let src = &out.files[0].contents;
+        assert!(src.contains(expected), "{src}");
+        if lang == Lang::Go {
+            let code = src.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(code.contains("PriorityNeg1 Priority = -1"), "{src}");
+            assert!(code.contains("Priority1 Priority = 1"), "{src}");
+        }
+    }
+}
