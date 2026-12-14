@@ -76,6 +76,7 @@ impl PatternCache {
             root: schema,
             errors: Vec::new(),
             patterns: self,
+            enums: HashMap::new(),
             depth: 0,
         };
         v.check(schema, value, "", mode == Mode::Layer);
@@ -102,10 +103,39 @@ struct Validator<'a> {
     root: &'a Value,
     errors: Vec<ValidationError>,
     patterns: &'a PatternCache,
+    // Key by the option list's identity, never by hashing the whole list.
+    // The schema is borrowed and immutable for this validation only.
+    enums: HashMap<*const Value, EnumLookup<'a>>,
     depth: u32,
 }
 
+#[derive(Default)]
+struct EnumLookup<'a> {
+    comparisons: usize,
+    index: Option<HashSet<&'a Value>>,
+}
+
 impl<'a> Validator<'a> {
+    fn enum_contains(&mut self, options: &'a [Value], value: &Value) -> bool {
+        if options.len() < 64 {
+            return options.contains(value);
+        }
+
+        // Repeated fields (especially array items) can use the same large
+        // enum thousands of times. Leave single reads and early matches
+        // cheap until scans have cost several passes over the options.
+        let lookup = self.enums.entry(options.as_ptr()).or_default();
+        if lookup.comparisons < 8 * options.len() {
+            let found = options.iter().position(|v| v == value);
+            lookup.comparisons += found.map_or(options.len(), |i| i + 1);
+            return found.is_some();
+        }
+        lookup
+            .index
+            .get_or_insert_with(|| options.iter().collect())
+            .contains(value)
+    }
+
     fn error(&mut self, pointer: &str, message: impl Into<String>) {
         self.errors.push(ValidationError {
             pointer: pointer.to_string(),
@@ -116,7 +146,7 @@ impl<'a> Validator<'a> {
     /// The errors `check` would report, without reporting them.
     fn trial(
         &mut self,
-        schema: &Value,
+        schema: &'a Value,
         value: &Value,
         at: &str,
         partial: bool,
@@ -135,7 +165,7 @@ impl<'a> Validator<'a> {
         Some(node)
     }
 
-    fn check(&mut self, schema: &Value, value: &Value, at: &str, partial: bool) {
+    fn check(&mut self, schema: &'a Value, value: &Value, at: &str, partial: bool) {
         let schema = match schema {
             Value::Bool(true) => return,
             Value::Bool(false) => {
@@ -202,7 +232,7 @@ impl<'a> Validator<'a> {
             return;
         }
         if let Some(Value::Array(options)) = schema.get("enum")
-            && !options.contains(value)
+            && !self.enum_contains(options, value)
         {
             self.error(at, format!("must be one of {}", list(options)));
             return;
@@ -217,7 +247,7 @@ impl<'a> Validator<'a> {
         }
     }
 
-    fn any_of(&mut self, branches: &[Value], value: &Value, at: &str, partial: bool) {
+    fn any_of(&mut self, branches: &'a [Value], value: &Value, at: &str, partial: bool) {
         // A single non-null branch (e.g. T | null) explains a failure
         // through T. For other unions, only whether a branch passes matters.
         let mut non_null = branches
@@ -269,7 +299,7 @@ impl<'a> Validator<'a> {
         })
     }
 
-    fn one_of(&mut self, branches: &[Value], value: &Value, at: &str, partial: bool) {
+    fn one_of(&mut self, branches: &'a [Value], value: &Value, at: &str, partial: bool) {
         let resolved: Vec<&Value> = branches
             .iter()
             .map(|b| match b.get("$ref").and_then(Value::as_str) {
@@ -460,7 +490,7 @@ impl<'a> Validator<'a> {
         }
     }
 
-    fn array(&mut self, schema: &Map<String, Value>, items: &[Value], at: &str) {
+    fn array(&mut self, schema: &'a Map<String, Value>, items: &[Value], at: &str) {
         let len = items.len() as u64;
         if let Some(min) = schema.get("minItems").and_then(Value::as_u64)
             && len < min
@@ -502,7 +532,7 @@ impl<'a> Validator<'a> {
 
     fn object(
         &mut self,
-        schema: &Map<String, Value>,
+        schema: &'a Map<String, Value>,
         members: &Map<String, Value>,
         at: &str,
         partial: bool,
@@ -828,6 +858,52 @@ mod tests {
                 assert_eq!(validate(&schema, &value, mode), expected);
             }
         }
+    }
+
+    #[test]
+    fn large_enums_keep_their_own_values_and_error_order() {
+        let options: Vec<_> = (0..128).map(|i| json!(i)).collect();
+        let other: Vec<_> = (128..256).map(|i| json!(i)).collect();
+        let schema = json!({
+            "$defs": {"code": {"enum": options}},
+            "items": {"properties": {
+                "a": {"$ref": "#/$defs/code"},
+                "b": {"enum": other},
+            }}
+        });
+        // Reach both indexes, then check an early match and a value that
+        // belongs only to the other field.
+        let mut rows = vec![json!({"a": 127, "b": 255}); 32];
+        rows.push(json!({"a": 0, "b": 128}));
+        rows.push(json!({"a": 255, "b": 127}));
+        let expected = [
+            ValidationError {
+                pointer: "/33/a".into(),
+                message: format!("must be one of {}", list(&options)),
+            },
+            ValidationError {
+                pointer: "/33/b".into(),
+                message: format!("must be one of {}", list(&other)),
+            },
+        ];
+        for mode in [Mode::Full, Mode::Layer] {
+            assert_eq!(
+                validate(&schema, &Value::Array(rows.clone()), mode),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn indexed_enum_uses_json_equality() {
+        let mut options: Vec<_> = (0..128).map(|i| json!(i.to_string())).collect();
+        options.extend([json!(1), json!(null), json!({"a": 1, "b": [true]})]);
+        let schema = json!({"items": {"enum": options}});
+        let mut values = vec![json!(null); 32];
+        values.extend([json!({"b": [true], "a": 1}), json!(1), json!(1.0)]);
+        let errors = validate(&schema, &Value::Array(values), Mode::Full);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].pointer, "/34");
     }
 
     #[test]
