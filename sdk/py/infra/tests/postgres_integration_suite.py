@@ -131,6 +131,21 @@ async def test_failed_query_in_a_stream_is_a_database_error(db_state):
     assert caught.value.sql_state == "22012"
 
 
+async def test_stream_yields_ready_rows_before_a_later_error(db_state):
+    db, _ = db_state
+    async with db.write().acquire() as conn:
+        seen = []
+        with pytest.raises(DatabaseError) as caught:
+            async for row in conn.query(
+                "SELECT i, 1 / (i - 514) FROM generate_series(1, 600) AS i"
+            ):
+                seen.append(row["i"])
+        assert caught.value.sql_state == "22012"
+        assert seen == list(range(1, 514))
+        rows = await conn.query("SELECT i FROM generate_series(1, 1000) AS i").all()
+        assert [row["i"] for row in rows] == list(range(1, 1001))
+
+
 async def test_a_callers_mistake_is_not_a_database_error(db_state):
     db, _ = db_state
     with pytest.raises(EncoreError, match="parameters") as caught:

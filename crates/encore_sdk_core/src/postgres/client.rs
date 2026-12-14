@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 
 use crate::resource_lifecycle::{Lifecycle, Resource};
 use bb8::{ErrorSink, PooledConnection, RunError};
-use futures_util::StreamExt;
+use futures_util::{FutureExt as _, StreamExt, stream::Peekable};
 
 use tokio_postgres::types::BorrowToSql;
 
@@ -1323,13 +1323,13 @@ impl QuerySpan {
 }
 
 pub struct Cursor {
-    stream: Pin<Box<tokio_postgres::RowStream>>,
+    stream: Pin<Box<Peekable<tokio_postgres::RowStream>>>,
 }
 
 impl Cursor {
     pub(crate) fn new(stream: tokio_postgres::RowStream) -> Self {
         Cursor {
-            stream: Box::pin(stream),
+            stream: Box::pin(stream.peekable()),
         }
     }
 
@@ -1341,10 +1341,31 @@ impl Cursor {
         }
     }
 
+    /// Wait for one row, then take only rows already available. A later
+    /// error stays on the stream until the caller has seen the earlier rows.
+    /// Keep batches small so a slow consumer holds little extra data.
+    pub async fn next_batch(&mut self) -> Result<Vec<Row>, tokio_postgres::Error> {
+        let Some(first) = self.next().await.transpose()? else {
+            return Ok(Vec::new());
+        };
+        let mut bytes = first.wire_size();
+        let mut rows = vec![first];
+        while rows.len() < 256 && bytes < 64 * 1024 {
+            let Some(Some(Ok(row))) = self.stream.as_mut().next_if(Result::is_ok).now_or_never()
+            else {
+                break;
+            };
+            let row = Row { row };
+            bytes += row.wire_size();
+            rows.push(row);
+        }
+        Ok(rows)
+    }
+
     /// The number of rows the statement affected. `None` until the cursor has
     /// been read to its end, which is when the server reports it.
     pub fn rows_affected(&self) -> Option<u64> {
-        self.stream.rows_affected()
+        self.stream.get_ref().rows_affected()
     }
 }
 
@@ -1353,6 +1374,13 @@ pub struct Row {
 }
 
 impl Row {
+    /// Each column is a four-byte length followed by its non-null value.
+    fn wire_size(&self) -> usize {
+        (0..self.row.len())
+            .map(|i| 4 + self.row.col_buffer(i).map_or(0, <[u8]>::len))
+            .sum()
+    }
+
     /// The row's values by column name. A column of a type [`RowValue`] does
     /// not decode is a string in the server's text form, and an array of one
     /// an array of such strings.
