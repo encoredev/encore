@@ -237,16 +237,17 @@ in `clients` calls `await users.api.get(1)` from `./encore_gen/clients/index.js`
 
 ### Services on their own framework
 
-Install `@encore.dev/sdk`. Keep the app's HTTP framework, validation, error
-handling, runtime, package manager, lockfile, and scripts. Start the service with
+Install `@encore.dev/sdk`. Keep the existing HTTP stack, runtime, package manager,
+lockfile, and scripts. Start with
 `"entry":"src/server.ts"` (run with `node`, or `"runtime":"bun"`; the release
 build bundles it), `"dev":{"script":"start"}` (a `package.json` script), or
 `"dev":{"cmd":["bun","run","start"]}`. Load the SDK with `import`, never
 `require()` (ENC0046).
 
-Serve an Express, `node:http`, `connectNodeAdapter`, Hono, or Elysia app with
+Serve Express, `node:http`, `connectNodeAdapter`, Hono, or Elysia with
 `await run(app)` (`@encore.dev/sdk`): it listens, traces requests, starts
-subscriptions, and drains on shutdown. With your own server, wrap it with
+subscriptions, and drains on shutdown. Pass Hono itself. Functions are Node listeners.
+With your own server, wrap it with
 `instrumentHTTP` (`createServer(instrumentHTTP(app))` from `tracing/node`,
 `instrumentHTTP(app.fetch)` from `tracing`) and `await start()` after importing
 resources. Context then follows `await`, timers, and callbacks. From `shutdown`,
@@ -356,8 +357,8 @@ A failed generated call throws `CallError` (`err.code === "not_found"`);
 messages are protobuf-es schemas in `encore_gen/protos/<proto path>_pb.ts`.
 `gateway("api")` and `frontend("web")` from `@encore.dev/sdk/env` describe a
 gateway or frontend (`name`, `url`, `origins`); their `url` is the public base
-URL for callbacks and links. `service("billing").url` is a service's internal
-base URL.
+URL for links and callbacks. `service("billing").url` is internal.
+A leading slash in `new URL(path, base)` drops its routing prefix.
 
 A service whose manifest has a `"gateway": {}` section hosts a gateway with
 middleware and serves nothing else:

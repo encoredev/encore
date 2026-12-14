@@ -12,16 +12,17 @@ Python. Use the SDK with your preferred Python web framework.
 
 ## Installation
 
-Requires Python 3.9 or later. Install from PyPI with pip:
+Requires Python 3.9 or later. Match the SDK to the release printed by
+`encore version`. For example, with Encore v2.0.3 install:
 
 ```sh
-python -m pip install encore-dev
+python -m pip install 'encore-dev==2.0.3'
 ```
 
 Or add it to a uv project:
 
 ```sh
-uv add encore-dev
+uv add 'encore-dev==2.0.3'
 ```
 
 ## Declare resources

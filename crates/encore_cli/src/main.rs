@@ -1226,6 +1226,11 @@ enum PostgresCommands {
     /// connects to the deployed environment's database through the local Encore daemon
     /// using a temporary password; the proxy closes after 10 minutes of
     /// inactivity.
+    ///
+    /// For local migrations, create objects as the database admin role so
+    /// services inherit their grants. For example, with the local orders
+    /// database set PGOPTIONS="-c role=db_orders_admin" for a libpq-based
+    /// migration tool using this URI.
     #[command(name = "conn-uri")]
     ConnUri {
         /// Encore name of the database to connect to.

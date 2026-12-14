@@ -208,7 +208,8 @@ make its tracer provider and propagator OpenTelemetry's globals (see below).
 
 ## Python
 
-The distribution is `encore-dev`; imports use `encore`. Keep FastAPI, Django,
+Pin `encore-dev` to the installed CLI release (e.g. `uv add encore-dev==2.0.3`
+for CLI v2.0.3). Import `encore`. Keep FastAPI, Django,
 Flask, or the application's existing framework. Respect `pyproject.toml` and the
 lockfile. The service manifest uses `"lang":"python"`. Without a `module`
 setting, Encore runs `main.py` (else `app.py`) from the service directory using
