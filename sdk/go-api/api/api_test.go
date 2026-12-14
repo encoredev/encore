@@ -685,3 +685,40 @@ func panicked(f func()) (msg string) {
 	f()
 	return ""
 }
+
+func TestUnsampledRequestPropagatesWithoutCollectingURLAttributes(t *testing.T) {
+	for _, mode := range []string{"standalone", "underServe"} {
+		t.Run(mode, func(t *testing.T) {
+			rec := installTracing(t)
+			s := newServiceServer()
+			s.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					span := trace.SpanFromContext(r.Context())
+					if span.IsRecording() || span.SpanContext().TraceID().String() != "0af7651916cd43dd8448eb211c80319c" {
+						t.Errorf("unexpected span context: %v", span.SpanContext())
+					}
+					next.ServeHTTP(w, r)
+				})
+			})
+			var h http.Handler = s
+			if mode == "underServe" {
+				h = underServe(s)
+			}
+			r := httptest.NewRequest("GET", "/users/42?fields=name", nil)
+			r.Header.Set("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00")
+			r.Header.Set("User-Agent", "test")
+			if w := do(t, h, r); w.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+			spans := rec.Spans()
+			if len(spans) != 1 {
+				t.Fatalf("got %d ended spans, want one", len(spans))
+			}
+			for _, key := range []attribute.Key{"url.path", "url.query", "user_agent.original"} {
+				if _, ok := spans[0].Attr(key); ok {
+					t.Errorf("collected %s on a non-recording span", key)
+				}
+			}
+		})
+	}
+}

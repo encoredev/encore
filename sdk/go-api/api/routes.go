@@ -58,15 +58,6 @@ var loadRoutes = func() ([]route, error) {
 
 var runtimeRoutes = sync.OnceValues(func() ([]route, error) { return loadRoutes() })
 
-// routeMatches reports whether an Encore runtime route matches an endpoint
-// bound on a Server (by canonical path and method set).
-func routeMatches(r *route, ep *endpoint) bool {
-	if muxPath(r.Path) != muxPath(ep.info.Path) {
-		return false
-	}
-	return sameMethodSet(r.Methods, ep.info.Methods)
-}
-
 var (
 	allStandardMethods = []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"}
 	allWithConnect     = []string{"CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"}
@@ -89,7 +80,7 @@ func isAllMethods(ms []string) bool {
 }
 
 func sameMethodSet(a, b []string) bool {
-	if isAllMethods(a) && isAllMethods(b) {
+	if slices.Equal(a, b) || (isAllMethods(a) && isAllMethods(b)) {
 		return true
 	}
 	if len(a) == 0 || len(b) == 0 {
@@ -108,6 +99,10 @@ func sameMethodSet(a, b []string) bool {
 // :name are a segment, {*name} and *name the rest of the path, and a path
 // ending in a slash matches only itself.
 func muxPath(path string) string {
+	// Literal paths and {name} parameters are already in ServeMux form.
+	if !strings.HasSuffix(path, "/") && !strings.ContainsAny(path, ":*") {
+		return path
+	}
 	segs := strings.Split(path, "/")
 	for i, s := range segs {
 		switch {
