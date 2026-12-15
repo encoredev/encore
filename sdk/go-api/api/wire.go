@@ -287,7 +287,7 @@ func (p *response) write(w http.ResponseWriter, v reflect.Value, status int, hea
 	// Everything that can fail first: a failure answers 500 with nothing
 	// of the response, its headers and cookies included.
 	if len(p.bodyless) > 0 {
-		if body, err = withoutKeys(body, p.bodyless); err != nil {
+		if body, err = withoutResponseKeys(body, p.bodyless); err != nil {
 			return fmt.Errorf("api: the response cannot be encoded as JSON: %w", err)
 		}
 	}
@@ -385,6 +385,54 @@ func cookieOf(f field, fv reflect.Value) *http.Cookie {
 		return nil
 	}
 	return &http.Cookie{Name: f.name, Value: formatScalar(fv)}
+}
+
+// withoutResponseKeys removes top-level fields from the compact, validated
+// output of json.Marshal in place. Once all the names are found, the rest
+// can be kept as-is since Marshal rejects duplicate object names.
+func withoutResponseKeys(b []byte, keys map[string]bool) ([]byte, error) {
+	if len(b) == 0 || b[0] != '{' {
+		return b, nil
+	}
+	dec := jsontext.NewDecoder(bytes.NewBuffer(b), jsontext.AllowDuplicateNames(true))
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, err
+	}
+	type span struct{ start, end int64 }
+	var drop []span
+	for dec.PeekKind() != '}' {
+		start := dec.InputOffset()
+		key, err := dec.ReadToken()
+		if err != nil {
+			return nil, err
+		}
+		remove := keys[key.String()]
+		if _, err := dec.ReadValue(); err != nil {
+			return nil, err
+		}
+		if remove {
+			drop = append(drop, span{start, dec.InputOffset()})
+			if len(drop) == len(keys) {
+				break
+			}
+		}
+	}
+
+	// Wait until the decoder is done before changing its buffer.
+	// Each span includes the comma preceding its member, if any. If
+	// the first member was removed, skip the first surviving comma.
+	out := b[:0]
+	var pos int64
+	for _, d := range drop {
+		out = append(out, b[pos:d.start]...)
+		pos = d.end
+	}
+	out = append(out, b[pos:]...)
+	if len(out) > 1 && out[1] == ',' {
+		out[1] = '{'
+		out = out[1:]
+	}
+	return out, nil
 }
 
 // withoutKeys is the JSON object in b without its top-level members named

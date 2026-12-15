@@ -370,6 +370,36 @@ func TestWithoutKeysKeepsTheRestAsEncoded(t *testing.T) {
 	}
 }
 
+func TestWithoutResponseKeys(t *testing.T) {
+	// Compare every combination of leading, adjacent, separated, trailing
+	// and absent fields with the full decoder/encoder used for requests.
+	const body = `{"a":1,"b":{"a":true},"c":[{"d":"a,b"}],"d":"<&>","q\"":1.20e+3}`
+	names := []string{"a", "b", "c", "d", `q"`, "absent"}
+	for mask := 1; mask < 1<<len(names); mask++ {
+		keys := make(map[string]bool)
+		for i, name := range names {
+			if mask&(1<<i) != 0 {
+				keys[name] = true
+			}
+		}
+		want, err := withoutKeys([]byte(body), keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := withoutResponseKeys([]byte(body), keys)
+		if err != nil || string(got) != string(want) {
+			t.Fatalf("dropping %v: got %s, %v, want %s", keys, got, err, want)
+		}
+	}
+	// A custom marshaler need not produce an object.
+	for _, body := range []string{`{}`, `null`, `[{"a":1}]`, `"a"`} {
+		got, err := withoutResponseKeys([]byte(body), map[string]bool{"a": true})
+		if err != nil || string(got) != body {
+			t.Errorf("got %s, %v, want %s", got, err, body)
+		}
+	}
+}
+
 // --- binding ---
 
 func TestAValueReceiverTypeMayBeBoundByValue(t *testing.T) {
