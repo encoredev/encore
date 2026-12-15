@@ -21,6 +21,7 @@ setTracerProviderForTesting({
     startSpan(name) {
       const span = {name, attrs: {}, status: {code: SpanStatusCode.UNSET}};
       return Object.assign(span, {
+        setAttributes: attrs => (Object.assign(span.attrs, attrs), span),
         setAttribute: (k, v) => ((span.attrs[k] = v), span),
         setStatus: s => ((span.status = s), span),
         recordException: () => {},
