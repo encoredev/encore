@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use anyhow::Context;
 use chrono::Utc;
@@ -149,10 +149,27 @@ pub struct SubscriptionObj {
     cancel: CancellationToken,
 
     handler: OnceLock<Arc<SubHandler>>,
-    subscribe_fut: OnceLock<Shared<SubscribeFut>>,
+    subscribe_fut: SubscriptionAttempt,
 }
 
 type SubscribeFut = Pin<Box<dyn Future<Output = APIResult<()>> + Send>>;
+
+#[derive(Debug, Default)]
+struct SubscriptionAttempt(Mutex<Option<Shared<SubscribeFut>>>);
+
+impl SubscriptionAttempt {
+    fn get_or_start(&self, start: impl FnOnce() -> SubscribeFut) -> Shared<SubscribeFut> {
+        let mut current = self.0.lock().unwrap();
+        if let Some(attempt) = current.as_ref() {
+            if !matches!(attempt.peek(), Some(Err(_))) {
+                return attempt.clone();
+            }
+        }
+        let attempt = start().shared();
+        *current = Some(attempt.clone());
+        attempt
+    }
+}
 
 impl SubscriptionObj {
     pub async fn subscribe(
@@ -170,12 +187,7 @@ impl SubscriptionObj {
         h.add_handler(handler);
 
         self.subscribe_fut
-            .get_or_init(|| {
-                self.inner
-                    .subscribe(h.clone(), self.cancel.child_token())
-                    .shared()
-            })
-            .clone()
+            .get_or_start(|| self.inner.subscribe(h.clone(), self.cancel.child_token()))
             .await
     }
 }
@@ -321,7 +333,10 @@ const ATTR_FORCE_TRACE: &str = "encore_force_trace";
 
 impl SubHandler {
     fn add_handler(&self, h: Arc<dyn SubscriptionHandler>) {
-        self.handlers.write().unwrap().push(h);
+        let mut handlers = self.handlers.write().unwrap();
+        if !handlers.iter().any(|existing| Arc::ptr_eq(existing, &h)) {
+            handlers.push(h);
+        }
     }
 
     pub(super) fn handle_message(
@@ -766,6 +781,29 @@ mod tests {
     use super::*;
     use futures::FutureExt;
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn subscription_attempt_shares_in_flight_work_and_retries_after_failure() {
+        let attempt = SubscriptionAttempt::default();
+        let first = attempt.get_or_start(|| {
+            Box::pin(async {
+                Err(crate::api::Error::internal(anyhow::anyhow!(
+                    "permission denied"
+                )))
+            })
+        });
+        let concurrent = attempt.get_or_start(|| panic!("duplicate subscription"));
+        assert!(first.await.is_err());
+        assert!(concurrent.await.is_err());
+        assert!(attempt
+            .get_or_start(|| Box::pin(async { Ok(()) }))
+            .await
+            .is_ok());
+        assert!(attempt
+            .get_or_start(|| panic!("successful subscription restarted"))
+            .await
+            .is_ok());
+    }
 
     fn count(tracker: &InFlightTracker) -> usize {
         tracker.count.load(std::sync::atomic::Ordering::Acquire)
