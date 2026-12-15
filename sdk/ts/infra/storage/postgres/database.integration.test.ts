@@ -30,6 +30,16 @@ test.skipIf(!process.env.ENCORE_TS_POSTGRES_TEST_HOST)(
           assert.deepEqual(row, { z: i + 2, a: null, label: "ok" });
         }
 
+        // A column named __proto__ is ordinary row data, even when repeated.
+        const proto = await conn.rawQueryRow(
+          "SELECT json_build_object('discarded', true) AS __proto__, 1 AS id, 42 AS __proto__",
+        );
+        assert.equal(Object.getPrototypeOf(proto), Object.prototype);
+        assert.deepEqual(Object.keys(proto), ["__proto__", "id"]);
+        assert.deepEqual(Object.getOwnPropertyDescriptor(proto, "__proto__"), {
+          value: 42, enumerable: true, writable: true, configurable: true,
+        });
+
         // A batch boundary must neither lose a row nor swallow a later error.
         const many = await conn.rawQueryAll("SELECT i FROM generate_series(1, 1000) AS i");
         assert.deepEqual(many.map(r => r.i), Array.from({length: 1000}, (_, i) => i + 1));

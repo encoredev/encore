@@ -453,7 +453,13 @@ fn row_values(env: Env, row: &postgres::Row) -> napi::Result<JsObject> {
     let mut obj = env.create_object()?;
     for column in row.column_values() {
         let (name, val) = column?;
-        obj.set_named_property(name, rowvalue_to_js(env, val)?)?;
+        let value = rowvalue_to_js(env, val)?;
+        if name == "__proto__" {
+            // Assignment would invoke the setter on Object.prototype.
+            obj.define_properties(&[napi::Property::new(name)?.with_value(&value)])?;
+        } else {
+            obj.set_named_property(name, value)?;
+        }
     }
     Ok(obj)
 }
