@@ -808,6 +808,21 @@ typedef void (*EncoreSubscriptionCallback)(void *user_data,
                                            struct EncoreDelivery *delivery);
 
 /**
+ * Policy-filtered attributes for a server span. Release each buffer with
+ * `encore_buf_free`. Empty fields are omitted from telemetry.
+ */
+typedef struct EncoreHttpSpanAttrs {
+  /**
+   * A matched route takes precedence over the handler's route, even if empty.
+   */
+  bool matched;
+  struct EncoreBuf route;
+  struct EncoreBuf path;
+  struct EncoreBuf query;
+  struct EncoreBuf user_agent;
+} EncoreHttpSpanAttrs;
+
+/**
  * The operation succeeded.
  */
 #define ENCORE_OK 0
@@ -2546,6 +2561,21 @@ int encore_redact(struct EncoreRuntime *rt,
                   struct EncoreBytesRef payload,
                   struct EncoreBuf *out,
                   char **out_err);
+
+/**
+ * Resolve the URL and optional User-Agent against one HTTP redaction policy.
+ * An invalid User-Agent is omitted independently of URL redaction.
+ *
+ * # Safety
+ * The runtime and input slices must be valid for the call. `out` must be
+ * writable and `out_err` must be null or writable.
+ */
+int encore_redact_http_span(struct EncoreRuntime *rt,
+                            struct EncoreBytesRef method,
+                            struct EncoreBytesRef target,
+                            struct EncoreBytesRef user_agent,
+                            struct EncoreHttpSpanAttrs *out,
+                            char **out_err);
 
 /**
  * Create a runtime from the ambient Encore environment.

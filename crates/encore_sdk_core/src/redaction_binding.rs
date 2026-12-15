@@ -141,6 +141,22 @@ impl From<Payload> for ResultValue {
     }
 }
 
+/// Resolve an HTTP request identically for the general redaction API and
+/// the Go server span adapter.
+pub(crate) fn http_redactor<'a>(
+    redactor: &'a Redactor,
+    method: &[u8],
+    target: &[u8],
+) -> Result<crate::redaction::HttpRedactor<'a>, &'static str> {
+    let method = Method::from_bytes(method).map_err(|_| "invalid HTTP method")?;
+    if !target.starts_with(b"/") || target.contains(&b'#') {
+        return Err("invalid HTTP request target");
+    }
+    let target =
+        http::uri::PathAndQuery::try_from(target).map_err(|_| "invalid HTTP request target")?;
+    Ok(redactor.http(&method, &target))
+}
+
 /// Apply the effective service's redaction policy without exporting telemetry.
 pub fn apply(redactor: &Redactor, spec: &[u8], payload: &[u8]) -> Result<Vec<u8>, &'static str> {
     let spec = serde_json::from_slice(spec).map_err(|_| "invalid redaction operation")?;
@@ -150,14 +166,7 @@ pub fn apply(redactor: &Redactor, spec: &[u8], payload: &[u8]) -> Result<Vec<u8>
             target,
             operation,
         } => {
-            let method = method
-                .parse::<Method>()
-                .map_err(|_| "invalid HTTP method")?;
-            if !target.starts_with('/') || target.contains('#') {
-                return Err("invalid HTTP request target");
-            }
-            let target = target.parse().map_err(|_| "invalid HTTP request target")?;
-            let http = redactor.http(&method, &target);
+            let http = http_redactor(redactor, method.as_bytes(), target.as_bytes())?;
             match operation {
                 HttpOperation::RequestUrl => {
                     let url = http.request_url();
