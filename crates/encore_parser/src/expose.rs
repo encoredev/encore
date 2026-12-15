@@ -20,6 +20,8 @@
 //! Resolving the rules against the app's services and gateways is
 //! [`crate::queries::gateway_routes`]'s.
 
+use std::cell::OnceCell;
+
 use serde_json::Value;
 
 use crate::ir::ExposeRoute;
@@ -328,11 +330,45 @@ pub(crate) fn normalize(template: &str) -> String {
     crate::ir::normalize_template(template)
 }
 
-/// Whether some request matches both `a` and `b`, two templates: each read
-/// as a path, its parameters as text, one matches the other. `/users/me`
-/// and `/users/{id}` overlap, as do `/api/{*rest}` and `/api/users`.
-pub(crate) fn overlap(a: &str, b: &str) -> bool {
-    matches(a, b) || matches(b, a)
+/// A route compared with many others in one pass. Compile its matcher at
+/// most once, and only if we need to match in this direction.
+pub(crate) struct Template {
+    path: String,
+    router: OnceCell<Option<matchit::Router<()>>>,
+}
+
+impl Template {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            router: OnceCell::new(),
+        }
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Whether some request matches both templates. Read each as a path,
+    /// its parameters as text, and match it against the other.
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.covers(other) || other.covers(self)
+    }
+
+    /// Whether the other template, read as a path, matches this one.
+    pub fn covers(&self, other: &Self) -> bool {
+        let router = self.router.get_or_init(|| {
+            let mut router = matchit::Router::new();
+            let normalized = normalize(&self.path);
+            router.insert(normalized.clone(), ()).ok()?;
+            // A catch-all takes its empty remainder too.
+            if let Some(prefix) = normalized.strip_suffix("{*rest}") {
+                let _ = router.insert(prefix.to_string(), ());
+            }
+            Some(router)
+        });
+        router.as_ref().is_some_and(|r| r.at(&other.path).is_ok())
+    }
 }
 
 /// Whether some method is in both lists, an empty one being every method.
@@ -345,15 +381,9 @@ pub(crate) fn methods_meet(a: &[impl AsRef<str>], b: &[impl AsRef<str>]) -> bool
         })
 }
 
-/// Whether every request `inner` takes, `outer` takes too: `inner`, a
-/// template read as a path, matches `outer`.
-pub(crate) fn covers(outer: &str, inner: &str) -> bool {
-    matches(outer, inner)
-}
-
 /// Whether every request `inner` takes, `outer` takes too, compared segment
 /// by segment: a parameter takes any one segment, a catch-all any rest of
-/// the path. Unlike [`covers`], which reads `inner` as a path, a catch-all
+/// the path. Unlike [`Template::covers`], which reads `inner` as a path, a catch-all
 /// in `inner` is the rest of the path, not one segment.
 pub(crate) fn includes(outer: &str, inner: &str) -> bool {
     let catch_all = |s: &str| s.starts_with("{*") && s.ends_with('}');
@@ -370,20 +400,6 @@ pub(crate) fn includes(outer: &str, inner: &str) -> bool {
         }
     }
     inner.len() == outer.len()
-}
-
-/// Whether `path`, a template read as a path, matches `template`, or its
-/// variant: a catch-all's empty remainder.
-fn matches(template: &str, path: &str) -> bool {
-    let mut router = matchit::Router::new();
-    let normalized = normalize(template);
-    if router.insert(normalized.clone(), ()).is_err() {
-        return false;
-    }
-    if let Some(prefix) = normalized.strip_suffix("{*rest}") {
-        let _ = router.insert(prefix.to_string(), ());
-    }
-    router.at(path).is_ok()
 }
 
 /// Where a service's route `endpoint` (a template) is reached through a
@@ -544,6 +560,7 @@ mod tests {
 
     #[test]
     fn overlapping_templates() {
+        let overlap = |a: &str, b: &str| Template::new(a).overlaps(&Template::new(b));
         assert!(overlap("/users/me", "/users/{id}"));
         assert!(overlap("/api/{*rest}", "/api/users/{id}"));
         // A catch-all takes its empty remainder, not the path it hangs off.
@@ -551,6 +568,21 @@ mod tests {
         assert!(!overlap("/api/{*rest}", "/api"));
         assert!(!overlap("/users/{id}", "/orders/{id}"));
         assert!(!overlap("/users", "/users/{id}"));
+    }
+
+    #[test]
+    fn a_template_matches_many_paths_in_both_directions() {
+        let users = Template::new("/users/{id}");
+        let me = Template::new("/users/me");
+        let all = Template::new("/users/{*rest}");
+        assert!(users.covers(&me));
+        assert!(!me.covers(&users));
+        assert!(me.overlaps(&users));
+        assert!(!users.overlaps(&Template::new("/users/42/posts")));
+        assert!(all.overlaps(&Template::new("/users/")));
+        assert!(!all.overlaps(&Template::new("/users")));
+        assert!(all.overlaps(&users));
+        assert!(users.covers(&Template::new("/users/{userId}")));
     }
 
     #[test]

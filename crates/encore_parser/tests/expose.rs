@@ -653,7 +653,24 @@ fn an_endpoints_place_on_each_gateway_is_computed_from_the_rules() {
         ],
     );
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    // The daemon derives the same exposure from the serialized metadata,
+    // reusing each gateway route across all three endpoints.
+    let proto = app_metadata_to_proto(
+        &out.metadata,
+        &out.usage_records,
+        &out.service_refs,
+        &out.env_vars,
+        &out.definitions,
+    );
+    let derived = encore_parser::routes::from_meta(&proto.data, proto.repo.type_set.as_ref());
+    assert!(derived.unread.is_empty(), "{:?}", derived.unread);
     let users = endpoints(&out, "users");
+    assert_eq!(derived.services["users"].len(), users.len());
+    for route in &derived.services["users"] {
+        let ep = route.endpoint.as_ref().unwrap();
+        assert_eq!(ep.exposed_on, users[ep.name.as_str()].exposed_on);
+    }
+
     let exposed = |gateway: &str, path: Option<&str>| Exposed {
         gateway: gateway.into(),
         path: path.map(String::from),

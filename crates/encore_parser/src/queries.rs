@@ -1229,20 +1229,23 @@ fn framework_endpoint(
 #[salsa::tracked]
 pub fn service_api(db: &dyn Db, ws: Workspace, file: SourceFile) -> Option<crate::ir::ServiceApi> {
     let mut api = service_api_unexposed(db, ws, file)?;
-    let routes: Vec<&crate::ir::GatewayRoute> = gateway_routes(db, ws)
+    let routes: Vec<_> = gateway_routes(db, ws)
         .iter()
         .filter(|r| r.service == api.service)
+        .map(|r| (r, crate::expose::Template::new(&r.dst)))
         .collect();
     if routes.is_empty() {
         return Some(api);
     }
     for ep in api.specs.iter_mut().flat_map(|spec| &mut spec.endpoints) {
         let claimed = ep.encoding.route();
-        let templates = claimed.router_paths();
-        for route in &routes {
-            if !templates
-                .iter()
-                .any(|t| crate::expose::overlap(&route.dst, t))
+        let templates: Vec<_> = claimed
+            .router_paths()
+            .into_iter()
+            .map(crate::expose::Template::new)
+            .collect();
+        for (route, dst) in &routes {
+            if !templates.iter().any(|t| dst.overlaps(t))
                 || !crate::expose::methods_meet(&route.methods, &claimed.methods)
             {
                 continue;
@@ -1251,9 +1254,9 @@ pub fn service_api(db: &dyn Db, ws: Workspace, file: SourceFile) -> Option<crate
                 if route.src == route.dst {
                     // Placed where it is, unless the route takes only part
                     // of it (`/users/me` of `/users/{id}`).
-                    crate::expose::covers(&route.dst, t).then(|| t.clone())
+                    dst.covers(t).then(|| t.path().to_string())
                 } else {
-                    crate::expose::reverse(&route.src, &route.dst, t)
+                    crate::expose::reverse(&route.src, &route.dst, t.path())
                 }
             });
             if !ep.exposed.iter().any(|e| e.gateway == route.gateway) {
