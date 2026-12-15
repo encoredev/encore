@@ -119,6 +119,34 @@ async def test_json_serialization_and_replies():
         await commands.set("doc", "$", float("nan"))
 
 
+@pytest.mark.parametrize("count,size", [(130, 8), (6, 65536)])
+async def test_subscription_burst_yields_and_preserves_order(count, size):
+    db = Database("public-redis")
+    channel = uuid4().hex
+    async with await db.pubsub.subscribe(channel) as sub:
+        payloads = [bytes([i]) * size for i in range(count)]
+        pipe = db.pipeline()
+        for payload in payloads:
+            pipe.pubsub.publish(channel, payload)
+        assert await pipe.execute() == [1] * count
+
+        # Even with all messages queued, give other tasks a chance to run.
+        ran = asyncio.Event()
+        asyncio.get_running_loop().call_soon(ran.set)
+        for payload in payloads:
+            assert await sub.receive() == Message(channel.encode(), payload)
+        assert ran.is_set()
+
+
+async def test_subscription_close_interrupts_multiple_receivers():
+    db = Database("public-redis")
+    async with await db.pubsub.subscribe(uuid4().hex) as sub:
+        waiting = [asyncio.create_task(sub.receive()) for _ in range(3)]
+        await asyncio.sleep(0)
+        await sub.close()
+        assert await asyncio.wait_for(asyncio.gather(*waiting), 2) == [None] * 3
+
+
 @pytest.mark.parametrize("pattern", [False, True])
 async def test_subscription_iteration_and_exception_cleanup(pattern):
     db = Database("public-redis")

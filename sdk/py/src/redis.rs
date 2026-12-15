@@ -19,6 +19,7 @@ use encore_sdk_core::cache::{
     redis::{FromRedisValue, Value},
 };
 use encore_sdk_core::telemetry::opentelemetry::trace::FutureExt as _;
+use futures::FutureExt as _;
 use pyo3::{
     IntoPyObjectExt,
     exceptions::PyValueError,
@@ -588,15 +589,35 @@ include!("redis/commands.rs");
 #[pyclass(skip_from_py_object)]
 #[derive(Clone)]
 pub struct RedisSubscription {
-    inner: Arc<tokio::sync::Mutex<Option<core::Subscription>>>,
+    inner: Arc<tokio::sync::Mutex<Option<Subscriber>>>,
     closed: tokio::sync::watch::Sender<bool>,
 }
 
+struct Subscriber {
+    stream: core::Subscription,
+    inline_reads: usize,
+    inline_bytes: usize,
+}
+
+fn message_tuple<'py>(py: Python<'py>, msg: core::Message) -> PyResult<Bound<'py, PyTuple>> {
+    PyTuple::new(
+        py,
+        [
+            PyBytes::new(py, &msg.channel),
+            PyBytes::new(py, &msg.payload),
+        ],
+    )
+}
+
 impl RedisSubscription {
-    fn new(sub: core::Subscription) -> Self {
+    fn new(stream: core::Subscription) -> Self {
         let (closed, _) = tokio::sync::watch::channel(false);
         Self {
-            inner: Arc::new(tokio::sync::Mutex::new(Some(sub))),
+            inner: Arc::new(tokio::sync::Mutex::new(Some(Subscriber {
+                stream,
+                inline_reads: 0,
+                inline_bytes: 0,
+            }))),
             closed,
         }
     }
@@ -606,21 +627,58 @@ impl RedisSubscription {
 impl RedisSubscription {
     #[pyo3(signature = () -> "typing.Awaitable[typing.Optional[tuple[bytes, bytes]]]")]
     fn receive<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        // Find the running loop before consuming anything from the queue.
+        let event_loop = pyo3_async_runtimes::tokio::get_current_loop(py)?;
+        let mut guard = self.inner.clone().try_lock_owned().ok();
+        if let Some(slot) = &mut guard
+            && let Some(sub) = slot.as_mut()
+            && !*self.closed.borrow()
+            && sub.inline_reads < 16
+            && sub.inline_bytes < 128 * 1024
+        {
+            // The socket reader queues messages in the background. Complete a
+            // ready receive on this loop, periodically yielding for other tasks
+            // and cancellation. Limit both the number of reads and bytes copied.
+            if let Some(message) = sub.stream.next().now_or_never() {
+                if let Some(msg) = &message {
+                    sub.inline_reads += 1;
+                    sub.inline_bytes += msg.channel.len() + msg.payload.len();
+                } else {
+                    slot.take();
+                }
+                drop(guard);
+                let future = event_loop.call_method0(pyo3::intern!(py, "create_future"))?;
+                let result = message.map(|msg| message_tuple(py, msg)).transpose()?;
+                future.call_method1(pyo3::intern!(py, "set_result"), (result,))?;
+                return Ok(future);
+            }
+        }
+
+        // Keep our place if the queue was empty or it is time to yield.
         let inner = self.inner.clone();
         let mut closed = self.closed.subscribe();
         future_into_py(py, async move {
-            if *closed.borrow() {
-                return Ok(None::<Py<PyAny>>);
+            let mut slot = match guard {
+                Some(guard) => guard,
+                None => inner.lock_owned().await,
+            };
+            let Some(sub) = slot.as_mut() else {
+                return Ok(None);
+            };
+            sub.inline_reads = 0;
+            sub.inline_bytes = 0;
+            let message = tokio::select! {
+                biased;
+                _ = closed.wait_for(|closed| *closed) => None,
+                message = sub.stream.next() => message,
+            };
+            if message.is_none() {
+                slot.take();
             }
-            tokio::select! {
-                _ = closed.changed() => Ok(None),
-                message = async {
-                    let mut guard = inner.lock().await;
-                    match guard.as_mut() { Some(sub) => sub.next().await, None => None }
-                } => crate::aio::attach_or_err(|py| message.map(|msg| {
-                    Ok(PyTuple::new(py, [PyBytes::new(py, &msg.channel), PyBytes::new(py, &msg.payload)])?.into_any().unbind())
-                }).transpose()),
-            }
+            drop(slot);
+            message
+                .map(|msg| crate::aio::attach_or_err(|py| Ok(message_tuple(py, msg)?.unbind())))
+                .transpose()
         })
     }
 
