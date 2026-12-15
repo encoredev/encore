@@ -55,6 +55,16 @@ function serve(socket: Socket) {
       received.push(args.join(' '));
       if (name === 'SUBSCRIBE') {
         const channel = args[1];
+        // Hold the first reply until both commands arrive, then disconnect
+        // before the second reply. The client must pipeline and wait for both.
+        if (channel === 'p/first') {
+          socket.setTimeout(2000, () => socket.destroy());
+          continue;
+        }
+        if (channel === 'p/second') {
+          socket.end(`*3\r\n${bulk('subscribe')}${bulk('p/first')}:1\r\n`);
+          continue;
+        }
         socket.write(`*3\r\n${bulk('subscribe')}${bulk(channel)}:1\r\n`);
         // Published as soon as it is subscribed to, so that the child has one
         // message to read.
@@ -182,6 +192,10 @@ const probe = `
   const message = await sub.next();
   out.message = [message.channel, message.text()];
   await sub.close();
+  out.disconnected = await DB.pubsub.subscribe("first", "second").then(
+    async sub => { await sub.close(); return false; },
+    () => true,
+  );
   console.log(JSON.stringify(out));
   process.exit(0);
 `;
@@ -226,6 +240,7 @@ describe('the native runtime', () => {
       keys: ['name'],
       tx: ['OK', 2],
       message: ['events', 'hello'],
+      disconnected: true,
     });
     expect(received).toEqual([
       'SET p/name 0x00ff',
@@ -243,6 +258,8 @@ describe('the native runtime', () => {
       'INCRBY p/a 1',
       'EXEC',
       'SUBSCRIBE p/events',
+      'SUBSCRIBE p/first',
+      'SUBSCRIBE p/second',
     ]);
   });
 });
