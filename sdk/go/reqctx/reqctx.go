@@ -126,7 +126,8 @@ type FieldConfig struct {
 
 // Field is a typed Request Context field carrying values of type T.
 type Field[T any] struct {
-	name string
+	name      string
+	cacheable bool
 }
 
 // NewField declares a new Request Context field. Because Encore reads
@@ -157,7 +158,7 @@ func Named[T any](name string) *Field[T] {
 }
 
 func newField[T any](name string) *Field[T] {
-	return &Field[T]{name: name}
+	return &Field[T]{name: name, cacheable: copyable(reflect.TypeFor[T]())}
 }
 
 // Name returns the field's name.
@@ -165,22 +166,39 @@ func (f *Field[T]) Name() string { return f.name }
 
 // Get returns the field's value from ctx and reports whether it was present.
 //
-// Each call decodes a fresh copy of the value, so callers may mutate it
+// Each call returns a copy of the value, so callers may mutate it
 // safely. If a value cannot be decoded as T (for example, due to a type
 // mismatch across services), Get logs a warning once and returns the zero
 // value and false.
 func (f *Field[T]) Get(ctx context.Context) (T, bool) {
-	var v T
-	enc, ok := reqfields.From(ctx).Get(f.name)
-	if !ok {
-		return v, false
+	fields := reqfields.From(ctx)
+	if f.cacheable {
+		if v, ok := fields.Cached(f.name).(*T); ok {
+			return *v, true
+		}
 	}
-	if err := decode(enc, &v); err != nil {
+	enc, ok := fields.Get(f.name)
+	if !ok {
+		var zero T
+		return zero, false
+	}
+	var dst *T
+	var cached *reqfields.Decoded[T]
+	if f.cacheable {
+		cached = new(reqfields.Decoded[T])
+		dst = &cached.Value
+	} else {
+		dst = new(T)
+	}
+	if err := decode(enc, dst); err != nil {
 		logUndecodable(f.name, reflect.TypeFor[T](), err)
 		var zero T
 		return zero, false
 	}
-	return v, true
+	if cached != nil {
+		cached.Store(fields, f.name)
+	}
+	return *dst, true
 }
 
 // With returns a derived context with the field set to v for downstream calls.
@@ -301,4 +319,30 @@ func logUndecodable(name string, typ reflect.Type, err error) {
 		"type":              typ.String(),
 		"exception.message": err.Error(),
 	})
+}
+
+// copyable allows small, self-contained values. Check nested types too:
+// a copy must not share mutable storage or skip a custom JSON or text
+// unmarshaler on later calls.
+func copyable(t reflect.Type) bool {
+	if t.Size() > reqfields.MaxValueSize || t.NumMethod() != 0 || reflect.PointerTo(t).NumMethod() != 0 {
+		return false
+	}
+	switch t.Kind() {
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return true
+	case reflect.Array:
+		return copyable(t.Elem())
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if !copyable(t.Field(i).Type) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }

@@ -119,7 +119,7 @@ func main() {
 ## Functions
 
 ### Extract
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L227" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L245" />
 
 ```go
 func Extract(ctx context.Context, header http.Header) context.Context
@@ -128,7 +128,7 @@ func Extract(ctx context.Context, header http.Header) context.Context
 Extract returns a copy of ctx with each Request Context field header carries set, replacing the value ctx had for that field. Fields ctx has and header does not carry are kept, so if header contains no Request Context headers, ctx is returned unchanged.
 
 ### Handler
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L214" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L232" />
 
 ```go
 func Handler(h http.Handler) http.Handler
@@ -137,7 +137,7 @@ func Handler(h http.Handler) http.Handler
 Handler wraps h to extract incoming Request Context headers into each request's context. Use this for HTTP servers not instrumented with [sdk.encore.dev/v2/tracing.Propagator](/go/runtime/tracing#propagator), which extracts Request Context automatically.
 
 ### Inject
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L238" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L256" />
 
 ```go
 func Inject(ctx context.Context, header http.Header)
@@ -161,7 +161,7 @@ type Field[T any] struct {
 Field is a typed Request Context field carrying values of type T.
 
 #### Named
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L155" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L156" />
 
 ```go
 func Named[T any](name string) *Field[T]
@@ -176,7 +176,7 @@ var currentUser = reqctx.Named[User]("user")
 ```
 
 #### NewField
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L140" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L141" />
 
 ```go
 func NewField[T any](name string, cfg FieldConfig) *Field[T]
@@ -187,7 +187,7 @@ NewField declares a new Request Context field. Because Encore reads declarations
 Field names must be unique across the app and kebab-case (lowercase letters, digits, and hyphens, starting with a letter and ending with a letter or digit). The type T defines the schema that [Named](#named) references are checked against.
 
 #### Field.Get
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L172" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L173" />
 
 ```go
 func (f *Field[T]) Get(ctx context.Context) (T, bool)
@@ -195,7 +195,7 @@ func (f *Field[T]) Get(ctx context.Context) (T, bool)
 
 Get returns the field's value from ctx and reports whether it was present.
 
-Each call decodes a fresh copy of the value, so callers may mutate it safely. If a value cannot be decoded as T (for example, due to a type mismatch across services), Get logs a warning once and returns the zero value and false.
+Each call returns a copy of the value, so callers may mutate it safely. If a value cannot be decoded as T (for example, due to a type mismatch across services), Get logs a warning once and returns the zero value and false.
 
 **Example**
 
@@ -233,7 +233,7 @@ func main() {
 ```
 
 #### Field.Name
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L164" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L165" />
 
 ```go
 func (f *Field[T]) Name() string
@@ -242,7 +242,7 @@ func (f *Field[T]) Name() string
 Name returns the field's name.
 
 #### Field.With
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L192" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L210" />
 
 ```go
 func (f *Field[T]) With(ctx context.Context, v T) context.Context
@@ -284,7 +284,7 @@ acme
 ```
 
 #### Field.Without
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L206" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/reqctx/reqctx.go#L224" />
 
 ```go
 func (f *Field[T]) Without(ctx context.Context) context.Context

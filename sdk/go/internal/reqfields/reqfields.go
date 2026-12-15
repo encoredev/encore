@@ -115,7 +115,50 @@ func ValidName(name string) bool {
 type Fields struct {
 	values map[string]string
 	// total is the size of the values.
-	total int
+	total   int
+	decoded atomic.Pointer[decoded]
+}
+
+// Replacing or clearing a field creates a new Fields. Keep decoded values
+// on that snapshot so they expire with it, including when a Live changes.
+type decoded struct {
+	name  string
+	value any
+	next  *decoded
+}
+
+// Decoded keeps the cache entry and the JSON destination in one allocation.
+type Decoded[T any] struct {
+	entry decoded
+	Value T
+}
+
+// Cached returns a previously decoded value for name, or nil.
+func (f *Fields) Cached(name string) any {
+	if f != nil {
+		for d := f.decoded.Load(); d != nil; d = d.next {
+			if d.name == name {
+				return d.value
+			}
+		}
+	}
+	return nil
+}
+
+// Store publishes the decoded value. Do not modify it afterwards.
+// Keep at most four names to bound memory and the cost of a miss.
+func (v *Decoded[T]) Store(f *Fields, name string) {
+	head := f.decoded.Load()
+	n := 0
+	for d := head; d != nil; d = d.next {
+		n++
+		if d.name == name || n >= 4 {
+			return
+		}
+	}
+	// A competing reader may win. A later Get can fill the cache.
+	v.entry = decoded{name: name, value: &v.Value, next: head}
+	f.decoded.CompareAndSwap(head, &v.entry)
 }
 
 type ctxKey struct{}
