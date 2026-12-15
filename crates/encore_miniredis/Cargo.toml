@@ -1,6 +1,7 @@
 [package]
 name = "encore-miniredis"
 version = "0.1.0"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 edition = "2024"
 description = "Pure Rust in-memory Redis test server for use in integration tests"

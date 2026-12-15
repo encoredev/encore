@@ -3,6 +3,7 @@ name = "encore-sdk-core"
 version = "0.1.0"
 description = "Shared runtime core for the Encore SDKs"
 license = "MPL-2.0"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 edition = "2024"
 

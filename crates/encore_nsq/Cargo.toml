@@ -3,6 +3,7 @@ name = "encore-nsq"
 version = "0.1.0"
 description = "An NSQ client for Encore's Pub/Sub, and the NSQ protocol it shares with the local broker"
 license = "MPL-2.0"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 edition = "2024"
 

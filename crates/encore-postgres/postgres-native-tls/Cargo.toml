@@ -5,6 +5,7 @@ authors = ["Steven Fackler <sfackler@gmail.com>"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "TLS support for tokio-postgres via native-tls"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 readme = "../ENCORE.md"
 

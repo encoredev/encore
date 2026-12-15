@@ -5,6 +5,7 @@ authors = ["Steven Fackler <sfackler@gmail.com>"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "A native, asynchronous PostgreSQL client"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 readme = "../ENCORE.md"
 keywords = ["database", "postgres", "postgresql", "sql", "async"]

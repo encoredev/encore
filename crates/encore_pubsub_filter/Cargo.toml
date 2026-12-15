@@ -3,6 +3,7 @@ name = "encore-pubsub-filter"
 version = "0.1.0"
 description = "Pub/Sub subscription filters: the language, its checks against GCP Pub/Sub's and Amazon SNS's limits, their renderings, and local evaluation"
 license = "MPL-2.0"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 edition = "2024"
 

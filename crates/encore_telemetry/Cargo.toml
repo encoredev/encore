@@ -3,6 +3,7 @@ name = "encore-telemetry"
 version = "0.1.0"
 description = "Telemetry for Encore: semantic conventions, OTLP, the log format and console writer, and the runtime's trace and metrics pipeline"
 license = "MPL-2.0"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 edition = "2024"
 

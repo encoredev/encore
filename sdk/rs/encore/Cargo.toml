@@ -3,6 +3,7 @@ name = "encore-dev"
 version = "0.1.0"
 description = "Rust SDK for Encore applications"
 license = "MPL-2.0"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 edition = "2024"
 

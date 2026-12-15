@@ -3,6 +3,7 @@ name = "encore-pubsub-push"
 version = "0.1.0"
 description = "Taking GCP Pub/Sub pushes in an Encore container"
 license = "MPL-2.0"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 edition = "2024"
 

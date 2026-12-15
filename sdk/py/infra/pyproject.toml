@@ -12,11 +12,17 @@ license = { text = "MPL-2.0" }
 authors = [{ name = "Encore" }]
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Typing :: Typed",
 ]
 dependencies = [
     "opentelemetry-api>=1.27",
     "typing-extensions>=4.13",
 ]
+
+[project.urls]
+Homepage = "https://encore.dev"
+Repository = "https://github.com/encoredev/encore"
+Issues = "https://github.com/encoredev/encore/issues"
 
 # The HTTP clients encore.clients has adapters for: each extra sets the
 # oldest version its adapter supports.

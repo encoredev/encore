@@ -6,6 +6,7 @@
   "bugs": {
     "url": "https://github.com/encoredev/encore/issues"
   },
+  "homepage": "https://encore.dev",
   "repository": {
     "type": "git",
     "url": "https://github.com/encoredev/encore",
