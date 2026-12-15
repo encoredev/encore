@@ -5,9 +5,15 @@ workflow (`release-v2.yml`). Enter an alpha/beta version to prepare and push the
 release branch, or supply `source_sha` to use an already prepared commit.
 Releaser validates the version, builds that commit, and creates the release tag
 when publishing. Existing tags must match that commit. No manual tagging is
-needed. The separate **Nightly v2 CLI** workflow (`nightly-v2.yml`) currently runs
-manually; its 02:00 UTC schedule is disabled. It checks `main` for changes, prepares the nightly version,
-calls the shared release workflow. Its `deploy-others` step updates Homebrew,
+needed.
+
+**Nightly v2 CLI** (`nightly-v2.yml`) runs at 02:00 UTC or on manual dispatch.
+When `main` has changed since the last nightly, it takes the highest stable
+CLI tag (v2 or later), increments the minor version, resets the patch to zero,
+and appends the UTC date. For example, `v2.0.6` produces
+`v2.1.0-nightly.20261215` on December 15, 2026. The shared release workflow
+uses that version throughout the build, leaving the Cargo version on `main`
+unchanged. Its `deploy-others` step updates Homebrew,
 the website, and Nix, then moves the `nightly` marker on success. Nightlies use
 the same `stable` deployment environment as alpha/beta releases.
 Branch/tag pushes do not start publication here.

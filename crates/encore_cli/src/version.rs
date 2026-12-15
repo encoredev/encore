@@ -61,6 +61,13 @@ pub static RELEASE_CHANNEL: LazyLock<ReleaseChannel> = LazyLock::new(|| {
 /// - Prerelease example: 2.0.0-beta.45
 /// - Local build example: 2.0.0-dev
 pub static VERSION: LazyLock<String> = LazyLock::new(|| {
+    // Nightlies build main without changing Cargo.toml. xtask dist stamps
+    // the same release tag into the CLI and the language runtimes.
+    if *RELEASE_CHANNEL == ReleaseChannel::Nightly
+        && let Some(tag) = option_env!("ENCORE_VERSION")
+    {
+        return tag.strip_prefix('v').unwrap_or(tag).to_owned();
+    }
     format_version(
         env!("CARGO_PKG_VERSION"),
         *RELEASE_CHANNEL,

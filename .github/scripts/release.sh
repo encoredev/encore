@@ -53,12 +53,20 @@ prepare_nightly() {
     fi
   fi
 
-  # The caller knows the channel and build ID; no version parsing is needed.
-  cargo_version=$(base_version)
+  # Stable tags live on release branches. Use the highest stable version
+  # across all branches, ignoring v1, prereleases and previous nightlies.
+  local tag base=
+  while IFS= read -r tag; do
+    if [[ "$tag" =~ ^v([2-9]|[1-9][0-9]+)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+      base="${BASH_REMATCH[1]}.$((BASH_REMATCH[2] + 1)).0"
+      break
+    fi
+  done < <(git tag --list 'v*' --sort=-version:refname)
+  [[ -n "$base" ]] || fail "No stable Encore v2 or later tag found. Fetch all release tags before preparing a nightly."
   # The nightly workflow supplies the UTC release date as YYYYMMDD.
   build_id=${NIGHTLY_BUILD_ID:?NIGHTLY_BUILD_ID is required}
-  [[ "$build_id" =~ ^[0-9]+$ ]] || fail "Invalid NIGHTLY_BUILD_ID '$build_id'; expected a numeric UTC date (YYYYMMDD)."
-  version="v$cargo_version-nightly.$build_id"
+  [[ "$build_id" =~ ^[0-9]{8}$ ]] || fail "Invalid NIGHTLY_BUILD_ID '$build_id'; expected a numeric UTC date (YYYYMMDD)."
+  version="v$base-nightly.$build_id"
   {
     echo "should_build=true"
     echo "version=$version"
@@ -83,16 +91,24 @@ case "${1:-}" in
       dev|alpha|beta|nightly|stable) ;;
       *) fail "Invalid RELEASE_CHANNEL '$RELEASE_CHANNEL'; expected dev, alpha, beta, nightly, or stable." ;;
     esac
-    cargo_version=$(base_version)
+    if [[ "$RELEASE_CHANNEL" == "nightly" ]]; then
+      # Distribution jobs have shallow checkouts. Reuse the version resolved
+      # during preparation even if another stable tag has since been published.
+      [[ "$RELEASE_VERSION" =~ ^v(([2-9]|[1-9][0-9]+)\.[1-9][0-9]*\.0)-nightly\.[0-9]{8}$ ]] ||
+        fail "Invalid nightly version '$RELEASE_VERSION'."
+      base=${BASH_REMATCH[1]}
+    else
+      base=$(base_version)
+    fi
     if [[ "$RELEASE_CHANNEL" == "stable" ]]; then
-      # A stable release is the Cargo version alone: no prerelease number.
+      # A stable release is the base version alone: no prerelease number.
       [[ -z "${BUILD_ID:-}" ]] || fail "Invalid BUILD_ID '$BUILD_ID' for a stable release; a stable release has no prerelease number."
-      version="$cargo_version"
+      version="$base"
     else
       [[ "$BUILD_ID" =~ ^[0-9]+(\.[0-9]+)*$ ]] || fail "Invalid BUILD_ID '$BUILD_ID'; expected numeric components separated by dots (for example 1 or 1.2)."
-      version="$cargo_version-$RELEASE_CHANNEL.$BUILD_ID"
+      version="$base-$RELEASE_CHANNEL.$BUILD_ID"
     fi
-    [[ "v$version" == "$RELEASE_VERSION" ]] || fail "Release version mismatch: requested '$RELEASE_VERSION', but encore-cli Cargo version '$cargo_version', channel '$RELEASE_CHANNEL', and build ID '${BUILD_ID:-}' require 'v$version'. Update the version input, or update crates/encore_cli/Cargo.toml and Cargo.lock, commit, push, and dispatch with the new source_sha."
+    [[ "v$version" == "$RELEASE_VERSION" ]] || fail "Release version mismatch: requested '$RELEASE_VERSION', but base version '$base', channel '$RELEASE_CHANNEL', and build ID '${BUILD_ID:-}' require 'v$version'."
     sha=$(git rev-parse HEAD)
     [[ "$sha" == "$RELEASE_SHA" ]] || fail "Source commit mismatch: checked out '$sha', but source_sha is '$RELEASE_SHA'. Pass the full commit SHA and ensure checkout uses that same commit."
     echo "EXPECTED_VERSION=$version" >> "$GITHUB_ENV"

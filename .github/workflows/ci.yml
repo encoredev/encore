@@ -27,6 +27,8 @@ jobs:
           key: rust-sdk-publishing
       - name: Check publication dependency order
         run: cargo run --locked -p xtask -- rust-release plan
+      - name: Test nightly version selection
+        run: bash .github/scripts/test-nightly.sh
       - name: Test release validation
         run: cargo test --locked -p xtask rust_release::tests
       - name: Install native build dependencies
