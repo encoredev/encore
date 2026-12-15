@@ -664,14 +664,27 @@ impl Client {
         let patterns: Vec<_> = patterns.iter().map(|p| prefixed(prefix, p)).collect();
         let lifecycle = self.backend.lifecycle.clone();
         let open = async move {
-            let mut pubsub = client.get_async_pubsub().await?;
-            for channel in channels {
-                pubsub.subscribe(channel).await?;
+            let (sink, messages) = client.get_async_pubsub().await?.split();
+            // Pipeline commands on this one connection. Redis acknowledges each
+            // name separately, but redis-rs resolves a multi-name subscribe on
+            // its first reply. Keep one command per name to await every reply.
+            const MAX_IN_FLIGHT: usize = 64;
+            for (names, pattern) in [(channels, false), (patterns, true)] {
+                for batch in names.chunks(MAX_IN_FLIGHT) {
+                    futures::future::try_join_all(batch.iter().map(|name| {
+                        let mut sink = sink.clone();
+                        async move {
+                            if pattern {
+                                sink.psubscribe(name).await
+                            } else {
+                                sink.subscribe(name).await
+                            }
+                        }
+                    }))
+                    .await?;
+                }
             }
-            for pattern in patterns {
-                pubsub.psubscribe(pattern).await?;
-            }
-            Ok::<_, redis::RedisError>(lifecycle.stream(Box::pin(pubsub.into_on_message()), None))
+            Ok::<_, redis::RedisError>(lifecycle.stream(Box::pin(messages), None))
         };
         let pubsub = self
             .backend
@@ -949,6 +962,31 @@ mod tests {
     use super::*;
     use crate::cache::miniredis::MiniredisServer;
     use redis::IntoConnectionInfo;
+
+    #[tokio::test]
+    async fn subscriptions_are_ready_across_batches_and_keep_the_database_prefix() {
+        let server = MiniredisServer::start().await.unwrap();
+        let url = format!("redis://{}", server.addr());
+        let client = Client::connect("test", &url, Some("db/".into())).unwrap();
+        let channels: Vec<_> = (0..130).map(|i| format!("ch{i}").into_bytes()).collect();
+        let patterns = [b"a:*".to_vec(), b"b:*".to_vec()];
+        let mut sub = client.subscribe(&channels, &patterns).await.unwrap();
+
+        for name in ["ch0", "ch64", "ch129", "a:1", "b:2"] {
+            let publish = Command::new("publish", "PUBLISH", true)
+                .key(name)
+                .arg("hello");
+            assert_eq!(client.execute(&publish).await.unwrap(), Value::Int(1));
+            let msg = tokio::time::timeout(std::time::Duration::from_secs(2), sub.next())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(msg.channel, name.as_bytes());
+            assert_eq!(msg.payload, b"hello");
+        }
+        drop(sub);
+        server.shutdown().await;
+    }
 
     #[tokio::test]
     async fn a_failed_transaction_leaves_its_watch_for_drop_to_clear() {
