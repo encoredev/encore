@@ -50,13 +50,7 @@ pub fn ts_direct_deps(db: &dyn Db, ws: Workspace, file: SourceFile) -> Option<Ve
                 // workspace holds (build output, an unusual layout): depend on
                 // all of its sources rather than on none of them.
                 if let Some(dir) = workspace_package_dir(db, ws, &specifier) {
-                    for &f in ws.files(db) {
-                        if f.role(db) == FileRole::TypeScript
-                            && Path::new(f.path(db)).starts_with(dir)
-                        {
-                            ids.insert(f.file_id(db));
-                        }
-                    }
+                    ids.extend(workspace_package_sources(db, ws, dir.to_owned()));
                 }
             }
         }
@@ -107,6 +101,18 @@ fn workspace_package_dir<'db>(db: &'db dyn Db, ws: Workspace, specifier: &str) -
         })
         .max_by_key(|(name, _)| name.len())
         .map(|(_, dir)| dir.as_str())
+}
+
+/// Files to watch when an entry point doesn't resolve. Share the scan across
+/// importers and subpaths of the same package. Only changes to the workspace
+/// file set need to invalidate it.
+#[salsa::tracked(returns(ref))]
+fn workspace_package_sources(db: &dyn Db, ws: Workspace, dir: String) -> Vec<u32> {
+    ws.files(db)
+        .iter()
+        .filter(|f| f.role(db) == FileRole::TypeScript && Path::new(f.path(db)).starts_with(&dir))
+        .map(|f| f.file_id(db))
+        .collect()
 }
 
 /// The npm packages the app's TypeScript imports by name that the workspace
