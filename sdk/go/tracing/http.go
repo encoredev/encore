@@ -15,7 +15,6 @@ import (
 
 	"sdk.encore.dev/v2/appruntime/infrasdk/sdkcore"
 	"sdk.encore.dev/v2/appruntime/shared/serverspan"
-	"sdk.encore.dev/v2/redaction"
 )
 
 // Middleware wraps next to trace incoming HTTP requests as server spans,
@@ -133,32 +132,28 @@ func serve(w http.ResponseWriter, r *http.Request, req *serverspan.Request, next
 // requestAttrs adds r's route, URL and User-Agent to its span's name and
 // attrs, as deployed policy redacts them; sensitive, only its route.
 func requestAttrs(r *http.Request, route, name string, attrs []attribute.KeyValue, sensitive bool) (string, []attribute.KeyValue) {
-	safeRoute := route
-	httpRedactor := redaction.New().HTTP(r.Method, r.URL.RequestURI())
-	target, err := httpRedactor.RequestURL()
-	if err == nil {
-		if target.Route != nil {
-			safeRoute = *target.Route
+	var agent string
+	if !sensitive {
+		agent = r.UserAgent()
+	}
+	safe := sdkcore.RedactHTTPSpan(r.Method, r.URL.RequestURI(), agent)
+	if safe.Matched {
+		route = safe.Route
+	}
+	if !sensitive {
+		if safe.Path != "" {
+			attrs = append(attrs, attribute.String("url.path", safe.Path))
 		}
-		if !sensitive {
-			if target.Path != nil {
-				attrs = append(attrs, attribute.String("url.path", *target.Path))
-			}
-			if target.Query != nil && *target.Query != "" {
-				attrs = append(attrs, attribute.String("url.query", *target.Query))
-			}
-			if agent := r.UserAgent(); agent != "" {
-				if safe, err := httpRedactor.Request(redaction.HTTPInput{Headers: http.Header{"User-Agent": {agent}}}); err == nil {
-					if value := safe.Headers.Get("User-Agent"); value != "" {
-						attrs = append(attrs, attribute.String("user_agent.original", value))
-					}
-				}
-			}
+		if safe.Query != "" {
+			attrs = append(attrs, attribute.String("url.query", safe.Query))
+		}
+		if safe.UserAgent != "" {
+			attrs = append(attrs, attribute.String("user_agent.original", safe.UserAgent))
 		}
 	}
-	if safeHTTPRoute(safeRoute) {
-		name += " " + safeRoute
-		attrs = append(attrs, attribute.String("http.route", safeRoute))
+	if safeHTTPRoute(route) {
+		name += " " + route
+		attrs = append(attrs, attribute.String("http.route", route))
 	}
 	return name, attrs
 }

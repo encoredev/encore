@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"sdk.encore.dev/v2/appruntime/infrasdk/sdkcore"
 	"sdk.encore.dev/v2/internal/testruntime"
 )
 
@@ -23,6 +24,9 @@ func TestMain(m *testing.M) {
 			"endpoint": obj{"name": "private", "recording": obj{"redaction": obj{
 				"path_params": []string{"id"}, "request_headers": []string{"user-agent"},
 			}}},
+		}, {
+			"path": "/sensitive/{id}", "methods": []string{"GET"},
+			"endpoint": obj{"name": "sensitive", "recording": obj{"sensitive": obj{}}},
 		}, {
 			"path": "/probe.Check/Run", "methods": []string{"POST"},
 			"endpoint": obj{"name": "run", "recording": obj{"redaction": obj{
@@ -77,6 +81,9 @@ func TestUnavailableRuntimeReturnsError(t *testing.T) {
 		}
 		return
 	}
+	if got := sdkcore.RedactHTTPSpan("GET", "/private/secret", "private"); got != (sdkcore.HTTPSpanAttrs{}) {
+		t.Errorf("unexpected span attributes without runtime: %+v", got)
+	}
 	target, err := New().HTTP("GET", "/private/secret").RequestURL()
 	if err == nil || target.Path != nil || target.Route != nil || target.Query != nil {
 		t.Fatalf("URL = %v, error = %v", target, err)
@@ -119,5 +126,46 @@ func TestHeaderWireEncoding(t *testing.T) {
 	}
 	if got := encodeHeaders(nil); got == nil || len(got) != 0 {
 		t.Fatalf("empty headers = %v", got)
+	}
+}
+
+// Compare the server span adapter with the two public redaction operations
+// it replaces. Invalid agents must not suppress a valid redacted URL.
+func TestHTTPSpanRedaction(t *testing.T) {
+	for _, tc := range []struct{ method, target, agent string }{
+		{"GET", "/private/42?token=secret&sort=asc", "secret"},
+		{"GET", "/private/42", ""},
+		{"GET", "/private/42", "bad\r\nvalue"},
+		{"GET", "/private/42", "invalid\xff"},
+		{"POST", "/probe.Check/Run?label=%26", "café"},
+		{"GET", "/sensitive/secret?token=secret", "secret"},
+		{"GET", "/unknown", "agent"},
+		{"GET", "/private/42#invalid", "agent"},
+		{"GET", "https://example.com", "agent"},
+		{"BAD METHOD", "/private/42", "agent"},
+	} {
+		h := New().HTTP(tc.method, tc.target)
+		var want sdkcore.HTTPSpanAttrs
+		if url, err := h.RequestURL(); err == nil {
+			if url.Route != nil {
+				want.Matched = true
+				want.Route = *url.Route
+			}
+			if url.Path != nil {
+				want.Path = *url.Path
+			}
+			if url.Query != nil {
+				want.Query = *url.Query
+			}
+			if tc.agent != "" {
+				safe, err := h.Request(HTTPInput{Headers: http.Header{"User-Agent": {tc.agent}}})
+				if err == nil {
+					want.UserAgent = safe.Headers.Get("User-Agent")
+				}
+			}
+		}
+		if got := sdkcore.RedactHTTPSpan(tc.method, tc.target, tc.agent); got != want {
+			t.Errorf("%s %q agent %q: got %+v, want %+v", tc.method, tc.target, tc.agent, got, want)
+		}
 	}
 }

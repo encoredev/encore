@@ -43,7 +43,7 @@ Native and OpenTelemetry spans share the same context and can nest in either dir
 ## Functions
 
 ### Middleware
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/http.go#L54" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/http.go#L53" />
 
 ```go
 func Middleware(next http.Handler) http.Handler
@@ -79,7 +79,7 @@ otel.SetTextMapPropagator(tracing.Propagator())
 On injection, Propagator writes only W3C Trace Context so outgoing calls to third parties never leak internal Request Context headers. Outgoing Request Context propagation to Encore services is handled by sdk.encore.dev/v2/clients.Transport.
 
 ### SetRoute
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/http.go#L70" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/tracing/http.go#L69" />
 
 ```go
 func SetRoute(ctx context.Context, route string)
