@@ -277,12 +277,13 @@ export interface SubscriptionOptions<Msg> {
   maxConcurrency?: number;
 
   /**
-   * Maximum time the broker waits for acknowledgment before redelivering a
-   * message. For pulled subscriptions, Encore automatically extends the lease
-   * while the handler runs (up to 1 hour, or `ackDeadline` if longer); GCP push
-   * subscriptions are bounded by `ackDeadline`.
+   * How long the broker waits for acknowledgment before it can redeliver a
+   * message. Defaults to 30 seconds and must be at least 1 second.
    *
-   * Defaults to 30 seconds; must be at least 1 second.
+   * For pull subscriptions, Encore renews the lease while a message is queued
+   * or being handled, for up to 1 hour or `ackDeadline` if longer. GCP pull
+   * uses this deadline for the initial lease and each renewal, rounded up to
+   * whole seconds and limited to 10–600 seconds. GCP push uses it directly.
    */
   ackDeadline?: DurationString;
 

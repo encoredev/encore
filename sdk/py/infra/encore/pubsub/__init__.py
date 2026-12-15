@@ -892,11 +892,13 @@ class Subscription(Generic[_T]):
             topic: The topic to subscribe to.
             name: The subscription name within the topic.
             handler: An async callable receiving each decoded :class:`Message`.
-            ack_deadline: How long a message is leased to its handler before
-                redelivery, as a duration string. While a handler is running,
-                pull subscriptions automatically extend the lease up to one
-                hour (or the ack deadline, if longer); GCP push subscriptions
-                use the ack deadline directly.
+            ack_deadline: How long the broker waits for acknowledgment before it
+                can redeliver a message, as a duration string (default 30 seconds).
+                For pull subscriptions, Encore renews the lease while a message is
+                queued or being handled, for up to one hour or the ack deadline
+                if longer. GCP pull uses this deadline for the initial lease and
+                each renewal, rounded up to whole seconds and limited to 10–600
+                seconds. GCP push uses it directly.
             message_retention: How long unacknowledged messages are retained,
                 as a duration string.
             min_backoff: Minimum retry delay, as a duration string.

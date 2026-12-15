@@ -21,12 +21,8 @@ use crate::pubsub::manager::{InFlightGuard, SubHandler};
 const MIN_REOPEN_DELAY: Duration = Duration::from_secs(1);
 const MAX_REOPEN_DELAY: Duration = Duration::from_secs(60);
 
-/// A GCP subscription pulled over a streaming pull.
-///
-/// The client keeps the lease of each message it pulls, from when it arrives
-/// until it is acked or nacked, as Go's client does: extended a minute at a
-/// time, for at most an hour (or the ack deadline, when longer). A handler
-/// that runs long is not delivered again meanwhile.
+/// The streaming client extends leases for queued and running messages until
+/// acknowledgement, for up to an hour or the configured ack deadline if longer.
 #[derive(Debug)]
 pub struct Subscription {
     inner: Arc<Inner>,
@@ -38,6 +34,7 @@ struct Inner {
     /// `projects/<project>/subscriptions/<name>`.
     name: String,
     max_concurrency: usize,
+    ack_deadline: Duration,
     max_lease: Duration,
 }
 
@@ -57,10 +54,22 @@ impl Subscription {
                     gcp_cfg.project_id, cfg.subscription_cloud_name
                 ),
                 max_concurrency: pubsub::max_concurrency(cfg) as usize,
+                ack_deadline: stream_ack_deadline(cfg),
                 max_lease: lease::max_lease(cfg),
             }),
         }
     }
+}
+
+/// The client uses this for both the initial streaming pull deadline and
+/// each renewal. GCP accepts whole seconds from 10 to 600. Round up so
+/// a fractional deadline never shortens the lease.
+fn stream_ack_deadline(cfg: &pb::PubSubSubscription) -> Duration {
+    let nanos = pubsub::duration_nanos(cfg.ack_deadline.as_ref());
+    if nanos == 0 {
+        return Duration::from_secs(30);
+    }
+    Duration::from_secs((nanos as u64).div_ceil(1_000_000_000).clamp(10, 600))
 }
 
 impl pubsub::Subscription for Subscription {
@@ -106,7 +115,7 @@ impl Inner {
                 .subscribe(&self.name)
                 .set_max_outstanding_messages(self.max_concurrency as i64)
                 .set_max_lease(self.max_lease)
-                .set_max_lease_extension(lease::LEASE_PERIOD)
+                .set_max_lease_extension(self.ack_deadline)
                 .build();
 
             // Shutting the stream down ends `next`, and completes once the
@@ -329,6 +338,32 @@ mod tests {
 
     use super::*;
     use crate::pubsub::manager::InFlightTracker;
+
+    #[test]
+    fn stream_deadline_and_total_lease_follow_the_subscription_config() {
+        let duration = |seconds, nanos| Some(prost_types::Duration { seconds, nanos });
+        for (ack_deadline, stream_secs, lease_secs) in [
+            (None, 30, 3600),
+            (duration(-1, 0), 30, 3600),
+            (duration(0, 0), 30, 3600),
+            (duration(1, 0), 10, 3600),
+            (duration(12, 0), 12, 3600),
+            (duration(90, 1), 91, 3600),
+            (duration(601, 0), 600, 3600),
+            (duration(7200, 0), 600, 7200),
+        ] {
+            let cfg = pb::PubSubSubscription {
+                provider_config: Some(pb::pub_sub_subscription::ProviderConfig::GcpConfig(
+                    Default::default(),
+                )),
+                ack_deadline,
+                ..Default::default()
+            };
+            let sub = Subscription::new(Arc::new(LazyGCPClient::new()), &cfg);
+            assert_eq!(sub.inner.ack_deadline, Duration::from_secs(stream_secs));
+            assert_eq!(sub.inner.max_lease, Duration::from_secs(lease_secs));
+        }
+    }
 
     /// Runs jobs 0 to 3 of one key, all queued before the first finishes,
     /// `panics` panicking: what ran, in order, and the most that ran at once.

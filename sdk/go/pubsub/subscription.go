@@ -46,11 +46,13 @@ type SubscriptionConfig[T any] struct {
 	// redelivery according to the retry settings.
 	Handler func(ctx context.Context, msg Message[T]) error
 
-	// AckDeadline is the duration a message is leased to the handler before
-	// being redelivered. For pull subscriptions, the runtime automatically
-	// extends the lease while the handler runs (up to 1 hour, or AckDeadline
-	// if longer). For push subscriptions (such as GCP push), AckDeadline is
-	// the hard deadline. Defaults to 30 seconds.
+	// AckDeadline is how long the broker waits for acknowledgment before it
+	// can redeliver a message. It defaults to 30 seconds.
+	//
+	// For pull subscriptions, Encore renews the lease while a message is queued
+	// or being handled, for up to 1 hour or AckDeadline if longer. GCP pull
+	// uses this deadline for the initial lease and each renewal, rounded up to
+	// whole seconds and limited to 10–600 seconds. GCP push uses it directly.
 	AckDeadline time.Duration
 
 	// MessageRetention is how long undelivered messages are retained. Defaults

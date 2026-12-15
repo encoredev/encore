@@ -1160,12 +1160,13 @@ impl<T> Subscription<T> {
         }
     }
 
-    /// Sets how long a handler has to acknowledge a message before it is
-    /// redelivered (defaults to 30 seconds).
+    /// Sets how long the broker waits for acknowledgment before it can
+    /// redeliver a message. Defaults to 30 seconds.
     ///
-    /// For pull subscriptions, Encore automatically extends the lease for up to
-    /// 1 hour (or this duration, if longer) while the handler is running; for
-    /// push subscriptions (such as GCP push), this is the delivery timeout.
+    /// For pull subscriptions, Encore renews the lease while a message is queued
+    /// or being handled, for up to 1 hour or this deadline if longer. GCP pull
+    /// uses this deadline for the initial lease and each renewal, rounded up to
+    /// whole seconds and limited to 10–600 seconds. GCP push uses it directly.
     pub const fn ack_deadline(self, _deadline: Duration) -> Self {
         self
     }
