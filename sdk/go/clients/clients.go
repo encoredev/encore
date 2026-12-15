@@ -114,6 +114,7 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
@@ -287,14 +288,16 @@ func (t *transport) CloseIdleConnections() {
 // ServiceClient is an HTTP client for calling a single Encore service.
 // Requests are sent through [Transport] to propagate trace and Request Context
 // headers. ServiceClient is safe for concurrent use, and all ServiceClients
-// share a single connection pool.
+// share a single connection pool. With Go's default HTTP transport settings,
+// this pool is separate from [http.DefaultTransport] and can keep up to
+// 100 idle connections in total, even if they all target one service.
 type ServiceClient struct {
 	base string
 	http *http.Client
 }
 
 // transportOfClients is the shared RoundTripper used by all ServiceClients.
-var transportOfClients = Transport(nil)
+var transportOfClients = Transport(servicePool(http.DefaultTransport))
 
 // NewServiceClient creates a [ServiceClient] for calling the named service.
 // Like [sdk.encore.dev/v2/env.Service], calling NewServiceClient declares a
@@ -386,3 +389,30 @@ func (c *ServiceClient) send(ctx context.Context, method, path, contentType stri
 	}
 	return c.Do(req)
 }
+
+// servicePool lets concurrent HTTP/1.1 calls reuse their connections between
+// bursts. Go otherwise keeps only two idle connections per host. Clone on
+// first use so application startup can still configure the default transport.
+func servicePool(base http.RoundTripper) http.RoundTripper {
+	t, ok := base.(*http.Transport)
+	if !ok {
+		return base
+	}
+	return lazyPool(sync.OnceValue(func() *http.Transport {
+		// Respect explicit per-host limits and require a bounded idle pool.
+		if t.MaxIdleConnsPerHost != 0 || t.MaxConnsPerHost != 0 || t.MaxIdleConns <= http.DefaultMaxIdleConnsPerHost {
+			return t
+		}
+		pool := t.Clone()
+		pool.MaxIdleConnsPerHost = pool.MaxIdleConns
+		return pool
+	}))
+}
+
+type lazyPool func() *http.Transport
+
+func (p lazyPool) RoundTrip(req *http.Request) (*http.Response, error) {
+	return p().RoundTrip(req)
+}
+
+func (p lazyPool) CloseIdleConnections() { p().CloseIdleConnections() }
