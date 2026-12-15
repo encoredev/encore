@@ -167,6 +167,53 @@ func TestRowsSpanBatches(t *testing.T) {
 	}
 }
 
+func TestRowsAvailableBeforeQueryFinishes(t *testing.T) {
+	db, _ := testDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Hold up row 17 until we've read the first row. The first 16 rows
+	// fill the server's output buffer but fit in one runtime batch.
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	key := rand.Int64()
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1::bigint)", key); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Query(ctx, `SELECT n, repeat('x', 1024),
+		CASE WHEN n = 17 THEN pg_advisory_xact_lock($1::bigint) END
+		FROM generate_series(1, 32) n`, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	read := 0
+	for rows.Next() {
+		read++
+		var n int
+		if err := rows.Scan(&n, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if n != read {
+			t.Fatalf("row %d = %d", read, n)
+		}
+		if read == 1 {
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if read != 32 {
+		t.Errorf("read %d rows, want 32", read)
+	}
+}
+
 func TestClosingRowsEarlyFreesTheConnection(t *testing.T) {
 	db, _ := testDB(t)
 	ctx := context.Background()
@@ -377,12 +424,17 @@ func TestWriteRefsWriteOnConnectionsReadRefsUsed(t *testing.T) {
 		return pid
 	}
 
+	// Sample the pool's four possible sessions up front. With three
+	// connections, three checkouts per iteration can keep picking the
+	// same distinct sessions for the read and the write.
 	readPids := map[int]bool{}
-	for range 20 {
+	for range 4 {
 		readPids[pid(db.Read())] = true
-		if _, err := db.Read().Exec(ctx, "INSERT INTO "+s+".log VALUES ('refused')"); !isReadOnlyRefusal(err) {
-			t.Fatalf("read handle's write = %v, want read_only_sql_transaction", err)
-		}
+	}
+	if _, err := db.Read().Exec(ctx, "INSERT INTO "+s+".log VALUES ('refused')"); !isReadOnlyRefusal(err) {
+		t.Fatalf("read handle's write = %v, want read_only_sql_transaction", err)
+	}
+	for range 20 {
 		// The connection a write runs on: the server has one per session.
 		tx, err := db.Write().Begin(ctx)
 		if err != nil {
