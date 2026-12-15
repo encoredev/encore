@@ -489,6 +489,50 @@ fn typescript_config_edits_restart_and_re_resolve() {
     assert_ne!(before["web"], after["web"], "shared/db.ts is");
 }
 
+#[test]
+fn services_share_one_source_scan_and_follow_a_rename() {
+    use encore_parser::{FileInput, build_workspace};
+
+    let mut db = Database::with_event_log();
+    let config = |name| {
+        FileInput::new(
+            format!("/app/{name}/encore.service.json"),
+            service(name, "typescript"),
+            FileRole::EncoreService,
+        )
+    };
+    let ws = build_workspace(
+        &mut db,
+        vec![
+            config("web"),
+            config("admin"),
+            FileInput::new("/app/web/api.ts", "export {};", FileRole::TypeScript),
+            FileInput::new("/app/admin/api.ts", "export {};", FileRole::TypeScript),
+            FileInput::new("/app/web/script.py", "x = 1", FileRole::Python),
+        ],
+    );
+    let web = ws.files(&db)[0];
+    let admin = ws.files(&db)[1];
+    let sources = |db: &Database, config| {
+        service_closure(db, ws, config)
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|file| file.path(db).clone())
+            .collect::<Vec<_>>()
+    };
+    db.take_events();
+    assert_eq!(sources(&db, web), ["/app/web/api.ts"]);
+    assert_eq!(sources(&db, admin), ["/app/admin/api.ts"]);
+    let ran = executed_queries(&db, &db.take_events());
+    assert_eq!(ran.iter().filter(|q| *q == "service_sources").count(), 1);
+
+    // The paths stay the same, but the service now looks up its files by a new name.
+    web.set_text(&mut db).to(service("store", "typescript"));
+    assert_eq!(sources(&db, web), ["/app/web/api.ts"]);
+    assert_eq!(sources(&db, admin), ["/app/admin/api.ts"]);
+}
+
 /// A body edit leaves every import edge unchanged, so no closure query
 /// re-runs — only the file hash feeding the fingerprint.
 #[test]
@@ -555,7 +599,12 @@ fn a_body_edit_re_runs_no_closure_query() {
 
     assert!(ran.iter().any(|q| q == "file_hash"), "{ran:?}");
     assert!(ran.iter().any(|q| q == "service_fingerprints"), "{ran:?}");
-    for q in ["service_closure", "go_direct_deps", "package_imports"] {
+    for q in [
+        "service_sources",
+        "service_closure",
+        "go_direct_deps",
+        "package_imports",
+    ] {
         assert!(!ran.iter().any(|r| r == q), "{q} must not re-run: {ran:?}");
     }
 }

@@ -19,7 +19,7 @@
 //! counts for every service — so an untracked edge restarts too much rather
 //! than too little.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::db::Db;
 use crate::ir::ServiceLang;
@@ -54,6 +54,27 @@ pub fn direct_deps(db: &dyn Db, ws: Workspace, file: SourceFile) -> Option<&[Sou
     }
 }
 
+/// The starting files for each service's import walk. Group them once per
+/// language so finding the roots of every service doesn't scan the entire
+/// workspace once per service. Ownership depends on paths and service roots,
+/// not the bodies or imports of the source files.
+#[salsa::tracked(returns(ref))]
+fn service_sources(db: &dyn Db, ws: Workspace, role: FileRole) -> HashMap<String, Vec<SourceFile>> {
+    let roots = service_roots(db, ws);
+    let mut sources: HashMap<&str, Vec<SourceFile>> = HashMap::new();
+    for &file in ws.files(db) {
+        if file.role(db) == role
+            && let Some(owner) = roots.owner(file.path(db))
+        {
+            sources.entry(owner).or_default().push(file);
+        }
+    }
+    sources
+        .into_iter()
+        .map(|(name, files)| (name.to_owned(), files))
+        .collect()
+}
+
 /// Every workspace file compiled into the service that `config` (its
 /// `encore.service.json`) declares: the service's own sources in its language,
 /// plus everything they transitively depend on, wherever it lives — another
@@ -69,15 +90,11 @@ pub fn service_closure(db: &dyn Db, ws: Workspace, config: SourceFile) -> Option
         return None;
     }
     let role = source_role(svc.lang);
-    let roots = service_roots(db, ws);
-
+    let mut queue = service_sources(db, ws, role)
+        .get(&svc.name)
+        .cloned()
+        .unwrap_or_default();
     let mut seen: HashSet<SourceFile> = HashSet::new();
-    let mut queue: Vec<SourceFile> = ws
-        .files(db)
-        .iter()
-        .copied()
-        .filter(|f| f.role(db) == role && roots.owner(f.path(db)) == Some(svc.name.as_str()))
-        .collect();
     seen.extend(queue.iter().copied());
 
     while let Some(file) = queue.pop() {
