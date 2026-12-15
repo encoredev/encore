@@ -571,10 +571,13 @@ impl TraceStore {
             };
             let seq = first + i as u64;
             match item {
-                Item::Span(s) => insert_span(&tx, s, resource_id, seq, workspace)?,
+                Item::Span(s) => {
+                    insert_span(&tx, s, resource_id, seq, workspace)?;
+                    // Summaries depend only on spans. Payloads are counted when listing traces.
+                    touched.insert(s.trace_id);
+                }
                 Item::Log(l) => insert_payload_event(&tx, l, resource_id, seq)?,
             }
-            touched.extend(item.trace_id());
         }
         for trace_id in &touched {
             refresh_summary(&tx, trace_id)?;
@@ -1126,26 +1129,26 @@ fn insert_span(
     let span = &item.span;
     let parent = SpanId::from_slice(&span.parent_span_id).map(|id| id.0.to_vec());
     let status_code = span.status.as_ref().map_or(0, |s| s.code);
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO spans (trace_id, span_id, parent_span_id, seq, resource_id, name, kind,
                             start_unix_nanos, end_unix_nanos, status_code, span, workspace)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT (trace_id, span_id) DO NOTHING",
-        params![
-            item.trace_id.0.as_slice(),
-            item.span_id.0.as_slice(),
-            parent,
-            seq as i64,
-            resource_id,
-            span.name,
-            span.kind,
-            span.start_time_unix_nano as i64,
-            span.end_time_unix_nano as i64,
-            status_code,
-            span.encode_to_vec(),
-            workspace,
-        ],
-    )?;
+    )?
+    .execute(params![
+        item.trace_id.0.as_slice(),
+        item.span_id.0.as_slice(),
+        parent,
+        seq as i64,
+        resource_id,
+        span.name,
+        span.kind,
+        span.start_time_unix_nano as i64,
+        span.end_time_unix_nano as i64,
+        status_code,
+        span.encode_to_vec(),
+        workspace,
+    ])?;
     cache_calls::record(tx, item, seq, workspace)?;
     Ok(())
 }
@@ -1162,18 +1165,18 @@ fn insert_payload_event(
     } else {
         r.observed_time_unix_nano
     };
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO payload_events (trace_id, span_id, seq, resource_id, time_unix_nanos, record)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            item.trace_id.map(|id| id.0.to_vec()),
-            item.span_id.map(|id| id.0.to_vec()),
-            seq as i64,
-            resource_id,
-            time as i64,
-            r.encode_to_vec(),
-        ],
-    )?;
+    )?
+    .execute(params![
+        item.trace_id.map(|id| id.0.to_vec()),
+        item.span_id.map(|id| id.0.to_vec()),
+        seq as i64,
+        resource_id,
+        time as i64,
+        r.encode_to_vec(),
+    ])?;
     Ok(())
 }
 
@@ -2981,6 +2984,56 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn payload_batches_leave_span_summaries_alone() {
+        let store = TraceStore::in_memory().await.unwrap();
+        let users = origin("users");
+        let list = || store.list_traces(&TraceQuery::default()).unwrap().traces;
+
+        store
+            .insert(&[payload(&users, 1, 1, 110, "request")])
+            .unwrap();
+        assert!(list().is_empty());
+        store.insert(&[item(&users, S::default())]).unwrap();
+        assert_eq!(list()[0].payload_count, 1);
+
+        // A separate payload export must not rebuild the existing summary.
+        store
+            .conn()
+            .execute_batch(
+                "CREATE TEMP TRIGGER protect_summary BEFORE DELETE ON trace_summaries
+                 BEGIN SELECT RAISE(ABORT, 'unexpected summary deletion'); END;",
+            )
+            .unwrap();
+        let cursor = store.cursor();
+        store
+            .insert(&[payload(&users, 1, 1, 180, "response")])
+            .unwrap();
+        assert!(store.cursor() > cursor);
+        let row = &list()[0];
+        assert_eq!((row.span_count, row.payload_count), (1, 2));
+        assert_eq!(bodies(&get(&store, 1).unwrap()), ["request", "response"]);
+
+        store
+            .conn()
+            .execute_batch("DROP TRIGGER protect_summary")
+            .unwrap();
+        store
+            .insert(&[item(
+                &users,
+                S {
+                    span: 2,
+                    parent: 1,
+                    error: true,
+                    ..S::default()
+                },
+            )])
+            .unwrap();
+        let row = &list()[0];
+        assert_eq!((row.span_count, row.payload_count), (2, 2));
+        assert!(row.is_error);
     }
 
     #[tokio::test]
