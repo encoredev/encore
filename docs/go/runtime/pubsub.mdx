@@ -352,7 +352,7 @@ var ref = pubsub.TopicRef[pubsub.Publisher[Msg]](MyTopic)
 ```
 
 ### Subscribable
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L127" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L133" />
 
 ```go
 type Subscribable[T any] interface {
@@ -363,7 +363,7 @@ type Subscribable[T any] interface {
 Subscribable represents a topic that can be subscribed to: a [\*Topic](#topic) or an [\*OrderedTopic](#orderedtopic).
 
 ### Subscription
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L132" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L138" />
 
 ```go
 type Subscription[T any] struct {
@@ -376,7 +376,7 @@ type Subscription[T any] struct {
 Subscription represents a subscription to a Pub/Sub topic.
 
 #### NewSubscription
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L151" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L157" />
 
 ```go
 func NewSubscription[T any](topic Subscribable[T], name string, cfg SubscriptionConfig[T]) *Subscription[T]
@@ -387,7 +387,7 @@ NewSubscription declares a subscription to topic. The subscription begins consum
 Subscription names must be unique per topic, kebab-case (lowercase letters, digits, and hyphens, starting with a letter and ending with a letter or digit), and at most 63 characters. Do not rename a deployed subscription or its topic, as in-flight messages will be lost.
 
 #### Subscription.Name
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L209" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/go/pubsub/subscription.go#L215" />
 
 ```go
 func (s *Subscription[T]) Name() string
@@ -410,11 +410,17 @@ type SubscriptionConfig[T any] struct {
 	// AckDeadline is how long the broker waits for acknowledgment before it
 	// can redeliver a message. It defaults to 30 seconds.
 	//
-	// For pull subscriptions, Encore renews the lease while a message is queued
-	// or being handled, for up to 1 hour or AckDeadline if longer. GCP pull
-	// uses this deadline for the initial lease and each renewal, rounded up to
-	// whole seconds and limited to 10–600 seconds. GCP push uses it directly.
+	// GCP pull uses this deadline for the initial lease and each renewal,
+	// rounded up to whole seconds and limited to 10–600 seconds. GCP push
+	// uses it directly.
 	AckDeadline time.Duration
+
+	// MaxLeaseDuration limits lease renewals from receipt, including
+	// time queued. Defaults to 1 hour or AckDeadline, whichever is longer.
+	// Must be at least AckDeadline. SQS caps this at 12 hours.
+	// When renewals stop, the handler keeps running and the broker may
+	// redeliver the message. Ignored for push subscriptions.
+	MaxLeaseDuration time.Duration
 
 	// MessageRetention is how long undelivered messages are retained. Defaults
 	// to 7 days.

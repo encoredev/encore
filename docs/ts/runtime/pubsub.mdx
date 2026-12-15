@@ -782,7 +782,7 @@ readonly [`BatchMessage`](#batchmessage)\<`Msg`\>[]
 
 <!-- symbol-start: RetryPolicy -->
 ### RetryPolicy
-<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L352" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/v2/sdk/ts/infra/pubsub/subscription.ts#L360" />
 
 Retry and dead-letter configuration for failed deliveries or handler errors.
 
@@ -839,10 +839,9 @@ Subscription options other than payload decoding.
 How long the broker waits for acknowledgment before it can redeliver a
 message. Defaults to 30 seconds and must be at least 1 second.
 
-For pull subscriptions, Encore renews the lease while a message is queued
-or being handled, for up to 1 hour or `ackDeadline` if longer. GCP pull
-uses this deadline for the initial lease and each renewal, rounded up to
-whole seconds and limited to 10–600 seconds. GCP push uses it directly.
+GCP pull uses this deadline for the initial lease and each renewal,
+rounded up to whole seconds and limited to 10–600 seconds. GCP push
+uses it directly.
 
 ##### filter?
 
@@ -908,6 +907,16 @@ Note: Not supported on all providers — on GCP Cloud Run with unordered
 topics, subscriptions use Push Delivery with adaptive concurrency (see
 [GCP Push Delivery Rate](https://cloud.google.com/pubsub/docs/push#push_delivery_rate)).
 Also has no effect in Encore Cloud environments.
+
+##### maxLeaseDuration?
+
+`optional maxLeaseDuration?: DurationString`
+
+How long Encore renews a pulled message's lease from receipt, including
+time queued. Defaults to 1 hour or `ackDeadline`, whichever is longer.
+Must be at least `ackDeadline`. SQS caps this at 12 hours.
+When renewals stop, the handler keeps running and the broker may
+redeliver the message. Ignored for push subscriptions.
 
 ##### messageRetention?
 

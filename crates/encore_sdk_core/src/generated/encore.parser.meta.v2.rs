@@ -586,6 +586,12 @@ pub struct PubSubSubscription {
     /// filter matches. Unset, it receives them all.
     #[prost(message, optional, tag = "8")]
     pub filter: ::core::option::Option<PubSubFilter>,
+    /// How long to renew a pulled message's lease from receipt, including queue time.
+    /// Unset means one hour or the ack deadline, whichever is longer.
+    ///
+    /// Nanoseconds.
+    #[prost(int64, optional, tag = "9")]
+    pub max_lease_duration: ::core::option::Option<i64>,
 }
 /// Nested message and enum types in `PubSubSubscription`.
 pub mod pub_sub_subscription {

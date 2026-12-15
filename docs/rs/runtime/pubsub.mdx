@@ -686,10 +686,21 @@ pub const fn ack_deadline(self, _deadline: Duration) -> Self
 Sets how long the broker waits for acknowledgment before it can
 redeliver a message. Defaults to 30 seconds.
 
-For pull subscriptions, Encore renews the lease while a message is queued
-or being handled, for up to 1 hour or this deadline if longer. GCP pull
-uses this deadline for the initial lease and each renewal, rounded up to
-whole seconds and limited to 10–600 seconds. GCP push uses it directly.
+GCP pull uses this deadline for the initial lease and each renewal,
+rounded up to whole seconds and limited to 10–600 seconds. GCP push
+uses it directly.
+
+#### Subscription::max_lease_duration
+
+```rust
+pub const fn max_lease_duration(self, _duration: Duration) -> Self
+```
+
+Sets how long Encore renews a pulled message's lease from receipt, including
+time queued. Defaults to 1 hour or `ack_deadline`, whichever is longer.
+Must be at least `ack_deadline`. SQS caps this at 12 hours.
+When renewals stop, the handler keeps running and the broker may
+redeliver the message. Ignored for push subscriptions.
 
 #### Subscription::message_retention
 

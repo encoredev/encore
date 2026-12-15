@@ -813,8 +813,38 @@ pub fn validate_pubsub_subscriptions(db: &dyn Db, ws: Workspace) {
 
     for &file in ws.files(db) {
         for &item in module_items(db, ws, file) {
-            if item.kind(db) != ResourceKind::PubSubSubscription {
+            let Resource::PubSubSubscription(sub) = item.data(db) else {
                 continue;
+            };
+            if let Some(max) = sub.max_lease_duration_ms {
+                let (option, deadline) = match file.role(db) {
+                    FileRole::TypeScript => ("maxLeaseDuration", "ackDeadline"),
+                    FileRole::Go => ("MaxLeaseDuration", "AckDeadline"),
+                    _ => ("max_lease_duration", "ack_deadline"),
+                };
+                let ack_ms = if sub.ack_deadline_ms == 0 {
+                    30_000
+                } else {
+                    sub.ack_deadline_ms
+                };
+                let error = if max < ack_ms {
+                    Some(format!("{option} must be at least {deadline} ({ack_ms}ms)"))
+                } else if max > i64::MAX as u64 / 1_000_000 {
+                    Some(format!("{option} is too large to represent in nanoseconds"))
+                } else {
+                    None
+                };
+                if let Some(message) = error {
+                    Diag(
+                        Diagnostic::error(
+                            ErrorCode::InvalidFieldValue,
+                            message,
+                            Some(item.name_range(db)),
+                        )
+                        .with_context(item.context_range(db)),
+                    )
+                    .accumulate(db);
+                }
             }
             // The item's own (unresolved) reference names the resolved topic
             // through the metadata, which is keyed by the same identity.

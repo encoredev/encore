@@ -74,6 +74,7 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
             topic,
             topic_target: None,
             ack_deadline_ms: DEFAULT_ACK_DEADLINE_MS,
+            max_lease_duration_ms: None,
             message_retention_ms: DEFAULT_RETENTION_MS,
             min_retry_backoff_ms: DEFAULT_MIN_BACKOFF_MS,
             max_retry_backoff_ms: DEFAULT_MAX_BACKOFF_MS,
@@ -100,6 +101,8 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
                 match method {
                     "ack_deadline" => option_arg(option, duration_ms, DURATION)
                         .map(|ms| subscription.ack_deadline_ms = ms),
+                    "max_lease_duration" => option_arg(option, duration_ms, DURATION)
+                        .map(|ms| subscription.max_lease_duration_ms = Some(ms)),
                     "message_retention" => option_arg(option, duration_ms, DURATION)
                         .map(|ms| subscription.message_retention_ms = ms),
                     "min_backoff" => option_arg(option, duration_ms, DURATION)
@@ -162,7 +165,7 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
                     .map(|name| subscription.worker = Some(name)),
                     _ => Err(format!(
                         "`{method}` is not a subscription option: the options are \
-                         `ack_deadline`, `message_retention`, `min_backoff`, `max_backoff`, \
+                         `ack_deadline`, `max_lease_duration`, `message_retention`, `min_backoff`, `max_backoff`, \
                          `max_attempts`, `max_concurrency`, `filter` and \
                          `worker`, and {TAG_OPTION}"
                     )),

@@ -124,6 +124,7 @@ impl fetcher::Fetcher for Arc<SqsFetcher> {
     > {
         let client = self.client.clone();
         let queue_url = self.queue_url.clone();
+        let initial_lease = lease::LEASE_PERIOD.min(self.max_lease);
 
         Box::pin(async move {
             let result = client
@@ -132,7 +133,7 @@ impl fetcher::Fetcher for Arc<SqsFetcher> {
                 .message_system_attribute_names(MessageSystemAttributeName::ApproximateReceiveCount)
                 .message_system_attribute_names(MessageSystemAttributeName::MessageGroupId)
                 // The first lease; it is extended while the handler runs.
-                .visibility_timeout(lease::LEASE_PERIOD.as_secs() as i32)
+                .visibility_timeout(visibility(initial_lease, Duration::ZERO))
                 .wait_time_seconds(20) // maximum allowed time
                 .max_number_of_messages(max_items as i32)
                 .send()
@@ -257,7 +258,7 @@ impl Leased for SqsLease {
             .change_message_visibility()
             .queue_url(self.fetcher.queue_url.clone())
             .receipt_handle(self.receipt_handle.clone())
-            .visibility_timeout(period.as_secs() as i32)
+            .visibility_timeout(visibility(period, Duration::ZERO))
             .send()
             .await
             .map(|_| ())
@@ -428,6 +429,18 @@ mod tests {
             message = message.attributes(MessageSystemAttributeName::MessageGroupId, group);
         }
         message.build()
+    }
+
+    #[test]
+    fn pull_lease_duration_respects_the_sqs_visibility_limit() {
+        for hours in [2, 12, 24] {
+            let cfg = pb::PubSubSubscription {
+                max_lease_duration: Some(Duration::from_secs(hours * 3600).try_into().unwrap()),
+                ..Default::default()
+            };
+            let sub = Subscription::new(Arc::new(LazyClient::new()), &cfg);
+            assert_eq!(sub.max_lease, Duration::from_secs(hours.min(12) * 3600));
+        }
     }
 
     #[test]

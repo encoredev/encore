@@ -1159,6 +1159,11 @@ pub struct PubSubSubscription {
     /// Unset or omit: the body is not captured.
     #[prost(message, optional, tag = "13")]
     pub payload_redaction: ::core::option::Option<RedactionRules>,
+    /// How long to renew a pulled message's lease from receipt, including queue time.
+    /// Unset means one hour or the ack deadline, whichever is longer.
+    #[prost(message, optional, tag = "14")]
+    #[serde(deserialize_with = "crate::json::optional::duration")]
+    pub max_lease_duration: ::core::option::Option<::prost_types::Duration>,
     /// Subscription-specific provider configuration.
     /// Not all providers require this, but it must always be set
     /// for the providers that are present.

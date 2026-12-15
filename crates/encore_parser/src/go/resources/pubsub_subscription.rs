@@ -62,6 +62,7 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
         // not taken as the default.
         let mut durations = [
             ("AckDeadline", DEFAULT_ACK_DEADLINE_MS),
+            ("MaxLeaseDuration", 0),
             ("MessageRetention", DEFAULT_RETENTION_MS),
             ("MinBackoff", DEFAULT_MIN_BACKOFF_MS),
             ("MaxBackoff", DEFAULT_MAX_BACKOFF_MS),
@@ -84,6 +85,7 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
         }
         let [
             (_, ack_deadline_ms),
+            (_, max_lease_duration_ms),
             (_, message_retention_ms),
             (_, min_backoff_ms),
             (_, max_backoff_ms),
@@ -181,6 +183,7 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
                 topic,
                 topic_target,
                 ack_deadline_ms,
+                max_lease_duration_ms: cfg.get("MaxLeaseDuration").map(|_| max_lease_duration_ms),
                 message_retention_ms,
                 min_retry_backoff_ms: min_backoff_ms,
                 max_retry_backoff_ms: max_backoff_ms,

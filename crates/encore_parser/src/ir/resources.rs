@@ -157,6 +157,9 @@ pub struct Subscription {
     /// The referenced topic's declaration, when the frontend resolved it.
     pub topic_target: Option<ResourceTarget>,
     pub ack_deadline_ms: u64,
+    /// Total pull renewal window from receipt, including time queued.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_lease_duration_ms: Option<u64>,
     pub message_retention_ms: u64,
     pub min_retry_backoff_ms: u64,
     pub max_retry_backoff_ms: u64,

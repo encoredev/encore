@@ -18,6 +18,7 @@ struct DecodedSubscriptionConfig<'a> {
     decode: Option<&'a ast::Expression<'a>>,
     maxConcurrency: Option<Sp<i64>>,
     ackDeadline: Option<std::time::Duration>,
+    maxLeaseDuration: Option<std::time::Duration>,
     messageRetention: Option<std::time::Duration>,
     retryPolicy: Option<DecodedRetryPolicy<'a>>,
     /// A string, or a template literal with nothing interpolated: see
@@ -146,6 +147,7 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
                 topic,
                 topic_target: None,
                 ack_deadline_ms: ms(cfg.ackDeadline.unwrap_or(Duration::from_secs(30))),
+                max_lease_duration_ms: cfg.maxLeaseDuration.map(ms),
                 message_retention_ms: ms(cfg
                     .messageRetention
                     .unwrap_or(Duration::from_secs(7 * 24 * 60 * 60))),
