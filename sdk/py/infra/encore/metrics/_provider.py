@@ -14,13 +14,17 @@ from ..internal._instrumentation import sdk_logger
 from ._instrument import (
     _Observable,
     Counter,
+    DisabledCounter,
     Gauge,
+    DisabledGauge,
     Histogram,
+    DisabledHistogram,
     Native,
     ObservableCounter,
     ObservableGauge,
     ObservableUpDownCounter,
     UpDownCounter,
+    DisabledUpDownCounter,
 )
 
 logger = sdk_logger(__name__)
@@ -72,6 +76,8 @@ class Meter(metrics.Meter):
         super().__init__(name, version, schema_url)
         self._provider = provider
         self._attributes = attributes
+        # Fixed at runtime startup. Older or custom backends may omit the flag.
+        self._enabled = getattr(provider._backend, "enabled", True)
         self._sync: dict[tuple, metrics.Instrument] = {}
         self._lock = Lock()
 
@@ -135,13 +141,23 @@ class Meter(metrics.Meter):
     def create_counter(
         self, name: str, unit: str = "", description: str = ""
     ) -> Counter:
-        return self._sync_instrument(Counter, "counter", name, unit, description)
+        return self._sync_instrument(
+            Counter if self._enabled else DisabledCounter,
+            "counter",
+            name,
+            unit,
+            description,
+        )
 
     def create_up_down_counter(
         self, name: str, unit: str = "", description: str = ""
     ) -> UpDownCounter:
         return self._sync_instrument(
-            UpDownCounter, "up_down_counter", name, unit, description
+            UpDownCounter if self._enabled else DisabledUpDownCounter,
+            "up_down_counter",
+            name,
+            unit,
+            description,
         )
 
     def create_histogram(
@@ -153,7 +169,7 @@ class Meter(metrics.Meter):
         explicit_bucket_boundaries_advisory: Optional[Sequence[float]] = None,
     ) -> Histogram:
         return self._sync_instrument(
-            Histogram,
+            Histogram if self._enabled else DisabledHistogram,
             "histogram",
             name,
             unit,
@@ -162,7 +178,9 @@ class Meter(metrics.Meter):
         )
 
     def create_gauge(self, name: str, unit: str = "", description: str = "") -> Gauge:
-        return self._sync_instrument(Gauge, "gauge", name, unit, description)
+        return self._sync_instrument(
+            Gauge if self._enabled else DisabledGauge, "gauge", name, unit, description
+        )
 
     def create_observable_counter(
         self,
