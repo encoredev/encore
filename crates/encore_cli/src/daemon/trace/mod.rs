@@ -1201,7 +1201,7 @@ fn refresh_summary(tx: &Transaction<'_>, trace_id: &TraceId) -> Result<(), Trace
         workspace,
         service,
         handler,
-        ..
+        call,
     } = spans;
     let mut route = span_route(tx, id, &handler)?;
     if route.is_empty() && handler != root {
@@ -1209,17 +1209,29 @@ fn refresh_summary(tx: &Transaction<'_>, trace_id: &TraceId) -> Result<(), Trace
     }
     let status_code = span_status_code(tx, id, &root)?;
     let is_error = failed(tx, id)?;
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO trace_summaries
              (trace_id, service_name, root_name, started_at_unix_nanos, duration_nanos,
-              is_error, span_count, workspace, route, status_code)
+              is_error, span_count, workspace, route, status_code,
+              root_span_id, handler_span_id, call_span_id)
          SELECT ?1, ?3, ?4, MIN(s.start_unix_nanos),
                 MAX(s.end_unix_nanos) - MIN(s.start_unix_nanos),
-                ?2, COUNT(*), ?5, ?6, ?7
+                ?2, COUNT(*), ?5, ?6, ?7, ?8, NULLIF(?9, ?8), ?10
          FROM spans s
          WHERE s.trace_id = ?1",
-        params![id, is_error, service, name, workspace, route, status_code],
-    )?;
+    )?
+    .execute(params![
+        id,
+        is_error,
+        service,
+        name,
+        workspace,
+        route,
+        status_code,
+        root,
+        handler,
+        call,
+    ])?;
     Ok(())
 }
 
@@ -1250,7 +1262,7 @@ fn trace_spans(conn: &Connection, id: &[u8]) -> Result<Option<TraceSpans>, Trace
         ))
     };
     let root = conn
-        .query_row(
+        .prepare_cached(
             "SELECT s.span, s.workspace, r.scope, r.service_name
              FROM spans s JOIN resources r ON r.id = s.resource_id
              WHERE s.trace_id = ?1
@@ -1260,9 +1272,8 @@ fn trace_spans(conn: &Connection, id: &[u8]) -> Result<Option<TraceSpans>, Trace
                       ),
                       s.start_unix_nanos, s.span_id
              LIMIT 1",
-            params![id],
-            columns,
-        )
+        )?
+        .query_row(params![id], columns)
         .optional()?;
     let Some((span, mut workspace, scope, service)) = root else {
         return Ok(None);
@@ -1310,18 +1321,46 @@ fn trace_spans(conn: &Connection, id: &[u8]) -> Result<Option<TraceSpans>, Trace
 /// spans' attributes say (see [`RequestOf`]): read when listed, not stored.
 fn read_request(conn: &Connection, row: &mut TraceSummaryRow) -> Result<(), TraceStoreError> {
     let id = row.trace_id.0.as_slice();
-    let Some(spans) = trace_spans(conn, id)? else {
-        return Ok(());
-    };
-    let root = span_attributes(conn, id, &spans.root)?;
-    let handler = if spans.handler == spans.root {
-        Vec::new()
+    // The summary already resolved the request through any gateway hops.
+    let mut stmt = conn.prepare_cached(
+        "SELECT r.span, h.span, c.span
+         FROM trace_summaries t
+         JOIN spans r ON r.trace_id = t.trace_id AND r.span_id = t.root_span_id
+         LEFT JOIN spans h ON h.trace_id = t.trace_id AND h.span_id = t.handler_span_id
+         LEFT JOIN spans c ON c.trace_id = t.trace_id AND c.span_id = t.call_span_id
+         WHERE t.trace_id = ?1",
+    )?;
+    let mut rows = stmt.query([id])?;
+    let (root, handler, call) = if let Some(spans) = rows.next()? {
+        let optional = |index| -> Result<_, TraceStoreError> {
+            let bytes = spans
+                .get_ref(index)?
+                .as_blob_or_null()
+                .map_err(rusqlite::Error::from)?;
+            Ok(bytes.map(Span::decode).transpose()?.map(|s| s.attributes))
+        };
+        let root = spans.get_ref(0)?.as_blob().map_err(rusqlite::Error::from)?;
+        (
+            Span::decode(root)?.attributes,
+            optional(1)?.unwrap_or_default(),
+            optional(2)?,
+        )
     } else {
-        span_attributes(conn, id, &spans.handler)?
-    };
-    let call = match &spans.call {
-        Some(call) => Some(span_attributes(conn, id, call)?),
-        None => None,
+        // Summaries written before migration 15 lack the span IDs.
+        let Some(spans) = trace_spans(conn, id)? else {
+            return Ok(());
+        };
+        let root = span_attributes(conn, id, &spans.root)?;
+        let handler = if spans.handler == spans.root {
+            Vec::new()
+        } else {
+            span_attributes(conn, id, &spans.handler)?
+        };
+        let call = match &spans.call {
+            Some(call) => Some(span_attributes(conn, id, call)?),
+            None => None,
+        };
+        (root, handler, call)
     };
     let request = RequestOf::new(&handler, &root);
     row.kind = request.kind();
@@ -1740,6 +1779,12 @@ async fn migrate(conn: Arc<Mutex<Connection>>) -> Result<(), MigrateError> {
             identifier: "trace_status_codes".to_string(),
             up: include_str!("migrations/14_trace_status_codes.up.sql").to_string(),
             down: Some(include_str!("migrations/14_trace_status_codes.down.sql").to_string()),
+        },
+        EmbeddedMigration {
+            version: 15,
+            identifier: "request_spans".to_string(),
+            up: include_str!("migrations/15_request_spans.up.sql").to_string(),
+            down: Some(include_str!("migrations/15_request_spans.down.sql").to_string()),
         },
     ])
     .map_err(MigrateError::from)?;
@@ -3293,6 +3338,72 @@ mod tests {
             });
         }
         Item::Span(s)
+    }
+
+    #[tokio::test]
+    async fn request_spans_follow_late_handlers_and_survive_migration() {
+        use encore_telemetry::semconv::attr;
+        let store = TraceStore::in_memory().await.unwrap();
+        let mut gateway = Arc::unwrap_or_clone(origin("api"));
+        gateway.scope = Some(encore_telemetry::otlp::common::v1::InstrumentationScope {
+            name: scope::GATEWAY_EDGE.into(),
+            ..Default::default()
+        });
+        let server = |span, parent| S {
+            span,
+            parent,
+            kind: SpanKind::Server,
+            ..S::default()
+        };
+        let list = || store.list_traces(&TraceQuery::default()).unwrap().traces;
+        store
+            .insert(&[with_attrs(
+                item(&Arc::new(gateway), server(1, 0)),
+                &[
+                    (attr::HTTP_REQUEST_METHOD, Ok("GET")),
+                    (attr::URL_PATH, Ok("/users/{id}")),
+                ],
+            )])
+            .unwrap();
+        assert_eq!(list()[0].path, "/users/{id}");
+
+        store
+            .insert(&[with_attrs(
+                item(&origin("users"), server(2, 1)),
+                &[(attr::URL_PATH, Ok("/users/42"))],
+            )])
+            .unwrap();
+        let current = list();
+        assert_eq!(current[0].method, "GET");
+        assert_eq!(current[0].path, "/users/42");
+        let ids = || {
+            store
+                .conn()
+                .query_row(
+                    "SELECT root_span_id, handler_span_id FROM trace_summaries",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get::<_, Option<Vec<u8>>>(0)?,
+                            row.get::<_, Option<Vec<u8>>>(1)?,
+                        ))
+                    },
+                )
+                .unwrap()
+        };
+        assert_eq!(ids(), (Some(vec![1; 8]), Some(vec![2; 8])));
+
+        // A pre-migration summary has no IDs and should list identically.
+        store
+            .conn()
+            .execute_batch(include_str!("migrations/15_request_spans.down.sql"))
+            .unwrap();
+        store
+            .conn()
+            .execute_batch(include_str!("migrations/15_request_spans.up.sql"))
+            .unwrap();
+        assert_eq!(ids(), (None, None));
+        assert_eq!(list(), current);
     }
 
     #[tokio::test]
