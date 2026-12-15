@@ -1250,6 +1250,38 @@ fn a_new_file_under_an_embedded_directory_joins_what_is_embedded() {
     assert_ne!(before["web"], after["web"]);
 }
 
+/// A literal embed pattern starts watching the directory itself when it
+/// appears, even if it is empty and no database input changed. A wildcard
+/// pattern may already be watching that same directory.
+#[test]
+fn an_empty_embed_directory_only_changes_the_watch_set_when_new() {
+    for (patterns, changed) in [("static", true), ("static static/*", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            "web/web.go",
+            &format!("package web\nimport \"embed\"\n//go:embed {patterns}\nvar assets embed.FS\n"),
+        );
+        let mut session = ParseSession::seed(root.to_path_buf());
+        let before = session.output().watch_set;
+        let assets = root.join("web/static");
+        fs::create_dir(&assets).unwrap();
+        assert_eq!(
+            session.apply_changes(std::slice::from_ref(&assets)),
+            changed
+        );
+        let after = session.output().watch_set;
+        assert_eq!(before.files, after.files);
+        assert!(after.dirs.iter().any(|d| Path::new(d) == assets));
+        assert_eq!(before.dirs != after.dirs, changed);
+
+        fs::remove_dir(&assets).unwrap();
+        assert_eq!(session.rescan(), changed);
+        assert_eq!(session.output().watch_set, before);
+    }
+}
+
 #[test]
 fn dropping_a_directive_stops_tracking_its_files() {
     let dir = embed_app();
