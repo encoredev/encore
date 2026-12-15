@@ -4,7 +4,8 @@ The runtime of the Gateway Clients Encore generates for a frontend
 (`encore_gen/gateway/<gateway>.ts`): requests, auth headers, `APIError`,
 Server-Sent Events, GraphQL subscriptions and the streams of Encore's API
 framework. It runs in the browser and on
-the server, and has no dependencies.
+the server, and has no dependencies. See the
+[documentation](https://encore.dev/docs/ts).
 
 Install the version of your Encore CLI (see `encore version`), for example:
 

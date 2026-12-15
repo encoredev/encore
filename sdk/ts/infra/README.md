@@ -1,6 +1,6 @@
-# Encore JavaScript/TypeScript Infra SDK (`@encore.dev/sdk`)
+# Encore Cloud SDK for TypeScript (`@encore.dev/sdk`)
 
-This package provides the Encore JavaScript/TypeScript SDK for building applications with Encore's infrastructure primitives.
+This package provides the Encore Cloud SDK for JavaScript and TypeScript, for building applications with Encore's infrastructure primitives. See the [documentation](https://encore.dev/docs/ts) to get started.
 
 ## Telemetry redaction
 

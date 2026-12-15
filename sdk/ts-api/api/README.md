@@ -3,7 +3,7 @@
 Declare typed and raw HTTP endpoints with `api()`, served by the entry point
 that Encore generates for your service. Built on `@encore.dev/sdk` — services
 that define their API via a spec or use another framework do not need this
-package.
+package. See the [documentation](https://encore.dev/docs/ts).
 
 ```ts
 import {

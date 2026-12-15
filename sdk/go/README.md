@@ -1,7 +1,8 @@
-# Encore Infra SDK
+# Encore Cloud SDK for Go
 
-This is the Encore Go runtime module (`sdk.encore.dev/v2`), providing
-infrastructure APIs and runtime components for Encore applications.
+This is the Encore Cloud SDK for Go (`sdk.encore.dev/v2`), providing
+infrastructure APIs and runtime components for Encore applications. See the
+[documentation](https://encore.dev/docs/go) to get started.
 
 ## Running a service
 
@@ -104,26 +105,8 @@ context in both directions, so avoid wrapping HTTP handlers with both native
 and OpenTelemetry server instrumentation. `Propagator` injects only trace
 context; service transports handle forwarding Encore Request Context.
 
-The [hello-world app](../../tests/go/hello-world/) uses Encore's tracing,
+The [hello-world app](https://github.com/encoredev/encore/tree/main/tests/go/hello-world) uses Encore's tracing,
 logging, and metrics APIs.
-
-## Public API generation
-
-The [encore.dev Public API](https://github.com/encoredev/encore.dev) is
-generated from this package using the
-[Public API generator tool](../tools/publicapigen). The following are excluded
-from the generated public API:
-
-- The [runtime](./runtime) package, which is an internal implementation detail
-  with an unstable API.
-- Any `internal` packages, such as `pubsub/internal`, which cannot be imported
-  outside the Encore runtime.
-- Any files ending in `_internal.go`, which contain internal implementation
-  details not intended for application code.
-- Any files ending in `_test.go`, which make up the runtime test suite.
-- Unexported functions, types, and variables (unless marked with
-  `//publicapigen:keep`).
-- Function bodies, which are replaced with `panic()` stubs.
 
 ## Telemetry redaction
 

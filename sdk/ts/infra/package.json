@@ -1,6 +1,6 @@
 {
   "name": "@encore.dev/sdk",
-  "description": "Encore's TypeScript Infra SDK",
+  "description": "Encore Cloud SDK for TypeScript",
   "version": "0.0.0-devel.202311141645",
   "license": "MPL-2.0",
   "bugs": {
