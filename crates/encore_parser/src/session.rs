@@ -17,6 +17,7 @@
 //! ([`crate::discover::is_skipped_dir`]) are pruned on top.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Excluded, Unbounded};
 use std::path::{Path, PathBuf};
 
 use salsa::Setter;
@@ -893,7 +894,15 @@ impl ParseSession {
             }
             // A directory moved in, out or away as a whole is one event for
             // the directory: what it holds, or held, is found by walking again.
-            if path.is_dir() || self.files.keys().any(|f| f != path && f.starts_with(path)) {
+            // Paths sort by component, so any descendants follow the path
+            // immediately. Exclude the exact file when checking a normal edit.
+            if path.is_dir()
+                || self
+                    .files
+                    .range::<PathBuf, _>((Excluded(path), Unbounded))
+                    .next()
+                    .is_some_and(|(file, _)| file.starts_with(path))
+            {
                 rewalk = true;
                 continue;
             }

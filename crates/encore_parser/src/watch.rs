@@ -22,8 +22,8 @@
 //! (including not-yet-known files); it is built from the same ignore-file
 //! contents that feed [`IgnoreRules`].
 
-use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeSet, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -420,7 +420,8 @@ impl CompiledIgnore {
 pub struct WatchFilter {
     app_root: PathBuf,
     matcher: CompiledIgnore,
-    watched: std::collections::HashSet<PathBuf>,
+    watched: HashSet<PathBuf>,
+    watched_dirs: HashSet<PathBuf>,
     roots: Vec<PathBuf>,
     assets: Vec<PathBuf>,
     migrations: Vec<PathBuf>,
@@ -430,10 +431,23 @@ pub struct WatchFilter {
 
 impl WatchFilter {
     pub fn new(app_root: &str, entries: &[IgnoreFileContent], watch_set: &WatchSet) -> Self {
+        // A directory can disappear with just one event for the whole tree.
+        // Index its ancestors once instead of scanning every watched file
+        // for each event. WatchSet::dirs also includes empty spec directories.
+        let mut watched_dirs = HashSet::new();
+        for file in &watch_set.files {
+            for dir in Path::new(file).ancestors().skip(1) {
+                if watched_dirs.contains(dir) {
+                    break;
+                }
+                watched_dirs.insert(dir.to_path_buf());
+            }
+        }
         Self {
             app_root: PathBuf::from(app_root),
             matcher: CompiledIgnore::build(app_root, entries),
             watched: watch_set.files.iter().map(PathBuf::from).collect(),
+            watched_dirs,
             roots: Vec::new(),
             assets: Vec::new(),
             migrations: Vec::new(),
@@ -542,7 +556,7 @@ impl WatchFilter {
         // ignored only because the app references it, as an API spec. A
         // directory moved or deleted as a whole is reported once, by its own
         // path, not by the files that were in it.
-        if self.watched.contains(path) || self.watched.iter().any(|file| file.starts_with(path)) {
+        if self.watched.contains(path) || self.watched_dirs.contains(path) {
             return true;
         }
         // A referenced spec directory, or one it is in, gone: perhaps empty,
