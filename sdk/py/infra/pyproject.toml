@@ -8,8 +8,9 @@ version = "0.1.0"
 description = "Encore SDK for Python — infrastructure resources"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MPL-2.0" }
-authors = [{ name = "Encore" }]
+license = "MPL-2.0"
+authors = [{ name = "Encore", email = "hello@encore.dev" }]
+keywords = ["encore", "backend", "cloud", "infrastructure", "microservices", "postgres", "pubsub"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Typing :: Typed",

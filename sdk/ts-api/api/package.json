@@ -7,6 +7,19 @@
     "url": "https://github.com/encoredev/encore/issues"
   },
   "homepage": "https://encore.dev",
+  "author": {
+    "name": "Encore",
+    "email": "hello@encore.dev",
+    "url": "https://encore.dev"
+  },
+  "keywords": [
+    "encore",
+    "backend",
+    "api",
+    "framework",
+    "microservices",
+    "typescript"
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/encoredev/encore",

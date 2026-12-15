@@ -5,6 +5,8 @@ description = "Rust SDK for Encore applications"
 license = "MPL-2.0"
 homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
+keywords = ["encore", "backend", "cloud", "infrastructure", "microservices"]
+categories = ["web-programming", "asynchronous", "database"]
 edition = "2024"
 
 [lib]
