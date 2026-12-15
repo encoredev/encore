@@ -393,11 +393,13 @@ Passing `None` leaves an option at its platform default.
 - `topic` (`Topic[_T] | OrderedTopic[_T]`): The topic to subscribe to.
 - `name` (`str`): The subscription name within the topic.
 - `handler` (`Callable[[Message[_T]], Awaitable[None]]`): An async callable receiving each decoded [`Message`](/py/runtime/pubsub#message).
-- `ack_deadline` (`str | None`): How long a message is leased to its handler before
-  redelivery, as a duration string. While a handler is running,
-  pull subscriptions automatically extend the lease up to one
-  hour (or the ack deadline, if longer); GCP push subscriptions
-  use the ack deadline directly.
+- `ack_deadline` (`str | None`): How long the broker waits for acknowledgment before it
+  can redeliver a message, as a duration string (default 30 seconds).
+  For pull subscriptions, Encore renews the lease while a message is
+  queued or being handled, for up to one hour or the ack deadline
+  if longer. GCP pull uses this deadline for the initial lease and
+  each renewal, rounded up to whole seconds and limited to 10–600
+  seconds. GCP push uses it directly.
 - `message_retention` (`str | None`): How long unacknowledged messages are retained,
   as a duration string.
 - `min_backoff` (`str | None`): Minimum retry delay, as a duration string.
