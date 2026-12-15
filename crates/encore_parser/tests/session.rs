@@ -306,6 +306,37 @@ fn a_change_taken_in_again_changes_nothing() {
     assert_eq!(session.output().metadata.resources.len(), 1);
 }
 
+#[test]
+fn growing_past_a_small_walk_preserves_ignores_and_fingerprints() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_service(root, "users", "avatars");
+    write_service(root, "hidden", "receipts");
+    fs::write(root.join(".gitignore"), "hidden/\n").unwrap();
+    fs::write(root.join("users/.encoreignore"), "skip.ts\n").unwrap();
+    fs::write(root.join("users/skip.ts"), "invalid source!").unwrap();
+    let mut session = ParseSession::seed(root.to_path_buf());
+    let initial = session.output();
+    assert_eq!(initial.metadata.resources.len(), 1);
+    assert!(initial.diagnostics.is_empty());
+
+    // Enough unrelated entries to use the parallel walker on the same tree.
+    let extra = root.join("extra");
+    fs::create_dir(&extra).unwrap();
+    for i in 0..64 {
+        fs::write(extra.join(format!("{i}.txt")), "data").unwrap();
+    }
+    assert!(!session.rescan());
+    let large = ParseSession::seed(root.to_path_buf()).output();
+    assert_eq!(initial.content_identity(), large.content_identity());
+    assert_eq!(initial.watch_set, large.watch_set);
+
+    fs::remove_dir_all(extra).unwrap();
+    fs::write(root.join(".gitignore"), "").unwrap();
+    assert!(session.rescan());
+    assert_eq!(session.output().metadata.resources.len(), 2);
+}
+
 /// Changes nobody named, as when the watcher dropped their events, are
 /// found by a rescan: what was added, edited, removed and newly ignored, as
 /// a fresh seed would find it.
