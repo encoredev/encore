@@ -477,22 +477,20 @@ impl ClickHouseCursor {
             let mut guard = rows
                 .try_lock()
                 .map_err(|_| to_pyerr("cursor is busy: another read is already active"))?;
+            let Some(stream) = guard.as_mut() else {
+                return Ok(None);
+            };
             let mut batch = Vec::new();
-            while batch.len() < max.max(1) {
-                let Some(stream) = guard.as_mut() else {
-                    break;
-                };
-                match stream.next().await {
-                    Ok(Some(row)) => batch.push(row),
-                    Ok(None) => {
-                        guard.take();
-                    }
-                    Err(err) => {
-                        guard.take();
-                        return Err(ch_to_pyerr(err));
-                    }
-                }
+            let result = stream
+                .read_batch(|row| {
+                    batch.push(row);
+                    batch.len() < max
+                })
+                .await;
+            if !matches!(result, Ok(false)) {
+                guard.take();
             }
+            result.map_err(ch_to_pyerr)?;
             if batch.is_empty() {
                 return Ok(None);
             }

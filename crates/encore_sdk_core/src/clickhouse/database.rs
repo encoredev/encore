@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use encore_clickhouse::{Client, Column, Credentials, Error, Request, Summary, Value};
+use futures_util::FutureExt as _;
 use opentelemetry::metrics::{Histogram, MeterProvider as _};
 use opentelemetry::trace::{Span as _, SpanKind, Status, TraceContextExt as _, Tracer as _};
 use opentelemetry::{Context, KeyValue};
@@ -582,6 +583,42 @@ impl Rows {
             }
         }
         result
+    }
+
+    /// Deliver rows until `push` returns false or the stream ends. Return
+    /// true at end of stream, even if the batch contains rows.
+    ///
+    /// Hand back the first batch as soon as the server pauses, so a caller
+    /// reading just the first row can close the query promptly. Fill later
+    /// batches to amortize crossing into the host during a full scan.
+    pub async fn read_batch(
+        &mut self,
+        mut push: impl FnMut(Vec<Value>) -> bool,
+    ) -> Result<bool, Error> {
+        if self.rows == 0 {
+            let Some(row) = self.next().await? else {
+                return Ok(true);
+            };
+            if !push(row) {
+                return Ok(false);
+            }
+            // Poll the rest of the first batch once. A pending read keeps
+            // the bytes of a partial row for the next batch.
+            return self.fill_batch(push).now_or_never().unwrap_or(Ok(false));
+        }
+        self.fill_batch(push).await
+    }
+
+    async fn fill_batch(
+        &mut self,
+        mut push: impl FnMut(Vec<Value>) -> bool,
+    ) -> Result<bool, Error> {
+        while let Some(row) = self.next().await? {
+            if !push(row) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Every remaining row.
