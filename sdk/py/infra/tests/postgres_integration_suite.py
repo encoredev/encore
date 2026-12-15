@@ -146,9 +146,9 @@ async def test_stream_yields_ready_rows_before_a_later_error(db_state):
         assert [row["i"] for row in rows] == list(range(1, 1001))
 
 
-# Rows 1 to 2999 arrive in the same batches as row 3000, which fails: decoding
-# it (an infinite timestamp), or making it a Python object (an interval beyond
-# timedelta). Either way the rows before it come first.
+# Row 3000 fails to decode (an infinite timestamp) or to become a Python object
+# (an interval beyond timedelta). Callers see all 2,999 rows before it first,
+# even when they share a batch with it.
 @pytest.mark.parametrize(
     ("bad", "good", "error", "message"),
     [
@@ -166,20 +166,21 @@ async def test_stream_yields_ready_rows_before_a_later_error(db_state):
         ),
     ],
 )
-async def test_a_row_that_does_not_convert_comes_after_the_rows_before_it(
+async def test_stream_yields_rows_before_a_conversion_error(
     db_state, bad, good, error, message
 ):
     db, _ = db_state
-    got = []
-    with pytest.raises(error, match=message):
-        async for row in db.query(
-            f"SELECT x, CASE WHEN x = 3000 THEN {bad} ELSE {good} END AS v"
-            " FROM generate_series(1, 5000) AS x"
-        ):
-            got.append(row["x"])
-    assert got == list(range(1, 3000))
-    # The connection is free again.
-    assert await db.query("SELECT 1 AS id").one() == {"id": 1}
+    async with db.write().acquire() as conn:
+        got = []
+        with pytest.raises(error, match=message):
+            async for row in conn.query(
+                f"SELECT x, CASE WHEN x = 3000 THEN {bad} ELSE {good} END AS v"
+                " FROM generate_series(1, 5000) AS x"
+            ):
+                got.append(row["x"])
+        assert got == list(range(1, 3000))
+        # The same connection is free again.
+        assert await conn.query("SELECT 1 AS id").one() == {"id": 1}
 
 
 async def test_a_callers_mistake_is_not_a_database_error(db_state):
