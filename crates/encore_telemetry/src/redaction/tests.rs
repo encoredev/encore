@@ -56,6 +56,83 @@ fn json_rule() -> pb::RedactionRules {
 }
 
 #[test]
+fn query_redaction_changes_only_the_matching_values() {
+    let names = vec!["token".into(), "pin code".into(), "card".into()];
+    for (input, want) in [
+        (
+            "/pay?%74oken=a=b&&keep=a+b%26c&pin+code=&token=again&",
+            "/pay?%74oken=REDACTED&&keep=a+b%26c&pin+code=REDACTED&token=REDACTED&",
+        ),
+        (
+            "/pay?card[number]=1&card%5Bnumber%5D=2&card%255bnumber%255d=3&cards=4",
+            "/pay?card[number]=REDACTED&card%5Bnumber%5D=REDACTED&card%255bnumber%255d=REDACTED&cards=4",
+        ),
+        (
+            "/café?=a&token&%73ig=one&sig=two&keep=%zz&pin%20code=three",
+            "/café?=a&token&%73ig=REDACTED&sig=REDACTED&keep=%zz&pin%20code=REDACTED",
+        ),
+    ] {
+        assert_eq!(redact_query_with(input, &names), want);
+    }
+    let unchanged = "/pay?keep=token%3Dsecret&note=hello+world&flag";
+    assert!(matches!(
+        redact_query_with(unchanged, &names),
+        std::borrow::Cow::Borrowed(s) if s == unchanged
+    ));
+}
+
+#[test]
+fn http_preserves_the_path_when_only_query_values_are_sensitive() {
+    let r = redactor(
+        vec![route(
+            "/items/{id}",
+            "GET",
+            Recording::Redaction(pb::Redaction {
+                query: vec!["token".into()],
+                ..Default::default()
+            }),
+        )],
+        vec![],
+    );
+    for (suffix, expected) in [
+        ("", None),
+        ("?", Some("")),
+        ("?sort=a+b%26c", Some("sort=a+b%26c")),
+        (
+            "?%74oken=secret&sig=value",
+            Some("%74oken=REDACTED&sig=REDACTED"),
+        ),
+    ] {
+        let original = format!("/items/42{suffix}");
+        let target = original.parse().unwrap();
+        let url = r.http(&Method::GET, &target).request_url();
+        assert_eq!(url.path.as_deref(), Some("/items/42"));
+        assert_eq!(url.query.as_deref(), expected);
+        assert_eq!(target.as_str(), original);
+    }
+}
+
+#[test]
+fn http_checks_the_length_of_a_query_only_target_with_its_root_path() {
+    let r = redactor(
+        vec![route(
+            "/",
+            "GET",
+            Recording::Redaction(pb::Redaction::default()),
+        )],
+        vec![],
+    );
+    // The longest PathAndQuery accepted by http is one byte below u16::MAX.
+    let target = format!("?{}", "a".repeat(u16::MAX as usize - 2))
+        .parse()
+        .unwrap();
+    let url = r.http(&Method::GET, &target).request_url();
+    assert_eq!(url.route.as_deref(), Some("/"));
+    assert_eq!(url.path, None);
+    assert_eq!(url.query, None);
+}
+
+#[test]
 fn http_keeps_only_safe_copies() {
     let r = redactor(
         vec![route(

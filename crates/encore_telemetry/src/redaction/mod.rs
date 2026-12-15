@@ -10,6 +10,7 @@
 //! directions; the deployed configuration supplies the sensitive field paths.
 //! Streaming directions do not record individual messages.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -98,7 +99,7 @@ impl Redactor {
     }
 
     pub fn http(&self, method: &Method, target: &PathAndQuery) -> HttpRedactor<'_> {
-        self.exchange(method, target.path(), target.query(), false)
+        self.exchange(method, target.path(), Some(target), false)
     }
 
     /// Resolve a method using the descriptor's identity, not its redaction options.
@@ -138,7 +139,7 @@ impl Redactor {
         &self,
         method: &Method,
         path: &str,
-        query: Option<&str>,
+        target: Option<&PathAndQuery>,
         literal: bool,
     ) -> HttpRedactor<'_> {
         let endpoint = self
@@ -149,14 +150,24 @@ impl Redactor {
             if ep.capture.sensitive {
                 return ep.route.parse().ok();
             }
-            let path = redact_path_params(path, &ep.route, &ep.capture.params.path_params);
-            match query {
+            let params = &ep.capture.params;
+            // A query-only target needs its implicit "/" added before length validation.
+            if let Some(target) = target
+                && params.path_params.is_empty()
+                && target.as_str().starts_with('/')
+            {
+                // Keep the parsed target when neither path nor query needs rewriting.
+                return match redact_query_with(target.as_str(), &params.query) {
+                    Cow::Borrowed(_) => Some(target.clone()),
+                    Cow::Owned(uri) => PathAndQuery::try_from(uri).ok(),
+                };
+            }
+            let path = redact_path_params(path, &ep.route, &params.path_params);
+            match target.and_then(PathAndQuery::query) {
                 None => path.parse().ok(),
-                Some(query) => {
-                    redact_query_with(&format!("{path}?{query}"), &ep.capture.params.query)
-                        .parse()
-                        .ok()
-                }
+                Some(query) => redact_query_with(&format!("{path}?{query}"), &params.query)
+                    .parse()
+                    .ok(),
             }
         });
         HttpRedactor {

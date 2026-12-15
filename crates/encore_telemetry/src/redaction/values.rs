@@ -34,30 +34,50 @@ pub fn redact_query_with<'q>(path_and_query: &'q str, names: &[String]) -> Cow<'
     let Some((path, query)) = path_and_query.split_once('?') else {
         return Cow::Borrowed(path_and_query);
     };
-    let named = |key: &str| {
-        names.iter().any(|name| {
-            key == name
-                || key.strip_prefix(name.as_str()).is_some_and(|rest| {
-                    rest.starts_with('[') || rest.to_ascii_lowercase().starts_with("%5b")
-                })
-        })
+    let redacted = |key: &str| {
+        // Only names decide what to redact. Values can be much larger, and
+        // their original encoding must survive when we keep them.
+        let key = if key.contains(['%', '+']) {
+            form_urlencoded::parse(key.as_bytes())
+                .next()
+                .expect("nonempty query key")
+                .0
+        } else {
+            Cow::Borrowed(key)
+        };
+        REDACTED_QUERY_PARAMS.contains(&key.as_ref())
+            || names.iter().any(|name| {
+                key == *name
+                    || key.strip_prefix(name.as_str()).is_some_and(|rest| {
+                        rest.starts_with('[')
+                            || rest.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("%5b"))
+                    })
+            })
     };
-    let redacted = |pair: &str| {
-        form_urlencoded::parse(pair.as_bytes())
-            .next()
-            .is_some_and(|(key, _)| REDACTED_QUERY_PARAMS.contains(&key.as_ref()) || named(&key))
-    };
-    if !query.split('&').any(redacted) {
+
+    // Copy unchanged runs only when a value needs replacing. This keeps
+    // repeated names, separators and the original spelling of each key.
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut start = path.len() + 1;
+    for pair in query.split('&') {
+        if let Some((key, value)) = pair.split_once('=')
+            && redacted(key)
+        {
+            if copied == 0 {
+                out.reserve(path_and_query.len() - value.len() + "REDACTED".len());
+            }
+            out.push_str(&path_and_query[copied..start + key.len() + 1]);
+            out.push_str("REDACTED");
+            copied = start + pair.len();
+        }
+        start += pair.len() + 1;
+    }
+    if copied == 0 {
         return Cow::Borrowed(path_and_query);
     }
-    let query: Vec<Cow<'_, str>> = query
-        .split('&')
-        .map(|pair| match pair.split_once('=') {
-            Some((key, _)) if redacted(pair) => Cow::Owned(format!("{key}=REDACTED")),
-            _ => Cow::Borrowed(pair),
-        })
-        .collect();
-    Cow::Owned(format!("{path}?{}", query.join("&")))
+    out.push_str(&path_and_query[copied..]);
+    Cow::Owned(out)
 }
 
 /// `path` with the segments of the parameters `names` of the route
