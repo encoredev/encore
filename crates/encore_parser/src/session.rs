@@ -131,12 +131,11 @@ struct WalkResult {
 }
 
 /// See [`ParseSession::state`].
-#[derive(PartialEq)]
 struct SessionState {
     revision: salsa::Revision,
     warnings: Vec<String>,
     dep_warnings: Vec<String>,
-    watch_set: WatchSet,
+    extra_paths: WatchSet,
 }
 
 /// A long-lived incremental parse session over one app root.
@@ -765,41 +764,41 @@ impl ParseSession {
         .with_spec_dirs(self.spec_dirs.iter().cloned().collect())
     }
 
-    /// The watch set from the salsa graph, widened with the spec references
-    /// only the session knows about: referenced-but-missing spec files (so
-    /// creating one triggers a reload) and the referenced spec directories (so
-    /// a `.proto` appearing in one does too). Files already in the workspace
-    /// are covered by [`watched_paths`] itself.
-    fn widened_watch_set(&self) -> WatchSet {
-        let mut ws = watched_paths(&self.db, self.ws, self.rules, self.embeds);
-        let mut files: std::collections::BTreeSet<String> = ws.files.drain(..).collect();
-        let mut dirs: std::collections::BTreeSet<String> = ws.dirs.drain(..).collect();
-        for path in &self.spec_files {
-            let s = path.to_string_lossy().into_owned();
+    /// Paths watched in addition to those derived from the database. Keep
+    /// these separate so checking a batch for changes doesn't have to copy
+    /// the paths of every source file.
+    fn extra_watch_paths(&self) -> WatchSet {
+        let mut extra = WatchSet::default();
+        // Referenced specs may not exist yet. The local module manifests
+        // (e.g. go.work) likewise matter even before they are created.
+        for path in self.spec_files.iter().chain(&self.local.manifests) {
             if let Some(parent) = path.parent() {
-                dirs.insert(parent.to_string_lossy().into_owned());
+                extra.dirs.push(parent.to_string_lossy().into_owned());
             }
-            files.insert(s);
-        }
-        for dir in &self.spec_dirs {
-            dirs.insert(dir.to_string_lossy().into_owned());
+            extra.files.push(path.to_string_lossy().into_owned());
         }
         for dir in self
-            .embed_dirs
+            .spec_dirs
             .iter()
+            .chain(&self.embed_dirs)
             .chain(&self.migration_dirs)
             .chain(&self.config_dirs)
         {
-            dirs.insert(dir.to_string_lossy().into_owned());
+            extra.dirs.push(dir.to_string_lossy().into_owned());
         }
-        // The files deciding the local modules (a `go.work`), whether or not
-        // they exist yet.
-        for path in &self.local.manifests {
-            if let Some(parent) = path.parent() {
-                dirs.insert(parent.to_string_lossy().into_owned());
-            }
-            files.insert(path.to_string_lossy().into_owned());
-        }
+        extra
+    }
+
+    fn widened_watch_set(&self) -> WatchSet {
+        self.watch_set_with(self.extra_watch_paths())
+    }
+
+    fn watch_set_with(&self, extra: WatchSet) -> WatchSet {
+        let ws = watched_paths(&self.db, self.ws, self.rules, self.embeds);
+        let mut files: BTreeSet<String> = ws.files.into_iter().collect();
+        let mut dirs: BTreeSet<String> = ws.dirs.into_iter().collect();
+        files.extend(extra.files);
+        dirs.extend(extra.dirs);
         // go.sum next to each go.mod: not a workspace file, but a change to it
         // changes what `go list` resolves (see `refresh_go_deps`).
         for (path, sf) in &self.files {
@@ -815,17 +814,32 @@ impl ParseSession {
         }
     }
 
-    /// What the session's output and watch set are made of, to tell whether
-    /// a batch changed any of it: the database, by its revision, which every
-    /// input set anew moves on (each is set only when its value changed), and
-    /// what is kept beside it.
+    /// The revision covers all database inputs, including the files that
+    /// determine [`watched_paths`] and the `go.sum` paths. Record only what the
+    /// session keeps outside the database alongside it.
     fn state(&self) -> SessionState {
         SessionState {
             revision: salsa::plumbing::current_revision(&self.db),
             warnings: self.warnings.clone(),
             dep_warnings: self.dep_warnings.clone(),
-            watch_set: self.widened_watch_set(),
+            extra_paths: self.extra_watch_paths(),
         }
+    }
+
+    fn changed_since(&self, before: SessionState) -> bool {
+        if salsa::plumbing::current_revision(&self.db) != before.revision
+            || self.warnings != before.warnings
+            || self.dep_warnings != before.dep_warnings
+        {
+            return true;
+        }
+
+        // With the same revision, both sets have the same database paths.
+        // An extra path may already be watched, so compare the full sets
+        // only if the extra paths differ.
+        let extra = self.extra_watch_paths();
+        extra != before.extra_paths
+            && self.watch_set_with(extra) != self.watch_set_with(before.extra_paths)
     }
 
     /// Applies a batch of changed paths, updating only the affected salsa
@@ -842,7 +856,7 @@ impl ParseSession {
     pub fn apply_changes(&mut self, paths: &[PathBuf]) -> bool {
         let before = self.state();
         self.take_in(paths);
-        self.state() != before
+        self.changed_since(before)
     }
 
     /// [`apply_changes`](Self::apply_changes)' work.
@@ -1011,7 +1025,7 @@ impl ParseSession {
     pub fn rescan(&mut self) -> bool {
         let before = self.state();
         self.walk_again();
-        self.state() != before
+        self.changed_since(before)
     }
 
     /// [`rescan`](Self::rescan)'s work.
