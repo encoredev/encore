@@ -139,9 +139,8 @@ pub fn generate_with(
     if problems.diagnostics.is_empty() {
         return Some(generated);
     }
-    // The renderer finds a diagnostic's file by its id: the snapshot has the
-    // session's every file when the parse has diagnostics of its own, and
-    // otherwise none, which those of the configs fill in.
+    // The snapshot only holds files referenced by existing diagnostics and
+    // policy findings. Fill in any configs the generator's diagnostics add.
     for (id, file) in problems.files {
         let id = id as usize;
         if snapshot.files.len() <= id {

@@ -586,19 +586,80 @@ impl ParseSession {
     /// [`crate::render::DiagnosticRenderer::render`]). Slots left by removed
     /// files are empty placeholders — live diagnostics never index them.
     pub fn files_by_id(&self) -> Vec<FileInput> {
-        let mut files = vec![
-            FileInput::new(String::new(), String::new(), FileRole::TypeScript);
-            self.next_file_id as usize
-        ];
-        for sf in self.files.values() {
-            let id = sf.file_id(&self.db) as usize;
-            files[id] = FileInput::new(
-                sf.path(&self.db).clone(),
-                sf.text(&self.db).clone(),
-                sf.role(&self.db),
-            );
+        let mut files = self.empty_file_slots();
+        for &sf in self.files.values() {
+            files[sf.file_id(&self.db) as usize] = self.file_input(sf);
         }
         files
+    }
+
+    /// The files needed to render this session's output, indexed like
+    /// [`Self::files_by_id`]. Leave unrelated slots empty so a single
+    /// diagnostic doesn't copy the entire app's source into the snapshot.
+    pub fn diagnostic_files(&self, output: &SessionOutput) -> Vec<FileInput> {
+        let diagnostics = output
+            .diagnostics
+            .iter()
+            .chain(output.overlay_diagnostics.values().flatten());
+        self.render_files(diagnostics, &output.policy)
+    }
+
+    /// The files needed to render a policy check alone.
+    pub fn policy_files(&self, report: &crate::ir::PolicyReport) -> Vec<FileInput> {
+        self.render_files(std::iter::empty(), report)
+    }
+
+    fn render_files<'a>(
+        &self,
+        diagnostics: impl Iterator<Item = &'a Diagnostic>,
+        report: &crate::ir::PolicyReport,
+    ) -> Vec<FileInput> {
+        let mut diagnostics = diagnostics.peekable();
+        if diagnostics.peek().is_none() && report.findings.is_empty() {
+            return Vec::new();
+        }
+
+        let mut files = self.empty_file_slots();
+        let by_id = crate::queries::files_by_id(&self.db, self.ws);
+        let mut include = |range: Option<crate::ir::SourceRange>| {
+            let Some(range) = range else { return };
+            let Some(&sf) = by_id.get(&range.file_id) else {
+                return;
+            };
+            let slot = &mut files[range.file_id as usize];
+            if slot.path.is_empty() {
+                *slot = self.file_input(sf);
+            }
+        };
+        for d in diagnostics {
+            include(d.range);
+            for note in &d.related {
+                include(note.range);
+            }
+        }
+        for finding in &report.findings {
+            include(finding.range);
+            include(finding.policy_range);
+            for note in &finding.related {
+                include(note.range);
+            }
+        }
+        files
+    }
+
+    fn empty_file_slots(&self) -> Vec<FileInput> {
+        vec![
+            FileInput::new(String::new(), String::new(), FileRole::TypeScript);
+            self.next_file_id as usize
+        ]
+    }
+
+    fn file_input(&self, sf: SourceFile) -> FileInput {
+        FileInput::new(
+            sf.path(&self.db).clone(),
+            sf.text(&self.db).clone(),
+            sf.role(&self.db),
+        )
     }
 
     /// Reads the current outputs (querying the salsa graph; unchanged queries

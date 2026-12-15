@@ -42,13 +42,7 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn of(session: &ParseSession) -> Self {
         let output = session.output();
-        let files = match output.diagnostics.is_empty()
-            && output.policy.findings.is_empty()
-            && output.overlay_diagnostics.is_empty()
-        {
-            true => Vec::new(),
-            false => session.files_by_id(),
-        };
+        let files = session.diagnostic_files(&output);
         Self {
             empty: session.is_empty(),
             output,
@@ -259,7 +253,9 @@ pub fn policy_report(
 /// them; the slot positions, which `file_id`s index, kept.
 pub fn relative_files(mut files: Vec<FileInput>, app_root: &Path) -> Vec<FileInput> {
     for file in &mut files {
-        if let Ok(rel) = Path::new(&file.path).strip_prefix(app_root) {
+        if !file.path.is_empty()
+            && let Ok(rel) = Path::new(&file.path).strip_prefix(app_root)
+        {
             file.path = rel.to_string_lossy().into_owned();
         }
     }
@@ -362,6 +358,29 @@ export const b = new Bucket("uploads");
             !rendered.contains(&dir.path().display().to_string()),
             "diagnostic should use app-relative paths: {rendered}"
         );
+    }
+
+    #[test]
+    fn snapshot_keeps_both_sites_of_a_duplicate_and_skips_unrelated_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let bucket = r#"import { Bucket } from "@encore.dev/sdk/storage/objects";
+export const a = new Bucket("uploads");"#;
+        std::fs::write(root.join("a.ts"), bucket).unwrap();
+        std::fs::write(root.join("b.ts"), "export const b = 1;").unwrap();
+        std::fs::write(root.join("c.ts"), bucket).unwrap();
+
+        let session = ParseSession::seed(root.to_path_buf());
+        let snapshot = super::Snapshot::of(&session);
+        assert_eq!(snapshot.files.len(), 3);
+        assert!(snapshot.files[1].path.is_empty());
+        assert!(snapshot.files[1].text.is_empty());
+        for color in [false, true] {
+            let full = render(&snapshot.output, session.files_by_id(), root, color);
+            let actual = render(&snapshot.output, snapshot.files.clone(), root, color);
+            assert_eq!(actual.error_count, 1);
+            assert_eq!(actual.diagnostics, full.diagnostics);
+        }
     }
 
     #[tokio::test]
