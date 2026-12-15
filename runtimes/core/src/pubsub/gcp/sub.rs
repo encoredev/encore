@@ -5,8 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use dashmap::DashMap;
-use futures::{FutureExt, StreamExt};
+use futures::{stream, FutureExt, StreamExt};
 use google_cloud_pubsub as gcp;
 use google_cloud_pubsub::apiv1::default_retry_setting;
 use tokio::sync::Semaphore;
@@ -51,6 +50,31 @@ impl pubsub::Subscription for Subscription {
                 .config(cfg.retry_setting.clone())
                 .await
                 .map_err(api::Error::internal)?;
+            let slots = if cfg.max_outstanding_messages > 0 {
+                cfg.max_outstanding_messages as usize
+            } else {
+                Semaphore::MAX_PERMITS
+            };
+            let slots = &Semaphore::new(slots);
+            let handler = handler.as_ref();
+            let deadline = cfg.stream_ack_deadline_seconds;
+            if subscription.enable_message_ordering {
+                receive_ordered(
+                    slots,
+                    cancel,
+                    |limit| sub.pull(limit, cfg.retry_setting.clone()),
+                    |message| async move {
+                        // Unary pulls start with the subscription resource's deadline.
+                        if let Err(err) = message.modify_ack_deadline(deadline).await {
+                            log::warn!("failed to set ordered Pub/Sub message deadline: {err}");
+                            return;
+                        }
+                        handle_message(handler, message).await;
+                    },
+                )
+                .await;
+                return Ok(());
+            }
             let config = gcp::subscription::SubscribeConfig::default()
                 .with_enable_multiple_subscriber(false)
                 .with_subscriber_config(cfg.clone());
@@ -58,50 +82,16 @@ impl pubsub::Subscription for Subscription {
                 .subscribe(Some(config))
                 .await
                 .map_err(api::Error::internal)?;
-            let slots = if cfg.max_outstanding_messages > 0 {
-                cfg.max_outstanding_messages as usize
-            } else {
-                Semaphore::MAX_PERMITS
-            };
-            let slots = &Semaphore::new(slots);
-            let tails = &DashMap::new();
-            let handler = handler.as_ref();
-            let deadline = cfg.stream_ack_deadline_seconds;
             stream
                 .take_until(cancel.cancelled())
-                .for_each_concurrent(None, |mut message| {
-                    let key = std::mem::take(&mut message.message.ordering_key);
-                    // Register in delivery order, before either handler is polled.
-                    let done = (subscription.enable_message_ordering && !key.is_empty())
-                        .then(CancellationToken::new);
-                    let previous = done
-                        .as_ref()
-                        .and_then(|done| tails.insert(key.clone(), done.clone()));
-                    async move {
-                        let ready = async {
-                            if let Some(previous) = previous {
-                                // Wait for the previous delivery's ack/nack before taking a slot.
-                                previous.cancelled().await;
-                            }
-                            slots.acquire().await.expect("semaphore stays open")
-                        };
-                        let _slot =
-                            wait_for_handler(ready, Duration::from_secs(deadline as u64), || {
-                                message.modify_ack_deadline(deadline)
-                            })
-                            .await;
-                        if AssertUnwindSafe(handle_message(handler, message))
-                            .catch_unwind()
-                            .await
-                            .is_err()
-                        {
-                            log::error!("Pub/Sub handler panicked");
-                        }
-                        if let Some(done) = done {
-                            done.cancel();
-                            tails.remove_if(&key, |_, tail| tail.is_cancelled());
-                        }
-                    }
+                .for_each_concurrent(None, |message| async move {
+                    let ready = async { slots.acquire().await.expect("semaphore stays open") };
+                    let _slot =
+                        wait_for_handler(ready, Duration::from_secs(deadline as u64), || {
+                            message.modify_ack_deadline(deadline)
+                        })
+                        .await;
+                    handle_message(handler, message).await;
                 })
                 .await;
             Ok(())
@@ -181,6 +171,46 @@ impl InnerSubscription {
     }
 }
 
+// GCP allows only one outstanding unary Pull batch per ordering key. A batch
+// of one leaves retry and dead-letter progression with the broker, even when
+// the previous handler nacks or its acknowledgement fails.
+async fn receive_ordered<M, E: std::fmt::Display, P, H>(
+    slots: &Semaphore,
+    cancel: CancellationToken,
+    pull: impl Fn(i32) -> P,
+    handle: impl Fn(M) -> H,
+) where
+    P: Future<Output = Result<Vec<M>, E>>,
+    H: Future<Output = ()>,
+{
+    let pulls = stream::repeat_with(|| async {
+        let slot = slots.acquire().await.expect("semaphore stays open");
+        let messages = match pull(1).await {
+            Ok(messages) => messages,
+            Err(err) => {
+                log::warn!("ordered Pub/Sub pull failed: {err}");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                Vec::new()
+            }
+        };
+        (slot, messages)
+    });
+    // Overlap long polls for independent keys while bounding idle RPCs.
+    pulls
+        .buffer_unordered(10)
+        .take_until(cancel.cancelled())
+        .for_each_concurrent(None, |(slot, messages)| {
+            let handle = &handle;
+            async move {
+                for message in messages {
+                    handle(message).await;
+                }
+                drop(slot);
+            }
+        })
+        .await;
+}
+
 fn stream_ack_deadline(nanos: i64) -> i32 {
     // Older metadata may omit the deadline. The TypeScript default is 30 seconds.
     if nanos <= 0 {
@@ -215,7 +245,17 @@ async fn wait_for_handler<T, E: std::fmt::Display, F: Future<Output = Result<(),
     }
 }
 
-async fn handle_message(handler: &SubHandler, mut message: gcp::subscriber::ReceivedMessage) {
+async fn handle_message(handler: &SubHandler, message: gcp::subscriber::ReceivedMessage) {
+    if AssertUnwindSafe(handle_and_settle(handler, message))
+        .catch_unwind()
+        .await
+        .is_err()
+    {
+        log::error!("Pub/Sub handler panicked");
+    }
+}
+
+async fn handle_and_settle(handler: &SubHandler, mut message: gcp::subscriber::ReceivedMessage) {
     let attempt = message.delivery_attempt().unwrap_or(1) as u32;
     let publish_time = message
         .message
@@ -256,6 +296,61 @@ async fn handle_message(handler: &SubHandler, mut message: gcp::subscriber::Rece
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[tokio::test]
+    async fn ordered_pulls_reserve_capacity_and_delegate_retry_order_to_broker() {
+        let cancel = CancellationToken::new();
+        let other_key_started = tokio::sync::Notify::new();
+        let failed = Cell::new(false);
+        let retried = Cell::new(false);
+        let pulls = Cell::new(0);
+
+        let slots = Semaphore::new(2);
+        let receive = receive_ordered(
+            &slots,
+            cancel.clone(),
+            |limit| {
+                assert_eq!(
+                    limit, 1,
+                    "a second same-key message could enter a larger batch"
+                );
+                async {
+                    let index = pulls.replace(pulls.get() + 1);
+                    let message = match index {
+                        0 => "A1",
+                        1 => "B1",
+                        2 => {
+                            assert!(failed.get(), "both handler slots were still occupied");
+                            "A1 retry"
+                        }
+                        3 => {
+                            assert!(retried.get());
+                            "A2"
+                        }
+                        _ => panic!("pull after shutdown"),
+                    };
+                    Ok::<_, anyhow::Error>(vec![message])
+                }
+            },
+            async |message| match message {
+                "A1" => {
+                    other_key_started.notified().await;
+                    failed.set(true);
+                }
+                "B1" => {
+                    other_key_started.notify_one();
+                    cancel.cancelled().await;
+                }
+                "A1 retry" => retried.set(true),
+                "A2" => cancel.cancel(),
+                _ => unreachable!(),
+            },
+        );
+        tokio::time::timeout(Duration::from_secs(2), receive)
+            .await
+            .unwrap();
+        assert_eq!(pulls.get(), 4);
+    }
 
     #[test]
     fn converts_metadata_to_stream_deadlines() {
