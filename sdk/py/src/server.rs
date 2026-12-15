@@ -56,6 +56,10 @@ const FIELD_HEADER_PREFIX: &str = "x-encore-meta-ctx-";
 /// The largest request body read before its request is handed to the app.
 const EAGER_BODY: u64 = 64 * 1024;
 
+/// Stop combining small request frames after this many or an eager body's
+/// worth of data, whichever comes first.
+const REQUEST_FRAMES: usize = 64;
+
 /// How many body chunks a streamed response buffers before `send` waits.
 const RESPONSE_CHUNKS: usize = 16;
 
@@ -346,7 +350,13 @@ enum BodyIn {
     /// Read before the request was handed over: all of it.
     Whole(Bytes),
     /// Still on the connection.
-    Streaming(Incoming),
+    Streaming {
+        incoming: Incoming,
+        // A cancelled receive leaves the bytes already read for the next one.
+        buffered: Vec<u8>,
+    },
+    /// Deliver the last bytes before reporting the disconnect.
+    Broken,
     /// All read.
     Done,
 }
@@ -601,22 +611,37 @@ impl HttpRequest {
         let state = self.state.clone();
         future_into_py(py, async move {
             let mut body = state.body.lock().await;
-            let incoming = match &mut *body {
+            let (incoming, buffered) = match &mut *body {
                 BodyIn::Whole(bytes) => {
                     let bytes = std::mem::take(bytes);
                     *body = BodyIn::Done;
                     return Ok::<Chunk, PyErr>(Some((Cow::Owned(bytes.to_vec()), false)));
                 }
                 BodyIn::Done => return Ok(Some((Cow::Borrowed(&[][..]), false))),
-                BodyIn::Streaming(incoming) => incoming,
+                BodyIn::Broken => return Ok(None),
+                BodyIn::Streaming { incoming, buffered } => (incoming, buffered),
             };
-            loop {
-                let next = tokio::time::timeout(state.shared.read_timeout, incoming.frame());
-                // A client that stops sending is taken for gone.
-                let Ok(next) = next.await else {
-                    state.disconnected.cancel();
-                    *body = BodyIn::Done;
-                    return Ok(None);
+
+            // Hyper hands off HTTP/1 data one frame at a time. Once we have
+            // data, give the connection a turn to supply another frame, but
+            // never wait for the client to send more to finish this receive.
+            let mut frames = 0;
+            let more = loop {
+                let next = if buffered.is_empty() {
+                    match tokio::time::timeout(state.shared.read_timeout, incoming.frame()).await {
+                        Ok(next) => next,
+                        Err(_) => {
+                            state.disconnected.cancel();
+                            *body = BodyIn::Done;
+                            return Ok(None);
+                        }
+                    }
+                } else {
+                    tokio::select! {
+                        biased;
+                        frame = incoming.frame() => frame,
+                        _ = tokio::task::yield_now() => break true,
+                    }
                 };
                 match next {
                     Some(Ok(frame)) => {
@@ -624,23 +649,32 @@ impl HttpRequest {
                         let Ok(data) = frame.into_data() else {
                             continue;
                         };
-                        let more = !incoming.is_end_stream();
-                        if !more {
-                            *body = BodyIn::Done;
+                        buffered.extend_from_slice(&data);
+                        if incoming.is_end_stream() {
+                            break false;
                         }
-                        return Ok(Some((Cow::Owned(data.to_vec()), more)));
+                        frames += 1;
+                        if data.is_empty()
+                            || frames >= REQUEST_FRAMES
+                            || buffered.len() >= EAGER_BODY as usize
+                        {
+                            break true;
+                        }
                     }
                     Some(Err(_)) => {
                         state.disconnected.cancel();
-                        *body = BodyIn::Done;
-                        return Ok(None);
+                        let data = std::mem::take(buffered);
+                        *body = BodyIn::Broken;
+                        return Ok((!data.is_empty()).then_some((Cow::Owned(data), true)));
                     }
-                    None => {
-                        *body = BodyIn::Done;
-                        return Ok(Some((Cow::Borrowed(&[][..]), false)));
-                    }
+                    None => break false,
                 }
+            };
+            let data = std::mem::take(buffered);
+            if !more {
+                *body = BodyIn::Done;
             }
+            Ok(Some((Cow::Owned(data), more)))
         })
     }
 
@@ -1347,7 +1381,10 @@ async fn handle(
             _ = shared.stop.cancelled() => return early(span, StatusCode::SERVICE_UNAVAILABLE),
         }
     } else {
-        BodyIn::Streaming(incoming)
+        BodyIn::Streaming {
+            incoming,
+            buffered: Vec::new(),
+        }
     };
     // Taken once the body is read, so a client slow to send it holds up no
     // other request.

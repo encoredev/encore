@@ -234,6 +234,29 @@ def test_request_bodies_small_and_streamed(server: Server) -> None:
     assert response.json()["length"] == 500_000
 
 
+def test_streamed_body_reaches_the_app_before_the_next_chunk(server: Server) -> None:
+    def chunks() -> Iterator[bytes]:
+        yield b"hello"
+        # A receiver waiting to fill a batch would deadlock with this sender.
+        server.wait_for_event(first_chunk=True)
+        for i in range(256):
+            yield bytes([i]) * 1024
+
+    response = httpx.post(f"{server.url}/echo-stream", content=chunks())
+    assert response.content == b"hello" + b"".join(
+        bytes([i]) * 1024 for i in range(256)
+    )
+
+
+@needs_h2
+def test_http2_streamed_body_keeps_byte_order(server: Server) -> None:
+    chunks = [bytes([i]) * 1024 for i in range(256)]
+    with _h2c() as client:
+        response = client.post(f"{server.url}/echo-stream", content=iter(chunks))
+    assert response.http_version == "HTTP/2"
+    assert response.content == b"".join(chunks)
+
+
 def test_a_long_response_streams_through_backpressure(server: Server) -> None:
     n = 200
     with httpx.stream("GET", f"{server.url}/stream?n={n}") as response:

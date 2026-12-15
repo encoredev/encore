@@ -259,6 +259,17 @@ async def app(scope, receive, send):
         except OSError as error:
             event(forever="send raised", error=type(error).__name__)
         event(forever="listener", message=await asyncio.wait_for(listener, 5))
+    elif path == "/echo-stream":
+        chunks = []
+        while True:
+            message = await receive()
+            assert message["type"] == "http.request"
+            chunks.append(message["body"])
+            if len(chunks) == 1:
+                event(first_chunk=bool(chunks[0]))
+            if not message["more_body"]:
+                break
+        await respond(send, 200, b"".join(chunks))
     elif path == "/upload":
         total = 0
         while True:
