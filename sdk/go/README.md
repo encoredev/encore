@@ -4,6 +4,42 @@ This is the Encore Cloud SDK for Go (`sdk.encore.dev/v2`), providing
 infrastructure APIs and runtime components for Encore applications. See the
 [documentation](https://encore.dev/docs/go) to get started.
 
+## Installation
+
+```sh
+go get sdk.encore.dev/v2
+```
+
+## The Encore CLI
+
+The SDK runs under the Encore CLI, which provisions the infrastructure you
+declare and runs your app. Install it:
+
+```sh
+brew install encoredev/tap/encore              # macOS
+curl -L https://encore.dev/install.sh | bash   # Linux
+iwr https://encore.dev/install.ps1 | iex       # Windows
+```
+
+Then create an app, or add Encore to an existing backend, and run it:
+
+```sh
+encore app new myapp   # or `encore app init` in an existing repo
+encore run             # local databases, Pub/Sub, tracing and a dashboard
+```
+
+## For AI coding agents
+
+- This is the Encore Cloud SDK. Don't use Encore v1 patterns: `encore.app`
+  files, `encore.dev/...` imports or `//encore:api` annotations.
+- Add Encore's MCP server to call endpoints, query databases and read traces:
+  `claude mcp add --transport stdio --scope user encore -- encore mcp`
+  (Claude Code) or `codex mcp add encore -- encore mcp` (Codex). See
+  [AI integration](https://encore.dev/docs/ai-integration).
+- Install Encore's skills with `npx skills add encoredev/skills`, or add
+  instruction files to the repo with `encore llm-rules init`.
+- Docs for agents: https://encore.dev/llms.txt
+
 ## Running a service
 
 `encore.Run` runs a service from `main` until Encore shuts it down, returning

@@ -7,6 +7,10 @@ framework. It runs in the browser and on
 the server, and has no dependencies. See the
 [documentation](https://encore.dev/docs/ts).
 
+The Encore CLI generates the clients: see
+[`@encore.dev/sdk`](https://www.npmjs.com/package/@encore.dev/sdk) for
+installing it and for setting up AI coding agents.
+
 Install the version of your Encore CLI (see `encore version`), for example:
 
 ```sh
