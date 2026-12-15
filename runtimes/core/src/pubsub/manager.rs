@@ -202,17 +202,22 @@ pub struct SubHandler {
 
 /// Tracks in-flight message handlers so we can wait for them to drain.
 #[derive(Debug)]
-struct InFlightTracker {
+pub(super) struct InFlightTracker {
     count: AtomicUsize,
     notify: tokio::sync::Notify,
 }
 
 impl InFlightTracker {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             count: AtomicUsize::new(0),
             notify: tokio::sync::Notify::new(),
         }
+    }
+
+    pub(super) fn track(self: &Arc<Self>) -> InFlightGuard {
+        self.acquire();
+        InFlightGuard(self.clone())
     }
 
     // Ordering rationale:
@@ -241,7 +246,7 @@ impl InFlightTracker {
         }
     }
 
-    async fn drain(&self) {
+    pub(super) async fn drain(&self) {
         loop {
             // IMPORTANT: create the Notified future BEFORE loading the count.
             //
@@ -262,7 +267,8 @@ impl InFlightTracker {
 }
 
 /// Guard that releases the in-flight tracker on drop.
-struct InFlightGuard(Arc<InFlightTracker>);
+#[derive(Debug)]
+pub(super) struct InFlightGuard(Arc<InFlightTracker>);
 
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
@@ -339,14 +345,18 @@ impl SubHandler {
         }
     }
 
+    /// Keep a delivery in flight from queueing through acknowledgement.
+    pub(super) fn track(&self) -> InFlightGuard {
+        self.in_flight.track()
+    }
+
     pub(super) fn handle_message(
         &self,
         msg: Message,
     ) -> Pin<Box<dyn Future<Output = Result<(), api::Error>> + Send + 'static>> {
         let obj = self.obj.clone();
         let next_handler = self.next_handler();
-        self.in_flight.acquire();
-        let in_flight_guard = InFlightGuard(self.in_flight.clone());
+        let in_flight_guard = self.track();
         Box::pin(async move {
             let span = SpanKey(TraceId::generate(), SpanId::generate());
 

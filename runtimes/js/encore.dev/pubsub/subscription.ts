@@ -86,11 +86,13 @@ export interface SubscriptionConfig<Msg> {
   maxConcurrency?: number;
 
   /**
-   * AckDeadline is the time a consumer has to process a message
-   * before it's returned to the subscription
-   *
-   * Default is 30 seconds, however the ack deadline must be at least
+   * AckDeadline is how long the broker waits for an acknowledgement before
+   * redelivering a message. It defaults to 30 seconds and must be at least
    * 1 second.
+   *
+   * For GCP pull subscriptions, Encore extends the lease while a message is
+   * queued or being processed, for up to one hour or ackDeadline if longer.
+   * GCP push subscriptions use ackDeadline directly.
    */
   ackDeadline?: DurationString;
 

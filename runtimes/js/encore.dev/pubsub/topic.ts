@@ -84,22 +84,17 @@ export interface TopicConfig<Msg extends object> {
   deliveryGuarantee: DeliveryGuarantee;
 
   /**
-   * OrderingAttribute is the message attribute to use as a ordering key for
-   * messages and delivery will ensure that messages with the same value will
-   * be delivered in the order they where published.
+   * OrderingAttribute selects the message attribute to use as an ordering key.
+   * Messages with the same key are delivered in the order they were published.
+   * Without an ordering key, messages can be delivered in any order.
    *
-   * If OrderingAttribute is not set, messages can be delivered in any order.
+   * If a handler fails, retries can delay later messages with the same key
+   * until the failed message succeeds or moves to the dead-letter queue.
    *
-   * It is important to note, that in the case of an error being returned by a
-   * subscription handler, the message will be retried before any subsequent
-   * messages for that ordering key are delivered. This means depending on the
-   * retry configuration, a large backlog of messages for a given ordering key
-   * may build up. When using OrderingAttribute, it is recommended to use reason
-   * about your failure modes and set the retry configuration appropriately.
-   *
-   * Once the maximum number of retries has been reached, the message will be
-   * forwarded to the dead letter queue, and the next message for that ordering
-   * key will be delivered.
+   * On GCP pull subscriptions, Encore processes messages for each key one at
+   * a time. If a handler fails, later messages already received for that key
+   * can run before the retry. GCP can then redeliver those messages after
+   * the retry, so handlers must be idempotent.
    *
    * To create attributes on a message, use the `Attribute` type:
    *
