@@ -54,28 +54,40 @@ impl pubsub::Cluster for Cluster {
 
 #[derive(Debug)]
 struct LazyGCPClient {
-    cell: tokio::sync::OnceCell<anyhow::Result<gcp::client::Client>>,
+    publisher: tokio::sync::OnceCell<anyhow::Result<gcp::client::BasePublisher>>,
+    subscriber: tokio::sync::OnceCell<anyhow::Result<gcp::client::Subscriber>>,
 }
 
 impl LazyGCPClient {
     fn new() -> Self {
         Self {
-            cell: tokio::sync::OnceCell::new(),
+            publisher: tokio::sync::OnceCell::new(),
+            subscriber: tokio::sync::OnceCell::new(),
         }
     }
 
-    async fn get(&self) -> &anyhow::Result<gcp::client::Client> {
-        self.cell
+    async fn publisher(&self) -> &anyhow::Result<gcp::client::BasePublisher> {
+        self.publisher
             .get_or_init(|| async {
-                let config = gcp::client::ClientConfig::default()
-                    .with_auth()
+                gcp::client::BasePublisher::builder()
+                    .build()
                     .await
-                    .inspect_err(|e| log::error!("failed to get client config: {e:?}"))
-                    .context("get client config")?;
-                gcp::client::Client::new(config)
+                    .inspect_err(|e| log::error!("failed to make the GCP Pub/Sub publisher: {e:?}"))
+                    .context("make the GCP Pub/Sub publisher")
+            })
+            .await
+    }
+
+    async fn subscriber(&self) -> &anyhow::Result<gcp::client::Subscriber> {
+        self.subscriber
+            .get_or_init(|| async {
+                gcp::client::Subscriber::builder()
+                    .build()
                     .await
-                    .inspect_err(|e| log::error!("failed to get client: {e:?}"))
-                    .context("get client")
+                    .inspect_err(|e| {
+                        log::error!("failed to make the GCP Pub/Sub subscriber: {e:?}")
+                    })
+                    .context("make the GCP Pub/Sub subscriber")
             })
             .await
     }

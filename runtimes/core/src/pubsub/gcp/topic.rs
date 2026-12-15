@@ -3,20 +3,18 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use anyhow::Result;
-use google_cloud_googleapis::pubsub::v1::PubsubMessage;
 use google_cloud_pubsub as gcp;
 
 use crate::encore::runtime::v1 as pb;
-use crate::names::CloudName;
 use crate::pubsub::gcp::LazyGCPClient;
 use crate::pubsub::{self, MessageData, MessageId};
 
 #[derive(Debug)]
 pub struct Topic {
     client: Arc<LazyGCPClient>,
-    project_id: String,
-    cloud_name: CloudName,
-    cell: tokio::sync::OnceCell<Result<(gcp::topic::Topic, gcp::publisher::Publisher)>>,
+    /// `projects/<project>/topics/<name>`.
+    name: String,
+    publisher: tokio::sync::OnceCell<Result<gcp::client::Publisher>>,
 }
 
 impl Topic {
@@ -29,33 +27,35 @@ impl Topic {
 
         Self {
             client,
-            project_id: gcp_cfg.project_id.clone(),
-            cloud_name: cfg.cloud_name.clone().into(),
-            cell: tokio::sync::OnceCell::new(),
+            name: format!("projects/{}/topics/{}", gcp_cfg.project_id, cfg.cloud_name),
+            publisher: tokio::sync::OnceCell::new(),
         }
     }
 
-    async fn get_topic(&self) -> Result<(&gcp::topic::Topic, &gcp::publisher::Publisher)> {
+    /// The topic's publisher, which batches the messages published at about
+    /// the same time into one request, as Go's does.
+    async fn publisher(&self) -> Result<&gcp::client::Publisher> {
         let res = self
-            .cell
+            .publisher
             .get_or_init(|| async {
-                match self.client.get().await {
-                    Ok(client) => {
-                        let fqtn =
-                            format!("projects/{}/topics/{}", self.project_id, self.cloud_name);
-                        let topic = client.topic(&fqtn);
-                        let publisher = topic.new_publisher(None);
-                        Ok((topic, publisher))
-                    }
-                    Err(e) => anyhow::bail!("failed to get gcp client: {}", e),
+                match self.client.publisher().await {
+                    Ok(base) => Ok(base.publisher(self.name.clone()).build()),
+                    Err(e) => anyhow::bail!("failed to get gcp client: {e:#}"),
                 }
             })
             .await;
         match res {
-            Ok((topic, publisher)) => Ok((topic, publisher)),
-            Err(e) => anyhow::bail!("failed to get topic: {}", e),
+            Ok(publisher) => Ok(publisher),
+            Err(e) => anyhow::bail!("failed to get topic: {e:#}"),
         }
     }
+}
+
+fn to_pubsub_message(msg: MessageData, ordering_key: Option<String>) -> gcp::model::Message {
+    gcp::model::Message::new()
+        .set_data(msg.raw_body)
+        .set_attributes(msg.attrs)
+        .set_ordering_key(ordering_key.unwrap_or_default())
 }
 
 impl pubsub::Topic for Topic {
@@ -65,18 +65,21 @@ impl pubsub::Topic for Topic {
         ordering_key: Option<String>,
     ) -> Pin<Box<dyn Future<Output = Result<MessageId>> + Send + '_>> {
         Box::pin(async move {
-            let (_, publisher) = self.get_topic().await?;
-            let awaiter = publisher
-                .publish(PubsubMessage {
-                    data: msg.raw_body,
-                    attributes: msg.attrs.into_iter().collect(),
-                    ordering_key: ordering_key.unwrap_or_default(),
-                    ..Default::default()
-                })
-                .await;
-            match awaiter.get().await {
+            let publisher = self.publisher().await?;
+            let key = ordering_key.clone();
+            match publisher
+                .publish(to_pubsub_message(msg, ordering_key))
+                .await
+            {
                 Ok(id) => Ok(id as MessageId),
-                Err(e) => Err(e.into()),
+                Err(err) => {
+                    // The publisher stops taking a key's messages after one
+                    // fails; each publish stands on its own.
+                    if let Some(key) = key {
+                        publisher.resume_publish(key);
+                    }
+                    Err(err.into())
+                }
             }
         })
     }

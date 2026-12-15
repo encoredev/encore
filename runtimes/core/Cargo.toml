@@ -42,8 +42,6 @@ tokio-tungstenite = { version = "0.30.0", features = [
 futures-util = "0.3.31"
 rand = "0.8.5"
 env_logger = "0.10.1"
-google-cloud-pubsub = "0.22.1"
-google-cloud-googleapis = "0.12.0"
 hyper = { version = "1.1.0", features = ["server", "http1", "http2", "client"] }
 http-body-util = "0.1.0"
 http = "1.0.0"
@@ -88,7 +86,6 @@ redis = { version = "1.0", features = [
 uuid = "1.7.0"
 openssl-probe = "0.1.5"
 jsonwebtoken = "9.2.0"
-google-cloud-gax = "0.17.0"
 # The AWS crates have default features disabled to avoid pulling in the
 # `aws-lc-rs` crypto backend (via `default-https-client`); see the comment on
 # google-cloud-monitoring-v3 below. They use the hyper 0.14 + rustls/ring HTTP
@@ -158,6 +155,7 @@ dashmap = "6.1.0"
 # issues (e.g. to Apple targets). We install the `ring` provider as the
 # process-wide rustls default in `Runtime::new` instead.
 google-cloud-monitoring-v3 = { version = "1.10.0", default-features = false }
+google-cloud-pubsub = { version = "1.7", default-features = false }
 google-cloud-api = "1.0.0"
 google-cloud-wkt = "1.0.0"
 google-cloud-secretmanager-v1 = { version = "1.10.0", default-features = false }
@@ -182,4 +180,4 @@ insta = { version = "1.38.0", features = ["yaml"] }
 quickcheck = "1.0.3"
 proptest = "1.7.0"
 tempfile = "3"
-tokio = { version = "1.35.1", features = ["macros", "rt", "net", "io-util", "time"] }
+tokio = { version = "1.35.1", features = ["macros", "rt", "net", "io-util", "time", "test-util"] }
