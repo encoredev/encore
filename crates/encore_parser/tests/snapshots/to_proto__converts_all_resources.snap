@@ -116,6 +116,7 @@ PubSubSubscription {
         5,
     ),
     filter: None,
+    max_lease_duration: None,
 }
 
 # pubsub_topic orders
