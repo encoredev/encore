@@ -97,7 +97,20 @@ pub fn service_closure(db: &dyn Db, ws: Workspace, config: SourceFile) -> Option
     let mut seen: HashSet<SourceFile> = HashSet::new();
     seen.extend(queue.iter().copied());
 
+    // Go compiles whole packages. Every member has the same dependencies
+    // except for omitting itself, and that file is already in `seen`.
+    // Expand one member per package to avoid a quadratic number of edges.
+    let go_files = (role == FileRole::Go).then(|| crate::go::queries::go_file_context(db, ws));
+    let mut expanded = HashSet::new();
     while let Some(file) = queue.pop() {
+        if let Some(files) = go_files
+            && file.role(db) == FileRole::Go
+        {
+            let (pkg, _) = files.context_of(file.file_id(db))?;
+            if !expanded.insert(pkg) {
+                continue;
+            }
+        }
         for &dep in direct_deps(db, ws, file)? {
             if seen.insert(dep) {
                 queue.push(dep);

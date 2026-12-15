@@ -152,6 +152,9 @@ fn editing_a_package_no_service_imports_restarts_nothing() {
 fn a_new_import_edge_is_followed() {
     let dir = go_app();
     let root = dir.path();
+    // The dependency walk visits this sibling first. A new import in
+    // billing.go still changes the whole package's dependencies.
+    write(root, "billing/other.go", "package billing\n");
     let mut session = ParseSession::seed(root.to_path_buf());
 
     // billing starts importing lib/unused…
@@ -531,6 +534,40 @@ fn services_share_one_source_scan_and_follow_a_rename() {
     web.set_text(&mut db).to(service("store", "typescript"));
     assert_eq!(sources(&db, web), ["/app/web/api.ts"]);
     assert_eq!(sources(&db, admin), ["/app/admin/api.ts"]);
+}
+
+#[test]
+fn go_dependencies_are_expanded_once_per_package() {
+    use encore_parser::{FileInput, build_workspace};
+
+    let mut db = Database::with_event_log();
+    let ws = build_workspace(
+        &mut db,
+        vec![
+            FileInput::encore_service("/app/users/encore.service.json", service("users", "go")),
+            FileInput::new("/app/go.mod", "module example.com/app\n", FileRole::GoMod),
+            FileInput::go(
+                "/app/users/a.go",
+                "package users\nimport _ \"example.com/app/auth\"\n",
+            ),
+            FileInput::go("/app/users/b.go", "package users\n"),
+            FileInput::go(
+                "/app/auth/a.go",
+                "package auth\nimport _ \"example.com/app/keys\"\n",
+            ),
+            FileInput::go("/app/auth/b.go", "package auth\n"),
+            FileInput::go("/app/keys/keys.go", "package keys\n"),
+        ],
+    );
+    let files = ws.files(&db);
+    db.take_events();
+    let closure = service_closure(&db, ws, files[0]).as_ref().unwrap();
+    assert_eq!(
+        closure.iter().map(|f| f.file_id(&db)).collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5, 6]
+    );
+    let ran = executed_queries(&db, &db.take_events());
+    assert_eq!(ran.iter().filter(|q| *q == "go_direct_deps").count(), 3);
 }
 
 /// A body edit leaves every import edge unchanged, so no closure query
