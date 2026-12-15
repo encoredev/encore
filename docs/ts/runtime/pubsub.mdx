@@ -174,7 +174,7 @@ to be delivered to subscribers of that topic.
 <!-- symbol-end -->
 
 <!-- symbol-start: RetryPolicy -->
-### RetryPolicy <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/subscription.ts#L123" />
+### RetryPolicy <SymbolSource href="https://github.com/encoredev/encore/blob/main/runtimes/js/encore.dev/pubsub/subscription.ts#L125" />
 
 RetryPolicy defines how a subscription should handle retries
 after errors either delivering the message or processing the message.
@@ -234,11 +234,13 @@ by the target cloud pubsub implementation).
 
 `optional ackDeadline?: DurationString`
 
-AckDeadline is the time a consumer has to process a message
-before it's returned to the subscription
-
-Default is 30 seconds, however the ack deadline must be at least
+AckDeadline is how long the broker waits for an acknowledgement before
+redelivering a message. It defaults to 30 seconds and must be at least
 1 second.
+
+For GCP pull subscriptions, Encore extends the lease while a message is
+queued or being processed, for up to one hour or ackDeadline if longer.
+GCP push subscriptions use ackDeadline directly.
 
 ##### handler
 
@@ -326,22 +328,17 @@ DeliveryGuarantee is used to configure the delivery guarantee of a Topic
 
 `optional orderingAttribute?: keyof { [Key in string | number | symbol as Extract<Msg[Key], brandedAttribute<string> | brandedAttribute<number> | brandedAttribute<false> | brandedAttribute<true>> extends never ? never : Key]: never }`
 
-OrderingAttribute is the message attribute to use as a ordering key for
-messages and delivery will ensure that messages with the same value will
-be delivered in the order they where published.
+OrderingAttribute selects the message attribute to use as an ordering key.
+Messages with the same key are delivered in the order they were published.
+Without an ordering key, messages can be delivered in any order.
 
-If OrderingAttribute is not set, messages can be delivered in any order.
+If a handler fails, retries can delay later messages with the same key
+until the failed message succeeds or moves to the dead-letter queue.
 
-It is important to note, that in the case of an error being returned by a
-subscription handler, the message will be retried before any subsequent
-messages for that ordering key are delivered. This means depending on the
-retry configuration, a large backlog of messages for a given ordering key
-may build up. When using OrderingAttribute, it is recommended to use reason
-about your failure modes and set the retry configuration appropriately.
-
-Once the maximum number of retries has been reached, the message will be
-forwarded to the dead letter queue, and the next message for that ordering
-key will be delivered.
+On GCP pull subscriptions, Encore processes messages for each key one at
+a time. If a handler fails, later messages already received for that key
+can run before the retry. GCP can then redeliver those messages after
+the retry, so handlers must be idempotent.
 
 To create attributes on a message, use the `Attribute` type:
 
