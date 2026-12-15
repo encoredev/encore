@@ -953,20 +953,19 @@ fn trace_has(
         "SELECT resource_id, span FROM spans
          WHERE trace_id = ?1 AND (?2 IS NULL OR workspace = ?2 OR workspace = '')",
     )?;
-    let spans = stmt
-        .query_map(params![trace_id.0.as_slice(), workspace], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    // Stream both queries so a match can stop SQLite before it reads the rest of the trace.
+    let mut spans = stmt.query(params![trace_id.0.as_slice(), workspace])?;
     let mut missing: Vec<&(String, String)> = wanted.iter().collect();
     let mut read = 0;
-    for (resource, span) in spans {
+    while let Some(row) = spans.next()? {
+        let resource = row.get::<_, i64>(0)?;
+        let span = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
         read += 1;
         if let Entry::Vacant(entry) = resources.entry(resource) {
             entry.insert(resource_attributes(conn, resource)?);
         }
         let of_resource = &resources[&resource];
-        let own = attribute_text(&Span::decode(span.as_slice())?.attributes);
+        let own = attribute_text(&Span::decode(span)?.attributes);
         missing.retain(|w| !own.contains(w) && !of_resource.contains(w));
         if missing.is_empty() {
             return Ok((true, read));
@@ -977,19 +976,14 @@ fn trace_has(
          WHERE trace_id = ?1 AND event_name = ''
            AND (?2 IS NULL OR workspace = ?2 OR workspace = '')",
     )?;
-    let lines = stmt
-        .query_map(params![trace_id.0.as_slice(), workspace], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Vec<u8>>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    for (service, record, scope) in lines {
+    let mut lines = stmt.query(params![trace_id.0.as_slice(), workspace])?;
+    while let Some(row) = lines.next()? {
+        let service = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+        let record = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
+        let scope = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
         read += 1;
-        let own = logs::record_attributes(&record);
-        missing.retain(|(key, value)| !logs::line_has(&service, &scope, &own, key, value));
+        let own = logs::record_attributes(record);
+        missing.retain(|(key, value)| !logs::line_has(service, scope, &own, key, value));
         if missing.is_empty() {
             return Ok((true, read));
         }
@@ -2703,6 +2697,38 @@ mod tests {
         // One a line's, one a span's.
         assert_eq!(listed(&[("user", "alice"), ("http.route", "/me")]), [1]);
         assert!(listed(&[("user", "bob")]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_attribute_filter_counts_only_rows_through_the_last_match() {
+        let store = TraceStore::in_memory().await.unwrap();
+        let users = origin("users");
+        let child = S {
+            span: 2,
+            parent: 1,
+            ..S::default()
+        };
+        store
+            .insert(&[item(&users, S::default()), item(&users, child)])
+            .unwrap();
+        store
+            .append_logs(&[line(1, 101, "first"), line(1, 102, "second")])
+            .unwrap();
+
+        // Both spans have the same service, as do both lines. The order
+        // within either query doesn't affect how many rows are needed.
+        let conn = store.reader();
+        let mut resources = HashMap::new();
+        let mut scan = |services: &[&str]| {
+            let wanted: Vec<_> = services
+                .iter()
+                .map(|s| ("service.name".into(), s.to_string()))
+                .collect();
+            trace_has(&conn, &TraceId([1; 16]), None, &wanted, &mut resources).unwrap()
+        };
+        assert_eq!(scan(&["users"]), (true, 1));
+        assert_eq!(scan(&["users", "orders"]), (true, 3));
+        assert_eq!(scan(&["missing"]), (false, 4));
     }
 
     #[tokio::test]
