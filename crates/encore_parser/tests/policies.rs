@@ -375,6 +375,33 @@ fn builds_the_model_from_the_app() {
     assert!(app.gateways.is_empty());
 }
 
+#[test]
+fn policy_checks_and_snapshots_keep_the_same_snippets_as_the_full_app() {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, text) in ledger_app(PCI_POLICY) {
+        let file = dir.path().join(path.strip_prefix("/app/").unwrap());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let session = encore_parser::ParseSession::seed(dir.path().to_path_buf());
+    let out = session.output();
+    let all = session.files_by_id();
+    let renderer = encore_parser::render::DiagnosticRenderer::plain();
+    assert_eq!(out.policy.findings.len(), 2);
+    for files in [
+        session.policy_files(&out.policy),
+        session.diagnostic_files(&out),
+    ] {
+        for finding in &out.policy.findings {
+            let diagnostic = finding.diagnostic();
+            assert_eq!(
+                renderer.render(&diagnostic, &files),
+                renderer.render(&diagnostic, &all)
+            );
+        }
+    }
+}
+
 /// What `encore run`, `encore policy check|ls|eval` and the MCP tools read.
 #[test]
 fn reports_lists_and_evaluates() {

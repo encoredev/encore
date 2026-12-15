@@ -620,6 +620,10 @@ export const b = new Bucket("scratch");
     let problems = &out.overlay_diagnostics[&overlay];
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(problems[0].code, ErrorCode::SuiteInfraResource);
+    let files = session.diagnostic_files(&out);
+    let bad = &files[problems[0].range.unwrap().file_id as usize];
+    assert!(bad.path.ends_with("bad.ts"));
+    assert!(bad.text.contains("scratch"));
     assert!(session.secret_declarations().complete);
 
     // Walking the app again keeps it; taking it away leaves the app as it

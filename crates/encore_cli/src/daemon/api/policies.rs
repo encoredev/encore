@@ -57,12 +57,9 @@ impl Api {
             .daemon
             .workspaces
             .read(&target.app_root, move |session| {
-                let files = parser::relative_files(session.files_by_id(), &root);
-                parser::policy_report(
-                    &session.policy_report(),
-                    &files,
-                    &DiagnosticRenderer::styled(),
-                )
+                let policy = session.policy_report();
+                let files = parser::relative_files(session.policy_files(&policy), &root);
+                parser::policy_report(&policy, &files, &DiagnosticRenderer::styled())
             })
             .await
             .map_err(status)?;

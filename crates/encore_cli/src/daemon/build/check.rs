@@ -618,7 +618,7 @@ pub fn evaluate(params: &CheckParams) -> CheckOutcome {
     // 2. Parse the application (in-process, read-only).
     let session = ParseSession::seed(app_root.clone());
     let out = session.output();
-    let files = session.files_by_id();
+    let files = session.diagnostic_files(&out);
     let rendered = parser::render(&out, files.clone(), &app_root, params.color);
     let meta = &rendered.meta.data;
 
