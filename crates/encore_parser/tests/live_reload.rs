@@ -457,6 +457,66 @@ fn typescript_services_restart_on_exactly_what_they_import() {
     assert_eq!(before, after, "no service imports shared/unused.ts");
 }
 
+#[test]
+fn typescript_unresolved_entries_share_one_scan_per_package() {
+    use encore_parser::deps::direct_deps;
+    use encore_parser::{FileInput, build_workspace};
+
+    let mut db = Database::with_event_log();
+    let ts = |path, text| FileInput::new(path, text, FileRole::TypeScript);
+    let ws = build_workspace(
+        &mut db,
+        vec![
+            ts("/app/web/api.ts", "import '@acme/common';"),
+            ts("/app/web/page.ts", "import '@acme/common/widget';"),
+            FileInput::new(
+                "/app/common/package.json",
+                r#"{ "name": "@acme/common", "main": "./dist/bundle.js" }"#,
+                FileRole::PackageJson,
+            ),
+            ts("/app/common/src/a.ts", "export const a = 1;"),
+            ts("/app/common/src/b.ts", "export const b = 2;"),
+            ts("/app/common-extra/other.ts", "export {};"),
+        ],
+    );
+    let files = ws.files(&db);
+    db.take_events();
+    for &importer in &files[..2] {
+        let paths: Vec<_> = direct_deps(&db, ws, importer)
+            .unwrap()
+            .iter()
+            .map(|file| file.path(&db).as_str())
+            .collect();
+        assert_eq!(paths, ["/app/common/src/a.ts", "/app/common/src/b.ts"]);
+    }
+    let ran = executed_queries(&db, &db.take_events());
+    assert_eq!(
+        ran.iter()
+            .filter(|q| *q == "workspace_package_sources")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn typescript_fallback_tracks_new_sources_until_the_entry_resolves() {
+    let dir = ts_app();
+    let root = dir.path();
+    let entry = "packages/common/src/index.ts";
+    fs::remove_file(at(root, entry)).unwrap();
+    let mut session = ParseSession::seed(root.to_path_buf());
+
+    let helper = "packages/common/src/helper.ts";
+    let (before, after) = edit(&mut session, root, helper, "export const helper = 1;");
+    assert_ne!(before["web"], after["web"]);
+    assert_eq!(before["admin"], after["admin"]);
+
+    // Once the entry exists, only files reachable from it should restart web.
+    edit(&mut session, root, entry, "export const common = 1;");
+    let (before, after) = edit(&mut session, root, helper, "export const helper = 2;");
+    assert_eq!(before, after);
+}
+
 /// A `package.json` or `tsconfig.json` is a build input of the code it
 /// governs, and editing one re-resolves imports.
 #[test]
