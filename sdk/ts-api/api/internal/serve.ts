@@ -72,12 +72,18 @@ export interface Served {
   close(): Promise<void>;
 }
 
+interface RequestDecoder {
+  native: NativeDecoder;
+  /** Only header and cookie parameters need the raw headers copied into Rust. */
+  readsHeaders: boolean;
+}
+
 /** An endpoint bound to its compiled decoders, response encoding, and middleware. */
 interface Bound {
   entry: EndpointEntry;
   info: EndpointInfo;
   /** Decoder per HTTP method, or null when the handler takes no request fields. */
-  decoders: Map<string, NativeDecoder | null>;
+  decoders: Map<string, RequestDecoder | null>;
   response: ResponseEncoding;
   middleware: Middleware[];
   /** Decodes the messages a stream's client sends. */
@@ -384,7 +390,7 @@ function bind(opts: ServeOptions): {
       );
     }
 
-    const decoders = new Map<string, NativeDecoder | null>();
+    const decoders = new Map<string, RequestDecoder | null>();
     if (!entry.raw) {
       for (const enc of entry.request ?? []) {
         const decoder = compile(enc, pathParams, failEp);
@@ -487,7 +493,7 @@ function compile(
   enc: RequestEncoding,
   pathParams: Set<string>,
   fail: (msg: string) => never,
-): NativeDecoder | null {
+): RequestDecoder | null {
   if (!Array.isArray(enc?.methods) || !Array.isArray(enc.params)) {
     fail('request encoding must include methods and params arrays');
   }
@@ -500,7 +506,12 @@ function compile(
   }
   if (enc.params.length === 0 && enc.schema === undefined) return null;
   try {
-    return new (native().Decoder)(JSON.stringify(enc));
+    return {
+      native: new (native().Decoder)(JSON.stringify(enc)),
+      readsHeaders: enc.params.some(
+        p => p.location === 'header' || p.location === 'cookie',
+      ),
+    };
   } catch (e) {
     return fail((e as Error).message);
   }
@@ -750,11 +761,11 @@ async function decodeRequest(
     const body = bodyMethod(meta.method)
       ? await readBody(req, bound.entry.bodyLimit ?? null)
       : undefined;
-    const out = decoder.decode(
+    const out = decoder.native.decode(
       meta.method,
       meta.pathParams,
       query,
-      req.rawHeaders,
+      decoder.readsHeaders ? req.rawHeaders : [],
       body,
     );
     if (out.error !== undefined) {
