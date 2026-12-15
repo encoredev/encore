@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 )
 
@@ -59,6 +60,46 @@ func BenchmarkEncorePrepare(b *testing.B) {
 					s.EncorePrepare()
 					if s.endpoints[n-1].info.Service != "app" {
 						b.Fatal("missing route metadata")
+					}
+				}
+			})
+		}
+	}
+}
+
+// A pagination header can appear on either side of the response data.
+func BenchmarkWritePage(b *testing.B) {
+	type headerFirst struct {
+		Next  string `header:"X-Next"`
+		Items []User `json:"items"`
+	}
+	type headerLast struct {
+		Items []User `json:"items"`
+		Next  string `header:"X-Next"`
+	}
+	for _, n := range []int{1, 100, 1000} {
+		items := make([]User, n)
+		for i := range items {
+			items[i] = User{ID: int64(i + 1), Name: "Anna"}
+		}
+		for _, tc := range []struct {
+			name string
+			page any
+		}{
+			{"first", &headerFirst{"abc", items}},
+			{"last", &headerLast{items, "abc"}},
+		} {
+			b.Run(fmt.Sprintf("%s/%d", tc.name, n), func(b *testing.B) {
+				v := reflect.ValueOf(tc.page)
+				codec, err := newResponse(v.Type().Elem())
+				if err != nil {
+					b.Fatal(err)
+				}
+				b.ReportAllocs()
+				for b.Loop() {
+					w := httptest.NewRecorder()
+					if err := codec.write(w, v, 0, nil); err != nil {
+						b.Fatal(err)
 					}
 				}
 			})
