@@ -47,6 +47,17 @@ describe('service', () => {
     expect(env.service('users').url).toBe('http://127.0.0.1:4000');
   });
 
+  test('services sharing a base get independent metadata', () => {
+    const base = 'https://example.com/shared/';
+    config.services = {users: base, orders: base};
+    env.service('users').url = 'https://other.example.com';
+    expect(env.service('users').url).toBe('https://example.com/shared');
+    expect(env.service('orders')).toEqual({
+      name: 'orders',
+      url: 'https://example.com/shared',
+    });
+  });
+
   test('throws for an unknown service', () => {
     config.services = {};
     expect(() => env.service('nope')).toThrow('unknown service');

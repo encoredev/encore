@@ -26,12 +26,20 @@ def test_service() -> None:
             "-c",
             textwrap.dedent("""\
                 from encore import env
+                from encore.clients import _propagate
                 from encore.env import ServiceMeta
 
                 orders = env.service("orders")
                 assert orders == ServiceMeta(
                     name="orders", url="http://127.0.0.1:4000/orders"
                 ), orders
+                assert _propagate.is_service(orders.url + "/123")
+                assert env.service(name="orders") is orders
+                class ServiceName(str):
+                    __hash__ = None
+
+                assert env.service(ServiceName("orders")) == orders
+                assert not _propagate.is_service("https://example.com/prefix")
                 assert env.service(name="root").url == "http://127.0.0.1:4000"
                 assert env.service("slash").url == "https://example.com/prefix"
                 assert (

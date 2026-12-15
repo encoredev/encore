@@ -113,6 +113,9 @@ export interface FrontendMeta {
   origins: string[];
 }
 
+// Only configured bases enter this map, after registering their origins.
+const serviceUrls = new Map<string, string>();
+
 /**
  * Describes `name`, a service of the app, as this process reaches it: its
  * `url` is its base URL, without a trailing slash (so paths can be appended
@@ -131,8 +134,13 @@ export function service(name: string): ServiceMeta {
   if (base === undefined) {
     throw new Error(`encore: unknown service ${JSON.stringify(name)}`);
   }
-  recordOrigin(base);
-  return {name, url: base.replace(/\/+$/, '')};
+  let url = serviceUrls.get(base);
+  if (url === undefined) {
+    recordOrigin(base);
+    url = base.replace(/\/+$/, '');
+    serviceUrls.set(base, url);
+  }
+  return {name, url};
 }
 
 /**
