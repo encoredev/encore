@@ -1267,9 +1267,7 @@ impl ParseSession {
             }
 
             let mut walk = WalkResult::default();
-            for module in &wanted {
-                walk_root(&module.dir, Some(module), &mut walk);
-            }
+            walk_modules(&wanted, &mut walk);
             self.warnings.extend(walk.warnings);
             let (mut set_changed, mut gomod_changed) = (false, false);
             for (path, (role, text)) in walk.files {
@@ -1513,9 +1511,7 @@ impl ParseSession {
         // so their files count as present; a module no longer named drops out.
         self.adopted
             .retain(|a| walk.local.modules.iter().any(|m| m.dir == a.dir));
-        for module in &self.adopted {
-            walk_root(&module.dir, Some(module), &mut walk);
-        }
+        walk_modules(&self.adopted, &mut walk);
         for overlay in &self.overlays {
             walk_overlay(overlay, &mut walk);
         }
@@ -1584,33 +1580,83 @@ fn read_text(path: &Path) -> Option<String> {
 /// honors those, so ignored sources never appear.
 fn walk_app(app_root: &Path) -> WalkResult {
     let mut walk = WalkResult::default();
-    walk_root(app_root, None, &mut walk);
+    walk_roots(&[(app_root, None)], &mut walk);
     walk
 }
 
-/// Walks `root` into `walk`: every parseable file (only those `module`
-/// contributes, when walking a local module) and every ignore file.
+/// Walk the modules together so we start and join one set of walker
+/// threads for the batch, even when it contains many small packages.
+fn walk_modules(modules: &[LocalModule], walk: &mut WalkResult) {
+    let roots: Vec<_> = modules.iter().map(|m| (m.dir.as_path(), Some(m))).collect();
+    walk_roots(&roots, walk);
+}
+
+/// Walks every parseable file (only those its module contributes, when
+/// walking local modules) and every ignore file into `walk`.
 ///
 /// On threads of the walker's own: reading the files is most of a walk, and
 /// they are read as they are found. What is found is sorted after, so that
 /// the walk comes out the same however the threads took turns.
-fn walk_root(root: &Path, module: Option<&LocalModule>, walk: &mut WalkResult) {
+fn walk_roots(roots: &[(&Path, Option<&LocalModule>)], walk: &mut WalkResult) {
     enum Found {
         File(PathBuf, FileRole, String),
         /// With its rank in [`crate::watch::IGNORE_FILE_NAMES`].
         Ignore(usize, IgnoreFileContent),
         Warning(String),
     }
-    let found = std::sync::Mutex::new(Vec::new());
-    app_walker(root).build_parallel().run(|| {
-        let found = &found;
-        Box::new(move |result| {
+    let Some(&(first, _)) = roots.first() else {
+        return;
+    };
+    let mut walker = app_walker(first);
+    for &(root, _) in &roots[1..] {
+        walker.add(root);
+    }
+    let indices: BTreeMap<_, _> = roots
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(i, &(root, _))| (root, i))
+        .collect();
+    let found: Vec<_> = roots
+        .iter()
+        .map(|_| std::sync::Mutex::new(Vec::new()))
+        .collect();
+    walker.build_parallel().run(|| {
+        Box::new(|result| {
+            // Depth is relative to the starting root. A module can be
+            // nested in another, so a prefix match alone is ambiguous.
+            // Keep pathless warnings with the first root.
+            let i = if indices.is_empty() {
+                0
+            } else {
+                let root = match &result {
+                    Ok(entry) => entry.path().ancestors().nth(entry.depth()),
+                    Err(err) => error_root(err),
+                };
+                root.and_then(|path| indices.get(path))
+                    .copied()
+                    .unwrap_or(0)
+            };
+            let (root, module) = roots[i];
             if let Some(item) = walk_entry(root, module, result) {
-                found.lock().expect("walk results poisoned").push(item);
+                found[i].lock().expect("walk results poisoned").push(item);
             }
             ignore::WalkState::Continue
         })
     });
+
+    // The walker wraps I/O errors with a path and a depth in either order.
+    fn error_root(error: &ignore::Error) -> Option<&Path> {
+        let path = match error {
+            ignore::Error::WithPath { path, .. } => path,
+            ignore::Error::WithDepth { err, .. } => match err.as_ref() {
+                ignore::Error::WithPath { path, .. } => path,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        path.ancestors().nth(error.depth()?)
+    }
 
     /// What one entry of the walk is, if it is anything.
     fn walk_entry(
@@ -1649,30 +1695,32 @@ fn walk_root(root: &Path, module: Option<&LocalModule>, walk: &mut WalkResult) {
         warnings,
         ..
     } = walk;
-    let (mut found_ignores, mut found_warnings) = (Vec::new(), Vec::new());
-    for item in found.into_inner().expect("walk results poisoned") {
-        match item {
-            Found::File(path, role, text) => {
-                files.insert(path, (role, text));
+    // Merge in the original root order, regardless of worker scheduling.
+    for found in found {
+        let (mut found_ignores, mut found_warnings) = (Vec::new(), Vec::new());
+        for item in found.into_inner().expect("walk results poisoned") {
+            match item {
+                Found::File(path, role, text) => {
+                    files.insert(path, (role, text));
+                }
+                Found::Ignore(rank, ignore) => found_ignores.push((rank, ignore)),
+                Found::Warning(warning) => found_warnings.push(warning),
             }
-            Found::Ignore(rank, ignore) => found_ignores.push((rank, ignore)),
-            Found::Warning(warning) => found_warnings.push(warning),
         }
+        // By directory, and in one directory by precedence: the matcher takes
+        // the first decision (see `IGNORE_FILE_NAMES`).
+        found_ignores.sort_by(|(ra, a), (rb, b)| (&a.base_dir, ra).cmp(&(&b.base_dir, rb)));
+        found_warnings.sort();
+        ignores.extend(found_ignores.into_iter().map(|(_, ignore)| ignore));
+        warnings.extend(found_warnings);
     }
-    // By directory, and in one directory by precedence: the matcher takes
-    // the first decision (see `IGNORE_FILE_NAMES`).
-    found_ignores.sort_by(|(ra, a), (rb, b)| (&a.base_dir, ra).cmp(&(&b.base_dir, rb)));
-    found_warnings.sort();
-    ignores.extend(found_ignores.into_iter().map(|(_, ignore)| ignore));
-    warnings.extend(found_warnings);
 }
 
 /// Walks an overlay (see [`ParseSession::set_overlays`]) into `walk`: its
 /// suite's files and sources, and a Rust suite's crate manifest. Not its
 /// ignore files, nor a project file of another kind.
 fn walk_overlay(overlay: &Path, walk: &mut WalkResult) {
-    let mut found = WalkResult::default();
-    walk_root(overlay, None, &mut found);
+    let found = walk_app(overlay);
     let suite_configs: Vec<(String, String)> = found
         .files
         .iter()
