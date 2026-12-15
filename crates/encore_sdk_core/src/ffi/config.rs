@@ -11,6 +11,7 @@
 
 use std::ffi::{c_char, c_int};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use super::abi::*;
@@ -64,6 +65,54 @@ pub unsafe extern "C" fn encore_config_revision(
         }
         ENCORE_OK
     })
+}
+
+/// Gives the caller a reference to the config's atomic revision counter,
+/// or NULL in `*out` when the runtime has no such config. The counter starts
+/// at zero. Read it only with atomic 64-bit loads, never write it, and
+/// release it with [`encore_config_counter_free`] after the last read.
+///
+/// # Safety
+/// `rt` must be a valid runtime handle, `name` a valid C string and `out`
+/// writable. `out_err` must be NULL or point to a writable `char*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn encore_config_counter(
+    rt: *mut EncoreRuntime,
+    name: *const c_char,
+    out: *mut *const u64,
+    out_err: *mut *mut c_char,
+) -> c_int {
+    guard(out_err, || {
+        let Some(rt) = runtime_ref(rt, out_err) else {
+            return ENCORE_ERR;
+        };
+        let Some(name) = cstr(name, out_err, "config name") else {
+            return ENCORE_ERR;
+        };
+        if out.is_null() {
+            set_err(out_err, "encore: out must not be null");
+            return ENCORE_ERR;
+        }
+        // AtomicU64 has the same size and bit validity as u64 and is
+        // aligned for atomic loads. Keep the allocation alive for the host.
+        *out = match lookup(&rt, name) {
+            Some(config) => Arc::into_raw(config.revision.clone()).cast(),
+            None => std::ptr::null(),
+        };
+        ENCORE_OK
+    })
+}
+
+/// Releases the caller's reference to a config's revision counter.
+///
+/// # Safety
+/// `counter` must be NULL or a reference returned by [`encore_config_counter`],
+/// not already released or still in use.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn encore_config_counter_free(counter: *const u64) {
+    if !counter.is_null() {
+        drop(Arc::from_raw(counter.cast::<AtomicU64>()));
+    }
 }
 
 /// A config's value now, as JSON, with a placeholder

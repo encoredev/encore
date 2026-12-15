@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"sdk.encore.dev/v2/appruntime/infrasdk/sdkcore"
 	"sdk.encore.dev/v2/internal/testruntime"
+	"sdk.encore.dev/v2/internal/testscope"
 	"sdk.encore.dev/v2/secrets"
 )
 
@@ -175,6 +177,27 @@ func TestAValueIsDecodedOncePerRevision(t *testing.T) {
 	}
 }
 
+func TestOverrideTakesPrecedenceOverCachedConfig(t *testing.T) {
+	before := ownFlags.Get()
+	func() {
+		defer testscope.SetConfig(ownFlags.Name(), Flags{NewCheckout: !before.NewCheckout})()
+		if ownFlags.Get() == before {
+			t.Fatal("cached value hid the override")
+		}
+	}()
+	if ownFlags.Get() != before {
+		t.Fatal("override replaced the cached value")
+	}
+}
+
+func BenchmarkConfigGet(b *testing.B) {
+	ownFlags.Get()
+	b.ReportAllocs()
+	for b.Loop() {
+		ownFlags.Get()
+	}
+}
+
 func TestAConfigWithoutAValueTakesItsZeroValue(t *testing.T) {
 	if absent.Get().NewCheckout {
 		t.Error("an absent config read as set")
@@ -215,7 +238,11 @@ func TestValuesChangeWhileTheProcessRuns(t *testing.T) {
 	// Fresh revisions and a new level, so that the test can run again in
 	// one process (`-count`).
 	revision := time.Now().UnixNano()
-	want := live.Get().Level + 1
+	// Warm another handle without a listener. Its readers must see the
+	// change too, even if they all try to refresh the snapshot at once.
+	other := New[Live]("live")
+	want := other.Get().Level + 1
+	live.Get()
 	write(strconv.FormatInt(revision, 10), want)
 	select {
 	case v := <-changes:
@@ -228,6 +255,16 @@ func TestValuesChangeWhileTheProcessRuns(t *testing.T) {
 	if live.Get().Level != want {
 		t.Errorf("Get = %+v after the change", live.Get())
 	}
+
+	var readers sync.WaitGroup
+	for range 16 {
+		readers.Go(func() {
+			if v := other.Get(); v.Level != want {
+				t.Errorf("concurrent Get = %+v, want level %d", v, want)
+			}
+		})
+	}
+	readers.Wait()
 
 	// An invalid value is ignored, and the last good one kept.
 	write(strconv.FormatInt(revision+1, 10), "high")

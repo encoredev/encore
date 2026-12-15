@@ -6,7 +6,11 @@ package sdkcore
 */
 import "C"
 
-import "time"
+import (
+	goruntime "runtime"
+	"sync/atomic"
+	"time"
+)
 
 // cBool is a C int flag: 1 for true.
 func cBool(b bool) C.int {
@@ -31,6 +35,39 @@ func ConfigRevision(name string) (found bool, revision uint64, err error) {
 		return false, 0, goErr(cErr)
 	}
 	return cFound == 1, uint64(cRevision), nil
+}
+
+type configCounter struct {
+	ptr *C.uint64_t
+}
+
+// ConfigRevisionReader returns a function that reads the current revision
+// without a cgo call, or nil if the config is absent. The set of config
+// names is fixed for the life of the runtime.
+func ConfigRevisionReader(name string) (func() uint64, error) {
+	rt := Get()
+	cName, free := cString(name)
+	defer free()
+
+	var ptr *C.uint64_t
+	var cErr *C.char
+	if C.encore_config_counter(rt.h, cName, &ptr, &cErr) != C.ENCORE_OK {
+		return nil, goErr(cErr)
+	}
+	if ptr == nil {
+		return nil, nil
+	}
+	c := &configCounter{ptr: ptr}
+	goruntime.AddCleanup(c, func(p *C.uint64_t) { C.encore_config_counter_free(p) }, ptr)
+	return c.revision, nil
+}
+
+func (c *configCounter) revision() uint64 {
+	// Rust publishes to this AtomicU64 before notifying listeners. Keep
+	// our reference to the allocation alive through the atomic load.
+	n := atomic.LoadUint64((*uint64)(c.ptr))
+	goruntime.KeepAlive(c)
+	return n
 }
 
 // ConfigGet returns a config's value now, as JSON with a placeholder where
