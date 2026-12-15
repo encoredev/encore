@@ -419,7 +419,10 @@ const recall = api(
   }),
 );
 const upload = api({}, async (p: {data: string}) => p);
-const file = api({}, async (p: {rest: string}) => ({rest: p.rest}));
+const file = api({}, async (p: {rest: string}) => ({
+  rest: p.rest,
+  tag: currentRequest()?.headers['x-file-tag'],
+}));
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
 const emptyRequest = api({}, async (p: {}) => ({got: p}));
 
@@ -775,6 +778,13 @@ describe.if(child)('serve()', () => {
       const res = await fetch(`${base}/files/a/b/c%20d.txt`);
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({rest: 'a/b/c d.txt'});
+    });
+
+    test('a path-only request still exposes headers to the handler', async () => {
+      const res = await fetch(`${base}/files/report.txt`, {
+        headers: {'X-File-Tag': 'notes'},
+      });
+      expect(await res.json()).toEqual({rest: 'report.txt', tag: 'notes'});
     });
 
     test("Encore's own headers are no field's", async () => {
