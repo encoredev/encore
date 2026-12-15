@@ -80,7 +80,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Weak};
 
 use bytes::BytesMut;
-use futures_util::StreamExt as _;
+use futures_util::{FutureExt as _, StreamExt as _};
 use opentelemetry::trace::FutureExt as _;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 use tokio_postgres::{CancelToken, RowStream, Statement};
@@ -332,6 +332,7 @@ pub struct EncorePostgresRows {
 }
 
 struct RowsInner {
+    first_batch: bool,
     stream: Arc<RowsSlot>,
     cancel: CancelToken,
     client: Option<PooledClient>,
@@ -891,9 +892,9 @@ pub unsafe extern "C" fn encore_postgres_run(
             if exec {
                 return exec_stmt(inner, params, token).await.map(Outcome::Affected);
             }
-            let (rows, _, statement) = run(inner, params, token.clone(), true, true).await?;
+            let (mut rows, _, statement) = run(inner, params, token.clone(), true, true).await?;
             let desc = wire::description(&statement);
-            let (batch, done) = next_batch(&rows, &token).await?;
+            let (batch, done) = next_batch(&mut rows, &token).await?;
             let rest = match done {
                 // Drops the rows, which returns the connection to the pool.
                 Some(rows_affected) => Err(rows_affected),
@@ -1061,6 +1062,7 @@ async fn run(
             let ncols = statement.columns().len();
             Ok((
                 RowsInner {
+                    first_batch: true,
                     stream,
                     cancel,
                     client,
@@ -1263,13 +1265,13 @@ pub unsafe extern "C" fn encore_postgres_rows_next(
         }
         *out_done = false;
         *out_rows_affected = 0;
-        let Some(inner) = r.inner.take() else {
+        let Some(mut inner) = r.inner.take() else {
             *out_done = true;
             return ENCORE_OK;
         };
         let token = cancel_token(cancel);
         let fut = async move {
-            let res = next_batch(&inner, &token).await;
+            let res = next_batch(&mut inner, &token).await;
             (inner, res)
         };
         let handle = r.handle.clone();
@@ -1298,7 +1300,7 @@ pub unsafe extern "C" fn encore_postgres_rows_next(
 /// The next batch of `inner`'s rows, encoded, and once it is the last, the
 /// number of rows the statement affected.
 async fn next_batch(
-    inner: &RowsInner,
+    inner: &mut RowsInner,
     token: &Option<CancellationToken>,
 ) -> Result<(Vec<u8>, Option<u64>), Failure> {
     let mut slot = inner.stream.lock().await;
@@ -1310,7 +1312,15 @@ async fn next_batch(
     let mut count = 0u32;
     let mut done = None;
     while (count as usize) < BATCH_ROWS && batch.len() < BATCH_BYTES {
-        let next = server_cancellable(token, &inner.pool, &inner.cancel, stream.next()).await;
+        // Return the first rows as soon as the server pauses. Fill later
+        // batches to avoid a call across the FFI for every network read.
+        let next = if !inner.first_batch || count == 0 {
+            server_cancellable(token, &inner.pool, &inner.cancel, stream.next()).await
+        } else if let Some(next) = stream.next().now_or_never() {
+            next
+        } else {
+            break;
+        };
         match next {
             Some(Ok(row)) => {
                 for i in 0..inner.ncols {
@@ -1325,6 +1335,7 @@ async fn next_batch(
             }
         }
     }
+    inner.first_batch = false;
     batch[..4].copy_from_slice(&count.to_le_bytes());
     Ok((batch, done))
 }
