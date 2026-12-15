@@ -301,7 +301,7 @@ impl ParseSession {
         let mut db = Database::new();
         let walk = {
             let _span = trace::span!("walk");
-            walk_app_with_specs(&app_root)
+            walk_app_with_specs(&app_root, 0)
         };
 
         let mut files = BTreeMap::new();
@@ -1567,7 +1567,7 @@ impl ParseSession {
     /// Re-walks the app and reconciles the file set and ignore rules against it,
     /// adding new files, removing vanished ones, and updating changed contents.
     fn reconcile_walk(&mut self, set_changed: &mut bool, gomod_changed: &mut bool) {
-        let mut walk = walk_app_with_specs(&self.app_root);
+        let mut walk = walk_app_with_specs(&self.app_root, self.files.len());
         // The adopted local modules that are still candidates, walked afresh
         // so their files count as present; a module no longer named drops out.
         self.adopted
@@ -1639,9 +1639,9 @@ fn read_text(path: &Path) -> Option<String> {
 /// Walks `app_root` with the shared `app_walker`, collecting parseable source
 /// files and the contents of every `.gitignore` / `.encoreignore`; the walker
 /// honors those, so ignored sources never appear.
-fn walk_app(app_root: &Path) -> WalkResult {
+fn walk_app(app_root: &Path, previous_files: usize) -> WalkResult {
     let mut walk = WalkResult::default();
-    walk_roots(&[(app_root, None)], &mut walk);
+    walk_roots(&[(app_root, None)], &mut walk, previous_files);
     walk
 }
 
@@ -1649,16 +1649,19 @@ fn walk_app(app_root: &Path) -> WalkResult {
 /// threads for the batch, even when it contains many small packages.
 fn walk_modules(modules: &[LocalModule], walk: &mut WalkResult) {
     let roots: Vec<_> = modules.iter().map(|m| (m.dir.as_path(), Some(m))).collect();
-    walk_roots(&roots, walk);
+    walk_roots(&roots, walk, 0);
 }
 
 /// Walks every parseable file (only those its module contributes, when
 /// walking local modules) and every ignore file into `walk`.
 ///
-/// On threads of the walker's own: reading the files is most of a walk, and
-/// they are read as they are found. What is found is sorted after, so that
-/// the walk comes out the same however the threads took turns.
-fn walk_roots(roots: &[(&Path, Option<&LocalModule>)], walk: &mut WalkResult) {
+/// Read small trees on the caller and larger trees on the walker's threads.
+/// Sort the results so that the walk comes out the same in either case.
+fn walk_roots(
+    roots: &[(&Path, Option<&LocalModule>)],
+    walk: &mut WalkResult,
+    previous_files: usize,
+) {
     enum Found {
         File(PathBuf, FileRole, String),
         /// With its rank in [`crate::watch::IGNORE_FILE_NAMES`].
@@ -1682,29 +1685,42 @@ fn walk_roots(roots: &[(&Path, Option<&LocalModule>)], walk: &mut WalkResult) {
         .iter()
         .map(|_| std::sync::Mutex::new(Vec::new()))
         .collect();
-    walker.build_parallel().run(|| {
-        Box::new(|result| {
-            // Depth is relative to the starting root. A module can be
-            // nested in another, so a prefix match alone is ambiguous.
-            // Keep pathless warnings with the first root.
-            let i = if indices.is_empty() {
-                0
-            } else {
-                let root = match &result {
-                    Ok(entry) => entry.path().ancestors().nth(entry.depth()),
-                    Err(err) => error_root(err),
-                };
-                root.and_then(|path| indices.get(path))
-                    .copied()
-                    .unwrap_or(0)
+    let visit = |result: Result<ignore::DirEntry, ignore::Error>| {
+        // Depth is relative to the starting root. A module can be
+        // nested in another, so a prefix match alone is ambiguous.
+        // Keep pathless warnings with the first root.
+        let i = if indices.is_empty() {
+            0
+        } else {
+            let root = match &result {
+                Ok(entry) => entry.path().ancestors().nth(entry.depth()),
+                Err(err) => error_root(err),
             };
-            let (root, module) = roots[i];
-            if let Some(item) = walk_entry(root, module, result) {
-                found[i].lock().expect("walk results poisoned").push(item);
-            }
-            ignore::WalkState::Continue
-        })
-    });
+            root.and_then(|path| indices.get(path))
+                .copied()
+                .unwrap_or(0)
+        };
+        let (root, module) = roots[i];
+        if let Some(item) = walk_entry(root, module, result) {
+            found[i].lock().expect("walk results poisoned").push(item);
+        }
+        ignore::WalkState::Continue
+    };
+
+    // Starting and joining workers can take longer than reading a small app.
+    // Probe a single tree unless we already know it was large. Buffer only
+    // directory entries so falling back never reads a source file twice.
+    const PARALLEL_AT: usize = 32;
+    let small = (roots.len() == 1 && previous_files < PARALLEL_AT)
+        .then(|| walker.build().take(PARALLEL_AT).collect::<Vec<_>>())
+        .filter(|entries| entries.len() < PARALLEL_AT && entries.iter().all(Result::is_ok));
+    if let Some(entries) = small {
+        for entry in entries {
+            visit(entry);
+        }
+    } else {
+        walker.build_parallel().run(|| Box::new(&visit));
+    }
 
     // The walker wraps I/O errors with a path and a depth in either order.
     fn error_root(error: &ignore::Error) -> Option<&Path> {
@@ -1781,7 +1797,7 @@ fn walk_roots(roots: &[(&Path, Option<&LocalModule>)], walk: &mut WalkResult) {
 /// suite's files and sources, and a Rust suite's crate manifest. Not its
 /// ignore files, nor a project file of another kind.
 fn walk_overlay(overlay: &Path, walk: &mut WalkResult) {
-    let found = walk_app(overlay);
+    let found = walk_app(overlay, 0);
     let suite_configs: Vec<(String, String)> = found
         .files
         .iter()
@@ -1818,8 +1834,8 @@ fn walk_overlay(overlay: &Path, walk: &mut WalkResult) {
 /// [`walk_app`] followed by the spec pass: peek at the collected configs,
 /// resolve the spec files they reference, and read those into the walk too
 /// (the session analogue of `discover`'s pass 2).
-fn walk_app_with_specs(app_root: &Path) -> WalkResult {
-    let mut walk = walk_app(app_root);
+fn walk_app_with_specs(app_root: &Path, previous_files: usize) -> WalkResult {
+    let mut walk = walk_app(app_root, previous_files);
 
     let manifest_path: PathBuf = app_root
         .join(encore_lib::manifest::AppManifest::RELATIVE_PATH)
