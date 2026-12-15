@@ -1,4 +1,4 @@
-# Encore SDK for Python
+# Encore Cloud SDK for Python
 
 The Python SDK for [Encore](https://encore.dev) — **infrastructure resources only**.
 

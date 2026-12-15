@@ -5,7 +5,7 @@ build-backend = "uv_build"
 [project]
 name = "encore-dev"
 version = "0.1.0"
-description = "Encore SDK for Python — infrastructure resources"
+description = "Encore Cloud SDK for Python — infrastructure resources"
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MPL-2.0"
