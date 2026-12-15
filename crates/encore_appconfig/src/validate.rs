@@ -78,6 +78,7 @@ impl PatternCache {
             patterns: self,
             enums: HashMap::new(),
             depth: 0,
+            match_only: false,
         };
         v.check(schema, value, "", mode == Mode::Layer);
         v.errors
@@ -107,6 +108,8 @@ struct Validator<'a> {
     // The schema is borrowed and immutable for this validation only.
     enums: HashMap<*const Value, EnumLookup<'a>>,
     depth: u32,
+    // A union branch whose errors will be discarded can fail early.
+    match_only: bool,
 }
 
 #[derive(Default)]
@@ -143,16 +146,20 @@ impl<'a> Validator<'a> {
         });
     }
 
-    /// The errors `check` would report, without reporting them.
+    /// Collect a branch's errors separately. When only a match matters,
+    /// the first error is enough to rule the branch out.
     fn trial(
         &mut self,
         schema: &'a Value,
         value: &Value,
         at: &str,
         partial: bool,
+        match_only: bool,
     ) -> Vec<ValidationError> {
+        let previous = std::mem::replace(&mut self.match_only, match_only);
         let saved = std::mem::take(&mut self.errors);
         self.check(schema, value, at, partial);
+        self.match_only = previous;
         std::mem::replace(&mut self.errors, saved)
     }
 
@@ -267,7 +274,7 @@ impl<'a> Validator<'a> {
             {
                 continue;
             }
-            let errors = self.trial(branch, value, at, partial);
+            let errors = self.trial(branch, value, at, partial, explain.is_none());
             if errors.is_empty() {
                 return;
             }
@@ -350,7 +357,7 @@ impl<'a> Validator<'a> {
         let mut passing = 0;
         let mut failures = Vec::new();
         for branch in branches {
-            let errors = self.trial(branch, value, at, partial);
+            let errors = self.trial(branch, value, at, partial, false);
             if errors.is_empty() {
                 passing += 1;
             } else {
@@ -537,6 +544,23 @@ impl<'a> Validator<'a> {
         at: &str,
         partial: bool,
     ) {
+        // A recursive union can share children across several branches.
+        // Rule out a branch missing a required field before descending into
+        // those children, but preserve error order when reporting details.
+        let mut missing = schema
+            .get("required")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|name| !members.contains_key(*name));
+        if !partial
+            && self.match_only
+            && let Some(name) = missing.next()
+        {
+            self.error(&pointer::push(at, name), "is required");
+            return;
+        }
         let properties = schema.get("properties").and_then(Value::as_object);
         let additional = schema.get("additionalProperties");
         for (key, member) in members {
@@ -556,11 +580,9 @@ impl<'a> Validator<'a> {
                 _ => {}
             }
         }
-        if !partial && let Some(Value::Array(required)) = schema.get("required") {
-            for name in required.iter().filter_map(Value::as_str) {
-                if !members.contains_key(name) {
-                    self.error(&pointer::push(at, name), "is required");
-                }
+        if !partial {
+            for name in missing {
+                self.error(&pointer::push(at, name), "is required");
             }
         }
     }
@@ -929,6 +951,52 @@ mod tests {
         assert_eq!(
             messages(&validate(&schema, &invalid, Mode::Full)),
             ["does not match any allowed type"]
+        );
+    }
+
+    #[test]
+    fn any_of_skips_children_when_a_required_field_is_missing() {
+        let schema = json!({
+            "anyOf": [{"$ref": "#/$defs/link"}, {
+                "properties": {"label": {"pattern": "^B"}}, "required": ["title"]
+            }],
+            "$defs": {"link": {
+                "properties": {"label": {"pattern": "^A"}}, "required": ["url"]
+            }}
+        });
+        let mut patterns = PatternCache::default();
+        let value = json!({"title": "section", "label": "Books"});
+        assert!(patterns.validate(&schema, &value, Mode::Full).is_empty());
+        // The rejected branch should never visit label.
+        let compiled = patterns.compiled.get_mut().unwrap();
+        assert!(!compiled.contains_key("^A"));
+        assert!(compiled.contains_key("^B"));
+
+        // A layer can supply the missing field later.
+        let layer = json!({"label": "Articles"});
+        assert!(validate(&schema, &layer, Mode::Layer).is_empty());
+        assert_eq!(
+            messages(&validate(&schema, &layer, Mode::Full)),
+            ["does not match any allowed type"]
+        );
+    }
+
+    #[test]
+    fn any_of_restores_full_diagnostics_after_a_trial() {
+        let schema = json!({
+            "properties": {
+                "choice": {"anyOf": [{"type": "boolean"}, {"type": "string"}]},
+                "details": {"properties": {"active": {"const": true}}, "required": ["id", "name"]}
+            }
+        });
+        let value = json!({"choice": "yes", "details": {"active": false}});
+        assert_eq!(
+            messages(&validate(&schema, &value, Mode::Full)),
+            [
+                "`details.active`: must be true",
+                "`details.id`: is required",
+                "`details.name`: is required"
+            ]
         );
     }
 
