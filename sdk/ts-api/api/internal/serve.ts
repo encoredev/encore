@@ -585,11 +585,12 @@ async function handle(
   const spanName =
     (KNOWN_METHODS.has(method) ? method : 'HTTP') +
     (bound ? ` ${bound.entry.path}` : '');
-  const span = tracer.startSpan(
-    spanName,
-    {kind: SpanKind.SERVER, attributes: requestAttrs(req, method, bound)},
-    parent,
-  );
+  const span = tracer.startSpan(spanName, {kind: SpanKind.SERVER}, parent);
+  // These HTTP attributes don't affect Encore's sampling decision. Only
+  // cross into the runtime to redact the URL and user agent for recorded spans.
+  if (span.isRecording()) {
+    span.setAttributes(requestAttrs(req, method, bound));
+  }
   const state: SpanState = {};
   // A response on a connection that is to be upgraded emits no close.
   if (!upgrade) res.once('close', () => endSpan(span, res, state));
@@ -1014,6 +1015,10 @@ function isAPIError(err: unknown): err is APIError {
 
 /** Ends a request span and records the final HTTP status code. */
 function endSpan(span: Span, res: ServerResponse, state: SpanState): void {
+  if (!span.isRecording()) {
+    span.end();
+    return;
+  }
   const status = state.status ?? res.statusCode;
   span.setAttribute('http.response.status_code', status);
   if (status >= 500 || state.failed) {

@@ -1,4 +1,4 @@
-import {afterAll, beforeAll, describe, expect, test} from 'bun:test';
+import {afterAll, beforeAll, describe, expect, spyOn, test} from 'bun:test';
 import {
   ROOT_CONTEXT,
   SpanKind,
@@ -198,7 +198,7 @@ class RecordedSpan implements Span {
     this.ended = true;
   }
   isRecording(): boolean {
-    return true;
+    return this.ctx.traceFlags === 1;
   }
   recordException(e: unknown): void {
     this.exceptions.push(e);
@@ -218,7 +218,7 @@ const tracer: Tracer = {
       {
         traceId: parent?.traceId ?? 'f'.repeat(32),
         spanId: id,
-        traceFlags: 1,
+        traceFlags: parent?.traceFlags ?? 1,
       },
       options.attributes,
     );
@@ -1053,6 +1053,35 @@ describe.if(child)('serve()', () => {
   });
 
   describe('spans', () => {
+    test('skip HTTP redaction for a non-recording span and still propagate it', async () => {
+      const {Redactor} = await import('@encore.dev/sdk/redaction');
+      const redact = spyOn(Redactor.prototype, 'http');
+      try {
+        const response = await fetch(
+          `${base}/users/42?token=synthetic-secret`,
+          {
+            headers: {
+              traceparent:
+                '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00',
+            },
+          },
+        );
+        expect(response.status).toBe(200);
+        const span = await spanNamed('GET /users/{id}');
+        expect(span.isRecording()).toBe(false);
+        expect(redact).not.toHaveBeenCalled();
+        expect(span.attributes).toEqual({});
+        expect(span.spanContext().traceId).toBe(
+          '0af7651916cd43dd8448eb211c80319c',
+        );
+        expect((seenInHandler as {span: string}).span).toBe(
+          span.spanContext().spanId,
+        );
+      } finally {
+        redact.mockRestore();
+      }
+    });
+
     test('are servers, named after the route, continuing the trace', async () => {
       await fetch(`${base}/users/42?token=synthetic-secret`, {
         headers: {
