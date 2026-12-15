@@ -972,6 +972,57 @@ fn a_file_dependency_outside_the_app_joins_once_imported() {
     assert_ne!(before["web"], after["web"]);
 }
 
+/// The same directory is reached from two roots. The enclosing npm
+/// package contributes its TypeScript and the nested crate its Rust.
+#[test]
+fn nested_local_modules_each_contribute_their_own_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "app/web/encore.service.json",
+        &service("web", "typescript"),
+    );
+    write(
+        root,
+        "app/package.json",
+        r#"{ "dependencies": { "lib": "file:../lib" } }"#,
+    );
+    write(
+        root,
+        "app/web/api.ts",
+        "import { x } from 'lib'; export const value = x;\n",
+    );
+    write(
+        root,
+        "app/Cargo.toml",
+        "[dependencies]\nnative = { path = \"../lib/native\" }\n",
+    );
+    write(
+        root,
+        "lib/package.json",
+        r#"{ "name": "lib", "main": "./native/index.ts" }"#,
+    );
+    write(root, "lib/native/index.ts", "export const x = 1;\n");
+    write(
+        root,
+        "lib/native/Cargo.toml",
+        "[package]\nname = \"native\"\nversion = \"0.1.0\"\n",
+    );
+    write(root, "lib/native/src/lib.rs", "pub fn f() {}\n");
+    write(root, "lib/native/tests/helper.rs", "fn helper() {}\n");
+    write(root, "lib/native/.gitignore", "skipped.ts\n");
+    write(root, "lib/native/skipped.ts", "export const skipped = 1;\n");
+
+    let mut session = ParseSession::seed(root.join("app"));
+    assert_eq!(session.watch_filter().roots().len(), 2);
+    assert!(watches(&session, "lib/native/index.ts"));
+    assert!(watches(&session, "lib/native/src/lib.rs"));
+    assert!(!watches(&session, "lib/native/tests/helper.rs"));
+    assert!(!watches(&session, "lib/native/skipped.ts"));
+    assert!(!session.rescan());
+}
+
 #[test]
 fn an_enclosing_npm_workspace_contributes_the_packages_the_app_imports() {
     let dir = tempfile::tempdir().unwrap();
