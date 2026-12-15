@@ -229,6 +229,8 @@ function makeSecret<S extends AnySecret>(
   name: string,
   impl: ReturnType<typeof runtime.RT.secret>,
 ): S {
+  // The runtime caches the bytes. Keep the decoded string on the handle.
+  let cached: string | undefined;
   const secretObj = () => {
     // The value the current test gave it, if it did.
     const override = testMode ? lookupScope()?.native.secret(name) : null;
@@ -238,7 +240,7 @@ function makeSecret<S extends AnySecret>(
       if (runtime.RT.unsetSecretsReadEmpty()) return '';
       throw new Error(`secret ${name} is not set`);
     }
-    return impl.cached();
+    return (cached ??= impl.cached());
   };
 
   secretObj.toString = () => {
@@ -260,11 +262,12 @@ function makeOptionalSecret<S extends AnyOptionalSecret>(
   name: string,
   impl: ReturnType<typeof runtime.RT.secret>,
 ): S {
+  let cached: string | undefined;
   const secretObj = () => {
     const override = testMode ? lookupScope()?.native.secret(name) : null;
     if (override != null) return override.toString('utf8');
     if (impl === null) return undefined;
-    return impl.cached();
+    return (cached ??= impl.cached());
   };
 
   secretObj.toString = () => {
