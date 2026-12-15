@@ -235,6 +235,11 @@ func (e *encoder) reflected(rv reflect.Value) error {
 		return nil
 	}
 
+	return e.byKind(rv)
+}
+
+// byKind encodes a non-nil value after ruling out custom encodings.
+func (e *encoder) byKind(rv reflect.Value) error {
 	switch rv.Kind() {
 	case reflect.Pointer, reflect.Interface:
 		return e.nested(rv.Elem())
@@ -254,7 +259,7 @@ func (e *encoder) reflected(rv reflect.Value) error {
 		e.u8(tagString)
 		e.str(rv.String())
 	case reflect.Slice, reflect.Array:
-		if t.Elem().Kind() == reflect.Uint8 {
+		if rv.Type().Elem().Kind() == reflect.Uint8 {
 			e.u8(tagString)
 			if rv.Kind() == reflect.Slice {
 				e.bytes(rv.Bytes())
@@ -287,7 +292,7 @@ func (e *encoder) reflected(rv reflect.Value) error {
 			}
 		}
 	default:
-		return fmt.Errorf("unsupported ClickHouse value type %s (use a supported Go type or implement driver.Valuer)", t)
+		return fmt.Errorf("unsupported ClickHouse value type %s (use a supported Go type or implement driver.Valuer)", rv.Type())
 	}
 	return nil
 }

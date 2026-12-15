@@ -14,6 +14,8 @@ type field struct {
 	index  []int
 	// omitEmpty omits zero values so ClickHouse applies the column's default.
 	omitEmpty bool
+	// Built-in scalar types have no custom encodings or methods.
+	builtin bool
 }
 
 var fieldsCache sync.Map // reflect.Type → []field
@@ -53,7 +55,8 @@ func fieldsOf(t reflect.Type) []field {
 				continue
 			}
 			seen[name] = true
-			out = append(out, field{column: name, index: idx, omitEmpty: omitEmpty})
+			builtin := sf.Type.PkgPath() == "" && sf.Type.Name() != "" && sf.Type.Kind() != reflect.Interface
+			out = append(out, field{column: name, index: idx, omitEmpty: omitEmpty, builtin: builtin})
 		}
 	}
 	walk(t, nil, 0)
@@ -81,17 +84,15 @@ func columnName(sf reflect.StructField) (name string, tagged, omitEmpty bool) {
 	return sf.Name, false, false
 }
 
-// fieldValue reads field f from struct v, returning false if an intermediate
-// embedded pointer is nil.
-func fieldValue(v reflect.Value, f field) (reflect.Value, bool) {
-	for i, x := range f.index {
-		if i > 0 {
-			if v.Kind() == reflect.Pointer {
-				if v.IsNil() {
-					return reflect.Value{}, false
-				}
-				v = v.Elem()
+// fieldValue reads a struct field, returning false for a nil embedded pointer.
+func fieldValue(v reflect.Value, index []int) (reflect.Value, bool) {
+	v = v.Field(index[0])
+	for _, x := range index[1:] {
+		if v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				return reflect.Value{}, false
 			}
+			v = v.Elem()
 		}
 		v = v.Field(x)
 	}
@@ -110,6 +111,25 @@ func encodeRows(rows any) ([]byte, int, error) {
 		return nil, 0, nil
 	}
 
+	t := rv.Type().Elem()
+	if t.Kind() == reflect.Struct {
+		return encodeStructRows(rv, fieldsOf(t))
+	}
+	if t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
+		// Fall back for nil rows to preserve validation error order.
+		for i := range n {
+			if rv.Index(i).IsNil() {
+				return encodeDynamicRows(rv)
+			}
+		}
+		return encodeStructRows(rv, fieldsOf(t.Elem()))
+	}
+
+	return encodeDynamicRows(rv)
+}
+
+func encodeDynamicRows(rv reflect.Value) ([]byte, int, error) {
+	n := rv.Len()
 	// Collect values per row and build the ordered union of column names.
 	var columns []string
 	index := map[string]int{}
@@ -137,7 +157,7 @@ func encodeRows(rows any) ([]byte, int, error) {
 		switch row.Kind() {
 		case reflect.Struct:
 			for _, f := range fieldsOf(row.Type()) {
-				v, ok := fieldValue(row, f)
+				v, ok := fieldValue(row, f.index)
 				if !ok || (f.omitEmpty && v.IsZero()) {
 					// Omit from this row so ClickHouse uses the column default.
 					add(f.column)
@@ -183,6 +203,53 @@ func encodeRows(rows any) ([]byte, int, error) {
 			if err := e.reflected(v); err != nil {
 				return nil, 0, invalid(fmt.Sprintf("row %d, column %q: %v", i, columns[col], err))
 			}
+		}
+	}
+	return e.b, n, nil
+}
+
+// encodeStructRows writes the columns once and streams the values in field
+// order. Every row has the same columns, even when some values are absent.
+func encodeStructRows(rows reflect.Value, fields []field) ([]byte, int, error) {
+	if len(fields) == 0 {
+		return nil, 0, invalid("rows contain no columns")
+	}
+
+	n := rows.Len()
+	e := newEncoder()
+	e.u32(uint32(len(fields)))
+	for _, f := range fields {
+		e.str(f.column)
+	}
+	e.u32(uint32(n))
+	start := len(e.b)
+	for i := range n {
+		row := reflect.Indirect(rows.Index(i))
+		if !row.IsValid() {
+			return nil, 0, invalid(fmt.Sprintf("row %d is nil", i))
+		}
+		for j := range fields {
+			f := &fields[j]
+			v, ok := fieldValue(row, f.index)
+			if !ok || (f.omitEmpty && v.IsZero()) {
+				e.u8(tagAbsent)
+				continue
+			}
+			var err error
+			if f.builtin {
+				err = e.byKind(v)
+			} else {
+				err = e.reflected(v)
+			}
+			if err != nil {
+				return nil, 0, invalid(fmt.Sprintf("row %d, column %q: %v", i, f.column, err))
+			}
+		}
+		// Use the first row as a size hint, capped to limit over-allocation
+		// when it contains unusually large values.
+		if i == 0 && n > 1 {
+			size := min(len(e.b)-start, 16*len(fields))
+			e.b = slices.Grow(e.b, (n-1)*size)
 		}
 	}
 	return e.b, n, nil
