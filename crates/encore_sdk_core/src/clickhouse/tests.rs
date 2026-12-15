@@ -73,7 +73,7 @@ async fn setup(s: &Server, prefix: &str) -> String {
 }
 
 fn manager(
-    s: &Server,
+    url: &str,
     prefix: &str,
     db: &str,
     read: bool,
@@ -102,7 +102,7 @@ fn manager(
             rid: "c".into(),
             servers: vec![pb::ClickHouseServer {
                 rid: "s".into(),
-                url: s.url.clone(),
+                url: url.to_string(),
                 kind: pb::ServerKind::Primary as i32,
                 tls_config: None,
             }],
@@ -130,12 +130,73 @@ fn manager(
 }
 
 #[tokio::test]
+async fn the_first_batch_does_not_wait_for_the_rest_of_a_split_row() {
+    use axum::body::Body;
+    use futures_util::{StreamExt, stream};
+    use std::{convert::Infallible, sync::Arc, time::Duration};
+    use tokio::sync::Notify;
+
+    // RowBinaryWithNamesAndTypes: a UInt16 column, two complete rows
+    // and half of a third. Hold the final byte until the caller asks.
+    let resume = Arc::new(Notify::new());
+    let signal = resume.clone();
+    let app = axum::Router::new().fallback(move || {
+        let signal = signal.clone();
+        async move {
+            let first = &b"\x01\x01n\x06UInt16\x01\x00\x02\x00\x03"[..];
+            let rest = stream::once(async move {
+                signal.notified().await;
+                Ok::<_, Infallible>(&b"\x00"[..])
+            });
+            Body::from_stream(stream::iter([Ok(first)]).chain(rest))
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let (p, _) = telemetry::Pipeline::for_test();
+    let m = manager(&url, "test", "db", true, None, p);
+    let db = m.database(&EncoreName::from("events"));
+    let mut rows = db
+        .query(Access::Read, Query::new("SELECT n"))
+        .await
+        .unwrap();
+    let mut batch = Vec::new();
+    let done = tokio::time::timeout(
+        Duration::from_secs(5),
+        rows.read_batch(|row| {
+            batch.push(row);
+            true
+        }),
+    )
+    .await
+    .expect("waited for the withheld byte")
+    .unwrap();
+    assert!(!done);
+    assert_eq!(batch, [vec![Value::UInt(1)], vec![Value::UInt(2)]]);
+
+    resume.notify_one();
+    batch.clear();
+    let done = rows
+        .read_batch(|row| {
+            batch.push(row);
+            true
+        })
+        .await
+        .unwrap();
+    assert!(done);
+    assert_eq!(batch, [vec![Value::UInt(3)]]);
+    server.abort();
+}
+
+#[tokio::test]
 async fn access_levels() {
     let Some(s) = server() else { return };
     let prefix = "encore_core_access";
     let db = setup(&s, prefix).await;
     let (p, _) = telemetry::Pipeline::for_test();
-    let m = manager(&s, prefix, &db, true, None, p);
+    let m = manager(&s.url, prefix, &db, true, None, p);
     let events = m.database(&EncoreName::from("events"));
 
     let summary = events
@@ -196,7 +257,7 @@ async fn reads_on_a_higher_user_are_read_only() {
     let prefix = "encore_core_ro";
     let db = setup(&s, prefix).await;
     let (p, _) = telemetry::Pipeline::for_test();
-    let m = manager(&s, prefix, &db, false, None, p);
+    let m = manager(&s.url, prefix, &db, false, None, p);
     let events = m.database(&EncoreName::from("events"));
     let err = events
         .exec(
@@ -232,7 +293,7 @@ async fn a_hosted_service_acts_as_its_role() {
     let prefix = "encore_core_role";
     let db = setup(&s, prefix).await;
     let (p, exp) = telemetry::Pipeline::for_test();
-    let m = manager(&s, prefix, &db, false, Some("svc"), p.clone());
+    let m = manager(&s.url, prefix, &db, false, Some("svc"), p.clone());
     let events = m.database(&EncoreName::from("events"));
     let rows = events
         .query(Access::Write, Query::new("SELECT currentRoles()"))

@@ -525,22 +525,16 @@ async fn next_batch(rows: &mut Rows, ncols: usize) -> Result<(Vec<u8>, bool), Er
     let mut batch = Vec::with_capacity(1024);
     batch.extend_from_slice(&0u32.to_le_bytes());
     let mut count = 0u32;
-    let mut done = false;
-    while (count as usize) < BATCH_ROWS && batch.len() < BATCH_BYTES {
-        match rows.next().await? {
-            Some(row) => {
-                debug_assert_eq!(row.len(), ncols);
-                for v in &row {
-                    wire::put_value(&mut batch, v);
-                }
-                count += 1;
+    let done = rows
+        .read_batch(|row| {
+            debug_assert_eq!(row.len(), ncols);
+            for v in &row {
+                wire::put_value(&mut batch, v);
             }
-            None => {
-                done = true;
-                break;
-            }
-        }
-    }
+            count += 1;
+            (count as usize) < BATCH_ROWS && batch.len() < BATCH_BYTES
+        })
+        .await?;
     batch[..4].copy_from_slice(&count.to_le_bytes());
     Ok((batch, done))
 }
