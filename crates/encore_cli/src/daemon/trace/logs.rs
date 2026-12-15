@@ -360,6 +360,13 @@ fn select_sql(query: &LogQuery) -> (String, Vec<Value>) {
         );
     }
     if let Some(entry) = &query.entry {
+        // SQLite needs the partial index predicate spelled out. A bound
+        // parameter alone doesn't establish that the entry is nonempty.
+        // Keep reads after a cursor on the sequence key: a live request's
+        // tail is usually just the last few rows.
+        if !entry.is_empty() && query.after.unwrap_or(0) == 0 {
+            sql.push_str(" AND entry != ''");
+        }
         arg(&mut sql, "entry = ?", Value::Text(entry.clone()));
     }
     if let Some(trace_id) = &query.trace_id {
@@ -398,6 +405,16 @@ fn select_sql(query: &LogQuery) -> (String, Vec<Value>) {
         );
     }
     if !query.events.is_empty() {
+        // A single event can use logs_event in sequence order. For several
+        // names that index would require sorting the combined results.
+        // Leave entry and trace lookups on their more specific indexes.
+        if let [event] = query.events.as_slice()
+            && !event.is_empty()
+            && query.entry.is_none()
+            && query.trace_id.is_none()
+        {
+            sql.push_str(" AND event_name != ''");
+        }
         let marks: Vec<String> = query
             .events
             .iter()
@@ -610,6 +627,21 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(events.len(), 1);
+
+        // Empty values match records outside the partial indexes.
+        let ungrouped = q(LogQuery {
+            entry: Some(String::new()),
+            ..Default::default()
+        });
+        assert_eq!(
+            bodies(&ungrouped),
+            ["Signed In", "charge failed", "listening"]
+        );
+        let lines = q(LogQuery {
+            events: vec![String::new()],
+            ..Default::default()
+        });
+        assert_eq!(bodies(&lines), ["Signed In", "charge failed"]);
     }
 
     #[tokio::test]
@@ -652,27 +684,63 @@ mod tests {
         );
     }
 
+    fn query_plan(store: &TraceStore, query: &LogQuery) -> Vec<String> {
+        let (sql, args) = select_sql(query);
+        let conn = store.reader();
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        stmt.query_map(params_from_iter(args), |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn entries_and_single_events_use_their_partial_indexes_in_order() {
+        let store = TraceStore::in_memory().await.unwrap();
+        for newest_first in [false, true] {
+            let mut query = LogQuery {
+                workspace: Some("main".into()),
+                newest_first,
+                limit: 1,
+                ..Default::default()
+            };
+            let check = |query: &LogQuery, index: &str| {
+                let plan = query_plan(&store, query);
+                assert!(plan.iter().any(|step| step.contains(index)), "{plan:#?}");
+                assert!(
+                    !plan.iter().any(|step| step.contains("TEMP B-TREE")),
+                    "{plan:#?}"
+                );
+            };
+            query.entry = Some("job/42".into());
+            check(&query, "logs_entry");
+
+            query.entry = None;
+            query.events.push("encore.run.start".into());
+            check(&query, "logs_event");
+        }
+    }
+
     #[tokio::test]
     async fn a_trace_is_read_through_its_indexes() {
         let store = TraceStore::in_memory().await.unwrap();
         for newest_first in [false, true] {
-            let (sql, args) = select_sql(&LogQuery {
+            let mut query = LogQuery {
                 trace_id: Some(vec![7; 16]),
                 newest_first,
                 limit: 10,
                 ..Default::default()
-            });
-            let conn = store.reader();
-            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
-            let plan: Vec<String> = stmt
-                .query_map(params_from_iter(args), |row| row.get(3))
-                .unwrap()
-                .collect::<Result<_, _>>()
-                .unwrap();
-            assert!(
-                !plan.iter().any(|step| step.starts_with("SCAN")),
-                "{newest_first}: {plan:#?}"
-            );
+            };
+            for events in [vec![], vec!["encore.request.start".into()]] {
+                query.events = events;
+                let plan = query_plan(&store, &query);
+                assert!(
+                    !plan
+                        .iter()
+                        .any(|step| step.starts_with("SCAN") || step.contains("logs_event")),
+                    "{newest_first}: {plan:#?}"
+                );
+            }
         }
     }
 
