@@ -1,4 +1,4 @@
-// Package encore is the root of Encore's Go Infra SDK (`sdk.encore.dev/v2`).
+// Package encore is the root of the Encore Cloud SDK for Go (`sdk.encore.dev/v2`).
 // It provides [Run] to run a service's net/http handler from main until
 // graceful shutdown, and [Start] to initialize the runtime, logging, and
 // Pub/Sub subscriptions when serving another way. The rest of the SDK is organized
@@ -27,5 +27,5 @@
 // Encore's API framework for typed //encore:api endpoints lives in a separate
 // module built on this SDK: framework.encore.dev/v2.
 //
-// For more information, visit https://encore.dev/docs.
+// For more information, visit https://encore.dev/docs/go.
 package encore

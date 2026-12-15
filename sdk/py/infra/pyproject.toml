@@ -5,18 +5,26 @@ build-backend = "uv_build"
 [project]
 name = "encore-dev"
 version = "0.1.0"
-description = "Encore SDK for Python — infrastructure resources"
+description = "Encore Cloud SDK for Python — infrastructure resources"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MPL-2.0" }
-authors = [{ name = "Encore" }]
+license = "MPL-2.0"
+authors = [{ name = "Encore", email = "hello@encore.dev" }]
+keywords = ["encore", "backend", "cloud", "infrastructure", "microservices", "postgres", "pubsub"]
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Typing :: Typed",
 ]
 dependencies = [
     "opentelemetry-api>=1.27",
     "typing-extensions>=4.13",
 ]
+
+[project.urls]
+Homepage = "https://encore.dev"
+Documentation = "https://encore.dev/docs/py"
+Repository = "https://github.com/encoredev/encore"
+Issues = "https://github.com/encoredev/encore/issues"
 
 # The HTTP clients encore.clients has adapters for: each extra sets the
 # oldest version its adapter supports.

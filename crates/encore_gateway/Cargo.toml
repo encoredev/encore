@@ -3,6 +3,7 @@ name = "encore-gateway"
 version = "0.1.0"
 description = "The Encore Gateway Core: the gateway of an Encore application as a library, with routing, CORS, edge spans and Middleware"
 license = "MPL-2.0"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 edition = "2024"
 

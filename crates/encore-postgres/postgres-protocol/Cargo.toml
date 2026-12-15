@@ -5,6 +5,7 @@ authors = ["Steven Fackler <sfackler@gmail.com>"]
 edition = "2024"
 description = "Low level Postgres protocol APIs"
 license = "MIT OR Apache-2.0"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 readme = "../ENCORE.md"
 

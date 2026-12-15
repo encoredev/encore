@@ -1,4 +1,4 @@
-# Encore SDK for Python
+# Encore Cloud SDK for Python
 
 The Python SDK is published on [PyPI as `encore-dev`](https://pypi.org/project/encore-dev/)
 and imported as `encore`. It provides infrastructure resources for Python

@@ -1,4 +1,4 @@
-"""Encore SDK for Python — infrastructure resources.
+"""Encore Cloud SDK for Python — infrastructure resources.
 
 Declare infrastructure (SQL databases, Pub/Sub, object storage, Redis, cron
 jobs, metrics, secrets, and config) as module-level variables. Encore's parser

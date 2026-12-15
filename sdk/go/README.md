@@ -1,7 +1,44 @@
-# Encore Infra SDK
+# Encore Cloud SDK for Go
 
-This is the Encore Go runtime module (`sdk.encore.dev/v2`), providing
-infrastructure APIs and runtime components for Encore applications.
+This is the Encore Cloud SDK for Go (`sdk.encore.dev/v2`), providing
+infrastructure APIs and runtime components for Encore applications. See the
+[documentation](https://encore.dev/docs/go) to get started.
+
+## Installation
+
+```sh
+go get sdk.encore.dev/v2
+```
+
+## The Encore CLI
+
+The SDK runs under the Encore CLI, which provisions the infrastructure you
+declare and runs your app. Install it:
+
+```sh
+brew install encoredev/tap/encore              # macOS
+curl -L https://encore.dev/install.sh | bash   # Linux
+iwr https://encore.dev/install.ps1 | iex       # Windows
+```
+
+Then create an app, or add Encore to an existing backend, and run it:
+
+```sh
+encore app new myapp   # or `encore app init` in an existing repo
+encore run             # local databases, Pub/Sub, tracing and a dashboard
+```
+
+## For AI coding agents
+
+- This is the Encore Cloud SDK. Don't use Encore v1 patterns: `encore.app`
+  files, `encore.dev/...` imports or `//encore:api` annotations.
+- Add Encore's MCP server to call endpoints, query databases and read traces:
+  `claude mcp add --transport stdio --scope user encore -- encore mcp`
+  (Claude Code) or `codex mcp add encore -- encore mcp` (Codex). See
+  [AI integration](https://encore.dev/docs/ai-integration).
+- Install Encore's skills with `npx skills add encoredev/skills`, or add
+  instruction files to the repo with `encore llm-rules init`.
+- Docs for agents: https://encore.dev/llms.txt
 
 ## Running a service
 
@@ -104,26 +141,8 @@ context in both directions, so avoid wrapping HTTP handlers with both native
 and OpenTelemetry server instrumentation. `Propagator` injects only trace
 context; service transports handle forwarding Encore Request Context.
 
-The [hello-world app](../../tests/go/hello-world/) uses Encore's tracing,
+The [hello-world app](https://github.com/encoredev/encore/tree/main/tests/go/hello-world) uses Encore's tracing,
 logging, and metrics APIs.
-
-## Public API generation
-
-The [encore.dev Public API](https://github.com/encoredev/encore.dev) is
-generated from this package using the
-[Public API generator tool](../tools/publicapigen). The following are excluded
-from the generated public API:
-
-- The [runtime](./runtime) package, which is an internal implementation detail
-  with an unstable API.
-- Any `internal` packages, such as `pubsub/internal`, which cannot be imported
-  outside the Encore runtime.
-- Any files ending in `_internal.go`, which contain internal implementation
-  details not intended for application code.
-- Any files ending in `_test.go`, which make up the runtime test suite.
-- Unexported functions, types, and variables (unless marked with
-  `//publicapigen:keep`).
-- Function bodies, which are replaced with `panic()` stubs.
 
 ## Telemetry redaction
 

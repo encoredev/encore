@@ -346,6 +346,41 @@ Any dist rebuild changes the file set (hashed bundle names), so after
 rm -rf node_modules bun.lock && bun install
 ```
 
+### Formatting and linting
+
+Use Node.js 24 LTS for SDK development and install dependencies with `npm ci`.
+The SDK runtime's supported Node versions are unchanged.
+
+- `npm run format` formats package sources with Prettier.
+- `npm run format:check` checks formatting without writing files.
+- `npm run lint` checks TypeScript sources and tests with ESLint.
+- `npm run lint:fix` applies ESLint's automatic fixes.
+
+These package-local tools follow a practical subset of the
+[Google TypeScript style guide](https://google.github.io/styleguide/tsguide.html):
+single quotes, two-space indentation, semicolons, trailing commas, named exports,
+and no redundant `public` modifiers. Prettier controls formatting; ESLint checks
+code conventions. Native generated bindings, build output, and dependencies are
+excluded. The existing default logger export and public/native `any` types are
+preserved for compatibility. Type-aware lint rules are not enabled, so lint and
+format checks can run without building the native runtime. Run the usual build
+and type checks when changing behavior or types.
+
+### The API Framework package
+
+`@encore.dev/framework`, at `sdk/ts-api/api`, builds on the SDK package:
+
+```sh
+cargo xtask build-ts-runtime      # @encore.dev/sdk and its native runtime
+cargo xtask build-ts-api-runtime  # @encore.dev/framework's native module and dist/
+bun test                          # in sdk/ts-api/api
+cargo test -p encore-api-ts       # the decoder
+```
+
+The native module is resolved by walking up from the package directory for
+`encore-api.node` or `dist/encore-api.node`, or overridden with
+`ENCORE_API_RUNTIME_LIB`.
+
 ## Building npm release packages
 
 ```sh

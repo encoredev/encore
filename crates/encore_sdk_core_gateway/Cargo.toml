@@ -3,6 +3,7 @@ name = "encore-sdk-core-gateway"
 version = "0.1.0"
 description = "The Encore SDK core with the Gateway Core, for gateway programs"
 license = "MPL-2.0"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 edition = "2024"
 

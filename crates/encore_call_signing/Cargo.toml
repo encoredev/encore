@@ -3,6 +3,7 @@ name = "encore-call-signing"
 version = "0.1.0"
 description = "The Encore signing service: signing and verifying calls between containers for gateway programs"
 license = "MPL-2.0"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 edition = "2024"
 

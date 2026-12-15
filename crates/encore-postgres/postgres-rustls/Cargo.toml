@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "TLS support for tokio-postgres via rustls"
+homepage = "https://encore.dev"
 repository = "https://github.com/encoredev/encore"
 readme = "../ENCORE.md"
 

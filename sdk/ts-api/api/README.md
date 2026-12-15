@@ -3,7 +3,11 @@
 Declare typed and raw HTTP endpoints with `api()`, served by the entry point
 that Encore generates for your service. Built on `@encore.dev/sdk` — services
 that define their API via a spec or use another framework do not need this
-package.
+package. See the [documentation](https://encore.dev/docs/ts).
+
+It runs under the Encore CLI: see
+[`@encore.dev/sdk`](https://www.npmjs.com/package/@encore.dev/sdk) for
+installing it and for setting up AI coding agents.
 
 ```ts
 import {
@@ -126,16 +130,3 @@ export const chat = api.streamInOut<Handshake, ClientMessage, ServerMessage>(
   incoming trace context. On `SIGTERM`, the server stops accepting new requests,
   closes open streams (status `1001`), and shuts down cleanly once in-flight
   requests finish.
-
-## Developing
-
-```sh
-cargo xtask build-ts-runtime      # @encore.dev/sdk and its native runtime
-cargo xtask build-ts-api-runtime  # this package's native module and dist/
-bun test                          # in sdk/ts-api/api
-cargo test -p encore-api-ts       # the decoder
-```
-
-The native module is resolved by walking up from the package directory for
-`encore-api.node` or `dist/encore-api.node`, or overridden with
-`ENCORE_API_RUNTIME_LIB`.

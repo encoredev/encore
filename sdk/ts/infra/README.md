@@ -1,6 +1,42 @@
-# Encore JavaScript/TypeScript Infra SDK (`@encore.dev/sdk`)
+# Encore Cloud SDK for TypeScript (`@encore.dev/sdk`)
 
-This package provides the Encore JavaScript/TypeScript SDK for building applications with Encore's infrastructure primitives.
+This package provides the Encore Cloud SDK for JavaScript and TypeScript, for building applications with Encore's infrastructure primitives. See the [documentation](https://encore.dev/docs/ts) to get started.
+
+## Installation
+
+```sh
+npm install @encore.dev/sdk
+```
+
+## The Encore CLI
+
+The SDK runs under the Encore CLI, which provisions the infrastructure you
+declare and runs your app. Install it:
+
+```sh
+brew install encoredev/tap/encore              # macOS
+curl -L https://encore.dev/install.sh | bash   # Linux
+iwr https://encore.dev/install.ps1 | iex       # Windows
+```
+
+Then create an app, or add Encore to an existing backend, and run it:
+
+```sh
+encore app new myapp   # or `encore app init` in an existing repo
+encore run             # local databases, Pub/Sub, tracing and a dashboard
+```
+
+## For AI coding agents
+
+- This is the Encore Cloud SDK. Don't use Encore v1 patterns: `encore.app`
+  files, `encore.dev/...` imports or `//encore:api` annotations.
+- Add Encore's MCP server to call endpoints, query databases and read traces:
+  `claude mcp add --transport stdio --scope user encore -- encore mcp`
+  (Claude Code) or `codex mcp add encore -- encore mcp` (Codex). See
+  [AI integration](https://encore.dev/docs/ai-integration).
+- Install Encore's skills with `npx skills add encoredev/skills`, or add
+  instruction files to the repo with `encore llm-rules init`.
+- Docs for agents: https://encore.dev/llms.txt
 
 ## Telemetry redaction
 
@@ -296,23 +332,3 @@ The Node and Fetch wrappers use the deployed route template, or just the
 method if no route matches. For framework-specific routes, use the framework's
 OpenTelemetry instrumentation with Encore's providers instead. Do not install
 two server tracers for the same requests.
-
-## Formatting and linting
-
-Use Node.js 24 LTS for SDK development and install dependencies with `npm ci`.
-The SDK runtime's supported Node versions are unchanged.
-
-- `npm run format` formats package sources with Prettier.
-- `npm run format:check` checks formatting without writing files.
-- `npm run lint` checks TypeScript sources and tests with ESLint.
-- `npm run lint:fix` applies ESLint's automatic fixes.
-
-These package-local tools follow a practical subset of the
-[Google TypeScript style guide](https://google.github.io/styleguide/tsguide.html):
-single quotes, two-space indentation, semicolons, trailing commas, named exports,
-and no redundant `public` modifiers. Prettier controls formatting; ESLint checks
-code conventions. Native generated bindings, build output, and dependencies are
-excluded. The existing default logger export and public/native `any` types are
-preserved for compatibility. Type-aware lint rules are not enabled, so lint and
-format checks can run without building the native runtime. Run the usual build
-and type checks when changing behavior or types.
