@@ -1,10 +1,15 @@
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
+use dashmap::DashMap;
+use futures::{FutureExt, StreamExt};
 use google_cloud_pubsub as gcp;
 use google_cloud_pubsub::apiv1::default_retry_setting;
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 use crate::api::{self, APIResult};
@@ -41,16 +46,64 @@ impl pubsub::Subscription for Subscription {
         let inner = self.inner.clone();
         Box::pin(async move {
             let sub = inner.get_sub().await.map_err(api::Error::internal)?;
-            sub.receive(
-                move |message, cancel| {
-                    let handler = handler.clone();
-                    handle_message(handler, message, cancel)
-                },
-                cancel,
-                Some(inner.receive_cfg.clone()),
-            )
-            .await
-            .map_err(api::Error::internal)?;
+            let cfg = &inner.subscriber_cfg;
+            let (_, subscription) = sub
+                .config(cfg.retry_setting.clone())
+                .await
+                .map_err(api::Error::internal)?;
+            let config = gcp::subscription::SubscribeConfig::default()
+                .with_enable_multiple_subscriber(false)
+                .with_subscriber_config(cfg.clone());
+            let stream = sub
+                .subscribe(Some(config))
+                .await
+                .map_err(api::Error::internal)?;
+            let slots = if cfg.max_outstanding_messages > 0 {
+                cfg.max_outstanding_messages as usize
+            } else {
+                Semaphore::MAX_PERMITS
+            };
+            let slots = &Semaphore::new(slots);
+            let tails = &DashMap::new();
+            let handler = handler.as_ref();
+            let deadline = cfg.stream_ack_deadline_seconds;
+            stream
+                .take_until(cancel.cancelled())
+                .for_each_concurrent(None, |mut message| {
+                    let key = std::mem::take(&mut message.message.ordering_key);
+                    // Register in delivery order, before either handler is polled.
+                    let done = (subscription.enable_message_ordering && !key.is_empty())
+                        .then(CancellationToken::new);
+                    let previous = done
+                        .as_ref()
+                        .and_then(|done| tails.insert(key.clone(), done.clone()));
+                    async move {
+                        let ready = async {
+                            if let Some(previous) = previous {
+                                // Wait for the previous delivery's ack/nack before taking a slot.
+                                previous.cancelled().await;
+                            }
+                            slots.acquire().await.expect("semaphore stays open")
+                        };
+                        let _slot =
+                            wait_for_handler(ready, Duration::from_secs(deadline as u64), || {
+                                message.modify_ack_deadline(deadline)
+                            })
+                            .await;
+                        if AssertUnwindSafe(handle_message(handler, message))
+                            .catch_unwind()
+                            .await
+                            .is_err()
+                        {
+                            log::error!("Pub/Sub handler panicked");
+                        }
+                        if let Some(done) = done {
+                            done.cancel();
+                            tails.remove_if(&key, |_, tail| tail.is_cancelled());
+                        }
+                    }
+                })
+                .await;
             Ok(())
         })
     }
@@ -61,7 +114,7 @@ struct InnerSubscription {
     client: Arc<LazyGCPClient>,
     project_id: String,
     sub_name: String,
-    receive_cfg: gcp::subscription::ReceiveConfig,
+    subscriber_cfg: gcp::subscriber::SubscriberConfig,
     cell: tokio::sync::OnceCell<Result<gcp::subscription::Subscription>>,
 }
 
@@ -77,22 +130,22 @@ impl InnerSubscription {
             panic!("missing gcp config for subscription")
         };
 
-        let receive_cfg = gcp::subscription::ReceiveConfig {
-            subscriber_config: gcp::subscriber::SubscriberConfig {
-                max_outstanding_messages: meta.max_concurrency.map_or(100, |v| v as i64),
-                retry_setting: Some(google_cloud_gax::retry::RetrySetting {
-                    from_millis: meta.retry_policy.as_ref().map_or(10, |retry| {
-                        let min_backoff = retry.min_backoff.max(0) as u64;
-                        min_backoff / 1_000_000 // nanos to millis
-                    }),
-                    max_delay: meta.retry_policy.as_ref().map(|retry| {
-                        let max_backoff = retry.max_backoff.max(0) as u64;
-                        std::time::Duration::from_nanos(max_backoff)
-                    }),
-                    ..default_retry_setting()
+        let subscriber_cfg = gcp::subscriber::SubscriberConfig {
+            stream_ack_deadline_seconds: stream_ack_deadline(meta.ack_deadline),
+            max_outstanding_messages: i64::from(
+                meta.max_concurrency.filter(|&v| v != 0).unwrap_or(100),
+            ),
+            retry_setting: Some(google_cloud_gax::retry::RetrySetting {
+                from_millis: meta.retry_policy.as_ref().map_or(10, |retry| {
+                    let min_backoff = retry.min_backoff.max(0) as u64;
+                    min_backoff / 1_000_000 // nanos to millis
                 }),
-                ..Default::default()
-            },
+                max_delay: meta.retry_policy.as_ref().map(|retry| {
+                    let max_backoff = retry.max_backoff.max(0) as u64;
+                    std::time::Duration::from_nanos(max_backoff)
+                }),
+                ..default_retry_setting()
+            }),
             ..Default::default()
         };
 
@@ -100,7 +153,7 @@ impl InnerSubscription {
             client,
             project_id: gcp_cfg.project_id.clone(),
             sub_name: cfg.subscription_cloud_name.clone(),
-            receive_cfg,
+            subscriber_cfg,
             cell: tokio::sync::OnceCell::new(),
         }
     }
@@ -128,11 +181,41 @@ impl InnerSubscription {
     }
 }
 
-async fn handle_message(
-    handler: Arc<SubHandler>,
-    mut message: gcp::subscriber::ReceivedMessage,
-    _cancel: CancellationToken,
-) {
+fn stream_ack_deadline(nanos: i64) -> i32 {
+    // Older metadata may omit the deadline. The TypeScript default is 30 seconds.
+    if nanos <= 0 {
+        return 30;
+    }
+    (nanos as u64).div_ceil(1_000_000_000).clamp(10, 600) as i32
+}
+
+async fn wait_for_handler<T, E: std::fmt::Display, F: Future<Output = Result<(), E>>>(
+    ready: impl Future<Output = T>,
+    deadline: Duration,
+    renew: impl Fn() -> F,
+) -> T {
+    tokio::pin!(ready);
+    if let Some(slot) = ready.as_mut().now_or_never() {
+        return slot;
+    }
+
+    let renew_interval = deadline / 2;
+    loop {
+        let slot = tokio::select! {
+            slot = &mut ready => Some(slot),
+            _ = tokio::time::sleep(renew_interval) => None,
+        };
+        // Refresh on dispatch too, so queue time does not consume the handler's deadline.
+        if let Err(err) = renew().await {
+            log::warn!("failed to extend queued Pub/Sub message deadline: {err}");
+        }
+        if let Some(slot) = slot {
+            return slot;
+        }
+    }
+}
+
+async fn handle_message(handler: &SubHandler, mut message: gcp::subscriber::ReceivedMessage) {
     let attempt = message.delivery_attempt().unwrap_or(1) as u32;
     let publish_time = message
         .message
@@ -166,5 +249,50 @@ async fn handle_message(
                 log::error!("failed to nack message: {:?}", err);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn converts_metadata_to_stream_deadlines() {
+        for (nanos, seconds) in [
+            (0, 30),
+            (1_000_000_000, 10),
+            (30_000_000_000, 30),
+            (90_000_000_001, 91),
+            (i64::MAX, 600),
+        ] {
+            assert_eq!(stream_ack_deadline(nanos), seconds);
+        }
+    }
+
+    #[tokio::test]
+    async fn immediate_dispatch_uses_stream_deadline() {
+        let renewed = Cell::new(false);
+        wait_for_handler(async {}, Duration::from_secs(30), || async {
+            renewed.set(true);
+            Ok::<(), anyhow::Error>(())
+        })
+        .await;
+        assert!(!renewed.get());
+    }
+
+    #[tokio::test]
+    async fn renews_while_waiting_and_on_dispatch() {
+        let renewals = Cell::new(0);
+        let ready = tokio::sync::Notify::new();
+        wait_for_handler(ready.notified(), Duration::from_millis(10), || async {
+            renewals.set(renewals.get() + 1);
+            if renewals.get() == 2 {
+                ready.notify_one();
+            }
+            Ok::<(), anyhow::Error>(())
+        })
+        .await;
+        assert_eq!(renewals.get(), 3);
     }
 }
