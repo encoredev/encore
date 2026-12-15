@@ -1,4 +1,4 @@
-# Encore SDK for Rust
+# Encore Cloud SDK for Rust
 
 The Rust SDK for [Encore](https://encore.dev): declare the infrastructure your
 application uses in code, and Encore provisions it locally and in your own AWS
