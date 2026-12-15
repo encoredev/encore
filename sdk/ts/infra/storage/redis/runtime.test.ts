@@ -66,6 +66,16 @@ function serve(socket: Socket) {
           continue;
         }
         socket.write(`*3\r\n${bulk('subscribe')}${bulk(channel)}:1\r\n`);
+        if (channel === 'p/burst') {
+          // Cross multiple yield boundaries and then end the stream.
+          const messages = Array.from(
+            {length: 150},
+            (_, i) =>
+              `*3\r\n${bulk('message')}${bulk(channel)}${bulk(String(i))}`,
+          );
+          socket.end(messages.join(''));
+          continue;
+        }
         // Published as soon as it is subscribed to, so that the child has one
         // message to read.
         socket.write(
@@ -191,7 +201,16 @@ const probe = `
   const sub = await DB.pubsub.subscribe("events");
   const message = await sub.next();
   out.message = [message.channel, message.text()];
+  const waiting = [sub.next(), sub.next()];
   await sub.close();
+  out.closed = await Promise.all([...waiting, sub.next()]);
+
+  const burst = await DB.pubsub.subscribe("burst");
+  out.burst = [];
+  for await (const event of burst) {
+    out.burst.push([event.channel, event.text()]);
+  }
+  out.ended = await burst.next();
   out.disconnected = await DB.pubsub.subscribe("first", "second").then(
     async sub => { await sub.close(); return false; },
     () => true,
@@ -240,6 +259,9 @@ describe('the native runtime', () => {
       keys: ['name'],
       tx: ['OK', 2],
       message: ['events', 'hello'],
+      closed: [null, null, null],
+      burst: Array.from({length: 150}, (_, i) => ['burst', String(i)]),
+      ended: null,
       disconnected: true,
     });
     expect(received).toEqual([
@@ -258,6 +280,7 @@ describe('the native runtime', () => {
       'INCRBY p/a 1',
       'EXEC',
       'SUBSCRIBE p/events',
+      'SUBSCRIBE p/burst',
       'SUBSCRIBE p/first',
       'SUBSCRIBE p/second',
     ]);

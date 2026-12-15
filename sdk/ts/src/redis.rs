@@ -11,8 +11,9 @@ use std::sync::{Arc, OnceLock};
 
 use encore_sdk_core::cache::{self, Client, wire};
 use encore_sdk_core::telemetry::opentelemetry::trace::FutureExt as _;
+use futures::FutureExt as _;
 use napi::bindgen_prelude::Buffer;
-use napi::{Error, Status};
+use napi::{Either, Env, Error, JsObject, Status};
 use napi_derive::napi;
 
 use crate::telemetry::parent_context;
@@ -153,7 +154,11 @@ impl RedisDatabase {
             .await
             .map_err(to_error)?;
         Ok(RedisSubscription {
-            sub: tokio::sync::Mutex::new(Some(sub)),
+            sub: Arc::new(tokio::sync::Mutex::new(Some(Subscriber {
+                stream: sub,
+                inline_reads: 0,
+                inline_bytes: 0,
+            }))),
             closed: tokio::sync::watch::Sender::new(false),
         })
     }
@@ -239,48 +244,106 @@ impl RedisConnection {
 #[napi]
 pub struct RedisSubscription {
     /// `None` once closed.
-    sub: tokio::sync::Mutex<Option<cache::Subscription>>,
+    sub: Arc<tokio::sync::Mutex<Option<Subscriber>>>,
     /// Set by [`RedisSubscription::close`], which a waiting
     /// [`RedisSubscription::next`] returns on.
     closed: tokio::sync::watch::Sender<bool>,
+}
+
+struct Subscriber {
+    stream: cache::Subscription,
+    inline_reads: usize,
+    inline_bytes: usize,
 }
 
 /// A message published to a channel.
 #[napi(object)]
 pub struct RedisMessage {
     /// The channel, without the database's prefix.
-    pub channel: Buffer,
+    pub channel: String,
     pub payload: Buffer,
+}
+
+impl From<cache::Message> for RedisMessage {
+    fn from(message: cache::Message) -> Self {
+        Self {
+            channel: String::from_utf8(message.channel)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+            payload: message.payload.into(),
+        }
+    }
 }
 
 #[napi]
 impl RedisSubscription {
     /// The next message, or `null` once the subscription is closed.
-    #[napi]
-    pub async fn next(&self) -> Option<RedisMessage> {
-        let mut closed = self.closed.subscribe();
-        if *closed.borrow() {
-            return None;
+    #[napi(ts_return_type = "RedisMessage | null | Promise<RedisMessage | null>")]
+    pub fn next(&self, env: Env) -> napi::Result<Either<Option<RedisMessage>, JsObject>> {
+        if *self.closed.borrow() {
+            return Ok(Either::A(None));
         }
-        let mut sub = self.sub.lock().await;
-        let sub = sub.as_mut()?;
-        let message = tokio::select! {
-            message = sub.next() => message,
-            _ = closed.wait_for(|closed| *closed) => None,
-        }?;
-        Some(RedisMessage {
-            channel: message.channel.into(),
-            payload: message.payload.into(),
+        let mut guard = self.sub.clone().try_lock_owned().ok();
+        if let Some(slot) = &mut guard {
+            let Some(sub) = slot.as_mut() else {
+                return Ok(Either::A(None));
+            };
+            // Redis reads the socket in the background. Take an already
+            // queued message here, yielding periodically so a busy channel
+            // cannot keep JavaScript running microtasks indefinitely.
+            // Yield sooner for large messages, whose payloads we copy here.
+            if sub.inline_reads < 64 && sub.inline_bytes < 256 * 1024 {
+                match sub.stream.next().now_or_never() {
+                    Some(Some(msg)) => {
+                        sub.inline_reads += 1;
+                        sub.inline_bytes += msg.channel.len() + msg.payload.len();
+                        return Ok(Either::A(Some(msg.into())));
+                    }
+                    Some(None) => {
+                        slot.take();
+                        return Ok(Either::A(None));
+                    }
+                    None => {}
+                }
+            }
+        }
+
+        // Keep our place if the queue was empty or it is time to yield.
+        let sub = self.sub.clone();
+        let closed = self.closed.clone();
+        env.spawn_future(async move {
+            let mut slot = match guard {
+                Some(guard) => guard,
+                None => sub.lock_owned().await,
+            };
+            let Some(sub) = slot.as_mut() else {
+                return Ok(None::<RedisMessage>);
+            };
+            sub.inline_reads = 0;
+            sub.inline_bytes = 0;
+            let mut closing = closed.subscribe();
+            let message = tokio::select! {
+                biased;
+                _ = closing.wait_for(|closed| *closed) => None,
+                message = sub.stream.next() => message,
+            };
+            if message.is_none() {
+                slot.take();
+            }
+            Ok(message.map(RedisMessage::from))
         })
+        .map(Either::B)
     }
 
     /// Closes the subscription and its connection, which unsubscribes: a
     /// waiting `next`, and any later one, returns `null`.
-    #[napi]
-    pub async fn close(&self) {
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn close(&self, env: Env) -> napi::Result<JsObject> {
         self.closed.send_replace(true);
-        // Once a waiting `next` has let go of it.
-        self.sub.lock().await.take();
+        let sub = self.sub.clone();
+        env.spawn_future(async move {
+            sub.lock().await.take();
+            Ok(())
+        })
     }
 }
 
