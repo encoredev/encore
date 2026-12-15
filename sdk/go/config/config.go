@@ -96,6 +96,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"sdk.encore.dev/v2/appruntime/infrasdk/sdkcore"
@@ -126,14 +127,14 @@ type Config[T any] struct {
 	scope Scope
 
 	mu     sync.Mutex
-	cached *snapshot[T]
+	cached atomic.Pointer[snapshot[T]]
 }
 
 // snapshot holds a decoded config value for a specific revision.
 type snapshot[T any] struct {
-	found    bool
-	revision uint64
-	value    T
+	currentRevision func() uint64
+	revision        uint64
+	value           T
 }
 
 // Options configures a config declaration. All fields are optional and parsed
@@ -190,41 +191,61 @@ func (c *Config[T]) get() (T, uint64) {
 	if v, ok := testscope.Config(c.name); ok {
 		return v.(T), 0
 	}
-	found, revision, err := sdkcore.ConfigRevision(c.name)
-	if err != nil {
-		panic(fmt.Sprintf("encore: config %q: %v", c.name, err))
+	s := c.cached.Load()
+	if !s.current() {
+		s = c.load()
 	}
+	return s.value, s.revision
+}
 
+func (s *snapshot[T]) current() bool {
+	return s != nil && (s.currentRevision == nil || s.currentRevision() == s.revision)
+}
+
+// Serialize decoding so all readers of a revision share one snapshot.
+func (c *Config[T]) load() *snapshot[T] {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if s := c.cached; s != nil && s.found == found && s.revision == revision {
-		return s.value, s.revision
+	s := c.cached.Load()
+	if s.current() {
+		return s
 	}
 
-	raw := []byte("{}")
-	if found {
-		var data []byte
-		found, revision, data, err = sdkcore.ConfigGet(c.name)
+	var currentRevision func() uint64
+	if s == nil {
+		var err error
+		currentRevision, err = sdkcore.ConfigRevisionReader(c.name)
 		if err != nil {
 			panic(fmt.Sprintf("encore: config %q: %v", c.name, err))
 		}
-		if found {
-			// Seal secret placeholders coming from the runtime.
-			raw, err = secretplaceholder.Seal(data)
-			if err != nil {
-				panic(fmt.Sprintf("encore: config %q: the runtime's value is not JSON (%v). This is a bug in Encore.", c.name, err))
-			}
+	} else {
+		currentRevision = s.currentRevision
+	}
+
+	raw := []byte("{}")
+	var revision uint64
+	if currentRevision != nil {
+		var err error
+		_, revision, raw, err = sdkcore.ConfigGet(c.name)
+		if err != nil {
+			panic(fmt.Sprintf("encore: config %q: %v", c.name, err))
+		}
+		// Seal secret placeholders coming from the runtime.
+		raw, err = secretplaceholder.Seal(raw)
+		if err != nil {
+			panic(fmt.Sprintf("encore: config %q: the runtime's value is not JSON (%v). This is a bug in Encore.", c.name, err))
 		}
 	}
 	var value T
 	if err := json.Unmarshal(raw, &value); err != nil {
-		if !found {
+		if currentRevision == nil {
 			panic(fmt.Sprintf("encore: config %q has no value, and its type cannot be read from no fields: %v", c.name, err))
 		}
 		panic(fmt.Sprintf("encore: config %q satisfies the schema Encore derived from its type, but encoding/json could not read it (%v). This is a bug in Encore.", c.name, err))
 	}
-	c.cached = &snapshot[T]{found: found, revision: revision, value: value}
-	return value, revision
+	s = &snapshot[T]{currentRevision: currentRevision, revision: revision, value: value}
+	c.cached.Store(s)
+	return s
 }
 
 // testConfig returns the config's name for encoretest.

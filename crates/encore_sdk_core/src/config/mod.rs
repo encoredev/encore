@@ -10,6 +10,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+#[cfg(feature = "ffi")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -264,6 +266,9 @@ pub struct Config {
     /// The revision now, which subscribers are sent: each change is the
     /// revision itself, so what a subscriber reads is what it was told of.
     current: watch::Sender<Arc<Revision>>,
+    /// Lets FFI hosts check a cached snapshot without calling into Rust.
+    #[cfg(feature = "ffi")]
+    pub(crate) revision: Arc<AtomicU64>,
 }
 
 /// A config's value at one point: the value, with placeholders for its
@@ -296,6 +301,8 @@ impl Config {
             secret_fields,
             given: Mutex::new(given),
             current: watch::channel(Arc::new(Revision { number: 0, value })).0,
+            #[cfg(feature = "ffi")]
+            revision: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -367,6 +374,10 @@ impl Config {
         self.current.send_modify(|current| {
             let number = current.number + 1;
             *current = Arc::new(Revision { number, value });
+            // Publish under the watch lock, before waking listeners. A reader
+            // that sees the new number can only fetch this revision or later.
+            #[cfg(feature = "ffi")]
+            self.revision.store(number, Ordering::SeqCst);
         });
         Ok(())
     }
@@ -565,6 +576,8 @@ mod tests {
         )
         .unwrap();
         let config = mgr.get("checkout").unwrap();
+        #[cfg(feature = "ffi")]
+        let counter = config.revision.clone();
         let mut changes = config.subscribe();
         let file = |revision: &str, value: Value| live::LiveFile {
             revision: revision.into(),
@@ -578,6 +591,8 @@ mod tests {
         Manager::apply(&mgr.configs, &file("1", json!({"max_items": 7})));
         assert!(changes.has_changed().unwrap());
         assert_eq!(changes.borrow_and_update().number, 1);
+        #[cfg(feature = "ffi")]
+        assert_eq!(counter.load(Ordering::SeqCst), 1);
         assert_eq!(config.current().value["max_items"], json!(7));
 
         // Invalid: the last good value stays.
@@ -588,6 +603,9 @@ mod tests {
         // Unchanged: no new revision.
         Manager::apply(&mgr.configs, &file("3", json!({"max_items": 7})));
         assert!(!changes.has_changed().unwrap());
+
+        #[cfg(feature = "ffi")]
+        assert_eq!(counter.load(Ordering::SeqCst), 1);
 
         // Another service's own config of the name is not this one.
         let billing = live::LiveFile {
