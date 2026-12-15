@@ -77,11 +77,11 @@ type FrontendMeta struct {
 // Service panics if the runtime has no address for the service (for example,
 // if no such service exists or the binary was started outside Encore).
 func Service(name string) *ServiceMeta {
-	base, err := svclookup.BaseURL(name)
+	base, err := svclookup.URL(name)
 	if err != nil {
 		panic(err.Error())
 	}
-	return &ServiceMeta{Name: name, URL: parseURL(base)}
+	return &ServiceMeta{Name: name, URL: base}
 }
 
 // Gateway returns the named gateway and where it is reachable in the current

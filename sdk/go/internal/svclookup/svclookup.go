@@ -20,10 +20,51 @@ import (
 	"sdk.encore.dev/v2/appruntime/shared/appconf"
 )
 
-// Resolve resolves the base URL for the named service, returning ok=false
-// when unavailable. Outside Encore, service discovery is not active except
-// during tests when sdkcore is available. Overridden in tests.
-var Resolve = func(name string) (string, bool, error) {
+// Resolve overrides service discovery in tests. Its results are never cached.
+var Resolve func(name string) (string, bool, error)
+
+type address struct {
+	base   string
+	parsed *url.URL
+}
+
+// The SDK core's service addresses are fixed for the life of the process.
+// Only publish an address once its origin is known to clients.Transport.
+var addresses sync.Map // string -> address
+
+func lookup(name string) (address, error) {
+	if Resolve != nil {
+		return resolveAddress(name, Resolve)
+	}
+	if v, ok := addresses.Load(name); ok {
+		return v.(address), nil
+	}
+	addr, err := resolveAddress(name, resolveService)
+	if addr.parsed != nil {
+		addresses.Store(name, addr)
+	}
+	return addr, err
+}
+
+func resolveAddress(name string, resolve func(string) (string, bool, error)) (address, error) {
+	base, ok, err := resolve(name)
+	if err != nil {
+		return address{}, fmt.Errorf("encore: failed to resolve base URL for service %q: %v", name, err)
+	}
+	if !ok {
+		return address{}, fmt.Errorf("encore: unknown service %q (no base URL configured)", name)
+	}
+	addr := address{base: strings.TrimRight(base, "/")}
+	if u, err := url.Parse(addr.base); err == nil {
+		serviceOrigins.Store(OriginOf(u), struct{}{})
+		if addr.base != "" {
+			addr.parsed = u
+		}
+	}
+	return addr, nil
+}
+
+func resolveService(name string) (string, bool, error) {
 	if !appconf.UnderEncore() && !(testing.Testing() && sdkcore.Available()) {
 		return "", false, nil
 	}
@@ -31,24 +72,27 @@ var Resolve = func(name string) (string, bool, error) {
 }
 
 // BaseURL resolves the named service's base URL, without a trailing slash,
-// and records its origin as an internal Encore service origin. It returns an
-// error where env.Service panics.
+// and records its origin as an internal Encore service origin.
 func BaseURL(name string) (string, error) {
-	base, ok, err := Resolve(name)
-	if err != nil {
-		return "", fmt.Errorf("encore: failed to resolve base URL for service %q: %v", name, err)
-	}
-	if !ok {
-		return "", fmt.Errorf("encore: unknown service %q (no base URL configured)", name)
-	}
-	base = strings.TrimRight(base, "/")
-	if u, err := url.Parse(base); err == nil {
-		serviceOrigins.Store(OriginOf(u), struct{}{})
-	}
-	return base, nil
+	addr, err := lookup(name)
+	return addr.base, err
 }
 
-// serviceOrigins records the scheme+host+port origins returned by BaseURL so
+// URL is BaseURL as a parsed URL that the caller can modify.
+func URL(name string) (*url.URL, error) {
+	addr, err := lookup(name)
+	if addr.parsed == nil {
+		return nil, err
+	}
+	u := *addr.parsed
+	if u.User != nil {
+		user := *u.User
+		u.User = &user
+	}
+	return &u, nil
+}
+
+// serviceOrigins records the scheme+host+port origins returned by lookup so
 // clients.Transport knows which outgoing requests target internal Encore
 // services.
 var serviceOrigins sync.Map // string -> struct{}
@@ -70,7 +114,7 @@ func OriginOf(u *url.URL) string {
 }
 
 // IsService reports whether u targets a known Encore service origin resolved
-// via BaseURL in this process.
+// via BaseURL or URL in this process.
 func IsService(u *url.URL) bool {
 	if u == nil {
 		return false
