@@ -125,6 +125,31 @@ def test_measurements_cross_with_their_attributes(
     assert meters.instruments[0].records[0][1] is attrs
 
 
+def test_disabled_instruments_skip_attributes_and_span_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    class Disabled(FakeMeters):
+        enabled = False
+
+    def unexpected(context):
+        pytest.fail("looked up a span with no metrics destination")
+
+    monkeypatch.setattr("encore.metrics._instrument.span_ctx", unexpected)
+    meters = Disabled()
+    meter = MeterProvider(meters).get_meter("lib")
+    attrs = {"method": "GET"}
+    meter.create_counter("c").add(2, attrs)
+    meter.create_up_down_counter("u").add(-1, attrs)
+    meter.create_histogram("h").record(0.5, attrs)
+    meter.create_gauge("g").set(7.5, attrs)
+    assert [i.records for i in meters.instruments] == [
+        [(2, None, None)],
+        [(-1, None, None)],
+        [(0.5, None, None)],
+        [(7.5, None, None)],
+    ]
+
+
 def test_measurements_carry_the_sampled_span(
     provider: MeterProvider, meters: FakeMeters, backend: FakeBackend
 ):
@@ -183,8 +208,13 @@ def test_a_collection_runs_every_callback_once(
     assert [o.timeout_millis for o in seen] == [COLLECT_TIMEOUT_MILLIS] * 4
 
 
-def test_the_runtime_takes_every_attribute_value():
+def test_the_runtime_takes_every_attribute_value(monkeypatch: pytest.MonkeyPatch):
     meter = MeterProvider(runtime().meters()).get_meter("lib", "1", None, {"k": "v"})
+    with pytest.raises(TypeError):
+        meter.create_counter("invalid_amount").add("1")  # ty: ignore[invalid-argument-type]
+    # Test processes have no metrics destination. Exercise native
+    # attribute conversion as in a process with an exporter.
+    monkeypatch.setattr(meter, "_enabled", True)
     for c in [
         meter.create_counter("c"),
         meter.create_histogram("h", explicit_bucket_boundaries_advisory=[1, 2]),
@@ -198,7 +228,5 @@ def test_the_runtime_takes_every_attribute_value():
         ]
         for attrs in attrs_list:
             c.add(1, attrs) if isinstance(c, metrics.Counter) else c.record(1, attrs)
-    with pytest.raises(TypeError):
-        meter.create_counter("c").add("1")  # ty: ignore[invalid-argument-type]
     g = meter.create_observable_gauge("g", [lambda _: [Observation(1, {"a": 1})]])
     assert isinstance(g, metrics.ObservableGauge)

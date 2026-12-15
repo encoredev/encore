@@ -1,7 +1,7 @@
 """``opentelemetry.metrics`` instruments backed by the Encore runtime.
 
-Each measurement crosses the native boundary once with its attributes and active
-span context.
+Each measurement crosses the native boundary once. Only exported measurements
+need attributes and an active span context.
 """
 
 from __future__ import annotations
@@ -49,13 +49,27 @@ def span_ctx(context: Optional[Context]) -> Optional[bytes]:
     return ctx_bytes(sc) if sc.trace_flags.sampled and sc.is_valid else None
 
 
-class Counter(metrics.Counter):
+class _Synchronous:
+    """A synchronous instrument backed by a registered native handle."""
+
     def __init__(
         self, native: Native, name: str, unit: str = "", description: str = ""
     ) -> None:
         self._record = native.record
         self.name, self.unit, self.description = name, unit, description
 
+    def _value_only(
+        self,
+        amount: float,
+        attributes: types.Attributes = None,
+        context: Optional[Context] = None,
+    ) -> None:
+        # Without a destination, keep native numeric conversion and its
+        # errors but skip the span lookup and attribute conversion.
+        self._record(amount)
+
+
+class Counter(_Synchronous, metrics.Counter):
     def add(
         self,
         amount: float,
@@ -65,13 +79,7 @@ class Counter(metrics.Counter):
         self._record(amount, attributes, span_ctx(context))
 
 
-class UpDownCounter(metrics.UpDownCounter):
-    def __init__(
-        self, native: Native, name: str, unit: str = "", description: str = ""
-    ) -> None:
-        self._record = native.record
-        self.name, self.unit, self.description = name, unit, description
-
+class UpDownCounter(_Synchronous, metrics.UpDownCounter):
     def add(
         self,
         amount: float,
@@ -81,13 +89,7 @@ class UpDownCounter(metrics.UpDownCounter):
         self._record(amount, attributes, span_ctx(context))
 
 
-class Histogram(metrics.Histogram):
-    def __init__(
-        self, native: Native, name: str, unit: str = "", description: str = ""
-    ) -> None:
-        self._record = native.record
-        self.name, self.unit, self.description = name, unit, description
-
+class Histogram(_Synchronous, metrics.Histogram):
     def record(
         self,
         amount: float,
@@ -97,13 +99,7 @@ class Histogram(metrics.Histogram):
         self._record(amount, attributes, span_ctx(context))
 
 
-class Gauge(metrics._Gauge):
-    def __init__(
-        self, native: Native, name: str, unit: str = "", description: str = ""
-    ) -> None:
-        self._record = native.record
-        self.name, self.unit, self.description = name, unit, description
-
+class Gauge(_Synchronous, metrics._Gauge):
     def set(
         self,
         amount: float,
@@ -111,6 +107,22 @@ class Gauge(metrics._Gauge):
         context: Optional[Context] = None,
     ) -> None:
         self._record(amount, attributes, span_ctx(context))
+
+
+class DisabledCounter(Counter):
+    add = _Synchronous._value_only
+
+
+class DisabledUpDownCounter(UpDownCounter):
+    add = _Synchronous._value_only
+
+
+class DisabledHistogram(Histogram):
+    record = _Synchronous._value_only
+
+
+class DisabledGauge(Gauge):
+    set = _Synchronous._value_only
 
 
 Callback = Callable[[CallbackOptions], Iterable[Observation]]
