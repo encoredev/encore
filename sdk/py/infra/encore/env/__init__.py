@@ -238,6 +238,11 @@ def _lookup_components() -> Tuple[Dict[str, GatewayMeta], Dict[str, FrontendMeta
     return _components
 
 
+# Service URLs are fixed for the process. Publish a successful lookup only
+# after its origin is registered for Request Context propagation.
+_services: Dict[str, ServiceMeta] = {}
+
+
 def service(name: str) -> ServiceMeta:
     """Return one of the app's services, with its base URL in this environment.
 
@@ -262,6 +267,12 @@ def service(name: str) -> ServiceMeta:
             a process every service its code looks up, so this means the
             lookup is one Encore did not detect.
     """
+    # A str subclass may override equality or be unhashable.
+    if type(name) is str:
+        cached = _services.get(name)
+        if cached is not None:
+            return cached
+
     from ..clients import _propagate
 
     base = runtime().service_base_url(name)
@@ -269,7 +280,10 @@ def service(name: str) -> ServiceMeta:
         raise RuntimeError(f"encore: unknown service {name!r}")
     base = base.rstrip("/")
     _propagate.register(base)
-    return ServiceMeta(name=name, url=base)
+    meta = ServiceMeta(name=name, url=base)
+    if type(name) is str:
+        _services[name] = meta
+    return meta
 
 
 def gateway(name: str) -> GatewayMeta:

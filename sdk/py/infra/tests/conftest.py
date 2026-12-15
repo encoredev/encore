@@ -124,6 +124,16 @@ def _start_redis() -> str:
     return f"127.0.0.1:{port}"
 
 
+@pytest.fixture(autouse=True)
+def _service_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Client tests replace the runtime and reuse service names across servers."""
+    from encore import env
+    from encore.clients import _propagate
+
+    monkeypatch.setattr(env, "_services", {})
+    monkeypatch.setattr(_propagate, "_origins", set())
+
+
 @pytest.fixture
 def backend(monkeypatch: pytest.MonkeyPatch):
     """A fake pipeline behind Encore's tracers."""
