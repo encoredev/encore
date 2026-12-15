@@ -1,12 +1,14 @@
 //! Python object-storage bindings.
 //! Storage I/O returns asyncio-compatible awaitables.
 
+use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use encore_sdk_core::objects as core;
 use futures::{FutureExt as _, StreamExt};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
@@ -99,7 +101,7 @@ pub struct Download {
     info: core::DownloadInfo,
     /// How many bytes the download yields: what `read` sizes its buffer by.
     length: u64,
-    stream: Arc<tokio::sync::Mutex<Option<core::DownloadStream>>>,
+    stream: Arc<tokio::sync::Mutex<Option<DownloadStream>>>,
 }
 
 #[pyclass(get_all)]
@@ -479,7 +481,9 @@ impl BucketObject {
             Ok(Download {
                 info: download.info,
                 length: download.length,
-                stream: Arc::new(tokio::sync::Mutex::new(Some(download.stream))),
+                stream: Arc::new(tokio::sync::Mutex::new(Some(DownloadStream::new(
+                    download.stream,
+                )))),
             })
         })
     }
@@ -643,6 +647,66 @@ impl UploadStream {
     }
 }
 
+struct DownloadStream {
+    chunks: futures::stream::Peekable<core::DownloadStream>,
+    started: bool,
+}
+
+impl DownloadStream {
+    fn new(stream: core::DownloadStream) -> Self {
+        Self {
+            chunks: stream.peekable(),
+            started: false,
+        }
+    }
+
+    /// Combine small, available chunks in one trip to the Python event loop.
+    /// Never split a provider chunk or wait for the next one to arrive.
+    async fn next(&mut self) -> Option<Result<Bytes, core::Error>> {
+        const MAX_BYTES: usize = 64 * 1024;
+        const MAX_CHUNKS: usize = 64;
+
+        // Hand the first chunk straight to the caller. Even a large
+        // transfer may start with a short read alongside the headers.
+        let chunk = self.chunks.next().await;
+        if !self.started {
+            self.started = true;
+            return chunk;
+        }
+        let first = match chunk {
+            Some(Ok(chunk)) if !chunk.is_empty() && chunk.len() < MAX_BYTES => chunk,
+            other => return other,
+        };
+        let mut data = Vec::new();
+        let mut remaining = MAX_BYTES - first.len();
+        for _ in 1..MAX_CHUNKS {
+            // Hyper can hand off HTTP/1 frames one at a time. Give the
+            // connection a turn. Leave any error for the following call
+            // so the caller still receives the bytes before it.
+            let pinned = Pin::new(&mut self.chunks);
+            let available = pinned.next_if(|item| {
+                item.as_ref()
+                    .is_ok_and(|b| !b.is_empty() && b.len() <= remaining)
+            });
+            let next = tokio::select! {
+                biased;
+                next = available => next,
+                _ = tokio::task::yield_now() => break,
+            };
+            let Some(Ok(chunk)) = next else { break };
+            if data.is_empty() {
+                data.extend_from_slice(&first);
+            }
+            data.extend_from_slice(&chunk);
+            remaining -= chunk.len();
+            if remaining == 0 {
+                break;
+            }
+        }
+        Some(Ok(if data.is_empty() { first } else { data.into() }))
+    }
+}
+
 #[pymethods]
 impl Download {
     /// The revision the bytes are of: what an `if_match` precondition takes.
@@ -708,7 +772,7 @@ impl Download {
             let mut data = Vec::new();
             if let Some(stream) = guard.as_mut() {
                 data.reserve(capacity);
-                while let Some(chunk) = stream.next().await {
+                while let Some(chunk) = stream.chunks.next().await {
                     match chunk {
                         Ok(chunk) => data.extend_from_slice(&chunk),
                         Err(err) => {
@@ -1277,5 +1341,79 @@ mod tests {
         let mut data = &b"abc"[..];
         assert!(!state.write_buffered(&mut data));
         assert_eq!(data, b"abc");
+    }
+
+    fn download(items: Vec<Result<Bytes, core::Error>>) -> DownloadStream {
+        let stream: core::DownloadStream = Box::pin(futures::stream::iter(items));
+        DownloadStream::new(stream)
+    }
+
+    #[tokio::test]
+    async fn a_download_returns_data_before_a_later_error() {
+        let mut stream = download(vec![
+            Ok(Bytes::from_static(b"first")),
+            Ok(Bytes::from_static(b"ab")),
+            Ok(Bytes::from_static(b"cd")),
+            Err(core::Error::NotFound),
+        ]);
+        assert_eq!(stream.next().await.unwrap().unwrap(), "first");
+        assert_eq!(stream.next().await.unwrap().unwrap(), "abcd");
+        // read() can take over from iteration at any point.
+        assert!(matches!(
+            stream.chunks.next().await,
+            Some(Err(core::Error::NotFound))
+        ));
+        assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_download_does_not_wait_to_fill_a_chunk() {
+        let stream: core::DownloadStream = Box::pin(
+            futures::stream::iter([
+                Ok(Bytes::from_static(b"first")),
+                Ok(Bytes::from_static(b"available")),
+            ])
+            .chain(futures::stream::pending()),
+        );
+        let mut stream = DownloadStream::new(stream);
+        assert_eq!(stream.next().await.unwrap().unwrap(), "first");
+        let data = tokio::time::timeout(Duration::from_secs(1), stream.next())
+            .await
+            .expect("waited for a second chunk");
+        assert_eq!(data.unwrap().unwrap(), "available");
+    }
+
+    #[tokio::test]
+    async fn read_keeps_the_chunk_that_did_not_fit() {
+        let almost_full = Bytes::from(vec![1; 64 * 1024 - 1]);
+        let rest = Bytes::from_static(b"yz");
+        let mut stream = download(vec![
+            Ok(Bytes::from_static(b"first")),
+            Ok(almost_full.clone()),
+            Ok(rest.clone()),
+        ]);
+        assert_eq!(stream.next().await.unwrap().unwrap(), "first");
+        assert_eq!(stream.next().await.unwrap().unwrap(), almost_full);
+        assert_eq!(stream.chunks.next().await.unwrap().unwrap(), rest);
+        assert!(stream.chunks.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn download_batches_are_bounded_and_keep_chunk_order() {
+        let mut items: Vec<_> = (0..66).map(|_| Ok(Bytes::from_static(b"x"))).collect();
+        let large = Bytes::from(vec![42; 64 * 1024 + 1]);
+        items.extend([
+            Ok(large.clone()),
+            Ok(Bytes::new()),
+            Ok(Bytes::from_static(b"tail")),
+        ]);
+        let mut stream = download(items);
+        assert_eq!(stream.next().await.unwrap().unwrap(), "x");
+        assert_eq!(stream.next().await.unwrap().unwrap(), vec![b'x'; 64]);
+        assert_eq!(stream.next().await.unwrap().unwrap(), "x");
+        assert_eq!(stream.next().await.unwrap().unwrap(), large);
+        assert!(stream.next().await.unwrap().unwrap().is_empty());
+        assert_eq!(stream.next().await.unwrap().unwrap(), "tail");
+        assert!(stream.next().await.is_none());
     }
 }
