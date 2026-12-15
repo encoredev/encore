@@ -432,8 +432,6 @@ impl Cursor {
 
 /// Keep the rows in Rust until JS asks for each one. An early exit need
 /// not decode later columns, and their errors can't hide earlier rows.
-/// An `int8` is a number, or a `bigint` outside the integers a JS number
-/// holds exactly, so it is never rounded.
 #[napi]
 pub struct PostgresRowBatch {
     rows: std::vec::IntoIter<postgres::Row>,
