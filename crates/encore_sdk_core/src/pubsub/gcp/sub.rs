@@ -22,7 +22,7 @@ const MIN_REOPEN_DELAY: Duration = Duration::from_secs(1);
 const MAX_REOPEN_DELAY: Duration = Duration::from_secs(60);
 
 /// The streaming client extends leases for queued and running messages until
-/// acknowledgement, for up to an hour or the configured ack deadline if longer.
+/// acknowledgement or the subscription's renewal limit.
 #[derive(Debug)]
 pub struct Subscription {
     inner: Arc<Inner>,
@@ -103,6 +103,7 @@ impl Inner {
         // waiting on its key's earlier message.
         let permits = Arc::new(Semaphore::new(self.max_concurrency));
         let dispatcher = Dispatcher {
+            max_lease: self.max_lease,
             handler,
             keys: Arc::default(),
         };
@@ -182,6 +183,7 @@ impl Inner {
 /// delivers them.
 #[derive(Debug)]
 struct Dispatcher {
+    max_lease: Duration,
     handler: Arc<SubHandler>,
     keys: Arc<KeyQueues<Job>>,
 }
@@ -195,11 +197,24 @@ struct Job {
     /// key's earlier ones: nothing of the key is in flight between two of
     /// them, and a shutdown would not wait for the rest.
     in_flight: InFlightGuard,
+    // The client stops renewing on its own, without notifying the handler.
+    // Cancel our warning when the job finishes or is dropped.
+    warning: tokio_util::task::AbortOnDropHandle<()>,
 }
 
 impl Dispatcher {
     fn dispatch(&self, msg: gcp::model::Message, ack: Handler, permit: OwnedSemaphorePermit) {
+        let max = self.max_lease;
+        let deadline = tokio::time::Instant::now() + max;
+        let id = msg.message_id.clone();
+        let warning = tokio::spawn(async move {
+            tokio::time::sleep_until(deadline).await;
+            tracing::warn!(
+                "GCP Pub/Sub message {id} reached its {max:?} renewal limit and may be delivered again"
+            );
+        });
         let job = Job {
+            warning: tokio_util::task::AbortOnDropHandle::new(warning),
             msg,
             ack,
             permit,
@@ -285,6 +300,7 @@ async fn handle(handler: Arc<SubHandler>, job: Job) {
         ack,
         permit,
         in_flight,
+        warning: _warning,
     } = job;
     // Dropped in reverse, once the message is acked or nacked.
     let _in_flight = in_flight;
@@ -363,6 +379,21 @@ mod tests {
             assert_eq!(sub.inner.ack_deadline, Duration::from_secs(stream_secs));
             assert_eq!(sub.inner.max_lease, Duration::from_secs(lease_secs));
         }
+    }
+
+    #[test]
+    fn a_custom_renewal_window_does_not_change_the_stream_deadline() {
+        let cfg = pb::PubSubSubscription {
+            provider_config: Some(pb::pub_sub_subscription::ProviderConfig::GcpConfig(
+                Default::default(),
+            )),
+            ack_deadline: Some(Duration::from_secs(12).try_into().unwrap()),
+            max_lease_duration: Some(Duration::from_secs(120).try_into().unwrap()),
+            ..Default::default()
+        };
+        let sub = Subscription::new(Arc::new(LazyGCPClient::new()), &cfg);
+        assert_eq!(sub.inner.ack_deadline, Duration::from_secs(12));
+        assert_eq!(sub.inner.max_lease, Duration::from_secs(120));
     }
 
     /// Runs jobs 0 to 3 of one key, all queued before the first finishes,

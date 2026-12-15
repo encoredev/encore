@@ -54,6 +54,22 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
         };
         let dur = |field: &str, default: u64| cfg.duration_ms(field).unwrap_or(default);
 
+        let max_lease_duration_ms = match cfg.get("max_lease_duration") {
+            None => None,
+            Some(expr) if expr.is_none_literal_expr() => None,
+            Some(expr) => {
+                let Some(ms) = cfg.duration_ms("max_lease_duration") else {
+                    sink.err(
+                        ErrorCode::InvalidFieldValue,
+                        "max_lease_duration must be a duration string literal, such as '3h'",
+                        expr.range(),
+                    );
+                    continue;
+                };
+                Some(ms)
+            }
+        };
+
         // One out of range is reported, and the subscription recorded with the
         // default, as `None` is.
         let max_concurrency = match cfg.get("max_concurrency") {
@@ -142,6 +158,7 @@ pub(super) fn run_subscriptions(sink: &mut Sink) {
                 topic,
                 topic_target: None,
                 ack_deadline_ms: dur("ack_deadline", DEFAULT_ACK_DEADLINE_MS),
+                max_lease_duration_ms,
                 message_retention_ms: dur("message_retention", DEFAULT_RETENTION_MS),
                 min_retry_backoff_ms: dur("min_backoff", DEFAULT_MIN_BACKOFF_MS),
                 max_retry_backoff_ms: dur("max_backoff", DEFAULT_MAX_BACKOFF_MS),

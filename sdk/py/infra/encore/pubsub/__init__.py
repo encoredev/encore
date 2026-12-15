@@ -874,6 +874,7 @@ class Subscription(Generic[_T]):
         *,
         handler: Callable[[Message[_T]], Awaitable[None]],
         ack_deadline: str | None = None,
+        max_lease_duration: str | None = None,
         message_retention: str | None = None,
         min_backoff: str | None = None,
         max_backoff: str | None = None,
@@ -894,11 +895,15 @@ class Subscription(Generic[_T]):
             handler: An async callable receiving each decoded :class:`Message`.
             ack_deadline: How long the broker waits for acknowledgment before it
                 can redeliver a message, as a duration string (default 30 seconds).
-                For pull subscriptions, Encore renews the lease while a message is
-                queued or being handled, for up to one hour or the ack deadline
-                if longer. GCP pull uses this deadline for the initial lease and
-                each renewal, rounded up to whole seconds and limited to 10–600
-                seconds. GCP push uses it directly.
+                GCP pull uses this deadline for the initial lease and each renewal,
+                rounded up to whole seconds and limited to 10–600 seconds. GCP push
+                uses it directly.
+            max_lease_duration: How long Encore renews a pulled message's lease
+                from receipt, including time queued, as a duration string.
+                Defaults to one hour or ``ack_deadline``, whichever is longer.
+                Must be at least ``ack_deadline``. SQS caps this at 12 hours.
+                When renewals stop, the handler keeps running and the broker
+                may redeliver the message. Ignored for push subscriptions.
             message_retention: How long unacknowledged messages are retained,
                 as a duration string.
             min_backoff: Minimum retry delay, as a duration string.

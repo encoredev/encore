@@ -280,12 +280,20 @@ export interface SubscriptionOptions<Msg> {
    * How long the broker waits for acknowledgment before it can redeliver a
    * message. Defaults to 30 seconds and must be at least 1 second.
    *
-   * For pull subscriptions, Encore renews the lease while a message is queued
-   * or being handled, for up to 1 hour or `ackDeadline` if longer. GCP pull
-   * uses this deadline for the initial lease and each renewal, rounded up to
-   * whole seconds and limited to 10–600 seconds. GCP push uses it directly.
+   * GCP pull uses this deadline for the initial lease and each renewal,
+   * rounded up to whole seconds and limited to 10–600 seconds. GCP push
+   * uses it directly.
    */
   ackDeadline?: DurationString;
+
+  /**
+   * How long Encore renews a pulled message's lease from receipt, including
+   * time queued. Defaults to 1 hour or `ackDeadline`, whichever is longer.
+   * Must be at least `ackDeadline`. SQS caps this at 12 hours.
+   * When renewals stop, the handler keeps running and the broker may
+   * redeliver the message. Ignored for push subscriptions.
+   */
+  maxLeaseDuration?: DurationString;
 
   /**
    * How long undelivered messages are retained before being purged.

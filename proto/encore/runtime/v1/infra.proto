@@ -569,6 +569,10 @@ message PubSubSubscription {
   // Unset or omit: the body is not captured.
   RedactionRules payload_redaction = 13;
 
+  // How long to renew a pulled message's lease from receipt, including queue time.
+  // Unset means one hour or the ack deadline, whichever is longer.
+  google.protobuf.Duration max_lease_duration = 14;
+
   message RetryPolicy {
     // The minimum backoff between retries.
     google.protobuf.Duration min_backoff = 1;

@@ -1,7 +1,7 @@
 //! Keeping a pulled message's lease while its handler runs, as Go's GCP
 //! client does: the provider would deliver it again once its lease runs out.
 //! GCP's client keeps its own leases; SQS and NSQ messages are kept here.
-// GCP takes only `max_lease`.
+// GCP manages renewals in its streaming client.
 #![cfg_attr(not(any(feature = "aws", feature = "local")), allow(dead_code))]
 
 use std::future::Future;
@@ -28,11 +28,16 @@ const RETRY_DELAY: Duration = Duration::from_secs(1);
 /// deadline is longer: Go's default `MaxExtension`.
 const MAX_LEASE: Duration = Duration::from_secs(60 * 60);
 
-/// How long a subscription's messages are kept leased at most, from when
-/// each is received: an hour, or the ack deadline when that is longer.
+/// The total renewal window from receipt. Older configs omit the limit.
+/// Providers may impose a lower ceiling, independent of the ack deadline.
 pub(super) fn max_lease(cfg: &pb::PubSubSubscription) -> Duration {
+    let limit = duration_nanos(cfg.max_lease_duration.as_ref());
     let ack_deadline = Duration::from_nanos(duration_nanos(cfg.ack_deadline.as_ref()) as u64);
-    MAX_LEASE.max(ack_deadline)
+    if limit > 0 {
+        Duration::from_nanos(limit as u64).max(ack_deadline)
+    } else {
+        MAX_LEASE.max(ack_deadline)
+    }
 }
 
 /// A received message whose lease can be extended.
@@ -86,7 +91,7 @@ async fn keep<T: Leased>(
     let end = received + max;
     let mut expires = received + LEASE_PERIOD;
     let mut next = expires - EXTEND_MARGIN;
-    loop {
+    while expires < end {
         tokio::select! {
             _ = tokio::time::sleep_until(next) => {}
             _ = stop.cancelled() => return msg,
@@ -100,17 +105,7 @@ async fn keep<T: Leased>(
             );
             return msg;
         }
-        // The lease runs at least until `end` already.
-        let left = end.saturating_duration_since(now);
-        if left <= EXTEND_MARGIN {
-            tracing::warn!(
-                "{label} has been handled for {max:?}, the most its lease is kept for, \
-                 so it may be delivered again"
-            );
-            return msg;
-        }
-
-        let period = LEASE_PERIOD.min(left);
+        let period = LEASE_PERIOD.min(end - now);
         match msg.extend(period).await {
             Ok(()) => {
                 expires = now + period;
@@ -122,6 +117,16 @@ async fn keep<T: Leased>(
             }
         }
     }
+
+    // The existing lease already covers the rest of the window. Warn only
+    // if the message is still outstanding when the window actually ends.
+    tokio::select! {
+        _ = stop.cancelled() => {}
+        _ = tokio::time::sleep_until(end) => {
+            tracing::warn!("{label} reached its {max:?} renewal limit and may be delivered again");
+        }
+    }
+    msg
 }
 
 #[cfg(test)]
@@ -208,6 +213,28 @@ mod tests {
         tokio::time::sleep(secs(10)).await;
         lease.release().await.expect("not panicked");
         tokio::time::sleep(secs(600)).await;
+        assert!(msg.extensions.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn explicit_limit_replaces_the_default_but_preserves_the_ack_deadline() {
+        for (limit, expected) in [(0, 3600), (15, 30), (30, 30), (90, 90), (10800, 10800)] {
+            let cfg = pb::PubSubSubscription {
+                ack_deadline: Some(secs(30).try_into().unwrap()),
+                max_lease_duration: Some(secs(limit).try_into().unwrap()),
+                ..Default::default()
+            };
+            assert_eq!(max_lease(&cfg), secs(expected));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_short_window_stops_without_an_extension_and_still_allows_ack() {
+        let msg = recorder(0);
+        let lease = Lease::keep(msg.clone(), "m".into(), Instant::now(), secs(30));
+        tokio::time::sleep(secs(31)).await;
+        assert!(lease.task.as_ref().unwrap().is_finished());
+        assert!(lease.release().await.is_some());
         assert!(msg.extensions.lock().unwrap().is_empty());
     }
 

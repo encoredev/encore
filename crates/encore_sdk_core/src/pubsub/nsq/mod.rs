@@ -282,6 +282,15 @@ mod tests {
     /// once.
     #[tokio::test(start_paused = true)]
     async fn a_message_is_kept_while_a_long_handler_runs() {
+        assert_eq!(slow_deliveries(None).await, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_short_renewal_window_allows_redelivery_during_a_slow_handler() {
+        assert!(slow_deliveries(Some(Duration::from_secs(90))).await > 1);
+    }
+
+    async fn slow_deliveries(max_lease: Option<Duration>) -> u32 {
         // Time moves only as the test advances it: tokio holds off its
         // auto-advance while a blocking task runs, which would otherwise
         // jump past the broker's timeout while a touch is still on its way.
@@ -298,9 +307,11 @@ mod tests {
         .unwrap();
         server.nsqd().create_channel("orders", "ship");
         let (pipeline, _) = telemetry::Pipeline::for_test();
+        let mut cluster = cluster(server.endpoint());
+        cluster.subscriptions[0].max_lease_duration = max_lease.map(|d| d.try_into().unwrap());
         let manager = Manager::new_for_test(
             pipeline,
-            vec![cluster(server.endpoint())],
+            vec![cluster],
             None,
             crate::resolver::InstanceStrategy::SharedDefault,
             None,
@@ -336,12 +347,13 @@ mod tests {
                 .await
                 .unwrap();
         }
-        assert_eq!(*deliveries.lock().unwrap(), 1);
+        let count = *deliveries.lock().unwrap();
 
         drop(release);
         hold.await.unwrap();
         manager.cancel_token().cancel();
         let _ = subscribing.await;
+        count
     }
 
     /// With several brokers, a topic publishes to those up in turn, and a

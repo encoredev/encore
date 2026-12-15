@@ -270,6 +270,10 @@ message PubSubSubscription {
   // filter matches. Unset, it receives them all.
   optional PubSubFilter filter = 8;
 
+  // How long to renew a pulled message's lease from receipt, including queue time.
+  // Unset means one hour or the ack deadline, whichever is longer.
+  optional int64 max_lease_duration = 9; // Nanoseconds.
+
   message RetryPolicy {
     int64 min_backoff = 1; // min backoff in nanoseconds
     int64 max_backoff = 2; // max backoff in nanoseconds

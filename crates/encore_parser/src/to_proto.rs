@@ -295,6 +295,7 @@ pub fn app_metadata_to_proto(
                         topic,
                         name: s.name.clone(),
                         ack_deadline: ms_to_ns(s.ack_deadline_ms),
+                        max_lease_duration: s.max_lease_duration_ms.map(ms_to_ns),
                         message_retention: ms_to_ns(s.message_retention_ms),
                         retry_policy: Some(metapb::pub_sub_subscription::RetryPolicy {
                             min_backoff: ms_to_ns(s.min_retry_backoff_ms),

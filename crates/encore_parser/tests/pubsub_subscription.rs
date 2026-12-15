@@ -1,4 +1,4 @@
-//! A subscription's `worker` option, in each language (ADR 0014): read from
+//! Subscription lease durations and the `worker` option, in each language (ADR 0014): read from
 //! the source, checked against its service's Workers (ENC0052), and required
 //! in a service with no main process (ENC0053). The Go cases shell out to the
 //! `encore_goparser` oracle, so they need Go on `PATH`.
@@ -54,6 +54,7 @@ fn go(option: &str) -> FileInput {
 
 import (
 	"context"
+	"time"
 
 	"sdk.encore.dev/v2/pubsub"
 )
@@ -333,4 +334,72 @@ fn run_none_is_refused_for_api_false() {
         "{}",
         diagnostics[0].message
     );
+}
+
+#[test]
+fn pull_lease_duration_is_optional_and_independent_of_the_deadline() {
+    for (lang, file) in [
+        ("typescript", typescript(r#"maxLeaseDuration: "3h","#)),
+        ("go", go("MaxLeaseDuration: 3 * time.Hour,")),
+        ("python", python(r#"max_lease_duration="3h""#)),
+        (
+            "rust",
+            rust(".max_lease_duration(Duration::from_secs(10800))"),
+        ),
+    ] {
+        let (meta, errors) = parse_app(vec![service(lang, false), file]);
+        assert!(errors.is_empty(), "{lang}: {errors:#?}");
+        let proto = app_metadata_to_proto(&meta, &[], &[], &[], &Default::default()).data;
+        let resources = proto.resources.unwrap();
+        let sub = resources
+            .pubsub_subscriptions
+            .values()
+            .next()
+            .unwrap_or_else(|| panic!("{lang} subscription missing"));
+        assert_eq!(sub.max_lease_duration, Some(10_800_000_000_000));
+        assert_eq!(sub.ack_deadline, 30_000_000_000);
+    }
+    for (lang, file) in [
+        ("typescript", typescript("")),
+        ("go", go("")),
+        ("python", python("max_lease_duration=None")),
+        ("rust", rust("")),
+    ] {
+        let (meta, errors) = parse_app(vec![service(lang, false), file]);
+        assert!(errors.is_empty(), "{lang}: {errors:#?}");
+        let proto = app_metadata_to_proto(&meta, &[], &[], &[], &Default::default()).data;
+        assert_eq!(
+            proto
+                .resources
+                .unwrap()
+                .pubsub_subscriptions
+                .values()
+                .next()
+                .unwrap()
+                .max_lease_duration,
+            None
+        );
+    }
+}
+
+#[test]
+fn pull_lease_duration_cannot_be_shorter_than_the_ack_deadline() {
+    for (lang, file) in [
+        ("typescript", typescript(r#"maxLeaseDuration: "29s","#)),
+        ("go", go("MaxLeaseDuration: 0,")),
+        ("python", python(r#"max_lease_duration="10s""#)),
+        (
+            "rust",
+            rust(
+                ".max_lease_duration(Duration::from_secs(45)).ack_deadline(Duration::from_secs(60))",
+            ),
+        ),
+    ] {
+        let (_, errors) = parse_app(vec![service(lang, false), file]);
+        assert!(
+            errors.iter().any(|e| e.code == ErrorCode::InvalidFieldValue
+                && e.message.contains("must be at least")),
+            "{lang}: {errors:#?}"
+        );
+    }
 }

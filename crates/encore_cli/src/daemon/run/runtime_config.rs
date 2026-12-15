@@ -1756,6 +1756,7 @@ fn pubsub_subscription_config(
         worker: sub.def.as_ref().and_then(|d| d.worker.clone()),
         payload_redaction: topic.and_then(encore_parser::pubsub_schema::redaction),
         ack_deadline: (sub.ack_deadline > 0).then(|| nanos_to_proto_duration(sub.ack_deadline)),
+        max_lease_duration: sub.max_lease_duration.map(nanos_to_proto_duration),
         retry_policy: sub
             .retry_policy
             .as_ref()
@@ -2171,6 +2172,18 @@ mod tests {
     use super::*;
     use encore_lib::metapb::{Resources, Service, SqlDatabase as MetaSqlDatabase};
     use encore_lib::settings::SecretRef;
+
+    #[test]
+    fn pull_lease_duration_reaches_the_runtime_only_when_set() {
+        for limit in [None, Some(10_800_000_000_000)] {
+            let sub = metapb::PubSubSubscription {
+                max_lease_duration: limit,
+                ..Default::default()
+            };
+            let cfg = pubsub_subscription_config(&sub, "t".into(), "s".into(), None);
+            assert_eq!(cfg.max_lease_duration, limit.map(nanos_to_proto_duration));
+        }
+    }
 
     #[test]
     fn a_subscription_s_attempts_are_the_runtime_s() {

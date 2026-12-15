@@ -1784,6 +1784,7 @@ pub fn map_infra_to_runtime(infra: InfraConfig) -> Result<RuntimeConfig, MapErro
                                         push_only: sub.push_config.is_some(),
                                         service_name: String::new(),
                                         ack_deadline: None,
+                                        max_lease_duration: None,
                                         retry_policy: None,
                                         max_concurrency: None,
                                         // The image's to say: its container
@@ -1849,6 +1850,7 @@ pub fn map_infra_to_runtime(infra: InfraConfig) -> Result<RuntimeConfig, MapErro
                                         push_only: false, // AWS SQS doesn't typically use push config
                                         service_name: String::new(),
                                         ack_deadline: None,
+                                        max_lease_duration: None,
                                         retry_policy: None,
                                         max_concurrency: None,
                                         // The image's to say: its container
@@ -1897,6 +1899,7 @@ pub fn map_infra_to_runtime(infra: InfraConfig) -> Result<RuntimeConfig, MapErro
                                         push_only: false, // NSQ is pull-based, no push config
                                         service_name: String::new(),
                                         ack_deadline: None,
+                                        max_lease_duration: None,
                                         retry_policy: None,
                                         max_concurrency: None,
                                         // The image's to say: its container
