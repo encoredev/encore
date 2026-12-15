@@ -1373,6 +1373,30 @@ int encore_config_revision(struct EncoreRuntime *rt,
                            char **out_err);
 
 /**
+ * Gives the caller a reference to the config's atomic revision counter,
+ * or NULL in `*out` when the runtime has no such config. The counter starts
+ * at zero. Read it only with atomic 64-bit loads, never write it, and
+ * release it with [`encore_config_counter_free`] after the last read.
+ *
+ * # Safety
+ * `rt` must be a valid runtime handle, `name` a valid C string and `out`
+ * writable. `out_err` must be NULL or point to a writable `char*`.
+ */
+int encore_config_counter(struct EncoreRuntime *rt,
+                          const char *name,
+                          const uint64_t **out,
+                          char **out_err);
+
+/**
+ * Releases the caller's reference to a config's revision counter.
+ *
+ * # Safety
+ * `counter` must be NULL or a reference returned by [`encore_config_counter`],
+ * not already released or still in use.
+ */
+void encore_config_counter_free(const uint64_t *counter);
+
+/**
  * A config's value now, as JSON, with a placeholder
  * (`{"$encore_secret": "<name>"}`) where each field that reads a
  * secret goes, and its revision.
