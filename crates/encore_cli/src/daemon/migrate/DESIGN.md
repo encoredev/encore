@@ -1,4 +1,4 @@
-# `encore migrate` — moving an existing backend onto the Infra SDK
+# `encore migrate` — moving an existing backend onto the Encore Cloud SDK
 
 The daemon side is built (this module; *What is built* at the end says what
 is not yet). How coding agents, run by the daemon over ACP, move an
@@ -68,7 +68,7 @@ service declares itself.
    can move side by side, those the others depend on in earlier phases — and,
    per service, the **smoke requests** its checks will send; the runner turns
    it into the first question: which services move, in which phase, which wait
-   (`later`). Services that can't move (no Infra SDK for the language, a
+   (`later`). Services that can't move (no Encore Cloud SDK for the language, a
    frontend) are listed with the reason and are not asked about. Approving the
    plan starts its first phase (see *Phases*).
 3. **Run.** The service's own session adds what `encore run` needs to start it
@@ -161,8 +161,10 @@ with the **playbook** (below), not from memory.
 
 A question is a decision an agent may not take on its own. It has a title, an
 explanation, two to four options (one may be marked suggested), and always
-takes free text instead. The record asks one itself (the plan); agents ask
-the rest.
+takes free text instead. The record asks one itself (the plan), and the
+runner its own (a stall, a session at its limit of failed checks, and in a
+v1 upgrade a v1 app that doesn't start and secrets with no value, asked as
+the lead's); agents ask the rest.
 
 The developer is asked:
 
@@ -170,7 +172,9 @@ The developer is asked:
 - a swap that is not semantically compatible;
 - anything that copies or deletes data (copying the local Postgres data into
   the new database);
-- a baseline that does not pass.
+- a baseline that does not pass (in a v1 upgrade: a v1 app that doesn't
+  start);
+- in a v1 upgrade, declared secrets with no value for v2.
 
 Nothing else: a compatible swap goes ahead, and shows up as a change and a
 check, which the developer can undo.
@@ -490,6 +494,11 @@ The agents propose; these hold whatever they say.
 
 ### Checks
 
+A service is **still on v1** in a tree when the record has it not done, or
+the tree's v2 metadata doesn't have it (one ported in another worktree, say).
+An unknown dependency (`ENC0016`) on one is no error of the caller's, nor an
+unknown topic (`ENC0032`, `ENC0036`) its files declare.
+
 A check is run by the daemon, as a **job** whose output goes to the telemetry
 store (`job/migrate-check-7`); the journal keeps the summary and the job's
 name. It has three parts, each compared with the baseline:
@@ -508,7 +517,10 @@ name. It has three parts, each compared with the baseline:
 - **Tests.** The service's `test` command, as `encore test` runs it, as a
   test job. A check that is not a baseline needs them to pass if the
   baseline's passed; if the baseline's failed (no test runner installed, a
-  suite already red), they say nothing. Telling test from test is left for
+  suite already red), they say nothing. A baseline with no smoke requests
+  has only its tests to go on: it fails when they failed, unless their
+  output says none ran (no test files, or no `test` command); a failure
+  with a count it can't read fails it. Telling test from test is left for
   later.
 
 ### Changes and undo
@@ -760,8 +772,9 @@ on chains of asks, and the token in the migration server's URL are this
 proposal's reading of the last point but one, not decided. So are, of the
 last: where the worktrees are, merging at the end of a phase rather than as
 each service is done, the lead resolving conflicts, a phase's checks covering
-every service moved so far, and no limit on how many sessions run at once
-(the phases are the limit).
+every service moved so far, and at most `migrate.max_sessions` service
+sessions (8 by default) having a turn at once, a free slot going to the one
+whose latest turn started longest ago (one never given a turn first).
 
 ## When a session gets nowhere
 
@@ -770,6 +783,157 @@ got nowhere. Two in a row, and the runner asks the developer itself: what
 the session last said, *Try again* (with what to do differently) or *Pause
 the migration*. This is what keeps an agent that misunderstands its step from
 looping with no one watching.
+
+## Upgrading an Encore v1 app
+
+`encore migrate` in an Encore v1 app upgrades it to v2 instead of moving
+infrastructure onto the SDK. The runner, worktrees, questions and record are
+the same; the target, the steps, the checks and the rules the sessions work
+to are the upgrade's own. The finished app on v2 is checked against the same
+app on v1. Not a goal: the app running while it is ported (no v1 unit behind
+the v2 gateway), or moving data.
+
+### Target
+
+A new migration whose checkout requires `encore.dev` (in `package.json` or
+`go.mod`) gets the target `v1-upgrade`, in its language (`MigrationStarted`'s
+`target` and `lang`); any other is `infra-sdk`. A started migration keeps its
+target, and the target picks the playbook. An app requiring it in both is
+refused, as is one Encore v1 can't read. A TypeScript app needs Bun (its
+ported services run on it) before anything is written. The app needs v1's
+`encore.app`, which Encore v1 reads it by; one without it is told to put it
+back.
+
+### Steps
+
+The daemon, not an agent, reads and runs the v1 app, through the Encore v1
+the CLI bundles:
+
+1. **Read.** `encore debug meta` gives every service, its endpoints (methods,
+   path, access) and the services it calls (`v1.read`); each service is
+   found from it, with its smoke requests: a GET for each exposed endpoint
+   that takes only GET (and HEAD) and has no path parameters. An endpoint
+   that takes another method too (a Go one with no `method=`, say) is left
+   out: a GET to it may change data or call other systems with the app's
+   secrets.
+2. **Baseline.** `encore run` on a free port, each smoke request sent and its
+   status recorded, then each service's tests (`encore test`), whether they
+   passed and how many ran (`v1.baseline`). An app that doesn't start is the
+   developer's question, asked before the lead discovers: what Encore v1
+   said (its most useful line, then all of it). *Run on Encore v1 again*,
+   once what stopped it is fixed, drops the baselines
+   (`v1.baseline_cleared`) for the daemon to run the app again, and asks
+   again if it still doesn't start. *Continue without smoke requests* goes
+   on with the tests' baselines, which run either way: each service must
+   start on v2, and its tests that passed on v1 must pass (the option says
+   when none did). The plan question is then only about the plan.
+3. **Discover** (lead). The services are found already (`service_found` is
+   refused); the lead reports their infrastructure (`resource_found`, a fit
+   of `none` for what v2 lacks) and writes notes on auth, middleware and
+   shared code, changing nothing; once its notes are written, its next turn
+   plans.
+4. **Plan** (lead). One phase with every service that can move; `later` only
+   for one that can't, and every service that calls one in `later` (v1's
+   `calls`) is refused unless it is in `later` too: v2 can't build an app
+   whose ported service calls one still on v1. Smoke requests are the baseline's, changed only to
+   drop one whose answer depends on data: a plan's (the lead's or the
+   developer's) may only leave some out, each kept as v1 answered it, and
+   `set_smoke` is refused. Approved by the developer, as today.
+
+   Before the setup, the daemon looks for values of the secrets v1's
+   metadata declares, as a v2 run gets shared ones (`secrets.user.toml` over
+   Encore Cloud's for the linked app, or its last fetch), and records the look
+   (`secrets.checked`). Those with none are the developer's question: set
+   them in `secrets.user.toml` or Encore Cloud (the daemon looks again, and
+   asks again about those still without one), or continue without them.
+   Values are never copied from v1.
+5. **Setup** (lead, in the checkout, before any service session):
+   `encore.app` → `encore.app.json`; the dependencies moved to v2's packages
+   (TypeScript: `encore.dev` → `@encore.dev/framework` and `@encore.dev/sdk`,
+   with Bun; Go: `go get sdk.encore.dev/v2@v2.0.3
+   framework.encore.dev/v2@v2.0.3`, `encore.dev` dropped by `go mod tidy`
+   once every service is ported); the gateway `api`; the auth handler; the
+   identity field; the tag format; imports in shared code. Without an auth
+   handler the gateway has no code: `gateway/encore.gateway.json`, with v1's
+   `global_cors` as its `cors`. With one it is a **gateway service**: a
+   service named `api` in `gateway/encore.service.json` (Go: `api/`) with a
+   `gateway` section (the `cors` there) and `"clients": ["auth"]`, whose
+   middleware calls a private `authenticate` endpoint of a separate `auth`
+   service (the v1 service the handler was in), sets the identity field, and
+   lets requests without credentials through to each service's gate. App-wide
+   choices are asked here, once. It ends with a recorded change, a passing
+   setup check after the latest, and `advance` (`setup.done`); after three
+   failed setup checks the lead must ask the developer before checking
+   again.
+6. **Port** (one session per service, in worktrees branched from the checkout
+   after setup). Done when its parses check passes, after a recorded change.
+   After five failed parses checks its session must ask the developer before
+   checking again: the check is refused.
+
+   A session whose turn ends at either limit without a question of its own
+   open is asked about by the runner, as for a stall (the same question kind,
+   options and blocking), with the last check in the body. Recording changes
+   doesn't put it off, and the answer starts the count over.
+7. **Merge and integrate**, as today: the lead fixes conflicts and failed
+   checks in the checkout, or asks the developer (a failure the environment
+   causes, such as a secret with no value, is theirs). There is no limit on
+   failed rounds; a lead that gets nowhere is asked about as a stall (*Try
+   again* or *Pause the migration*).
+8. **Final check** of every service in the checkout, again after each
+   change of the lead's; the phase is done only when every service passes.
+   Nothing marks a failing service as passed.
+
+A service's stages are `found → running` (porting) `→ done` (parses); swap
+and verify are not used. At most `migrate.max_sessions` service sessions (8
+by default) have a turn at once; the rest wait, and a free slot goes to the
+one that waited longest.
+
+### Checks
+
+A service is **still on v1** in a tree when the record has it not done, or
+the tree's v2 metadata doesn't have it (one ported in another worktree, say).
+An unknown dependency (`ENC0016`) on one is no error of the caller's, nor an
+unknown topic (`ENC0032`, `ENC0036`) its files declare.
+
+- **Setup** (lead): parse-only. No error in a file outside every v1
+  service's directory, except an unknown dependency on a service still on
+  v1, and `encore.app.json` keeps the id of v1's `encore.app`.
+- **Parses** (a service): parse-only, in its worktree. The service is in the
+  v2 metadata with every endpoint v1 read for it (same methods and paths),
+  none v1 kept private is exposed on a gateway, and no error is in its own
+  files except an unknown dependency on a service still on v1. Its files are
+  those whose innermost service directory is its own.
+- **Final** (each service, in the checkout): the whole app runs on v2. The
+  smoke requests go through the gateway `api`, as the baseline's went
+  through v1's public port (an app without it fails them), after a `GET /`
+  to the service that starts it; the first through the gateway has as long
+  as a start, since it may start the gateway and its auth handler. The
+  service starts and answers itself (a status the service proxy or the
+  gateway can answer too, 400, 404, 500, 502 or 503, counts only when the
+  request's trace shows it reached the service: one the gateway answers
+  itself is one it has no route for), every
+  smoke request v1 answered (1–499) that the plan kept gets v1's status, and
+  tests that passed on v1 pass, with some run if some ran on v1. A service
+  with nothing to compare (nothing answered on v1 left, no tests that passed)
+  passes once it starts, and
+  is recorded as having no baseline, so it shows which services were
+  compared with v1 and which weren't.
+
+### Rules
+
+The v1→v2 rules are text, in `v1rules/{go,typescript}.rs`, for TypeScript
+and Go: change as little as possible (`minimal-change`, first), the manifest,
+exposure, `auth: true` and tags, the auth gate, the gateway and CORS, the auth
+handler, the identity field, service clients, raw endpoints, and each kind of
+infrastructure (Go adds `//encore:service` structs). Each is a title and a
+short instruction, with an inline snippet where the exact v2 syntax matters.
+Secrets are ported shared, as v1's are. Go also keeps v1's behaviour where
+v2's defaults differ: a raw endpoint's body limit, a subscription's retries
+(at most 100, noted for the developer), and JSON field matching on public
+endpoints (`json-wire`). The sessions read them through `playbook`: topic
+`v1` gives every rule of the app's language whole, then where to read the
+exact v2 API (the installed packages' types and README), as the infra-sdk
+target's `sdk` topic does. A test keeps each language's topic under 15 KB.
 
 ## What is built
 
@@ -795,9 +959,23 @@ phases from the dashboard's plan editor, the second started from the page and
 its checks covering the first phase's service too. Each time the worktrees,
 their workspaces and their telemetry were gone after the phase.
 
+The v1 upgrade (2026-12-10), tested with a fake agent on a two-service
+TypeScript v1 app (`a_v1_typescript_app_upgrades_end_to_end`, ignored: it
+needs the network, Bun and the checkout's TypeScript runtimes): read and
+baselined on the bundled Encore v1, the setup check, both services' parses
+checks in their worktrees (one calling the other while it is still on v1),
+a real merge and the final check on v2, only the agent faked. Once by hand
+with Claude Code on a two-service Go v1 app up to the first service
+sessions: read, baselined, discovered, planned, set up and checked, and both
+worktrees started from the setup.
+
 Not yet:
-- The lead records changes only while it integrates a phase; anything else
-  it would change outside every service waits for that.
+- A v1 upgrade's final check runs tests as a job of the daemon's own
+  executable, which under `cargo test` is the test binary: the end-to-end
+  test's app has no tests, and comparing them with v1's is unit-tested only.
+- Outside a v1 upgrade's setup, the lead records changes only while it
+  integrates a phase; anything else it would change outside every service
+  waits for that.
 - A worktree's path is not in the record or the view, so the dashboard can't
   open it in an editor.
 - Between phases the runner's state is `waiting`, as it is for a question;

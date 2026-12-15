@@ -29,16 +29,23 @@ use super::checks;
 use super::playbook::{self, Step};
 use super::record::{
     self, Answer, Blocks, CheckWhy, Choice, Event, Journal, LEAD, Line, MessageKind, PhaseStatus,
-    Plan, QuestionInfo, QuestionKind, Record, Round, Stage, Undelivered,
+    Plan, QuestionInfo, QuestionKind, Record, Round, Stage, Undelivered, most_useful_line,
 };
 use super::snapshot::Repo;
 use super::store::{Key, Store};
 use super::tools;
+use super::v1baseline;
+use super::v1meta::{self, V1App};
+use super::v1rules::Lang;
 use crate::daemon::DaemonService;
 use crate::daemon::app_registry::{AppRegistry, Identity};
 use crate::daemon::pb::{RunMessage, RunOutput, run_message::Msg};
+use crate::daemon::secrets::{SecretManager, SecretsForRun};
 use crate::daemon::trace::{LogQuery, TraceStore};
 use crate::daemon::workspace::{WorkspaceId, codec};
+
+/// How many service sessions run at once unless the settings say otherwise.
+pub(super) const MAX_SESSIONS: usize = 8;
 
 /// How long agents are kept while the runner waits on the developer with no
 /// client attached.
@@ -179,6 +186,21 @@ pub(super) struct Deps {
     /// Where the services' worktrees are made: under this, by app and
     /// checkout.
     pub worktrees: PathBuf,
+    /// How a v1 app is read and baselined.
+    pub v1: V1,
+}
+
+/// How a v1 upgrade reaches Encore v1.
+pub(super) enum V1 {
+    /// The bundled Encore v1.
+    Bundled,
+    /// A test's: what reading the app gives, and the status the baseline
+    /// records for every smoke request, or why the app didn't start.
+    #[cfg(test)]
+    Fake {
+        read: Result<V1App, String>,
+        answer: Result<u16, String>,
+    },
 }
 
 /// How an agent is connected to.
@@ -277,6 +299,11 @@ struct Inner {
     /// Each session's progress, ever: its tool calls that changed the
     /// record. A turn that adds none got nowhere.
     progress: HashMap<String, u64>,
+    /// When each session's latest turn started: the count of turns started
+    /// by then.
+    started: HashMap<String, u64>,
+    /// How many turns have started.
+    turns: u64,
     said: HashMap<String, Said>,
     in_stint: bool,
     /// The options the agent offers (ACP's `configOptions`), as the latest
@@ -317,6 +344,10 @@ pub(super) enum Work {
     Verify(String),
     /// Remove a verified phase's worktrees, and mark it done.
     Finish(String),
+    /// Run the v1 app on Encore v1 and record what it does.
+    V1Baseline,
+    /// Look for values of the secrets the v1 app declares.
+    Secrets,
 }
 
 impl Work {
@@ -324,7 +355,11 @@ impl Work {
     fn key(&self) -> &str {
         match self {
             Work::Turn(turn) => &turn.session,
-            Work::Merge(_) | Work::Verify(_) | Work::Finish(_) => PHASE_WORK,
+            Work::Merge(_)
+            | Work::Verify(_)
+            | Work::Finish(_)
+            | Work::V1Baseline
+            | Work::Secrets => PHASE_WORK,
         }
     }
 }
@@ -374,6 +409,8 @@ impl Runner {
                 permissions: BTreeMap::new(),
                 stalls: HashMap::new(),
                 progress: HashMap::new(),
+                started: HashMap::new(),
+                turns: 0,
                 said: HashMap::new(),
                 in_stint: false,
                 agent_options: Vec::new(),
@@ -415,11 +452,19 @@ impl Runner {
             )
         });
         let inner = self.lock();
+        let mut record = inner.record.clone();
+        // Not started yet: what starting would do, an upgrade of a v1 app.
+        if record.started_at.is_none()
+            && let Ok(Some(lang)) = super::v1_lang(&self.app_root)
+        {
+            record.target = playbook::TARGET_V1.to_string();
+            record.lang = Some(lang);
+        }
         View {
             app_root: self.app_root.to_string_lossy().into_owned(),
             state: inner.state.clone(),
             error: inner.error.clone(),
-            record: inner.record.clone(),
+            record,
             permissions: inner.permissions.values().map(|p| p.view.clone()).collect(),
             started: inner.record.started_at.is_some(),
             agent_options: inner.agent_options.clone(),
@@ -573,7 +618,28 @@ impl Runner {
     ) -> Result<(), String> {
         // The daemon needs an app to keep the record under, and the dashboard
         // one to show it in: the developer makes the checkout one first.
-        if !encore_lib::paths::is_app_root(&self.app_root) {
+        let (started, upgrading) = {
+            let inner = self.lock();
+            let started = inner.record.started_at.is_some();
+            (started, started && record::is_v1(&inner.record))
+        };
+        // A new migration in a v1 app upgrades it; one started continues.
+        let v1_lang = match started {
+            true => None,
+            false => super::v1_lang(&self.app_root)?,
+        };
+        // Encore v1 reads the app by its `encore.app`.
+        let v1_root = self.app_root.join("encore.app").is_file();
+        if v1_lang.is_some() && !v1_root {
+            return Err(format!(
+                "{} has no `encore.app`, which Encore v1 needs to read the app: put it back (an \
+                 `encore.app.json` is v2's), then `encore migrate`",
+                self.app_root.display()
+            ));
+        }
+        if !encore_lib::paths::is_app_root(&self.app_root)
+            && !(v1_root && (v1_lang.is_some() || upgrading))
+        {
             return Err(format!(
                 "{} is not an Encore app: run `encore app init` there, then `encore migrate`",
                 self.app_root.display()
@@ -586,6 +652,17 @@ impl Runner {
                  `git init` there (or use a colocated jj repository), then try again",
                 self.app_root.display()
             ));
+        }
+        if v1_lang == Some(Lang::TypeScript) {
+            let env = match &environ {
+                Some(environ) => Env::from_environ(environ),
+                None => self.env(),
+            };
+            if env.which("bun").is_none() {
+                return Err("upgrading a TypeScript app needs Bun: install it from \
+                            https://bun.sh, then try again"
+                    .to_string());
+            }
         }
         self.open(environ.as_deref())?;
         let env = self.env();
@@ -623,6 +700,16 @@ impl Runner {
             ));
         }
 
+        // A v1 app is read on Encore v1 before anything is written: one it
+        // can't read can't be upgraded.
+        let read_v1 = v1_lang.is_some() || (upgrading && self.lock().record.v1.is_none());
+        let v1_app = match read_v1 {
+            true => Some(self.read_v1().await.map_err(|e| {
+                format!("Encore v1 can't read the app, so it can't be upgraded yet: {e}")
+            })?),
+            false => None,
+        };
+
         {
             let mut inner = self.lock();
             let mut events = Vec::new();
@@ -634,7 +721,12 @@ impl Runner {
             }
             if inner.record.started_at.is_none() {
                 events.push(Event::MigrationStarted {
-                    target: playbook::TARGET.to_string(),
+                    target: match v1_lang {
+                        Some(_) => playbook::TARGET_V1,
+                        None => playbook::TARGET,
+                    }
+                    .to_string(),
+                    lang: v1_lang,
                     playbook: playbook::VERSION,
                     agent: agent.clone(),
                 });
@@ -649,6 +741,9 @@ impl Runner {
                 });
                 // Another agent can't carry on the last one's sessions.
                 inner.agents.clear();
+            }
+            if let Some(app) = v1_app.filter(|_| inner.record.v1.is_none()) {
+                events.push(Event::V1Read { app });
             }
             if inner.record.paused {
                 events.push(Event::Resumed { by: by.to_string() });
@@ -1303,7 +1398,11 @@ impl Runner {
     /// Runs a check of the session's service.
     pub(super) async fn check(&self, session: &str, why: &str) -> Result<String, String> {
         self.turn_of(session)?;
-        let (service, why, baseline, environ) = {
+        let upgrading = record::is_v1(&self.lock().record);
+        if why == "setup" && upgrading {
+            return self.check_setup(session).await;
+        }
+        let (service, why, baseline, environ, v1) = {
             let inner = self.lock();
             let record = &inner.record;
             let service = record
@@ -1315,6 +1414,13 @@ impl Runner {
                 return Err(format!("{session} has not started its migration"));
             }
             let why = match why {
+                // A v1 service's one check.
+                "parses" if upgrading => CheckWhy::Parses,
+                other if upgrading => {
+                    return Err(format!(
+                        "invalid `why` value {other:?}: expected \"parses\""
+                    ));
+                }
                 "baseline" => CheckWhy::Baseline,
                 "verify" => CheckWhy::Verify,
                 "change" => {
@@ -1335,49 +1441,129 @@ impl Runner {
                 }
             };
             let baseline = record.baseline(session).map(|c| c.info.clone());
-            if why != CheckWhy::Baseline && baseline.is_none() {
+            if !matches!(why, CheckWhy::Baseline | CheckWhy::Parses) && baseline.is_none() {
                 return Err(
                     "there is no baseline to check against: check \"baseline\" first".into(),
                 );
             }
-            (service, why, baseline, self.environ())
+            // For a parses check: the v1 app's services, and those not ported
+            // yet.
+            let v1 = match why {
+                CheckWhy::Parses => {
+                    record.may_check_parses(session)?;
+                    let app = record
+                        .v1
+                        .clone()
+                        .ok_or("the v1 app's services have not been read")?;
+                    let unported: BTreeSet<String> = record
+                        .services
+                        .iter()
+                        .filter(|(_, s)| s.stage != Stage::Done)
+                        .map(|(name, _)| name.clone())
+                        .collect();
+                    Some((app, unported))
+                }
+                _ => None,
+            };
+            (service, why, baseline, self.environ(), v1)
         };
 
-        // What is checked has to be what is recorded.
         let key = self.key();
         let root = self.root_of(session).await?;
-        let mut now = None;
-        if let Some(repo) = self.repo_of(session).await? {
-            let tree = repo.snapshot().await?;
-            if let Some(seen) = self
-                .deps
-                .store
-                .tree(&key, &seen(session))
-                .map_err(|e| e.to_string())?
-            {
-                let unrecorded = outside_record(repo.diff(&seen, &tree, "").await?);
-                if !unrecorded.is_empty() {
-                    let names: Vec<&str> = unrecorded.iter().map(|f| f.path.as_str()).collect();
-                    return Err(format!(
-                        "these files changed since the last recorded change: {}. Record the \
-                         change first (`record_change`).",
-                        names.join(", ")
-                    ));
-                }
-            }
-            now = Some(tree);
-        }
+        let now = self.recorded(session).await?;
 
-        let check = checks::Run {
-            daemon: &self.deps.daemon,
-            app_root: &root,
-            service: &service,
-            why,
-            environ,
-            baseline: baseline.as_ref(),
-            id: record::new_id("k"),
+        let check = match v1 {
+            Some((app, unported)) => {
+                checks::parses(
+                    &self.deps.daemon.workspaces,
+                    &root,
+                    &app,
+                    session,
+                    &unported,
+                    record::new_id("k"),
+                )
+                .await
+            }
+            None => {
+                checks::Run {
+                    daemon: &self.deps.daemon,
+                    app_root: &root,
+                    service: &service,
+                    why,
+                    environ,
+                    baseline: baseline.as_ref(),
+                    v1_final: false,
+                    v1_tests: None,
+                    id: record::new_id("k"),
+                }
+                .run()
+                .await
+            }
+        };
+        let text = checks::describe(&check);
+        self.keep_as(session, |_| Ok(vec![Event::CheckRecorded { check }]))?;
+        if let Some(now) = now {
+            let _ = self.deps.store.set_tree(&key, &seen(session), &now);
         }
-        .run()
+        Ok(text)
+    }
+
+    /// What is checked has to be what is recorded: the session's tree, unless
+    /// files changed since its last recorded change.
+    pub(super) async fn recorded(&self, session: &str) -> Result<Option<String>, String> {
+        let Some(repo) = self.repo_of(session).await? else {
+            return Ok(None);
+        };
+        let tree = repo.snapshot().await?;
+        if let Some(seen) = self
+            .deps
+            .store
+            .tree(&self.key(), &seen(session))
+            .map_err(|e| e.to_string())?
+        {
+            let unrecorded = outside_record(repo.diff(&seen, &tree, "").await?);
+            if !unrecorded.is_empty() {
+                let names: Vec<&str> = unrecorded.iter().map(|f| f.path.as_str()).collect();
+                return Err(format!(
+                    "these files changed since the last recorded change: {}. Record the \
+                     change first (`record_change`).",
+                    names.join(", ")
+                ));
+            }
+        }
+        Ok(Some(tree))
+    }
+
+    /// Checks the lead's setup of a v1 app: no errors in the app-level files.
+    async fn check_setup(&self, session: &str) -> Result<String, String> {
+        if session != LEAD {
+            return Err("only the lead checks the app's setup".into());
+        }
+        let app = {
+            let inner = self.lock();
+            if !inner.record.setting_up() {
+                return Err(
+                    "there is no setup to check: the plan is not approved, or the setup is done"
+                        .into(),
+                );
+            }
+            inner.record.may_check_setup()?;
+            inner
+                .record
+                .v1
+                .clone()
+                .ok_or("the v1 app's services have not been read")?
+        };
+        let key = self.key();
+        let root = self.root_of(session).await?;
+        let now = self.recorded(session).await?;
+        let check = checks::setup(
+            &self.deps.daemon.workspaces,
+            &root,
+            &app,
+            LEAD,
+            record::new_id("k"),
+        )
         .await;
         let text = checks::describe(&check);
         self.keep_as(session, |_| Ok(vec![Event::CheckRecorded { check }]))?;
@@ -1387,12 +1573,13 @@ impl Runner {
         Ok(text)
     }
 
-    /// Writes the session's notes.
+    /// Writes the session's notes, in a live turn of its own.
     pub(super) fn write_notes(&self, session: &str, notes: &str) -> Result<(), String> {
+        self.turn_of(session)?;
         self.journal
             .write_notes(session, notes)
             .map_err(|e| format!("write the notes: {e}"))?;
-        self.keep(|_| {
+        self.keep_as(session, |_| {
             Ok(vec![Event::NoteWritten {
                 session: session.to_string(),
             }])
@@ -1586,6 +1773,7 @@ impl Runner {
 
     async fn drive_loop(self: Arc<Self>) {
         let shutdown = self.deps.daemon.shutdown.clone();
+        let max_sessions = super::agents::max_sessions(&self.app_root);
         loop {
             if shutdown.is_cancelled() {
                 break;
@@ -1593,7 +1781,10 @@ impl Runner {
             let (next, idle) = {
                 let inner = self.lock();
                 let busy: BTreeSet<String> = inner.running.keys().cloned().collect();
-                (next(&inner.record, &busy), busy.is_empty())
+                (
+                    next(&inner.record, &busy, &inner.started, max_sessions),
+                    busy.is_empty(),
+                )
             };
             match next {
                 Next::Work(works) => {
@@ -1654,11 +1845,18 @@ impl Runner {
                 return;
             }
             inner.running.insert(key.clone(), cancel.clone());
+            if let Work::Turn(turn) = &work {
+                inner.turns += 1;
+                let turns = inner.turns;
+                inner.started.insert(turn.session.clone(), turns);
+            }
             inner.doing = match &work {
                 Work::Turn(_) => inner.doing.take(),
                 Work::Merge(_) => Some("merging".to_string()),
                 Work::Verify(_) => Some("verifying".to_string()),
                 Work::Finish(_) => Some("finishing".to_string()),
+                Work::V1Baseline => Some("running the app on Encore v1".to_string()),
+                Work::Secrets => Some("looking for the app's secrets".to_string()),
             };
             if !inner.in_stint {
                 inner.in_stint = true;
@@ -1677,6 +1875,8 @@ impl Runner {
                 Work::Merge(phase) => runner.merge_phase(&phase, &cancel).await,
                 Work::Verify(phase) => runner.verify_phase(&phase, &cancel).await,
                 Work::Finish(phase) => runner.finish_phase(&phase).await,
+                Work::V1Baseline => runner.baseline_v1(&cancel).await,
+                Work::Secrets => runner.check_secrets().await,
             };
             if let Err(err) = result {
                 runner.stop_with(err);
@@ -1819,8 +2019,12 @@ impl Runner {
                 self.notice(format!("the {session} session's agent: {err}"));
             }
         }
-        // A turn that got nowhere, twice, is the developer's to look at.
-        if inner.progress_of(&session) == progress && !inner.record.paused {
+        // A turn that ends at the session's limit of failed checks is the
+        // developer's to look at; so is one that got nowhere, twice.
+        if let Some(question) = at_limit(&inner.record, &session, turn.step) {
+            inner.stalls.remove(&session);
+            let _ = self.append(&mut inner, vec![Event::QuestionAsked { question }]);
+        } else if inner.progress_of(&session) == progress && !inner.record.paused {
             let stalls = inner.stalls.entry(session.clone()).or_default();
             *stalls += 1;
             if *stalls >= MAX_STALLS {
@@ -1846,7 +2050,10 @@ impl Runner {
             self.ensure_worktree(&turn.session).await?;
             self.sync_agent_files(&turn.session).await;
         }
-        if turn.step == Step::Run {
+        if turn.step == Step::Setup {
+            self.see_checkout().await;
+        }
+        if matches!(turn.step, Step::Run | Step::Port) {
             let found = self
                 .lock()
                 .record
@@ -1859,6 +2066,31 @@ impl Runner {
         }
         self.find_drift(&turn.session).await;
         Ok(())
+    }
+
+    /// Before the lead sets up a v1 app: what the checkout is, so that its
+    /// first change says which files it changed.
+    async fn see_checkout(&self) {
+        let key = self.key();
+        if self
+            .deps
+            .store
+            .tree(&key, &seen(LEAD))
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            return;
+        }
+        let Ok(Some(repo)) = self.repo_of(LEAD).await else {
+            return;
+        };
+        match repo.snapshot().await {
+            Ok(tree) => {
+                let _ = self.deps.store.set_tree(&key, &seen(LEAD), &tree);
+            }
+            Err(err) => tracing::warn!("migration snapshot: {err}"),
+        }
     }
 
     /// Records what changed in a service's worktree since its last change,
@@ -1995,6 +2227,68 @@ impl Runner {
         Ok(())
     }
 
+    /// The v1 app's services, as Encore v1 reads them.
+    async fn read_v1(&self) -> Result<V1App, String> {
+        match &self.deps.v1 {
+            V1::Bundled => v1meta::read(&self.app_root, &self.environ()).await,
+            #[cfg(test)]
+            V1::Fake { read, .. } => read.clone(),
+        }
+    }
+
+    /// Runs the v1 app on Encore v1, and records what each service's smoke
+    /// requests were answered with and how its tests went.
+    async fn baseline_v1(&self, cancel: &CancellationToken) -> Result<(), String> {
+        let (app, lang) = {
+            let inner = self.lock();
+            (inner.record.v1.clone(), inner.record.lang)
+        };
+        let (Some(app), Some(lang)) = (app, lang) else {
+            return Ok(());
+        };
+        let events = match &self.deps.v1 {
+            V1::Bundled => {
+                let environ = self.environ();
+                v1baseline::run(&self.app_root, &app, lang, &environ, cancel).await?
+            }
+            #[cfg(test)]
+            V1::Fake { answer, .. } => Some(
+                app.services
+                    .iter()
+                    .map(|svc| Event::V1Baseline {
+                        service: svc.name.clone(),
+                        smoke: v1baseline::smoke_candidates(svc)
+                            .into_iter()
+                            .map(|smoke| record::Smoke {
+                                status: *answer.as_ref().unwrap_or(&0),
+                                ..smoke
+                            })
+                            .collect(),
+                        tests: None,
+                        detail: answer.clone().err().unwrap_or_default(),
+                    })
+                    .collect(),
+            ),
+        };
+        let Some(events) = events else {
+            return Ok(());
+        };
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
+        self.keep(|_| Ok(baselined(events)))?;
+        self.notice("ran the app on Encore v1 for its baseline");
+        Ok(())
+    }
+
+    /// Looks for values of the secrets the v1 app declares, as a run of the
+    /// app gets them, and asks the developer about those with none.
+    async fn check_secrets(&self) -> Result<(), String> {
+        let values = secret_values(&self.app_root, self.deps.daemon.secrets.clone()).await;
+        self.keep(|record| Ok(secrets_checked(record, &values)))?;
+        Ok(())
+    }
+
     /// Checks, in the checkout, each service the phase's checks cover that
     /// has not been checked since the checkout last changed.
     async fn verify_phase(&self, phase: &str, cancel: &CancellationToken) -> Result<(), String> {
@@ -2007,7 +2301,8 @@ impl Runner {
             if cancel.is_cancelled() {
                 return Ok(());
             }
-            let (service, baseline) = {
+            // A v1 upgrade's final check compares with what Encore v1 did.
+            let (service, baseline, v1_final, v1_tests) = {
                 let inner = self.lock();
                 let Some(service) = inner.record.services.get(&name).cloned() else {
                     continue;
@@ -2015,6 +2310,8 @@ impl Runner {
                 (
                     service,
                     inner.record.baseline(&name).map(|c| c.info.clone()),
+                    record::is_v1(&inner.record),
+                    inner.record.v1_baseline(&name).and_then(|b| b.tests),
                 )
             };
             let check = checks::Run {
@@ -2024,6 +2321,8 @@ impl Runner {
                 why: CheckWhy::Phase(phase.to_string()),
                 environ: environ.clone(),
                 baseline: baseline.as_ref(),
+                v1_final,
+                v1_tests,
                 id: record::new_id("k"),
             }
             .run()
@@ -2323,9 +2622,17 @@ impl Record {
     }
 }
 
-/// What the drive loop starts next, from the record alone, beside what is
-/// running (`busy`: sessions with a turn, and [`PHASE_WORK`]).
-pub(super) fn next(record: &Record, busy: &BTreeSet<String>) -> Next {
+/// What the drive loop starts next, from the record, beside what is running
+/// (`busy`: sessions with a turn, and [`PHASE_WORK`]) and when each session's
+/// latest turn started (`started`, a count: higher is later). At most
+/// `max_sessions` service sessions have a turn at once; the lead and the
+/// runner's own work are not counted.
+pub(super) fn next(
+    record: &Record,
+    busy: &BTreeSet<String>,
+    started: &HashMap<String, u64>,
+    max_sessions: usize,
+) -> Next {
     if record.paused || record.started_at.is_none() {
         return Next::Wait;
     }
@@ -2336,8 +2643,25 @@ pub(super) fn next(record: &Record, busy: &BTreeSet<String>) -> Next {
     let free = |session: &str| !busy.contains(session);
     let mut works: Vec<Work> = Vec::new();
     let mut given: BTreeSet<String> = BTreeSet::new();
+    let mut slots = max_sessions.saturating_sub(
+        busy.iter()
+            .filter(|session| *session != LEAD && *session != PHASE_WORK)
+            .count(),
+    );
+    // Services take free slots in the order they are offered: news first,
+    // then the phase's; each in the order their latest turns started, those
+    // never given one first, so one that waits gets the next slot free
+    // rather than one whose turn just ended.
+    let by_wait = |names: &mut Vec<String>| {
+        names.sort_by_key(|name| started.get(name).copied().unwrap_or(0));
+    };
     let mut give = |works: &mut Vec<Work>, session: &str, step: Step| {
+        let service = session != LEAD;
+        if service && slots == 0 {
+            return;
+        }
         if given.insert(session.to_string()) {
+            slots -= service as usize;
             works.push(Work::Turn(Turn {
                 session: session.to_string(),
                 step,
@@ -2346,22 +2670,32 @@ pub(super) fn next(record: &Record, busy: &BTreeSet<String>) -> Next {
     };
 
     // What has arrived for a session is given to it first: the lead, then
-    // the services in the plan's order, then the rest. A service gets its
-    // news once its phase has started.
-    let mut sessions: Vec<String> = vec![LEAD.to_string()];
+    // the services (in the plan's order, then the rest, as they waited). A
+    // service gets its news once its phase has started.
+    let mut services: Vec<String> = Vec::new();
     if let Some(plan) = &record.plan {
-        sessions.extend(plan.services().cloned());
+        services.extend(plan.services().cloned());
     }
-    sessions.extend(
+    services.extend(
         record
             .services
             .keys()
-            .filter(|name| !sessions.contains(name))
+            .filter(|name| !services.contains(name))
             .cloned()
             .collect::<Vec<_>>(),
     );
+    by_wait(&mut services);
+    let mut sessions: Vec<String> = vec![LEAD.to_string()];
+    sessions.extend(services);
+    // A v1 app's lead has nothing to do until the app is baselined: what
+    // arrives for it waits for its discover turn.
+    let baselining = record::is_v1(record) && record.plan.is_none() && !record.v1_baselined();
     for session in &sessions {
-        let reachable = session == LEAD || record.moving(session);
+        // A v1 app's services start once the lead has set up the app.
+        let reachable = match session == LEAD {
+            true => !baselining && !record.secrets_to_check(),
+            false => record.moving(session) && !record.setting_up(),
+        };
         if reachable
             && free(session)
             && !record.undelivered(session).is_empty()
@@ -2380,6 +2714,26 @@ pub(super) fn next(record: &Record, busy: &BTreeSet<String>) -> Next {
             (false, _) => Next::Work(works),
         };
     }
+    // A v1 app is run on Encore v1 before the lead plans.
+    if baselining {
+        if record.v1.is_some() && record.lang.is_some() && free(PHASE_WORK) {
+            works.push(Work::V1Baseline);
+        }
+        return match works.is_empty() {
+            true => Next::Wait,
+            false => Next::Work(works),
+        };
+    }
+    // A v1 app's secrets with no value are asked about before its setup.
+    if record.secrets_to_check() {
+        if free(PHASE_WORK) {
+            works.push(Work::Secrets);
+        }
+        return match works.is_empty() {
+            true => Next::Wait,
+            false => Next::Work(works),
+        };
+    }
     // Then the plan.
     if record.plan.is_none() {
         if lead_free && let Some(step) = step_of(record, LEAD) {
@@ -2388,8 +2742,16 @@ pub(super) fn next(record: &Record, busy: &BTreeSet<String>) -> Next {
     } else if let Some(phase) = record.current_phase() {
         // Then the phase under way.
         match record.phase_status(phase) {
+            // A v1 app's setup comes before its services.
+            PhaseStatus::Running if record.setting_up() => {
+                if lead_free {
+                    give(&mut works, LEAD, Step::Setup);
+                }
+            }
             PhaseStatus::Running => {
-                for name in &phase.services {
+                let mut services = phase.services.clone();
+                by_wait(&mut services);
+                for name in &services {
                     let held = record
                         .open_questions()
                         .any(|q| q.info.service.as_deref() == Some(name.as_str()));
@@ -2430,6 +2792,20 @@ pub(super) fn next(record: &Record, busy: &BTreeSet<String>) -> Next {
 /// The step a session is on.
 fn step_of(record: &Record, session: &str) -> Option<Step> {
     if session == LEAD {
+        // A v1 app's services are read, not found: the lead discovers what
+        // the metadata lacks once the baseline is in, writing its notes, and
+        // plans once it has. Once the plan is approved, it sets up the app.
+        if record::is_v1(record) && record.plan.is_none() {
+            let discovered = record.notes.contains(LEAD) || record.proposed.is_some();
+            return match (record.v1_baselined(), discovered) {
+                (false, _) => None,
+                (true, false) => Some(Step::Discover),
+                (true, true) => Some(Step::Plan),
+            };
+        }
+        if record.setting_up() {
+            return Some(Step::Setup);
+        }
         return match (record.services.is_empty(), &record.plan) {
             (true, _) => Some(Step::Discover),
             (false, None) => Some(Step::Plan),
@@ -2441,6 +2817,12 @@ fn step_of(record: &Record, session: &str) -> Option<Step> {
     }
     if !record.moving(session) {
         return None;
+    }
+    if record::is_v1(record) {
+        return match (record.setting_up(), record.services.get(session)?.stage) {
+            (true, _) | (_, Stage::Done) => None,
+            (false, _) => Some(Step::Port),
+        };
     }
     match record.services.get(session)?.stage {
         Stage::Found | Stage::Running => Some(Step::Run),
@@ -2463,7 +2845,7 @@ fn prompt(
     let linked = is_app_linked(root);
     let mut out = String::new();
     if introduce {
-        out.push_str(&playbook::intro(session, session == LEAD, linked));
+        out.push_str(&playbook::intro(record, session, session == LEAD, linked));
         out.push('\n');
     }
     out.push_str(&where_you_work(record, session, root));
@@ -2525,14 +2907,17 @@ fn prompt(
         }
         out.push('\n');
     }
-    out.push_str(playbook::step(turn.step));
-    if let Some(hint) = playbook::preflight_hint(turn.step, linked) {
+    out.push_str(&playbook::step(record, turn.step));
+    if let Some(hint) = playbook::preflight_hint(record, turn.step, linked) {
         out.push_str("\n\n");
         out.push_str(hint);
     }
     out.push_str("\n\n");
     if turn.step == Step::Integrate {
         out.push_str(&integration(record));
+    }
+    if turn.step == Step::Setup {
+        out.push_str(&setup_so_far(record));
     }
     out.push_str(&summary(record, session));
     let notes = journal.notes(session);
@@ -2571,6 +2956,36 @@ fn where_you_work(record: &Record, session: &str, root: &Path) -> String {
              `app` to the `encore` tools.\n\n"
         ),
     }
+}
+
+/// What the lead's setup has to go on: what the developer answered it.
+fn setup_so_far(record: &Record) -> String {
+    let mut out = String::new();
+    let answered: Vec<String> = record
+        .questions
+        .iter()
+        .filter(|q| q.info.session == LEAD && q.info.kind != QuestionKind::Plan)
+        .filter_map(|q| {
+            let a = q.answer.as_ref()?;
+            let chosen = a
+                .option
+                .as_ref()
+                .and_then(|o| q.info.options.iter().find(|c| &c.id == o))
+                .map(|c| format!("“{}”", c.label));
+            let said = match (chosen, a.text.trim()) {
+                (Some(c), "") => c,
+                (Some(c), text) => format!("{c}, and said: {}", item(text)),
+                (None, text) => item(text),
+            };
+            Some(format!("- {}: {said}\n", q.info.title))
+        })
+        .collect();
+    if !answered.is_empty() {
+        out.push_str("## What the developer answered\n\n");
+        out.extend(answered);
+        out.push('\n');
+    }
+    out
 }
 
 /// What the lead is to integrate: the conflicts the phase's merges left, and
@@ -2719,6 +3134,192 @@ fn stalled(session: &str, step: Step, last: &str) -> QuestionInfo {
             true => Blocks::Migration,
             false => Blocks::Service,
         },
+    }
+}
+
+/// The runner's own question when a v1 session's turn ends at its limit of
+/// failed checks (the lead's of the setup, a service's parses checks) with
+/// no question of its own open: what the last one said.
+fn at_limit(record: &Record, session: &str, step: Step) -> Option<QuestionInfo> {
+    if !record::is_v1(record) {
+        return None;
+    }
+    let (what, why, failed, max) = match session == LEAD {
+        true if record.setting_up() => (
+            "setup",
+            CheckWhy::Setup,
+            record.setup_failures(),
+            record::MAX_SETUP_FAILURES,
+        ),
+        true => return None,
+        false => (
+            "parses",
+            CheckWhy::Parses,
+            record.parses_failures(session),
+            record::MAX_PARSES_FAILURES,
+        ),
+    };
+    if failed < max || record.open_questions().any(|q| q.info.session == session) {
+        return None;
+    }
+    let last = record
+        .checks
+        .iter()
+        .rev()
+        .find(|c| c.info.service == session && c.info.why == why && !c.info.passed)?;
+    Some(QuestionInfo {
+        title: format!("The {session} session's {what} check failed {failed} times"),
+        body: format!(
+            "It may not check again until you answer. The last check:\n\n{}",
+            checks::describe(&last.info).trim_end()
+        ),
+        ..stalled(session, step, "")
+    })
+}
+
+/// A v1 app's baseline: with the question for the developer when the app
+/// didn't start.
+fn baselined(mut events: Vec<Event>) -> Vec<Event> {
+    let detail = events.iter().find_map(|event| match event {
+        Event::V1Baseline { detail, .. } if !detail.trim().is_empty() => Some(detail.clone()),
+        _ => None,
+    });
+    if let Some(detail) = detail {
+        let tests_passed = events
+            .iter()
+            .any(|event| matches!(event, Event::V1Baseline { tests: Some(t), .. } if t.passed));
+        events.push(Event::QuestionAsked {
+            question: no_v1_start(&detail, tests_passed),
+        });
+    }
+    events
+}
+
+/// The question for the developer when the v1 app didn't start for its
+/// baseline: what Encore v1 said, and what the final check compares without
+/// smoke requests.
+fn no_v1_start(detail: &str, tests_passed: bool) -> QuestionInfo {
+    let compared = match tests_passed {
+        true => {
+            "Each service must start on Encore v2, and the tests that passed on Encore v1 must pass"
+        }
+        false => {
+            "No tests passed on Encore v1 either: each service is checked only by starting on Encore v2"
+        }
+    };
+    QuestionInfo {
+        id: record::new_id("q"),
+        kind: QuestionKind::V1Start,
+        session: LEAD.to_string(),
+        service: None,
+        resource: None,
+        title: "The app didn't start on Encore v1".to_string(),
+        body: format!(
+            "{}\n\n```\n{}\n```",
+            most_useful_line(detail),
+            detail.trim()
+        ),
+        options: vec![
+            Choice {
+                id: record::V1_RETRY.to_string(),
+                label: "Run on Encore v1 again".to_string(),
+                detail: "Once what stopped it is fixed".to_string(),
+                suggested: true,
+            },
+            Choice {
+                id: "continue".to_string(),
+                label: "Continue without smoke requests".to_string(),
+                detail: compared.to_string(),
+                suggested: false,
+            },
+        ],
+        blocks: Blocks::Migration,
+        irreversible: false,
+        replaces: None,
+    }
+}
+
+/// The shared values of the app's secrets a run of it gets:
+/// `secrets.user.toml` over what Encore Cloud shares for the linked app,
+/// fetched now, or else as last fetched. Only shared ones count, as the
+/// upgrade declares every v1 secret shared.
+async fn secret_values(app_root: &Path, manager: Arc<SecretManager>) -> HashMap<String, String> {
+    let secrets = SecretsForRun::new(app_root.to_path_buf(), manager);
+    if let Some(warning) = secrets.prime().await {
+        tracing::debug!("the app's secrets from Encore Cloud: {warning}");
+    }
+    secrets.current().shared.into_iter().collect()
+}
+
+/// The secrets the v1 app declares that have none of `values`, sorted.
+fn missing_secrets(record: &Record, values: &HashMap<String, String>) -> Vec<String> {
+    record
+        .declared_secrets()
+        .into_iter()
+        .filter(|name| !values.contains_key(name))
+        .collect()
+}
+
+/// What looking for the v1 app's secrets with `values` comes to: the look,
+/// and the question about those with no value, if any.
+fn secrets_checked(record: &Record, values: &HashMap<String, String>) -> Vec<Event> {
+    if !record.secrets_to_check() {
+        return Vec::new();
+    }
+    let missing = missing_secrets(record, values);
+    let mut events = vec![Event::SecretsChecked {
+        missing: missing.clone(),
+    }];
+    if !missing.is_empty() {
+        events.push(Event::QuestionAsked {
+            question: no_secret_values(&missing),
+        });
+    }
+    events
+}
+
+/// The runner's own question about the secrets the v1 app declares that
+/// have no value for Encore v2 here.
+fn no_secret_values(missing: &[String]) -> QuestionInfo {
+    let title = match missing.len() {
+        1 => "A secret has no value".to_string(),
+        n => format!("{n} secrets have no value"),
+    };
+    let list: String = missing.iter().map(|name| format!("- `{name}`\n")).collect();
+    let example: String = missing
+        .iter()
+        .map(|name| format!("{name} = \"value\"\n"))
+        .collect();
+    QuestionInfo {
+        id: record::new_id("q"),
+        kind: QuestionKind::Secrets,
+        session: LEAD.to_string(),
+        service: None,
+        resource: None,
+        title,
+        body: format!(
+            "The app declares these secrets, and Encore v2 finds no value for them here:\n\n\
+             {list}\nA service that reads one as it starts won't start. Set them in \
+             `secrets.user.toml` at the app root:\n\n```toml\n[shared]\n{example}```\n\n\
+             Or link the app to Encore Cloud, where its secrets are set."
+        ),
+        options: vec![
+            Choice {
+                id: record::SECRETS_SET.to_string(),
+                label: "I've set them".to_string(),
+                detail: String::new(),
+                suggested: true,
+            },
+            Choice {
+                id: record::SECRETS_CONTINUE.to_string(),
+                label: "Continue without them".to_string(),
+                detail: String::new(),
+                suggested: false,
+            },
+        ],
+        blocks: Blocks::Migration,
+        irreversible: false,
+        replaces: None,
     }
 }
 
@@ -3052,6 +3653,7 @@ mod tests {
             };
             b.event(Event::MigrationStarted {
                 target: "infra-sdk".into(),
+                lang: None,
                 playbook: 1,
                 agent: "claude-acp".into(),
             });
@@ -3083,7 +3685,7 @@ mod tests {
 
     /// What comes next with nothing running.
     fn next_idle(record: &Record) -> Next {
-        next(record, &BTreeSet::new())
+        next(record, &BTreeSet::new(), &HashMap::new(), MAX_SESSIONS)
     }
 
     /// A plan of these phases.
@@ -3133,6 +3735,1152 @@ mod tests {
             turns(vec![turn("payments", Step::Run)])
         );
         assert!(!b.record.moving("orders"));
+    }
+
+    fn v1_hello() -> V1App {
+        use crate::daemon::migrate::v1meta::{Access, V1Endpoint, V1Service};
+        let endpoint = |name: &str, method: &str, path: &str, access| V1Endpoint {
+            name: name.into(),
+            methods: vec![method.into()],
+            path: path.into(),
+            access,
+            raw: false,
+        };
+        V1App {
+            id: None,
+            secrets: Default::default(),
+            services: vec![V1Service {
+                name: "hello".into(),
+                root: "hello".into(),
+                endpoints: vec![
+                    endpoint("hi", "GET", "/hi", Access::Public),
+                    endpoint("me", "POST", "/me", Access::Auth),
+                    endpoint("one", "GET", "/hi/:name", Access::Public),
+                ],
+                calls: vec![],
+            }],
+        }
+    }
+
+    #[test]
+    fn a_v1_app_is_baselined_before_the_lead_discovers() {
+        let mut b = Build {
+            record: Record::default(),
+            at: 0,
+        };
+        b.event(Event::MigrationStarted {
+            target: playbook::TARGET_V1.into(),
+            lang: Some(Lang::TypeScript),
+            playbook: 1,
+            agent: "claude-acp".into(),
+        });
+        b.event(Event::V1Read { app: v1_hello() });
+        assert_eq!(next_idle(&b.record), turns(vec![Work::V1Baseline]));
+        let busy: BTreeSet<String> = [PHASE_WORK.to_string()].into();
+        assert_eq!(
+            next(&b.record, &busy, &HashMap::new(), MAX_SESSIONS),
+            Next::Wait
+        );
+        b.event(Event::V1Baseline {
+            service: "hello".into(),
+            smoke: Vec::new(),
+            tests: None,
+            detail: "it did not start".into(),
+        });
+        assert_eq!(
+            next_idle(&b.record),
+            turns(vec![turn(LEAD, Step::Discover)])
+        );
+    }
+
+    /// `hello`'s v1 baseline: its one smoke request answered with `status`.
+    fn hello_baseline(status: u16, tests: Option<record::V1Tests>, detail: &str) -> Event {
+        Event::V1Baseline {
+            service: "hello".into(),
+            smoke: vec![record::Smoke {
+                method: "GET".into(),
+                path: "/hello".into(),
+                body: None,
+                status,
+            }],
+            tests,
+            detail: detail.into(),
+        }
+    }
+
+    #[test]
+    fn a_v1_app_that_did_not_start_is_asked_about_before_the_plan() {
+        let mut b = v1_read(&["hello"]);
+        let output = "the app exited on Encore v1 (exit status: 1) before it answered:\n\n\
+                      The docker daemon is not running. Start it first.\n";
+        b.rule(|_| Ok(baselined(vec![hello_baseline(0, None, output)])));
+        let question = b.record.open_questions().next().unwrap().info.clone();
+        assert_eq!(question.kind, QuestionKind::V1Start);
+        assert_eq!(question.session, LEAD);
+        assert_eq!(question.blocks, Blocks::Migration);
+        assert_eq!(question.title, "The app didn't start on Encore v1");
+        assert_eq!(
+            question.body,
+            format!(
+                "The docker daemon is not running. Start it first.\n\n```\n{}\n```",
+                output.trim()
+            )
+        );
+        assert_eq!(option_ids(&question), [record::V1_RETRY, "continue"]);
+        assert_eq!(question.options[0].label, "Run on Encore v1 again");
+        assert_eq!(question.options[1].label, "Continue without smoke requests");
+        assert_eq!(
+            question.options[1].detail,
+            "No tests passed on Encore v1 either: each service is checked only by \
+             starting on Encore v2"
+        );
+        // The lead waits for the answer.
+        assert_eq!(next_idle(&b.record), Next::Wait);
+
+        // Continued, the lead discovers and plans; the plan is only the plan.
+        b.rule(|r| r.answer(&question.id, answer_with("continue")));
+        assert_eq!(
+            next_idle(&b.record),
+            turns(vec![turn(LEAD, Step::Discover)])
+        );
+        b.event(Event::NoteWritten {
+            session: LEAD.into(),
+        });
+        b.rule(|r| r.propose_plan(LEAD, phases(&[&["hello"]])));
+        let plan = b.record.open_questions().next().unwrap().info.clone();
+        assert_eq!(plan.kind, QuestionKind::Plan);
+        assert_eq!(option_ids(&plan), [record::PLAN_APPROVE, "change"]);
+        assert!(plan.body.starts_with("Migrate in phases"), "{}", plan.body);
+        assert!(!plan.body.contains("```"), "{}", plan.body);
+    }
+
+    #[test]
+    fn continuing_without_smoke_requests_keeps_v1_s_passing_tests() {
+        let mut b = v1_read(&["hello"]);
+        let tests = record::V1Tests {
+            passed: true,
+            ran: 3,
+        };
+        b.rule(|_| {
+            Ok(baselined(vec![hello_baseline(
+                0,
+                Some(tests),
+                "Docker is not running",
+            )]))
+        });
+        let question = b.record.open_questions().next().unwrap().info.clone();
+        assert_eq!(
+            question.options[1].detail,
+            "Each service must start on Encore v2, and the tests that passed on Encore v1 \
+             must pass"
+        );
+    }
+
+    #[test]
+    fn a_v1_baseline_is_run_again_until_the_app_starts() {
+        let mut b = v1_read(&["hello"]);
+        b.rule(|_| {
+            Ok(baselined(vec![hello_baseline(
+                0,
+                None,
+                "secret Token is not set",
+            )]))
+        });
+        for again in [true, false] {
+            let question = b.record.open_questions().next().unwrap().info.clone();
+            assert_eq!(question.options[0].id, record::V1_RETRY);
+            b.rule(|r| {
+                r.answer(
+                    &question.id,
+                    Answer {
+                        option: Some(record::V1_RETRY.into()),
+                        text: "I set the secret".into(),
+                        by: "andre".into(),
+                        from: "dashboard".into(),
+                    },
+                )
+            });
+            assert!(!b.record.v1_baselined());
+            assert!(b.record.v1_baseline("hello").is_none());
+            assert_eq!(next_idle(&b.record), turns(vec![Work::V1Baseline]));
+            match again {
+                // Failing again, it is asked again.
+                true => b.rule(|_| Ok(baselined(vec![hello_baseline(0, None, "still not set")]))),
+                false => b.rule(|_| Ok(baselined(vec![hello_baseline(200, None, "")]))),
+            }
+        }
+        assert_eq!(b.record.open_questions().count(), 0);
+        assert_eq!(b.record.services["hello"].smoke.len(), 1);
+        assert_eq!(
+            next_idle(&b.record),
+            turns(vec![turn(LEAD, Step::Discover)])
+        );
+        // It is written with its dotted name.
+        let text = serde_json::to_string(&Line {
+            at: 1,
+            event: Event::V1BaselineCleared,
+        })
+        .unwrap();
+        assert!(text.contains(r#""type":"v1.baseline_cleared""#), "{text}");
+    }
+
+    /// A v1 app of these services, each with one public endpoint.
+    fn v1_services(names: &[&str]) -> V1App {
+        use crate::daemon::migrate::v1meta::{Access, V1Endpoint, V1Service};
+        V1App {
+            id: None,
+            secrets: Default::default(),
+            services: names
+                .iter()
+                .map(|name| V1Service {
+                    name: name.to_string(),
+                    root: name.to_string(),
+                    endpoints: vec![V1Endpoint {
+                        name: "list".into(),
+                        methods: vec!["GET".into()],
+                        path: format!("/{name}"),
+                        access: Access::Public,
+                        raw: false,
+                    }],
+                    calls: vec![],
+                })
+                .collect(),
+        }
+    }
+
+    /// A v1-upgrade migration of these services, read but not baselined.
+    fn v1_read(names: &[&str]) -> Build {
+        let mut b = Build {
+            record: Record::default(),
+            at: 0,
+        };
+        b.event(Event::MigrationStarted {
+            target: playbook::TARGET_V1.into(),
+            lang: Some(Lang::TypeScript),
+            playbook: playbook::VERSION,
+            agent: "claude-acp".into(),
+        });
+        b.event(Event::V1Read {
+            app: v1_services(names),
+        });
+        b
+    }
+
+    /// A v1-upgrade migration of these services, with their baselines.
+    fn v1_baselined(names: &[&str]) -> Build {
+        let mut b = v1_read(names);
+        for name in names {
+            b.event(Event::V1Baseline {
+                service: name.to_string(),
+                smoke: vec![record::Smoke {
+                    method: "GET".into(),
+                    path: format!("/{name}"),
+                    body: None,
+                    status: 200,
+                }],
+                tests: None,
+                detail: String::new(),
+            });
+        }
+        b
+    }
+
+    /// A v1-upgrade migration whose one-phase plan of these services is
+    /// approved.
+    fn v1_planned(names: &[&str]) -> Build {
+        let mut b = v1_baselined(names);
+        b.event(Event::NoteWritten {
+            session: LEAD.into(),
+        });
+        b.rule(|r| r.set_plan(phases(&[names]), "andre", "dashboard"));
+        b
+    }
+
+    fn checked(service: &str, why: CheckWhy, passed: bool) -> Event {
+        Event::CheckRecorded {
+            check: record::CheckInfo {
+                id: record::new_id("k"),
+                service: service.into(),
+                why,
+                starts: record::Started {
+                    ok: passed,
+                    ..Default::default()
+                },
+                smoke: record::SmokeResult::default(),
+                tests: None,
+                passed,
+                no_baseline: false,
+            },
+        }
+    }
+
+    fn change(session: &str) -> record::ChangeInfo {
+        record::ChangeInfo {
+            id: String::new(),
+            session: session.into(),
+            service: None,
+            resource: None,
+            summary: "Renamed encore.app to encore.app.json".into(),
+            files: Vec::new(),
+        }
+    }
+
+    /// The lead's setup, recorded and checked.
+    fn set_up(b: &mut Build) {
+        b.rule(|r| r.record_change(LEAD, change(LEAD)));
+        b.event(checked(LEAD, CheckWhy::Setup, true));
+        b.rule(|r| r.advance(LEAD));
+    }
+
+    #[test]
+    fn v1_lead_discovers_after_the_baseline() {
+        let mut b = v1_read(&["hello", "users"]);
+        assert_eq!(next_idle(&b.record), turns(vec![Work::V1Baseline]));
+        b.event(Event::V1Baseline {
+            service: "hello".into(),
+            smoke: Vec::new(),
+            tests: None,
+            detail: String::new(),
+        });
+        assert_eq!(next_idle(&b.record), turns(vec![Work::V1Baseline]));
+        b.event(Event::V1Baseline {
+            service: "users".into(),
+            smoke: Vec::new(),
+            tests: None,
+            detail: String::new(),
+        });
+        assert_eq!(
+            next_idle(&b.record),
+            turns(vec![turn(LEAD, Step::Discover)])
+        );
+    }
+
+    #[test]
+    fn v1_discover_is_given_once_then_the_lead_plans() {
+        let mut b = v1_baselined(&["hello"]);
+        assert_eq!(
+            next_idle(&b.record),
+            turns(vec![turn(LEAD, Step::Discover)])
+        );
+        // The discover turn ended without a plan: the next one asks for it.
+        b.event(Event::NoteWritten {
+            session: LEAD.into(),
+        });
+        assert_eq!(next_idle(&b.record), turns(vec![turn(LEAD, Step::Plan)]));
+        // Something arriving for the lead comes with the plan step too.
+        b.rule(|r| r.send("developer", LEAD, MessageKind::Tell, "hi".into()));
+        assert_eq!(next_idle(&b.record), turns(vec![turn(LEAD, Step::Plan)]));
+    }
+
+    #[test]
+    fn v1_discover_prompt_says_what_v1_read_and_its_baseline() {
+        let mut b = v1_read(&["hello", "users"]);
+        b.event(Event::V1Baseline {
+            service: "hello".into(),
+            smoke: vec![record::Smoke {
+                method: "GET".into(),
+                path: "/hello".into(),
+                body: None,
+                status: 200,
+            }],
+            tests: Some(record::V1Tests {
+                passed: true,
+                ran: 3,
+            }),
+            detail: String::new(),
+        });
+        b.event(Event::V1Baseline {
+            service: "users".into(),
+            smoke: vec![record::Smoke {
+                method: "GET".into(),
+                path: "/users".into(),
+                body: None,
+                status: 0,
+            }],
+            tests: None,
+            detail: "secret UsersKey is not set".into(),
+        });
+        let text = prompt(
+            &b.record,
+            &Journal::at(Path::new("/nonexistent")),
+            &Turn {
+                session: LEAD.into(),
+                step: Step::Discover,
+            },
+            &b.record.undelivered(LEAD),
+            true,
+            Path::new("/src/shop"),
+        );
+        assert!(text.contains("## Step: discover"), "{text}");
+        assert!(text.contains("Encore v1"), "{text}");
+        assert!(!text.contains("find its backend services"), "{text}");
+        assert!(text.contains("GET /hello → 200"), "{text}");
+        assert!(text.contains("tests passed (3 ran)"), "{text}");
+        assert!(text.contains("users"), "{text}");
+        assert!(
+            text.contains("no baseline: secret UsersKey is not set"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn v1_plan_is_one_phase() {
+        let b = v1_baselined(&["hello", "users"]);
+        let err = b
+            .record
+            .propose_plan(LEAD, phases(&[&["hello"], &["users"]]))
+            .unwrap_err();
+        assert!(err.contains("one phase"), "{err}");
+        assert!(
+            b.record
+                .propose_plan(LEAD, phases(&[&["hello", "users"]]))
+                .is_ok()
+        );
+    }
+
+    /// A v1-upgrade migration of `slack`, planned, whose code declares these
+    /// secrets.
+    fn v1_with_secrets(secrets: &[&str]) -> Build {
+        let mut b = v1_planned(&["slack"]);
+        b.record.v1.as_mut().unwrap().secrets = [(
+            "slack".to_string(),
+            secrets.iter().map(|s| s.to_string()).collect(),
+        )]
+        .into();
+        b
+    }
+
+    fn values(names: &[&str]) -> HashMap<String, String> {
+        names
+            .iter()
+            .map(|name| (name.to_string(), "x".to_string()))
+            .collect()
+    }
+
+    fn answer_with(option: &str) -> Answer {
+        Answer {
+            option: Some(option.into()),
+            text: String::new(),
+            by: "andre".into(),
+            from: "dashboard".into(),
+        }
+    }
+
+    /// The open question about the secrets, after looking with `values`.
+    fn ask_secrets(b: &mut Build, values: &HashMap<String, String>) -> Option<QuestionInfo> {
+        for event in secrets_checked(&b.record, values) {
+            b.event(event);
+        }
+        b.record
+            .open_questions()
+            .find(|q| q.info.kind == QuestionKind::Secrets)
+            .map(|q| q.info.clone())
+    }
+
+    #[test]
+    fn asks_about_missing_secrets_before_setup() {
+        let mut b = v1_with_secrets(&["A", "B"]);
+        assert_eq!(next_idle(&b.record), turns(vec![Work::Secrets]));
+        // Something arriving for the lead waits too.
+        b.rule(|r| r.send("developer", LEAD, MessageKind::Tell, "hi".into()));
+        assert_eq!(next_idle(&b.record), turns(vec![Work::Secrets]));
+        let question = ask_secrets(&mut b, &values(&["A"])).unwrap();
+        assert_eq!(question.kind, QuestionKind::Secrets);
+        assert_eq!(question.session, LEAD);
+        assert_eq!(question.blocks, Blocks::Migration);
+        assert_eq!(question.title, "A secret has no value");
+        let body = &question.body;
+        assert!(body.contains("- `B`") && !body.contains("`A`"));
+        assert!(body.contains("`secrets.user.toml` at the app root"));
+        assert!(body.contains("[shared]\nB = \"value\"\n"));
+        assert!(body.contains("link the app to Encore Cloud"));
+        assert_eq!(option_ids(&question), ["set", "continue"]);
+        assert_eq!(question.options[0].label, "I've set them");
+        assert!(question.options[0].suggested);
+        assert_eq!(question.options[1].label, "Continue without them");
+        // Asked once: the setup waits for the answer.
+        assert_eq!(next_idle(&b.record), Next::Wait);
+        assert!(secrets_checked(&b.record, &values(&["A"])).is_empty());
+        assert_eq!(b.record.open_questions().count(), 1);
+    }
+
+    #[test]
+    fn no_question_when_every_secret_has_a_value() {
+        let mut b = v1_with_secrets(&["A", "B"]);
+        assert_eq!(ask_secrets(&mut b, &values(&["A", "B", "C"])), None);
+        assert!(b.record.secrets_checked);
+        assert_eq!(next_idle(&b.record), turns(vec![turn(LEAD, Step::Setup)]));
+
+        // An app that declares none isn't looked at.
+        let b = v1_planned(&["hello"]);
+        assert!(secrets_checked(&b.record, &HashMap::new()).is_empty());
+        assert_eq!(next_idle(&b.record), turns(vec![turn(LEAD, Step::Setup)]));
+
+        // Nor an infra-sdk migration.
+        let mut b = Build::new();
+        b.rule(|r| r.service_found(LEAD, service("payments")));
+        b.rule(|r| r.set_plan(phases(&[&["payments"]]), "andre", "dashboard"));
+        b.record.v1 = v1_with_secrets(&["A"]).record.v1;
+        assert!(!b.record.secrets_to_check());
+        assert!(secrets_checked(&b.record, &HashMap::new()).is_empty());
+        assert_eq!(
+            next_idle(&b.record),
+            turns(vec![turn("payments", Step::Run)])
+        );
+    }
+
+    #[tokio::test]
+    async fn cloud_failure_counts_as_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("encore.app.json"), r#"{"id": "shop-a4b2"}"#).unwrap();
+        let offline = || Arc::new(SecretManager::offline());
+        // Linked, with no Encore Cloud to fetch from and no file.
+        let found = secret_values(dir.path(), offline()).await;
+        assert!(found.is_empty());
+        let mut b = v1_with_secrets(&["A", "B"]);
+        assert_eq!(missing_secrets(&b.record, &found), ["A", "B"]);
+        let question = ask_secrets(&mut b, &found).unwrap();
+        assert_eq!(question.title, "2 secrets have no value");
+        // Answered, the setup starts.
+        b.rule(|r| r.answer(&question.id, answer_with("continue")));
+        assert_eq!(next_idle(&b.record), turns(vec![turn(LEAD, Step::Setup)]));
+
+        // The file's shared values count; a service's don't, as v2 reads the
+        // secret as shared.
+        std::fs::write(
+            dir.path().join("secrets.user.toml"),
+            "[shared]\nA = \"x\"\n\n[slack]\nB = \"y\"\n",
+        )
+        .unwrap();
+        let found = secret_values(dir.path(), offline()).await;
+        assert_eq!(missing_secrets(&b.record, &found), ["B"]);
+    }
+
+    #[tokio::test]
+    async fn a_v1_checkout_s_cloud_values_count() {
+        let dir = tempfile::tempdir().unwrap();
+        // Before the setup, the id is in `encore.app`.
+        std::fs::write(dir.path().join("encore.app"), r#"{"id": "shop-a4b2"}"#).unwrap();
+        let manager = Arc::new(SecretManager::offline());
+        manager.store_values("shop-a4b2", [("A", "x".to_string())]);
+        let found = secret_values(dir.path(), manager).await;
+        let b = v1_with_secrets(&["A", "B"]);
+        assert_eq!(missing_secrets(&b.record, &found), ["B"]);
+    }
+
+    #[test]
+    fn set_rechecks_and_continue_goes_on() {
+        let mut b = v1_with_secrets(&["A", "B"]);
+        let first = ask_secrets(&mut b, &values(&[])).unwrap();
+        b.rule(|r| r.answer(&first.id, answer_with(record::SECRETS_SET)));
+        // Set: looked at again, and asked again about what still has none.
+        assert_eq!(next_idle(&b.record), turns(vec![Work::Secrets]));
+        let second = ask_secrets(&mut b, &values(&["A"])).unwrap();
+        assert_ne!(second.id, first.id);
+        assert!(second.body.contains("- `B`") && !second.body.contains("`A`"));
+        b.rule(|r| r.answer(&second.id, answer_with(record::SECRETS_SET)));
+        assert_eq!(next_idle(&b.record), turns(vec![Work::Secrets]));
+        assert_eq!(ask_secrets(&mut b, &values(&["A", "B"])), None);
+        assert_eq!(next_idle(&b.record), turns(vec![turn(LEAD, Step::Setup)]));
+
+        // Continue: the setup starts, and nothing is asked again.
+        let mut b = v1_with_secrets(&["A", "B"]);
+        let question = ask_secrets(&mut b, &values(&[])).unwrap();
+        b.rule(|r| r.answer(&question.id, answer_with(record::SECRETS_CONTINUE)));
+        assert_eq!(next_idle(&b.record), turns(vec![turn(LEAD, Step::Setup)]));
+        assert_eq!(ask_secrets(&mut b, &values(&[])), None);
+        assert_eq!(b.record.questions.len(), 1);
+    }
+
+    #[test]
+    fn v1_services_wait_for_setup() {
+        let mut b = v1_planned(&["hello", "users"]);
+        assert_eq!(next_idle(&b.record), turns(vec![turn(LEAD, Step::Setup)]));
+        let lead: BTreeSet<String> = [LEAD.to_string()].into();
+        assert_eq!(
+            next(&b.record, &lead, &HashMap::new(), MAX_SESSIONS),
+            Next::Wait
+        );
+        // A message to a service waits for the setup too.
+        b.rule(|r| r.send(LEAD, "hello", MessageKind::Tell, "wait".into()));
+        assert_eq!(
+            next(&b.record, &lead, &HashMap::new(), MAX_SESSIONS),
+            Next::Wait
+        );
+        // The lead can't finish setup without a passed setup check.
+        b.rule(|r| r.record_change(LEAD, change(LEAD)));
+        let err = b.record.advance(LEAD).unwrap_err();
+        assert!(err.contains("setup"), "{err}");
+        b.event(checked(LEAD, CheckWhy::Setup, false));
+        assert!(b.record.advance(LEAD).is_err());
+        assert!(!b.record.setup_done);
+    }
+
+    #[test]
+    fn v1_services_port_after_setup() {
+        let mut b = v1_planned(&["hello", "users"]);
+        set_up(&mut b);
+        assert!(b.record.setup_done);
+        assert_eq!(
+            next_idle(&b.record),
+            turns(vec![turn("hello", Step::Port), turn("users", Step::Port)])
+        );
+        // The lead changes nothing more until it integrates.
+        assert!(b.record.record_change(LEAD, change(LEAD)).is_err());
+        assert!(b.record.advance(LEAD).is_err());
+    }
+
+    fn ten_services() -> (Build, Vec<String>) {
+        let names: Vec<String> = (0..10).map(|i| format!("svc{i}")).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut b = v1_planned(&refs);
+        set_up(&mut b);
+        (b, names)
+    }
+
+    fn turn_sessions(next: Next) -> Vec<String> {
+        match next {
+            Next::Work(works) => works
+                .into_iter()
+                .filter_map(|w| match w {
+                    Work::Turn(t) => Some(t.session),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn at_most_max_sessions_services_run() {
+        let (b, names) = ten_services();
+        let none = BTreeSet::new();
+        assert_eq!(
+            turn_sessions(next(&b.record, &none, &HashMap::new(), 3)),
+            names[..3]
+        );
+        // Three busy: no slot is free.
+        let busy: BTreeSet<String> = names[..3].iter().cloned().collect();
+        assert_eq!(
+            turn_sessions(next(&b.record, &busy, &HashMap::new(), 3)),
+            Vec::<String>::new()
+        );
+        // One finishes: the slot goes to one that waited, not back to it.
+        let started: HashMap<String, u64> = names[..3]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (name.clone(), i as u64 + 1))
+            .collect();
+        let busy: BTreeSet<String> = names[1..3].iter().cloned().collect();
+        assert_eq!(
+            turn_sessions(next(&b.record, &busy, &started, 3)),
+            vec![names[3].clone()]
+        );
+        // With every one started once, the one that started longest ago.
+        let started: HashMap<String, u64> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (name.clone(), 10 - i as u64))
+            .collect();
+        assert_eq!(
+            turn_sessions(next(&b.record, &BTreeSet::new(), &started, 2)),
+            vec![names[9].clone(), names[8].clone()]
+        );
+    }
+
+    #[test]
+    fn the_lead_does_not_count_against_the_cap() {
+        let (mut b, names) = ten_services();
+        let busy: BTreeSet<String> = [LEAD.to_string(), PHASE_WORK.to_string()].into();
+        assert_eq!(
+            turn_sessions(next(&b.record, &busy, &HashMap::new(), 2)),
+            names[..2]
+        );
+        // The lead's own news still goes out with every slot taken.
+        b.rule(|r| r.send("developer", LEAD, MessageKind::Tell, "hi".into()));
+        let busy: BTreeSet<String> = names[..2].iter().cloned().collect();
+        assert_eq!(
+            turn_sessions(next(&b.record, &busy, &HashMap::new(), 2)),
+            vec![LEAD.to_string()]
+        );
+    }
+
+    #[test]
+    fn v1_running_advances_to_done_only_after_parses() {
+        let mut b = v1_planned(&["hello"]);
+        set_up(&mut b);
+        b.rule(|r| r.advance("hello"));
+        assert_eq!(b.record.services["hello"].stage, Stage::Running);
+        assert_eq!(next_idle(&b.record), turns(vec![turn("hello", Step::Port)]));
+        assert!(b.record.advance("hello").is_err());
+        // Parsing as it is, with nothing ported, is not done.
+        b.event(checked("hello", CheckWhy::Parses, true));
+        let err = b.record.advance("hello").unwrap_err();
+        assert!(err.contains("no recorded change"), "{err}");
+        b.rule(|r| r.record_change("hello", change("hello")));
+        // A check before the latest change says nothing about it.
+        let err = b.record.advance("hello").unwrap_err();
+        assert!(err.contains("parses"), "{err}");
+        b.event(checked("hello", CheckWhy::Parses, false));
+        assert!(b.record.advance("hello").is_err());
+        b.event(checked("hello", CheckWhy::Parses, true));
+        b.rule(|r| r.advance("hello"));
+        assert_eq!(b.record.services["hello"].stage, Stage::Done);
+    }
+
+    #[test]
+    fn v1_lead_cannot_ask_a_service_during_setup() {
+        let mut b = v1_planned(&["hello"]);
+        let err = b
+            .record
+            .send(LEAD, "hello", MessageKind::Ask, "which port?".into())
+            .unwrap_err();
+        assert!(err.contains("ask_developer"), "{err}");
+        assert!(!b.record.waiting(LEAD));
+        // A tell waits for the service's first turn.
+        assert!(
+            b.record
+                .send(LEAD, "hello", MessageKind::Tell, "tags changed".into())
+                .is_ok()
+        );
+        set_up(&mut b);
+        assert!(
+            b.record
+                .send(LEAD, "hello", MessageKind::Ask, "which port?".into())
+                .is_ok()
+        );
+    }
+
+    fn setup_prompt(record: &Record) -> String {
+        prompt(
+            record,
+            &Journal::at(Path::new("/nonexistent")),
+            &Turn {
+                session: LEAD.into(),
+                step: Step::Setup,
+            },
+            &record.undelivered(LEAD),
+            false,
+            Path::new("/src/shop"),
+        )
+    }
+
+    #[test]
+    fn v1_failed_setup_checks_send_the_lead_to_the_developer() {
+        let mut b = v1_planned(&["hello"]);
+        b.rule(|r| r.record_change(LEAD, change(LEAD)));
+        for _ in 0..record::MAX_SETUP_FAILURES {
+            assert!(b.record.may_check_setup().is_ok());
+            b.event(checked(LEAD, CheckWhy::Setup, false));
+        }
+        let err = b.record.may_check_setup().unwrap_err();
+        assert!(err.contains("ask_developer"), "{err}");
+        // Asking the developer lets the lead check again, with the answer in
+        // each setup prompt.
+        let question = QuestionInfo {
+            irreversible: false,
+            replaces: None,
+            id: String::new(),
+            kind: QuestionKind::Agent,
+            session: String::new(),
+            service: None,
+            resource: None,
+            title: "The gateway doesn't parse".into(),
+            body: String::new(),
+            options: Vec::new(),
+            blocks: Blocks::Migration,
+        };
+        b.rule(|r| r.ask_developer(LEAD, question));
+        assert!(b.record.may_check_setup().is_ok());
+        let q = b.record.open_questions().next().unwrap().info.id.clone();
+        b.rule(|r| {
+            r.answer(
+                &q,
+                Answer {
+                    option: None,
+                    text: "drop the CORS headers".into(),
+                    by: "andre".into(),
+                    from: "dashboard".into(),
+                },
+            )
+        });
+        let text = setup_prompt(&b.record);
+        assert!(text.contains("## What the developer answered"), "{text}");
+        assert!(
+            text.contains("The gateway doesn't parse: drop the CORS headers"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn v1_failed_parses_checks_send_the_service_to_the_developer() {
+        let mut b = v1_planned(&["hello", "users"]);
+        set_up(&mut b);
+        b.rule(|r| r.advance("hello"));
+        for _ in 0..record::MAX_PARSES_FAILURES {
+            assert!(b.record.may_check_parses("hello").is_ok());
+            b.event(checked("hello", CheckWhy::Parses, false));
+        }
+        let err = b.record.may_check_parses("hello").unwrap_err();
+        assert!(err.contains("ask_developer"), "{err}");
+        // Another service's failures are its own.
+        assert!(b.record.may_check_parses("users").is_ok());
+        // Asking the developer, or being asked about a stall, lets it check
+        // again.
+        b.event(Event::QuestionAsked {
+            question: stalled("hello", Step::Port, "the check fails"),
+        });
+        assert!(b.record.may_check_parses("hello").is_ok());
+    }
+
+    /// A failed v1 check of `service`, with what failed.
+    fn failed(service: &str, why: CheckWhy, failure: &str) -> Event {
+        let Event::CheckRecorded { mut check } = checked(service, why, false) else {
+            unreachable!()
+        };
+        check.smoke.failures = vec![failure.into()];
+        Event::CheckRecorded { check }
+    }
+
+    fn retry() -> Answer {
+        Answer {
+            option: Some("retry".into()),
+            text: "the import moved to the sdk".into(),
+            by: "andre".into(),
+            from: "dashboard".into(),
+        }
+    }
+
+    #[test]
+    fn v1_service_at_the_parses_limit_is_the_developer_s_question() {
+        let mut b = v1_planned(&["hello", "users"]);
+        set_up(&mut b);
+        b.rule(|r| r.advance("hello"));
+        // Below the limit: nothing to ask.
+        for n in 1..record::MAX_PARSES_FAILURES {
+            b.event(failed("hello", CheckWhy::Parses, &format!("error {n}")));
+            assert_eq!(at_limit(&b.record, "hello", Step::Port), None);
+        }
+        b.event(failed("hello", CheckWhy::Parses, "hello.ts:3:1: no `api`"));
+        // A change it records doesn't lift the limit.
+        b.rule(|r| r.record_change("hello", change("hello")));
+        let question = at_limit(&b.record, "hello", Step::Port).unwrap();
+        assert_eq!(question.kind, QuestionKind::Stalled);
+        assert_eq!(question.session, "hello");
+        assert_eq!(question.service.as_deref(), Some("hello"));
+        assert_eq!(question.blocks, Blocks::Service);
+        assert_eq!(
+            question.title,
+            "The hello session's parses check failed 5 times"
+        );
+        assert!(
+            question.body.contains("- hello.ts:3:1: no `api`"),
+            "{}",
+            question.body
+        );
+        assert!(!question.body.contains("error 4"), "{}", question.body);
+        let options: Vec<&str> = question.options.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(options, ["retry", STALL_PAUSE]);
+        // Another service's failures are its own.
+        assert_eq!(at_limit(&b.record, "users", Step::Port), None);
+
+        // Asked: no turn for it until the developer answers, and no second
+        // question.
+        let id = question.id.clone();
+        b.event(Event::QuestionAsked { question });
+        assert_eq!(next_idle(&b.record), turns(vec![turn("users", Step::Port)]));
+        assert_eq!(at_limit(&b.record, "hello", Step::Port), None);
+        b.rule(|r| r.answer(&id, retry()));
+        assert!(b.record.may_check_parses("hello").is_ok());
+        assert_eq!(at_limit(&b.record, "hello", Step::Port), None);
+        assert_eq!(
+            next_idle(&b.record),
+            turns(vec![turn("hello", Step::Port), turn("users", Step::Port)])
+        );
+    }
+
+    #[test]
+    fn v1_lead_at_the_setup_limit_is_the_developer_s_question() {
+        let mut b = v1_planned(&["hello"]);
+        b.rule(|r| r.record_change(LEAD, change(LEAD)));
+        for n in 1..record::MAX_SETUP_FAILURES {
+            b.event(failed(LEAD, CheckWhy::Setup, &format!("error {n}")));
+            assert_eq!(at_limit(&b.record, LEAD, Step::Setup), None);
+        }
+        b.event(failed(LEAD, CheckWhy::Setup, "gateway/gateway.ts: no cors"));
+        b.rule(|r| r.record_change(LEAD, change(LEAD)));
+        let question = at_limit(&b.record, LEAD, Step::Setup).unwrap();
+        assert_eq!(question.kind, QuestionKind::Stalled);
+        assert_eq!(question.session, LEAD);
+        assert_eq!(question.service, None);
+        assert_eq!(question.blocks, Blocks::Migration);
+        assert_eq!(
+            question.title,
+            "The lead session's setup check failed 3 times"
+        );
+        assert!(
+            question.body.contains("- gateway/gateway.ts: no cors"),
+            "{}",
+            question.body
+        );
+
+        let id = question.id.clone();
+        b.event(Event::QuestionAsked { question });
+        assert_eq!(next_idle(&b.record), Next::Wait);
+        assert_eq!(at_limit(&b.record, LEAD, Step::Setup), None);
+        b.rule(|r| r.answer(&id, retry()));
+        assert!(b.record.may_check_setup().is_ok());
+        assert_eq!(next_idle(&b.record), turns(vec![turn(LEAD, Step::Setup)]));
+    }
+
+    #[test]
+    fn a_session_at_its_limit_that_asked_is_not_asked_about() {
+        let ask = |session: &str| QuestionInfo {
+            irreversible: false,
+            replaces: None,
+            id: String::new(),
+            kind: QuestionKind::Agent,
+            session: String::new(),
+            service: (session != LEAD).then(|| session.to_string()),
+            resource: None,
+            title: "It doesn't parse".into(),
+            body: String::new(),
+            options: Vec::new(),
+            blocks: Blocks::Service,
+        };
+        // Asked after the failures: the count starts over.
+        let mut b = v1_planned(&["hello"]);
+        b.rule(|r| r.record_change(LEAD, change(LEAD)));
+        for _ in 0..record::MAX_SETUP_FAILURES {
+            b.event(failed(LEAD, CheckWhy::Setup, "no cors"));
+        }
+        b.rule(|r| r.ask_developer(LEAD, ask(LEAD)));
+        assert_eq!(at_limit(&b.record, LEAD, Step::Setup), None);
+
+        // A question of its own still open from before the failures.
+        let mut b = v1_planned(&["hello"]);
+        set_up(&mut b);
+        b.rule(|r| r.advance("hello"));
+        b.rule(|r| r.ask_developer("hello", ask("hello")));
+        for _ in 0..record::MAX_PARSES_FAILURES {
+            b.event(failed("hello", CheckWhy::Parses, "no `api`"));
+        }
+        assert!(b.record.may_check_parses("hello").is_err());
+        assert_eq!(at_limit(&b.record, "hello", Step::Port), None);
+    }
+
+    #[test]
+    fn a_failed_check_limit_is_a_v1_upgrade_s_only() {
+        let mut b = Build::new();
+        b.rule(|r| r.service_found(LEAD, service("hello")));
+        b.rule(|r| r.set_plan(phases(&[&["hello"]]), "andre", "dashboard"));
+        for _ in 0..record::MAX_PARSES_FAILURES {
+            b.event(failed("hello", CheckWhy::Parses, "no `api`"));
+            b.event(failed(LEAD, CheckWhy::Setup, "no cors"));
+        }
+        assert_eq!(at_limit(&b.record, "hello", Step::Run), None);
+        assert_eq!(at_limit(&b.record, LEAD, Step::Integrate), None);
+    }
+
+    /// The checkout changed by the lead: a merge, or a fix of its.
+    fn lead_change() -> Event {
+        Event::ChangeRecorded {
+            change: record::ChangeInfo {
+                id: record::new_id("c"),
+                ..change(LEAD)
+            },
+        }
+    }
+
+    /// `b`'s one phase, its services done and merged, with a round of phase
+    /// checks in which `analytics` failed.
+    fn integrating(mut b: Build) -> (Build, String) {
+        let phase = b.record.plan.as_ref().unwrap().phases[0].clone();
+        for name in &phase.services {
+            b.event(Event::StageChanged {
+                service: name.clone(),
+                stage: Stage::Done,
+            });
+            b.event(lead_change());
+            b.event(Event::ServiceMerged {
+                service: name.clone(),
+                conflicts: Vec::new(),
+            });
+        }
+        failed_round(&mut b, &phase.id);
+        assert_eq!(
+            b.record.phase_status(&phase),
+            PhaseStatus::Integrating,
+            "{:?}",
+            b.record.round(&phase.id)
+        );
+        (b, phase.id)
+    }
+
+    /// A round of `phase`'s checks in which `analytics` failed.
+    fn failed_round(b: &mut Build, phase: &str) {
+        b.event(checked("users", CheckWhy::Phase(phase.into()), true));
+        b.event(failed(
+            "analytics",
+            CheckWhy::Phase(phase.into()),
+            "secret ApiKey has no value",
+        ));
+    }
+
+    fn v1_integrating() -> (Build, String) {
+        let mut b = v1_planned(&["analytics", "users"]);
+        set_up(&mut b);
+        integrating(b)
+    }
+
+    fn infra_sdk_integrating() -> (Build, String) {
+        let mut b = Build::new();
+        for name in ["analytics", "users"] {
+            b.rule(|r| r.service_found(LEAD, service(name)));
+        }
+        b.rule(|r| r.set_plan(phases(&[&["analytics", "users"]]), "andre", "dashboard"));
+        integrating(b)
+    }
+
+    fn option_ids(question: &QuestionInfo) -> Vec<&str> {
+        question.options.iter().map(|o| o.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_phase_is_done_only_when_every_service_passes_its_final_check() {
+        for (mut b, phase) in [v1_integrating(), infra_sdk_integrating()] {
+            // Each failed round goes back to the lead, with no limit.
+            for _ in 0..5 {
+                assert_eq!(
+                    next_idle(&b.record),
+                    turns(vec![turn(LEAD, Step::Integrate)])
+                );
+                assert_eq!(at_limit(&b.record, LEAD, Step::Integrate), None);
+                b.event(lead_change());
+                assert_eq!(
+                    next_idle(&b.record),
+                    turns(vec![Work::Verify(phase.clone())])
+                );
+                failed_round(&mut b, &phase);
+            }
+            // A stall of the lead is to try again or pause, nothing else.
+            let question = stalled(LEAD, Step::Integrate, "");
+            assert_eq!(option_ids(&question), ["retry", STALL_PAUSE]);
+            let id = question.id.clone();
+            b.event(Event::QuestionAsked { question });
+            b.rule(|r| r.answer(&id, answer_with(STALL_PAUSE)));
+            b.event(Event::Paused { by: "andre".into() });
+            assert_eq!(next_idle(&b.record), Next::Wait);
+
+            // Resumed, the lead's fix is checked again, and the phase is
+            // finished only once every service passes.
+            b.event(Event::Resumed { by: "andre".into() });
+            assert_eq!(
+                next_idle(&b.record),
+                turns(vec![turn(LEAD, Step::Integrate)])
+            );
+            // Its integrate turn is given the answer.
+            let items = b.record.undelivered(LEAD).keys();
+            b.event(Event::Delivered {
+                session: LEAD.into(),
+                items,
+            });
+            b.event(lead_change());
+            assert_eq!(
+                next_idle(&b.record),
+                turns(vec![Work::Verify(phase.clone())])
+            );
+            failed_round(&mut b, &phase);
+            assert_eq!(
+                next_idle(&b.record),
+                turns(vec![turn(LEAD, Step::Integrate)])
+            );
+            b.event(lead_change());
+            b.event(checked("users", CheckWhy::Phase(phase.clone()), true));
+            assert_eq!(
+                next_idle(&b.record),
+                turns(vec![Work::Verify(phase.clone())])
+            );
+            b.event(checked("analytics", CheckWhy::Phase(phase.clone()), true));
+            assert_eq!(
+                next_idle(&b.record),
+                turns(vec![Work::Finish(phase.clone())])
+            );
+            assert!(!b.record.finished());
+            b.event(Event::PhaseDone {
+                phase: phase.clone(),
+            });
+            assert!(b.record.finished());
+        }
+    }
+
+    #[test]
+    fn v1_one_service_without_a_baseline_is_not_the_app_not_starting() {
+        let mut b = v1_read(&["hello", "users"]);
+        b.event(Event::V1Baseline {
+            service: "hello".into(),
+            smoke: Vec::new(),
+            tests: None,
+            detail: "it did not start".into(),
+        });
+        assert!(!playbook::v1_found(&b.record).contains("didn't start"));
+        b.event(Event::V1Baseline {
+            service: "users".into(),
+            smoke: Vec::new(),
+            tests: None,
+            detail: "it did not start".into(),
+        });
+        let text = playbook::v1_found(&b.record);
+        assert!(
+            text.contains(
+                "The app didn't start on Encore v1, so no service has a baseline: it did not start"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("no baseline: it did not start"), "{text}");
+    }
+
+    #[test]
+    fn v1_brief_quotes_the_last_line_of_what_v1_said() {
+        let mut b = v1_read(&["hello"]);
+        b.event(Event::V1Baseline {
+            service: "hello".into(),
+            smoke: Vec::new(),
+            tests: None,
+            detail: "the app exited on Encore v1 (exit status: 1) before it answered:\n\n\
+                     The docker daemon is not running. Start it first."
+                .into(),
+        });
+        let text = playbook::v1_found(&b.record);
+        assert!(
+            text.contains(
+                "so no service has a baseline: The docker daemon is not running. Start it first."
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn infra_sdk_steps_are_unchanged() {
+        let mut b = Build::new();
+        b.rule(|r| r.service_found(LEAD, service("orders")));
+        b.rule(|r| r.set_plan(phases(&[&["orders"]]), "andre", "dashboard"));
+        assert_eq!(next_idle(&b.record), turns(vec![turn("orders", Step::Run)]));
+        b.rule(|r| r.advance("orders"));
+        b.event(checked("orders", CheckWhy::Baseline, true));
+        b.rule(|r| r.advance("orders"));
+        assert_eq!(
+            next_idle(&b.record),
+            turns(vec![turn("orders", Step::Swap)])
+        );
+        b.rule(|r| r.advance("orders"));
+        assert_eq!(
+            next_idle(&b.record),
+            turns(vec![turn("orders", Step::Verify)])
+        );
+        // Parses and setup checks are the v1 target's.
+        assert!(b.record.advance(LEAD).is_err());
+        assert!(!b.record.setup_done);
     }
 
     #[test]
@@ -3204,7 +4952,10 @@ mod tests {
         // A message to a service whose phase has not started waits for it.
         b.rule(|r| r.send(LEAD, "orders", MessageKind::Tell, "payments changed".into()));
         let busy: BTreeSet<String> = ["payments".to_string()].into();
-        assert_eq!(next(&b.record, &busy), Next::Wait);
+        assert_eq!(
+            next(&b.record, &busy, &HashMap::new(), MAX_SESSIONS),
+            Next::Wait
+        );
     }
 
     #[test]
@@ -3237,7 +4988,7 @@ mod tests {
         // One already has one: the other is started beside it.
         let busy: BTreeSet<String> = ["orders".to_string()].into();
         assert_eq!(
-            next(&b.record, &busy),
+            next(&b.record, &busy, &HashMap::new(), MAX_SESSIONS),
             turns(vec![turn("users", Step::Run)])
         );
         b.rule(|r| r.advance("orders"));
@@ -3276,6 +5027,7 @@ mod tests {
                 smoke: record::SmokeResult::default(),
                 tests: None,
                 passed,
+                no_baseline: false,
             },
         }
     }
@@ -3317,7 +5069,10 @@ mod tests {
         );
         // Not while the lead has a turn, and one at a time.
         let lead: BTreeSet<String> = [LEAD.to_string()].into();
-        assert_eq!(next(&b.record, &lead), Next::Wait);
+        assert_eq!(
+            next(&b.record, &lead, &HashMap::new(), MAX_SESSIONS),
+            Next::Wait
+        );
 
         // A merge with a conflict is the lead's to integrate.
         let merge = |files: &[&str]| Event::ChangeRecorded {
@@ -3477,6 +5232,19 @@ mod tests {
     /// [`fake_runner`], with agents that open sessions signed out, and say so
     /// only when prompted, if `signed_out`.
     async fn fake_runner_with(app: &Path, act: Act, signed_out: bool) -> Arc<Runner> {
+        let v1 = V1::Fake {
+            read: Ok(V1App {
+                id: None,
+                secrets: Default::default(),
+                services: Vec::new(),
+            }),
+            answer: Ok(200),
+        };
+        fake_runner_v1(app, act, signed_out, v1).await
+    }
+
+    /// [`fake_runner_with`], reaching Encore v1 as `v1` says.
+    async fn fake_runner_v1(app: &Path, act: Act, signed_out: bool, v1: V1) -> Arc<Runner> {
         let holder: Arc<std::sync::OnceLock<Weak<Runner>>> = Arc::default();
         let found = holder.clone();
         let connect = Connect::Fake(Arc::new(move |session: &str| {
@@ -3589,6 +5357,7 @@ mod tests {
             registry: OnceCell::new_with(Some(Registry::bundled())),
             connect,
             worktrees: worktrees_for(app),
+            v1,
         });
         let runner = Runner::new(app.to_path_buf(), deps).unwrap();
         let _ = holder.set(Arc::downgrade(&runner));
@@ -3675,6 +5444,821 @@ mod tests {
             "nothing is written"
         );
         assert!(runner.record().started_at.is_none());
+    }
+
+    /// A directory with an executable `bun` in it, for a `PATH`.
+    fn bun_dir() -> tempfile::TempDir {
+        let bin = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) { "bun.exe" } else { "bun" };
+        let path = bin.path().join(name);
+        std::fs::write(&path, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        bin
+    }
+
+    /// Starts a migration in `app` with `bin` as the `PATH`.
+    async fn start_in(app: &Path, bin: &Path) -> (Arc<Runner>, Result<(), String>) {
+        let act: Act = Arc::new(|_, _, _| Box::pin(async {}));
+        let runner = fake_runner_with(app, act, true).await;
+        let environ = vec![format!("PATH={}", bin.display())];
+        let started = runner
+            .start(Some("claude-acp".to_string()), Some(environ), "andre")
+            .await;
+        (runner, started)
+    }
+
+    #[tokio::test]
+    async fn a_typescript_v1_app_starts_the_upgrade() {
+        let app = v1_git_app();
+        std::fs::write(
+            app.path().join("package.json"),
+            r#"{"name":"shop","dependencies":{"encore.dev":"^1.58.0"}}"#,
+        )
+        .unwrap();
+        let bin = bun_dir();
+        let (runner, started) = start_in(app.path(), bin.path()).await;
+        started.unwrap();
+        let record = runner.record();
+        assert_eq!(record.target, "v1-upgrade");
+        assert_eq!(record.lang, Some(Lang::TypeScript));
+    }
+
+    #[tokio::test]
+    async fn a_v1_app_not_started_yet_is_shown_as_its_upgrade() {
+        let app = git_app();
+        std::fs::write(
+            app.path().join("go.mod"),
+            "module app\n\nrequire encore.dev v1.46.0\n",
+        )
+        .unwrap();
+        let act: Act = Arc::new(|_, _, _| Box::pin(async {}));
+        let runner = fake_runner(app.path(), act).await;
+        let view = runner.view();
+        assert!(!view.started);
+        assert_eq!(view.record.target, "v1-upgrade");
+        assert_eq!(view.record.lang, Some(Lang::Go));
+        assert_eq!(runner.record().target, "", "nothing is recorded");
+    }
+
+    #[tokio::test]
+    async fn an_app_not_started_yet_is_shown_as_it_is() {
+        let app = git_app();
+        let act: Act = Arc::new(|_, _, _| Box::pin(async {}));
+        let runner = fake_runner(app.path(), act).await;
+        assert_eq!(runner.view().record.target, "");
+    }
+
+    #[tokio::test]
+    async fn a_v1_app_without_encore_app_is_refused() {
+        let app = git_app();
+        std::fs::write(
+            app.path().join("package.json"),
+            r#"{"name":"shop","dependencies":{"encore.dev":"^1.58.0"}}"#,
+        )
+        .unwrap();
+        let bin = bun_dir();
+        let (runner, started) = start_in(app.path(), bin.path()).await;
+        let refused = started.unwrap_err();
+        assert!(refused.contains("no `encore.app`"), "{refused}");
+        assert!(runner.record().started_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_go_v1_app_starts_the_upgrade() {
+        let app = v1_git_app();
+        std::fs::write(
+            app.path().join("go.mod"),
+            "module app\n\nrequire encore.dev v1.46.0\n",
+        )
+        .unwrap();
+        // No Bun on the PATH: a Go app doesn't need it.
+        let bin = tempfile::tempdir().unwrap();
+        let (runner, started) = start_in(app.path(), bin.path()).await;
+        started.unwrap();
+        let record = runner.record();
+        assert_eq!(record.target, "v1-upgrade");
+        assert_eq!(record.lang, Some(Lang::Go));
+    }
+
+    #[tokio::test]
+    async fn an_app_on_both_languages_is_refused() {
+        let app = git_app();
+        std::fs::write(
+            app.path().join("package.json"),
+            r#"{"name":"shop","dependencies":{"encore.dev":"^1.58.0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            app.path().join("go.mod"),
+            "module app\n\nrequire encore.dev v1.46.0\n",
+        )
+        .unwrap();
+        let bin = bun_dir();
+        let (runner, started) = start_in(app.path(), bin.path()).await;
+        let refused = started.unwrap_err();
+        assert!(refused.contains("both"), "{refused}");
+        assert!(runner.record().started_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_typescript_v1_app_needs_bun() {
+        let app = v1_git_app();
+        std::fs::write(
+            app.path().join("package.json"),
+            r#"{"name":"shop","dependencies":{"encore.dev":"^1.58.0"}}"#,
+        )
+        .unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let (runner, started) = start_in(app.path(), bin.path()).await;
+        let refused = started.unwrap_err();
+        assert!(refused.contains("Bun"), "{refused}");
+        assert!(refused.contains("https://bun.sh"), "{refused}");
+        assert!(runner.record().started_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_v1_app_outside_git_is_refused_for_git() {
+        let app = tempfile::tempdir().unwrap();
+        std::fs::write(app.path().join("encore.app"), "{}").unwrap();
+        std::fs::write(
+            app.path().join("go.mod"),
+            "module app\n\nrequire encore.dev v1.46.0\n",
+        )
+        .unwrap();
+        let act: Act = Arc::new(|_, _, _| Box::pin(async {}));
+        let runner = fake_runner(app.path(), act).await;
+        let refused = runner
+            .start(Some("claude-acp".to_string()), Some(Vec::new()), "andre")
+            .await
+            .unwrap_err();
+        assert!(refused.contains("git init"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn an_app_on_encore_v2_packages_starts() {
+        let app = git_app();
+        std::fs::write(
+            app.path().join("package.json"),
+            r#"{"name":"shop","dependencies":{"@encore.dev/sdk":"^2.0.0"}}"#,
+        )
+        .unwrap();
+        let act: Act = Arc::new(|_, _, _| Box::pin(async {}));
+        let runner = fake_runner_with(app.path(), act, true).await;
+        let bin = tempfile::tempdir().unwrap();
+        let environ = vec![format!("PATH={}", bin.path().display())];
+        runner
+            .start(Some("claude-acp".to_string()), Some(environ), "andre")
+            .await
+            .unwrap();
+        assert!(runner.record().started_at.is_some());
+        assert_eq!(runner.record().target, "infra-sdk");
+    }
+
+    /// A TypeScript v1 app in git, with Bun on the `PATH` it starts in.
+    /// `git_app` with v1's `encore.app` in place of its `encore.app.json`.
+    fn v1_git_app() -> tempfile::TempDir {
+        let app = git_app();
+        std::fs::rename(
+            app.path().join("encore.app.json"),
+            app.path().join("encore.app"),
+        )
+        .unwrap();
+        app
+    }
+
+    fn v1_app() -> (tempfile::TempDir, Vec<String>, tempfile::TempDir) {
+        let app = v1_git_app();
+        std::fs::write(
+            app.path().join("package.json"),
+            r#"{"name":"shop","dependencies":{"encore.dev":"^1.58.0"}}"#,
+        )
+        .unwrap();
+        let bin = bun_dir();
+        let environ = vec![format!("PATH={}", bin.path().display())];
+        (app, environ, bin)
+    }
+
+    #[tokio::test]
+    async fn a_v1_app_encore_v1_cannot_read_is_not_started() {
+        let (app, environ, _bin) = v1_app();
+        let act: Act = Arc::new(|_, _, _| Box::pin(async {}));
+        let v1 = V1::Fake {
+            read: Err("encore v1 could not read the app: hello/hello.ts:3:1: \
+                       unexpected token"
+                .into()),
+            answer: Ok(200),
+        };
+        let runner = fake_runner_v1(app.path(), act, false, v1).await;
+        let refused = runner
+            .start(Some("claude-acp".to_string()), Some(environ), "andre")
+            .await
+            .unwrap_err();
+        assert!(refused.contains("hello/hello.ts:3:1"), "{refused}");
+        assert!(refused.contains("can't be upgraded"), "{refused}");
+        assert!(runner.record().started_at.is_none());
+        assert!(!runner.journal().exists(), "nothing is written");
+    }
+
+    #[tokio::test]
+    async fn a_v1_app_is_read_and_baselined_and_then_the_lead_discovers() {
+        let (app, environ, _bin) = v1_app();
+        let prompts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = prompts.clone();
+        let act: Act = Arc::new(move |runner, _, text| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                seen.lock().unwrap().push(text);
+                runner.pause("andre").unwrap();
+            })
+        });
+        let v1 = V1::Fake {
+            read: Ok(v1_hello()),
+            answer: Ok(401),
+        };
+        let runner = fake_runner_v1(app.path(), act, false, v1).await;
+        runner
+            .start(Some("claude-acp".to_string()), Some(environ), "andre")
+            .await
+            .unwrap();
+        let view = until(&runner, "the lead discovers", |_| {
+            !prompts.lock().unwrap().is_empty()
+        })
+        .await;
+        let record = view.record;
+        assert_eq!(record.v1, Some(v1_hello()));
+        let hello = &record.services["hello"];
+        assert_eq!(hello.info.language, "typescript");
+        let expected: Vec<(&str, &str, u16)> = hello
+            .smoke
+            .iter()
+            .map(|s| (s.method.as_str(), s.path.as_str(), s.status))
+            .collect();
+        assert_eq!(expected, [("GET", "/hi", 401)]);
+        assert!(record.v1_baseline("hello").is_some());
+        assert!(prompts.lock().unwrap()[0].contains("## Step: discover"));
+    }
+
+    #[tokio::test]
+    async fn a_v1_app_that_does_not_start_is_the_developer_s_question() {
+        let (app, environ, _bin) = v1_app();
+        let prompts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = prompts.clone();
+        let act: Act = Arc::new(move |runner, _, text| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                seen.lock().unwrap().push(text);
+                runner.pause("andre").unwrap();
+            })
+        });
+        let v1 = V1::Fake {
+            read: Ok(v1_hello()),
+            answer: Err(
+                "the app exited on Encore v1 (exit status: 1) before it answered:\n\
+                 hello/hello.ts:3:1: error: secret Token is not set"
+                    .into(),
+            ),
+        };
+        let runner = fake_runner_v1(app.path(), act, false, v1).await;
+        runner
+            .start(Some("claude-acp".to_string()), Some(environ), "andre")
+            .await
+            .unwrap();
+        let view = until(&runner, "the developer is asked", |v| {
+            v.state == State::Waiting && v.record.blocked()
+        })
+        .await;
+        let question = view.record.open_questions().next().unwrap().info.clone();
+        assert_eq!(question.title, "The app didn't start on Encore v1");
+        assert_eq!(option_ids(&question), [record::V1_RETRY, "continue"]);
+        assert!(
+            prompts.lock().unwrap().is_empty(),
+            "no turn before the answer"
+        );
+
+        runner
+            .answer(
+                &question.id,
+                Answer {
+                    option: Some("continue".into()),
+                    text: String::new(),
+                    by: "andre".into(),
+                    from: "terminal".into(),
+                },
+            )
+            .unwrap();
+        until(&runner, "the lead discovers with the answer", |_| {
+            !prompts.lock().unwrap().is_empty()
+        })
+        .await;
+        let prompt = prompts.lock().unwrap()[0].clone();
+        assert!(prompt.contains("## Step: discover"), "{prompt}");
+        assert!(
+            prompt.contains("Continue without smoke requests"),
+            "{prompt}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_v1_lead_that_ends_discover_without_a_plan_is_asked_to_plan() {
+        let (app, environ, _bin) = v1_app();
+        let prompts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = prompts.clone();
+        let act: Act = Arc::new(move |runner, _, text| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                let mut seen = seen.lock().unwrap();
+                seen.push(text);
+                match seen.len() {
+                    // Discovering, the lead writes its notes.
+                    1 => runner.write_notes(LEAD, "auth: none").unwrap(),
+                    2 => runner.pause("andre").unwrap(),
+                    _ => {}
+                }
+            })
+        });
+        let v1 = V1::Fake {
+            read: Ok(v1_hello()),
+            answer: Ok(200),
+        };
+        let runner = fake_runner_v1(app.path(), act, false, v1).await;
+        runner
+            .start(Some("claude-acp".to_string()), Some(environ), "andre")
+            .await
+            .unwrap();
+        let view = until(&runner, "the lead's second turn", |_| {
+            prompts.lock().unwrap().len() == 2
+        })
+        .await;
+        assert!(view.record.notes.contains(LEAD));
+        let prompts = prompts.lock().unwrap();
+        assert!(prompts[0].contains("## Step: discover"));
+        assert!(prompts[1].contains("## Step: plan"), "{}", prompts[1]);
+        assert!(!prompts[1].contains("## Step: discover"));
+    }
+
+    #[tokio::test]
+    async fn a_v1_session_at_its_check_limit_is_the_developer_s_question_after_its_turn() {
+        let (app, environ, _bin) = v1_app();
+        // The turns each session had in its step, and what its check said
+        // when it was refused.
+        let had: Arc<Mutex<Vec<String>>> = Arc::default();
+        let refused: Arc<Mutex<Vec<String>>> = Arc::default();
+        let (seen, said) = (had.clone(), refused.clone());
+        let act: Act = Arc::new(
+            move |runner: Arc<Runner>, session: String, prompt: String| {
+                let (seen, said) = (seen.clone(), said.clone());
+                Box::pin(async move {
+                    let step = ["discover", "plan", "setup", "port"]
+                        .into_iter()
+                        .find(|step| prompt.contains(&format!("## Step: {step}")))
+                        .unwrap_or_default();
+                    let turn = {
+                        let mut seen = seen.lock().unwrap();
+                        seen.push(format!("{session} {step}"));
+                        seen.iter()
+                            .filter(|t| **t == format!("{session} {step}"))
+                            .count()
+                    };
+                    // An edit, recorded: the turn gets somewhere.
+                    let change = async |n: usize| {
+                        let root = runner.root_of(&session).await.unwrap();
+                        std::fs::write(root.join(format!("{session}-{n}.ts")), "x").unwrap();
+                        call(
+                            &runner,
+                            &session,
+                            "record_change",
+                            json!({ "summary": format!("try {n}") }),
+                        )
+                        .await
+                        .unwrap();
+                    };
+                    let fail = |why: CheckWhy, times: usize| {
+                        for _ in 0..times {
+                            let check = failed(&session, why.clone(), "hello.ts:3:1: no `api`");
+                            runner.keep_as(&session, |_| Ok(vec![check])).unwrap();
+                        }
+                    };
+                    let check = async |why: &str| {
+                        let err = call(&runner, &session, "check", json!({ "why": why }))
+                            .await
+                            .unwrap_err();
+                        said.lock().unwrap().push(err);
+                    };
+                    match (session.as_str(), step, turn) {
+                        (LEAD, "discover", _) => runner.write_notes(LEAD, "auth: none").unwrap(),
+                        (LEAD, "plan", _) => {
+                            call(
+                                &runner,
+                                LEAD,
+                                "propose_plan",
+                                json!({ "phases": [{ "services": ["hello"], "why": "the only one" }] }),
+                            )
+                            .await
+                            .unwrap();
+                        }
+                        // Below the limit: another turn.
+                        (LEAD, "setup", 1) => {
+                            change(1).await;
+                            fail(CheckWhy::Setup, record::MAX_SETUP_FAILURES - 1);
+                        }
+                        (LEAD, "setup", 2) => {
+                            change(2).await;
+                            fail(CheckWhy::Setup, 1);
+                            check("setup").await;
+                        }
+                        // Asked about and answered: it checks again.
+                        (LEAD, "setup", 3) => {
+                            assert!(runner.record().may_check_setup().is_ok());
+                            change(3).await;
+                            let passed = checked(LEAD, CheckWhy::Setup, true);
+                            runner.keep_as(LEAD, |_| Ok(vec![passed])).unwrap();
+                            // Not with an edit the check didn't see.
+                            let root = runner.root_of(LEAD).await.unwrap();
+                            std::fs::write(root.join("after.ts"), "x").unwrap();
+                            let err = call(&runner, LEAD, "advance", json!({})).await.unwrap_err();
+                            assert!(err.contains("after.ts"), "{err}");
+                            std::fs::remove_file(root.join("after.ts")).unwrap();
+                            call(&runner, LEAD, "advance", json!({})).await.unwrap();
+                        }
+                        ("hello", "port", 1) => {
+                            change(1).await;
+                            fail(CheckWhy::Parses, record::MAX_PARSES_FAILURES);
+                            check("parses").await;
+                        }
+                        ("hello", "port", 2) => {
+                            assert!(runner.record().may_check_parses("hello").is_ok());
+                            runner.pause("test").unwrap();
+                        }
+                        other => panic!("an unexpected turn: {other:?}"),
+                    }
+                })
+            },
+        );
+        let v1 = V1::Fake {
+            read: Ok(v1_hello()),
+            answer: Ok(200),
+        };
+        let runner = fake_runner_v1(app.path(), act, false, v1).await;
+        runner
+            .start(Some("claude-acp".to_string()), Some(environ), "andre")
+            .await
+            .unwrap();
+        let chose = |option: &str| Answer {
+            option: Some(option.into()),
+            text: String::new(),
+            by: "andre".into(),
+            from: "dashboard".into(),
+        };
+        let view = until(&runner, "a plan question", |v| {
+            v.record
+                .open_questions()
+                .any(|q| q.info.kind == QuestionKind::Plan)
+        })
+        .await;
+        let plan = view.record.open_questions().next().unwrap().info.id.clone();
+        runner.answer(&plan, chose(record::PLAN_APPROVE)).unwrap();
+
+        // The lead's second setup turn ends at the limit, having recorded a
+        // change: the developer is asked, and it has no turn until answered.
+        let asked = async |session: &str| -> QuestionInfo {
+            let view = until(&runner, "a question about the limit", |v| {
+                v.state == State::Waiting
+                    && v.record
+                        .open_questions()
+                        .any(|q| q.info.kind == QuestionKind::Stalled && q.info.session == session)
+            })
+            .await;
+            let open: Vec<QuestionInfo> = view
+                .record
+                .open_questions()
+                .map(|q| q.info.clone())
+                .collect();
+            assert_eq!(open.len(), 1, "{open:#?}");
+            open[0].clone()
+        };
+        let question = asked(LEAD).await;
+        assert_eq!(
+            question.title,
+            "The lead session's setup check failed 3 times"
+        );
+        assert!(question.body.contains("no `api`"), "{}", question.body);
+        let setups = |had: &Mutex<Vec<String>>| {
+            had.lock()
+                .unwrap()
+                .iter()
+                .filter(|t| *t == "lead setup")
+                .count()
+        };
+        assert_eq!(setups(&had), 2);
+        runner.answer(&question.id, chose("retry")).unwrap();
+
+        // The same for the service's parses checks, in its first turn.
+        let question = asked("hello").await;
+        assert_eq!(setups(&had), 3);
+        assert_eq!(
+            question.title,
+            "The hello session's parses check failed 5 times"
+        );
+        assert_eq!(question.blocks, Blocks::Service);
+        runner.answer(&question.id, chose("retry")).unwrap();
+        until(&runner, "paused by hello's second turn", |v| {
+            v.state == State::Paused
+        })
+        .await;
+        let refused = refused.lock().unwrap();
+        assert_eq!(refused.len(), 2, "{refused:#?}");
+        assert!(refused.iter().all(|r| r.contains("ask_developer")));
+        assert_eq!(had.lock().unwrap().last().unwrap(), "hello port");
+        let _ = std::fs::remove_dir_all(worktrees_for(app.path()));
+    }
+
+    /// Copies the files under `from` into `to`, keeping their paths.
+    fn copy_tree(from: &Path, to: &Path) {
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let dest = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                std::fs::create_dir_all(&dest).unwrap();
+                copy_tree(&entry.path(), &dest);
+            } else {
+                std::fs::copy(entry.path(), dest).unwrap();
+            }
+        }
+    }
+
+    /// Needs the network (installs Encore v1, `encore.dev` and the v2
+    /// packages), Node.js, Bun and the checkout's TypeScript runtimes
+    /// (`cargo xtask build-ts-runtime` and `build-ts-api-runtime`):
+    /// `cargo test -- --ignored`. Only the agent is a fake.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn a_v1_typescript_app_upgrades_end_to_end() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/daemon/migrate/testdata/v1upgrade");
+        let v2 = fixture.join("v2");
+        // Not under a directory whose name starts with a dot: Encore v1 finds
+        // no services there.
+        let dir = tempfile::Builder::new()
+            .prefix("v1upgrade-")
+            .tempdir()
+            .unwrap();
+        let app = dir.path().join("shop");
+        std::fs::create_dir_all(&app).unwrap();
+        copy_tree(&fixture.join("v1"), &app);
+        sh(
+            &app,
+            "git init -q && git config core.autocrlf false && \
+             npm install --no-audit --no-fund --loglevel=error && git add -A && git commit -qm init",
+        );
+
+        // The lead plans, then sets up with the prepared v2 files; each service
+        // session copies its own.
+        let unexpected: Arc<Mutex<Vec<String>>> = Arc::default();
+        let odd = unexpected.clone();
+        let v2_files = v2.clone();
+        let act: Act = Arc::new(
+            move |runner: Arc<Runner>, session: String, prompt: String| {
+                let odd = odd.clone();
+                let v2 = v2_files.clone();
+                Box::pin(async move {
+                    let root = runner.root_of(&session).await.unwrap();
+                    let step = ["discover", "plan", "setup", "port", "integrate"]
+                        .into_iter()
+                        .find(|step| prompt.contains(&format!("## Step: {step}")));
+                    match (session.as_str(), step) {
+                        (LEAD, Some("discover" | "plan")) => {
+                            call(
+                                &runner,
+                                LEAD,
+                                "propose_plan",
+                                json!({ "phases": [{
+                                "services": ["orders", "users"],
+                                "why": "the manifest and a gateway named api"
+                            }] }),
+                            )
+                            .await
+                            .unwrap();
+                        }
+                        (LEAD, Some("setup")) => {
+                            std::fs::remove_file(root.join("encore.app")).unwrap();
+                            std::fs::copy(v2.join("encore.app.json"), root.join("encore.app.json"))
+                                .unwrap();
+                            std::fs::create_dir_all(root.join("gateway")).unwrap();
+                            copy_tree(&v2.join("gateway"), &root.join("gateway"));
+                            // The dependencies, as the step says to move them.
+                            let deps = "bun remove encore.dev && bun add @encore.dev/framework @encore.dev/sdk";
+                            assert!(prompt.contains(deps), "{prompt}");
+                            sh(&root, deps);
+                            call(
+                            &runner,
+                            LEAD,
+                            "record_change",
+                            json!({ "summary": "encore.app.json, the v2 packages and the api gateway" }),
+                        )
+                        .await
+                        .unwrap();
+                            let checked = call(&runner, LEAD, "check", json!({ "why": "setup" }))
+                                .await
+                                .unwrap();
+                            println!("{checked}");
+                            assert!(checked.contains("PASSED"), "{checked}");
+                            call(&runner, LEAD, "advance", json!({})).await.unwrap();
+                        }
+                        (service @ ("orders" | "users"), Some("port")) => {
+                            assert_ne!(root, runner.app_root, "{service} works in its worktree");
+                            let dir = root.join(service);
+                            std::fs::remove_file(dir.join("encore.service.ts")).unwrap();
+                            copy_tree(&v2.join(service), &dir);
+                            call(
+                                &runner,
+                                service,
+                                "record_change",
+                                json!({ "summary": format!("ported {service} to v2") }),
+                            )
+                            .await
+                            .unwrap();
+                            let checked =
+                                call(&runner, service, "check", json!({ "why": "parses" }))
+                                    .await
+                                    .unwrap();
+                            println!("{checked}");
+                            assert!(checked.contains("PASSED"), "{service}: {checked}");
+                            call(&runner, service, "advance", json!({})).await.unwrap();
+                        }
+                        _ => {
+                            odd.lock().unwrap().push(format!("{session}: {prompt}"));
+                            runner.pause("test").unwrap();
+                        }
+                    }
+                })
+            },
+        );
+        let v1 = V1::Bundled;
+        let runner = fake_runner_v1(&app, act, false, v1).await;
+        let environ: Vec<String> = std::env::vars().map(|(k, v)| format!("{k}={v}")).collect();
+        runner
+            .start(Some("claude-acp".to_string()), Some(environ), "andre")
+            .await
+            .unwrap();
+
+        // Waits for `ok`, or fails at a turn the fake didn't expect.
+        let wait = async |what: &str, ok: &dyn Fn(&View) -> bool| -> View {
+            for _ in 0..6000 {
+                let view = runner.view();
+                if ok(&view) {
+                    return view;
+                }
+                let odd = unexpected.lock().unwrap().clone();
+                assert!(odd.is_empty(), "an unexpected turn: {odd:#?}");
+                assert!(view.error.is_none(), "stopped: {:?}", view.error);
+                let asked: Vec<&QuestionInfo> = view
+                    .record
+                    .open_questions()
+                    .map(|q| &q.info)
+                    .filter(|q| q.kind != QuestionKind::Plan)
+                    .collect();
+                assert!(asked.is_empty(), "an unexpected question: {asked:#?}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            panic!("never came to: {what}\n{:#?}", runner.view().record);
+        };
+
+        // Encore v1 read and baselined the app; the plan waits for the developer.
+        let view = wait("a plan question", &|v| {
+            v.record
+                .open_questions()
+                .any(|q| q.info.kind == QuestionKind::Plan)
+        })
+        .await;
+        let statuses = |service: &str| -> Vec<(String, String, u16)> {
+            view.record.services[service]
+                .smoke
+                .iter()
+                .map(|s| (s.method.clone(), s.path.clone(), s.status))
+                .collect()
+        };
+        println!(
+            "baseline: users {:?}, orders {:?}",
+            statuses("users"),
+            statuses("orders")
+        );
+        assert_eq!(
+            statuses("users"),
+            [("GET".to_string(), "/users/health".to_string(), 200)]
+        );
+        assert!(
+            statuses("orders").contains(&("GET".to_string(), "/orders/recent".to_string(), 200)),
+            "{:?}",
+            statuses("orders")
+        );
+        let plan = view.record.open_questions().next().unwrap().info.id.clone();
+        runner
+            .answer(
+                &plan,
+                Answer {
+                    option: Some(PLAN_APPROVE.into()),
+                    text: String::new(),
+                    by: "andre".into(),
+                    from: "terminal".into(),
+                },
+            )
+            .unwrap();
+
+        // Set up, ported side by side, merged and checked on v2.
+        let view = wait("the phase done", &|v| {
+            v.record
+                .plan
+                .as_ref()
+                .is_some_and(|p| v.record.phase_done(&p.phases[0].id))
+        })
+        .await;
+        let record = view.record;
+        assert!(record.setup_done);
+        let phase = record.plan.as_ref().unwrap().phases[0].id.clone();
+        for service in ["orders", "users"] {
+            let s = &record.services[service];
+            assert_eq!(s.stage, Stage::Done, "{service}");
+            assert!(s.merged, "{service}");
+            let last = record
+                .checks
+                .iter()
+                .rev()
+                .find(|c| c.info.service == service && c.info.why == CheckWhy::Phase(phase.clone()))
+                .unwrap();
+            println!("final check of {service}: {:?}", last.info);
+            assert!(last.info.passed, "{service}: {:?}", last.info);
+            assert!(!last.info.no_baseline, "{service}");
+            assert_eq!(last.info.smoke.passed, last.info.smoke.total, "{service}");
+            assert!(last.info.smoke.total > 0, "{service}");
+        }
+        assert!(app.join("encore.app.json").exists());
+        assert!(app.join("users/encore.service.json").exists());
+        assert!(app.join("orders/encore.service.json").exists());
+        assert!(!app.join("orders/encore.service.ts").exists());
+        assert!(!runner.worktree_top("orders").unwrap().exists());
+        let lines = Journal::at(&app).read().unwrap();
+        assert_eq!(Record::fold(&lines), runner.record());
+    }
+
+    #[tokio::test]
+    async fn a_started_migration_in_an_encore_v1_app_continues() {
+        let app = git_app();
+        let act: Act = Arc::new(|_, _, _| Box::pin(async {}));
+        let runner = fake_runner_with(app.path(), act, true).await;
+        let bin = tempfile::tempdir().unwrap();
+        let environ = vec![format!("PATH={}", bin.path().display())];
+        runner
+            .start(
+                Some("claude-acp".to_string()),
+                Some(environ.clone()),
+                "andre",
+            )
+            .await
+            .unwrap();
+        assert!(runner.record().started_at.is_some());
+        runner.pause("andre").unwrap();
+        std::fs::write(
+            app.path().join("package.json"),
+            r#"{"name":"shop","dependencies":{"encore.dev":"^1.58.0"}}"#,
+        )
+        .unwrap();
+        runner
+            .start(Some("claude-acp".to_string()), Some(environ), "andre")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_started_upgrade_of_an_app_with_only_encore_app_continues() {
+        let (app, environ, _bin) = v1_app();
+        let act: Act = Arc::new(|runner, _, _| {
+            Box::pin(async move {
+                runner.pause("andre").unwrap();
+            })
+        });
+        let v1 = V1::Fake {
+            read: Ok(v1_hello()),
+            answer: Ok(200),
+        };
+        let runner = fake_runner_v1(app.path(), act, false, v1).await;
+        runner
+            .start(
+                Some("claude-acp".to_string()),
+                Some(environ.clone()),
+                "andre",
+            )
+            .await
+            .unwrap();
+        until(&runner, "paused", |v| v.state == State::Paused).await;
+        assert_eq!(runner.record().target, "v1-upgrade");
+        runner
+            .start(Some("claude-acp".to_string()), Some(environ), "andre")
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -4001,6 +6585,7 @@ mod tests {
             .keep(|_| {
                 Ok(vec![Event::MigrationStarted {
                     target: "infra-sdk".into(),
+                    lang: None,
                     playbook: 1,
                     agent: "claude-acp".into(),
                 }])
@@ -4065,6 +6650,7 @@ mod tests {
             .keep(|_| {
                 Ok(vec![Event::MigrationStarted {
                     target: "infra-sdk".into(),
+                    lang: None,
                     playbook: 1,
                     agent: "claude-acp".into(),
                 }])
@@ -4088,6 +6674,7 @@ mod tests {
             .keep(|_| {
                 Ok(vec![Event::MigrationStarted {
                     target: "infra-sdk".into(),
+                    lang: None,
                     playbook: 1,
                     agent: "claude-acp".into(),
                 }])
@@ -4106,6 +6693,12 @@ mod tests {
             .await
             .unwrap_err();
         assert!(refused.contains("has no turn now"), "{refused}");
+        // Its notes too.
+        let refused = call(&runner, LEAD, "write_notes", json!({ "notes": "late" }))
+            .await
+            .unwrap_err();
+        assert!(refused.contains("has no turn now"), "{refused}");
+        assert!(!runner.record().notes.contains(LEAD));
 
         // Paused, with the turn still unwinding: nothing is kept either.
         runner
@@ -4155,6 +6748,7 @@ mod tests {
             .keep(|_| {
                 Ok(vec![Event::MigrationStarted {
                     target: "infra-sdk".into(),
+                    lang: None,
                     playbook: 1,
                     agent: "claude-acp".into(),
                 }])
@@ -4262,6 +6856,7 @@ mod tests {
                 .keep(|_| {
                     Ok(vec![Event::MigrationStarted {
                         target: "infra-sdk".into(),
+                        lang: None,
                         playbook: 1,
                         agent: "claude-acp".into(),
                     }])

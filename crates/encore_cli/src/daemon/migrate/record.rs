@@ -14,6 +14,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::playbook::TARGET_V1;
+use super::v1meta::V1App;
+use super::v1rules::Lang;
+
 /// The session that is not any one service's: discovery, the plan, and what
 /// is about the whole app.
 pub const LEAD: &str = "lead";
@@ -21,6 +25,14 @@ pub const LEAD: &str = "lead";
 /// How deep a chain of asks between sessions may go before a question goes
 /// to the developer instead.
 pub const MAX_ASK_DEPTH: u8 = 3;
+
+/// How many setup checks may fail since the lead last asked the developer
+/// before it is to ask about them.
+pub const MAX_SETUP_FAILURES: usize = 3;
+
+/// How many parses checks of a v1 service may fail since its session last
+/// asked the developer before it is to ask about them.
+pub const MAX_PARSES_FAILURES: usize = 5;
 
 /// Where the record is kept in a checkout.
 pub fn dir(app_root: &Path) -> PathBuf {
@@ -72,7 +84,7 @@ pub struct ServiceInfo {
     /// The services it depends on.
     #[serde(default)]
     pub depends_on: Vec<String>,
-    /// Why it can't move, when it can't (a language without an Infra SDK, a
+    /// Why it can't move, when it can't (a language without an Encore Cloud SDK, a
     /// frontend).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cannot: Option<String>,
@@ -135,6 +147,46 @@ pub struct Smoke {
 
 fn get() -> String {
     "GET".to_string()
+}
+
+/// How a service's tests went on Encore v1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct V1Tests {
+    pub passed: bool,
+    /// How many ran, where the test runner's output says (else 0).
+    pub ran: u32,
+}
+
+/// What a service did on Encore v1, before anything changed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct V1BaselineInfo {
+    /// Its smoke requests, each with the status Encore v1 answered (0: none).
+    pub smoke: Vec<Smoke>,
+    /// None when it has no tests.
+    pub tests: Option<V1Tests>,
+    /// Why its smoke requests got no answers, when the app didn't start.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
+/// Whether a status Encore v1 answered says what v2 is to answer: any but
+/// none (0) or a failure (5xx).
+pub(crate) fn v1_answered(status: u16) -> bool {
+    (1..500).contains(&status)
+}
+
+/// Whether two smoke requests are the same request expecting the same status.
+fn same_request(a: &Smoke, b: &Smoke) -> bool {
+    a.method == b.method && a.path == b.path && a.status == b.status
+}
+
+/// Whether `request` is one Encore v1 answered, with the body it was sent
+/// and the status it answered.
+fn v1_expects(baseline: &V1BaselineInfo, request: &Smoke) -> bool {
+    baseline
+        .smoke
+        .iter()
+        .any(|b| v1_answered(b.status) && same_request(b, request) && b.body == request.body)
 }
 
 /// Services that move at the same time, each in a worktree of its own.
@@ -218,10 +270,27 @@ pub enum QuestionKind {
     Plan,
     /// The runner's own, when a session stops without getting anywhere.
     Stalled,
+    /// The runner's own, in a v1 upgrade, when the app didn't start on
+    /// Encore v1 for its baseline: answering [`V1_RETRY`] runs it again.
+    V1Start,
+    /// The runner's own, in a v1 upgrade, about the secrets the app declares
+    /// with no value: answering [`SECRETS_SET`] has them looked for again.
+    Secrets,
 }
 
 /// The option that approves a proposed plan.
 pub const PLAN_APPROVE: &str = "approve";
+
+/// The option of the question about a v1 app that didn't start for its
+/// baseline that runs the baseline again.
+pub const V1_RETRY: &str = "v1-retry";
+
+/// The option of the secrets question that says they are set: the runner
+/// looks again.
+pub const SECRETS_SET: &str = "set";
+
+/// The option of the secrets question that goes on without them.
+pub const SECRETS_CONTINUE: &str = "continue";
 
 /// Why a resource the developer keeps (the plan's `keep`) is kept: a
 /// session can't keep it otherwise.
@@ -331,6 +400,10 @@ pub enum CheckWhy {
     /// A phase's: in the checkout, once the phase's services are merged (the
     /// phase's id).
     Phase(String),
+    /// A v1 service's, once it is ported: it parses on v2.
+    Parses,
+    /// The lead's, in a v1 upgrade: the app-wide setup parses.
+    Setup,
 }
 
 /// How a check's start went.
@@ -363,6 +436,9 @@ pub struct TestsResult {
     /// The job that ran them, whose output is in the telemetry store.
     #[serde(default)]
     pub job: String,
+    /// How many ran, where the test runner's output says.
+    #[serde(default)]
+    pub ran: Option<u32>,
 }
 
 /// A check the daemon ran.
@@ -380,6 +456,10 @@ pub struct CheckInfo {
     /// Whether it passed: for a baseline, the service started and its smoke
     /// requests answered; for the rest, as well as the baseline did.
     pub passed: bool,
+    /// A v1 upgrade's final check with no v1 baseline to compare against: it
+    /// passed by starting.
+    #[serde(default)]
+    pub no_baseline: bool,
 }
 
 /// Where a service is in its migration.
@@ -437,6 +517,9 @@ pub enum Event {
     #[serde(rename = "migration.started")]
     MigrationStarted {
         target: String,
+        /// The language of the v1 app a `v1-upgrade` migration upgrades.
+        #[serde(default)]
+        lang: Option<Lang>,
         playbook: u32,
         agent: String,
     },
@@ -444,6 +527,33 @@ pub enum Event {
     AgentChosen { agent: String },
     #[serde(rename = "service.found")]
     ServiceFound { service: ServiceInfo },
+    /// The services of the v1 app a `v1-upgrade` migration upgrades, as
+    /// Encore v1's metadata gives them: each is found.
+    #[serde(rename = "v1.read")]
+    V1Read { app: V1App },
+    /// What a service of the v1 app did on Encore v1: the statuses its smoke
+    /// requests were answered with, and how its tests went.
+    #[serde(rename = "v1.baseline")]
+    V1Baseline {
+        service: String,
+        smoke: Vec<Smoke>,
+        tests: Option<V1Tests>,
+        /// Why its smoke requests got no answers, when the app didn't start.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        detail: String,
+    },
+    /// The developer chose to run the v1 app for its baseline again: the
+    /// baselines so far are dropped.
+    #[serde(rename = "v1.baseline_cleared")]
+    V1BaselineCleared,
+    /// The runner looked for values of the secrets the v1 app declares:
+    /// these have none.
+    #[serde(rename = "secrets.checked")]
+    SecretsChecked { missing: Vec<String> },
+    /// The lead set up what the whole v1 app shares: the services are
+    /// ported next.
+    #[serde(rename = "setup.done")]
+    SetupDone,
     #[serde(rename = "resource.found")]
     ResourceFound { resource: ResourceInfo },
     #[serde(rename = "plan.proposed")]
@@ -680,6 +790,11 @@ pub enum Round {
     Passed,
 }
 
+/// Whether the migration upgrades an Encore v1 app.
+pub(crate) fn is_v1(record: &Record) -> bool {
+    record.target == TARGET_V1
+}
+
 /// The migration as it stands: the journal, folded.
 /// Deserialized by clients (`encore migrate`) from the JSON it is sent as.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -688,6 +803,8 @@ pub struct Record {
     /// When it started, and with what.
     pub started_at: Option<u64>,
     pub target: String,
+    /// The language of the app, for a `v1-upgrade` migration.
+    pub lang: Option<Lang>,
     pub playbook: u32,
     /// The agent sessions are started with (a registry id).
     pub agent: String,
@@ -695,6 +812,17 @@ pub struct Record {
     /// session. Cleared when the agent changes.
     pub agent_options: BTreeMap<String, serde_json::Value>,
     pub services: BTreeMap<String, Service>,
+    /// The v1 app's services, as Encore v1 read them.
+    pub v1: Option<V1App>,
+    /// What each v1 service did on Encore v1, by name.
+    pub v1_baselines: BTreeMap<String, V1BaselineInfo>,
+    /// Whether the runner has looked for values of the secrets the v1 app
+    /// declares since the developer last said they are set.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub secrets_checked: bool,
+    /// Whether the lead has set up what the whole v1 app shares.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub setup_done: bool,
     pub resources: BTreeMap<String, Resource>,
     /// The plan the developer approved.
     pub plan: Option<Plan>,
@@ -744,11 +872,13 @@ impl Record {
         match &line.event {
             Event::MigrationStarted {
                 target,
+                lang,
                 playbook,
                 agent,
             } => {
                 self.started_at.get_or_insert(at);
                 self.target = target.clone();
+                self.lang = *lang;
                 self.playbook = *playbook;
                 self.agent = agent.clone();
             }
@@ -758,21 +888,61 @@ impl Record {
                 }
                 self.agent = agent.clone();
             }
-            Event::ServiceFound { service } => {
-                let entry = self
-                    .services
-                    .entry(service.name.clone())
-                    .or_insert_with(|| Service {
-                        info: service.clone(),
-                        stage: Stage::Found,
-                        smoke: Vec::new(),
-                        drift: Vec::new(),
-                        merged: false,
-                        conflicts: Vec::new(),
+            Event::ServiceFound { service } => self.found(service.clone()),
+            Event::V1Read { app } => {
+                let language = match self.lang {
+                    Some(Lang::Go) => "go",
+                    Some(Lang::TypeScript) | None => "typescript",
+                };
+                for svc in &app.services {
+                    self.found(ServiceInfo {
+                        name: svc.name.clone(),
+                        root: svc.root.clone(),
+                        language: language.to_string(),
+                        framework: "encore-v1".to_string(),
+                        start: String::new(),
+                        port: None,
+                        depends_on: svc.calls.clone(),
+                        cannot: None,
+                        domain: None,
                     });
-                // Found again: what it was found to be is the latest.
-                entry.info = service.clone();
+                }
+                self.v1 = Some(app.clone());
             }
+            Event::V1Baseline {
+                service,
+                smoke,
+                tests,
+                detail,
+            } => {
+                // What v1 answered is what v2 is to answer; a request v1
+                // failed or didn't answer says nothing.
+                if let Some(s) = self.services.get_mut(service) {
+                    s.smoke = smoke
+                        .iter()
+                        .filter(|r| v1_answered(r.status))
+                        .cloned()
+                        .collect();
+                }
+                self.v1_baselines.insert(
+                    service.clone(),
+                    V1BaselineInfo {
+                        smoke: smoke.clone(),
+                        tests: *tests,
+                        detail: detail.clone(),
+                    },
+                );
+            }
+            Event::V1BaselineCleared => {
+                for name in self.v1_baselines.keys() {
+                    if let Some(s) = self.services.get_mut(name) {
+                        s.smoke.clear();
+                    }
+                }
+                self.v1_baselines.clear();
+            }
+            Event::SecretsChecked { .. } => self.secrets_checked = true,
+            Event::SetupDone => self.setup_done = true,
             Event::ResourceFound { resource } => {
                 let entry = self
                     .resources
@@ -838,6 +1008,12 @@ impl Record {
                     if q.answer.is_none() {
                         q.answer = Some(answer.clone());
                         q.answered_at = Some(at);
+                        // Set, the secrets are looked for again.
+                        if q.info.kind == QuestionKind::Secrets
+                            && answer.option.as_deref() == Some(SECRETS_SET)
+                        {
+                            self.secrets_checked = false;
+                        }
                     }
                 }
             }
@@ -936,6 +1112,23 @@ impl Record {
         self.settle_resources();
     }
 
+    /// Takes in a found service: new, or what it was found to be again.
+    fn found(&mut self, service: ServiceInfo) {
+        let entry = self
+            .services
+            .entry(service.name.clone())
+            .or_insert_with(|| Service {
+                info: service.clone(),
+                stage: Stage::Found,
+                smoke: Vec::new(),
+                drift: Vec::new(),
+                merged: false,
+                conflicts: Vec::new(),
+            });
+        // Found again: what it was found to be is the latest.
+        entry.info = service;
+    }
+
     /// Works out what each resource that is not kept is now: swapped once a
     /// check after a change for it has passed.
     fn settle_resources(&mut self) {
@@ -996,6 +1189,20 @@ impl Record {
         self.resources
             .values()
             .filter(move |r| r.info.service == service)
+    }
+
+    /// What a v1 service did on Encore v1.
+    pub(crate) fn v1_baseline(&self, service: &str) -> Option<&V1BaselineInfo> {
+        self.v1_baselines.get(service)
+    }
+
+    /// Whether every service Encore v1 read has its baseline.
+    pub(crate) fn v1_baselined(&self) -> bool {
+        self.v1.as_ref().is_some_and(|app| {
+            app.services
+                .iter()
+                .all(|s| self.v1_baselines.contains_key(&s.name))
+        })
     }
 
     /// The service's latest baseline check.
@@ -1287,6 +1494,13 @@ impl Record {
                     .to_string(),
             );
         }
+        if is_v1(self) {
+            return Err(
+                "a v1 upgrade's services are the ones Encore v1 read, all found already; don't \
+                 report services"
+                    .into(),
+            );
+        }
         check_name(&info.name)?;
         if info.name == LEAD {
             return Err(format!(
@@ -1340,6 +1554,13 @@ impl Record {
     /// that can move, once; every one that can move is in it, in a phase or
     /// in `later`; no phase is empty.
     fn check_plan(&self, plan: &Plan) -> Result<(), String> {
+        if is_v1(self) && plan.phases.len() > 1 {
+            return Err(
+                "a v1 upgrade has one phase: put every service that can move in it, and those \
+                 that can't yet in `later`"
+                    .into(),
+            );
+        }
         let mut seen = BTreeSet::new();
         for (i, phase) in plan.phases.iter().enumerate() {
             if phase.services.is_empty() {
@@ -1367,6 +1588,26 @@ impl Record {
                 left.join(", ")
             ));
         }
+        // A v1 service that moves calls none that stays on v1: v2 couldn't
+        // build the app.
+        if is_v1(self)
+            && let Some(app) = &self.v1
+        {
+            for svc in app.services.iter().filter(|s| plan.moves(&s.name)) {
+                let stays = svc
+                    .calls
+                    .iter()
+                    .find(|c| !plan.moves(c) && app.services.iter().any(|s| &s.name == *c));
+                if let Some(callee) = stays {
+                    return Err(format!(
+                        "{} calls {callee}, which the plan leaves on Encore v1: a service that \
+                         moves can't call one that doesn't. Move {callee} too, or put {} in \
+                         `later` with it",
+                        svc.name, svc.name
+                    ));
+                }
+            }
+        }
         for (name, requests) in &plan.smoke {
             if !plan.moves(name) {
                 return Err(format!(
@@ -1374,6 +1615,9 @@ impl Record {
                 ));
             }
             check_smoke(requests)?;
+            if is_v1(self) {
+                self.check_v1_smoke(name, requests)?;
+            }
         }
         let mut kept = BTreeSet::new();
         for id in &plan.keep {
@@ -1401,6 +1645,30 @@ impl Record {
                     "{} has already started migrating; {id} can no longer be marked as kept",
                     r.info.service
                 ));
+            }
+        }
+        Ok(())
+    }
+
+    /// A v1 service's smoke requests in a plan are its baseline's, less
+    /// those dropped: each one Encore v1 answered, with the status it
+    /// answered, at most once.
+    fn check_v1_smoke(&self, name: &str, requests: &[Smoke]) -> Result<(), String> {
+        let baseline = self.v1_baseline(name);
+        for (i, r) in requests.iter().enumerate() {
+            let what = format!(
+                "{name}'s smoke request {} {} → {}",
+                r.method, r.path, r.status
+            );
+            if !baseline.is_some_and(|b| v1_expects(b, r)) {
+                return Err(format!(
+                    "{what} is not one Encore v1 answered with that status: a v1 upgrade's smoke \
+                     requests are its baseline's, and the plan may only drop one whose answer \
+                     depends on data"
+                ));
+            }
+            if requests[..i].iter().any(|o| same_request(o, r)) {
+                return Err(format!("{what} is listed more than once"));
             }
         }
         Ok(())
@@ -1724,6 +1992,13 @@ impl Record {
             id: id.to_string(),
             answer: answer.clone(),
         }];
+        // The baseline is run again only before the lead plans with it.
+        if question.info.kind == QuestionKind::V1Start
+            && self.plan.is_none()
+            && answer.option.as_deref() == Some(V1_RETRY)
+        {
+            events.push(Event::V1BaselineCleared);
+        }
         if question.info.kind == QuestionKind::Plan
             && answer.option.as_deref() == Some(PLAN_APPROVE)
             && let Some((plan, _)) = &self.proposed
@@ -1762,7 +2037,9 @@ impl Record {
             ));
         };
         match question.info.kind {
-            QuestionKind::Agent => {}
+            // Asked again, a runner's own question does what its new answer
+            // says.
+            QuestionKind::Agent | QuestionKind::V1Start | QuestionKind::Secrets => {}
             QuestionKind::Plan => {
                 return Err(
                     "update the plan directly instead of changing the plan question's answer"
@@ -1825,6 +2102,14 @@ impl Record {
         }
         if text.trim().is_empty() {
             return Err("message text cannot be empty".into());
+        }
+        // No service session runs during a v1 app's setup: an ask would
+        // wait for ever.
+        if from == LEAD && kind == MessageKind::Ask && self.setting_up() {
+            return Err(format!(
+                "{to} has no session until the app's setup is done; ask the developer with \
+                 `ask_developer`, or write what {to} should know in your notes"
+            ));
         }
         // An ask made while answering one is one deeper than it.
         let depth = self
@@ -1930,12 +2215,13 @@ impl Record {
     }
 
     /// The lead records a change in the checkout: only while it integrates a
-    /// phase (a merge's conflicts, or checks that failed after it).
+    /// phase (a merge's conflicts, or checks that failed after it), or sets
+    /// up a v1 app.
     fn record_integration(&self, change: ChangeInfo) -> Result<Vec<Event>, String> {
         let integrating = self
             .current_phase()
             .is_some_and(|p| self.phase_status(p) == PhaseStatus::Integrating);
-        if !integrating {
+        if !integrating && !self.setting_up() {
             return Err(
                 "the lead session can only record code changes while integrating a phase \
                  (resolving merge conflicts or fixing failed phase checks)"
@@ -2007,14 +2293,139 @@ impl Record {
         }])
     }
 
-    /// A session moves its service on to its next stage.
+    /// Whether the lead is setting up what the whole v1 app shares: the plan
+    /// is approved and the setup is not done.
+    pub fn setting_up(&self) -> bool {
+        is_v1(self) && self.plan.is_some() && !self.setup_done
+    }
+
+    /// The secrets the v1 app declares, sorted.
+    pub fn declared_secrets(&self) -> BTreeSet<String> {
+        self.v1
+            .iter()
+            .flat_map(|app| app.secrets.values().flatten())
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the runner is to look for values of the secrets the v1 app
+    /// declares before the lead sets it up: once, and again each time the
+    /// developer says they are set.
+    pub fn secrets_to_check(&self) -> bool {
+        self.setting_up() && !self.secrets_checked && !self.declared_secrets().is_empty()
+    }
+
+    /// The checks of `session` for `why` that failed since a question of
+    /// its was last asked.
+    fn failures_since_asked(&self, session: &str, why: &CheckWhy) -> usize {
+        let asked = self
+            .questions
+            .iter()
+            .filter(|q| q.info.session == session)
+            .map(|q| q.asked_at)
+            .max()
+            .unwrap_or(0);
+        self.checks
+            .iter()
+            .filter(|c| c.info.service == session && &c.info.why == why)
+            .filter(|c| !c.info.passed && c.at > asked)
+            .count()
+    }
+
+    /// The setup checks that failed since the lead last asked the developer.
+    pub fn setup_failures(&self) -> usize {
+        self.failures_since_asked(LEAD, &CheckWhy::Setup)
+    }
+
+    /// The parses checks of a v1 service that failed since its session last
+    /// asked the developer, or was asked about a stall.
+    pub fn parses_failures(&self, service: &str) -> usize {
+        self.failures_since_asked(service, &CheckWhy::Parses)
+    }
+
+    /// Whether a v1 service's session may check it again: not after
+    /// [`MAX_PARSES_FAILURES`] failures since it last asked the developer.
+    pub fn may_check_parses(&self, service: &str) -> Result<(), String> {
+        let failed = self.parses_failures(service);
+        match failed >= MAX_PARSES_FAILURES {
+            true => Err(format!(
+                "the parses check has failed {failed} times; say to the developer what fails and \
+                 what you tried with `ask_developer` before checking again"
+            )),
+            false => Ok(()),
+        }
+    }
+
+    /// Whether the lead may check its setup again: not after
+    /// [`MAX_SETUP_FAILURES`] failures since it last asked the developer.
+    pub fn may_check_setup(&self) -> Result<(), String> {
+        let failed = self.setup_failures();
+        match failed >= MAX_SETUP_FAILURES {
+            true => Err(format!(
+                "the setup check has failed {failed} times; say to the developer what fails and \
+                 what you tried with `ask_developer` before checking again"
+            )),
+            false => Ok(()),
+        }
+    }
+
+    /// The lead ends a v1 app's setup, once a setup check after its latest
+    /// change has passed.
+    fn finish_setup(&self) -> Result<Vec<Event>, String> {
+        if !self.setting_up() {
+            return Err(match self.setup_done {
+                true => "the app's setup is already done".into(),
+                false => "there is no setup to do until the developer approves the plan".into(),
+            });
+        }
+        if !self
+            .changes
+            .iter()
+            .any(|c| c.info.session == LEAD && !c.undone)
+        {
+            return Err(
+                "the app's setup has no recorded change: make the setup's changes and \
+                 `record_change` them, then `check` with why \"setup\""
+                    .into(),
+            );
+        }
+        let last_change = self
+            .changes
+            .iter()
+            .filter(|c| c.info.session == LEAD)
+            .map(|c| c.undone_at.unwrap_or(c.at).max(c.at))
+            .max()
+            .unwrap_or(0);
+        let checked = self.checks.iter().any(|c| {
+            c.info.service == LEAD
+                && c.info.why == CheckWhy::Setup
+                && c.info.passed
+                && c.at >= last_change
+        });
+        if !checked {
+            return Err(
+                "the app's setup needs a passing check after its latest change: `check` with \
+                 why \"setup\""
+                    .into(),
+            );
+        }
+        Ok(vec![Event::SetupDone])
+    }
+
+    /// A session moves its service on to its next stage. In a v1 upgrade a
+    /// service goes from found to running (porting) to done, and the lead
+    /// ends the app's setup.
     pub fn advance(&self, session: &str) -> Result<Vec<Event>, String> {
+        if session == LEAD && is_v1(self) {
+            return self.finish_setup();
+        }
         let service = self.own_service(session, "move a service on")?;
         let name = &service.info.name;
-        let next = service
-            .stage
-            .next()
-            .ok_or_else(|| format!("{name} is done"))?;
+        let next = match (is_v1(self), service.stage) {
+            (true, Stage::Running) => Some(Stage::Done),
+            (_, stage) => stage.next(),
+        }
+        .ok_or_else(|| format!("{name} is done"))?;
         match next {
             Stage::Running => {
                 if !self.plan.as_ref().is_some_and(|p| p.moves(name)) {
@@ -2022,6 +2433,11 @@ impl Record {
                 }
                 if !self.moving(name) {
                     return Err(format!("{name}'s phase has not started"));
+                }
+                if self.setting_up() {
+                    return Err(format!(
+                        "the app's setup is not done yet; {name} is ported after it"
+                    ));
                 }
             }
             Stage::Swapping => match self.baseline(name) {
@@ -2065,15 +2481,33 @@ impl Record {
                     .map(|c| c.at)
                     .max()
                     .unwrap_or(0);
+                // A v1 service is done once it parses on v2, after a change:
+                // it parsing on v2 as it is says nothing.
+                let (why, what) = match is_v1(self) {
+                    true => {
+                        let changed = self
+                            .changes
+                            .iter()
+                            .any(|c| c.info.service.as_deref() == Some(name.as_str()) && !c.undone);
+                        if !changed {
+                            return Err(format!(
+                                "{name} has no recorded change; port it and `record_change` \
+                                 before advancing"
+                            ));
+                        }
+                        (CheckWhy::Parses, "parses")
+                    }
+                    false => (CheckWhy::Verify, "verify"),
+                };
                 let verified = self.checks.iter().any(|c| {
                     c.info.service == *name
-                        && c.info.why == CheckWhy::Verify
+                        && c.info.why == why
                         && c.info.passed
                         && c.at >= last_change
                 });
                 if !verified {
                     return Err(format!(
-                        "{name} needs a passing verify check after its latest change"
+                        "{name} needs a passing {what} check after its latest change"
                     ));
                 }
             }
@@ -2088,6 +2522,12 @@ impl Record {
     /// A session sets its service's smoke requests.
     pub fn set_smoke(&self, session: &str, requests: Vec<Smoke>) -> Result<Vec<Event>, String> {
         let service = self.own_service(session, "set smoke requests")?;
+        if is_v1(self) {
+            return Err(
+                "a v1 upgrade's smoke requests are what Encore v1 answered; they can't be set"
+                    .into(),
+            );
+        }
         check_smoke(&requests)?;
         Ok(vec![Event::SmokeSet {
             service: service.info.name.clone(),
@@ -2125,6 +2565,18 @@ fn check_smoke(requests: &[Smoke]) -> Result<(), String> {
     Ok(())
 }
 
+/// The last non-empty line of what Encore v1 said, where it says what is
+/// wrong; the first line when there is only one.
+pub(crate) fn most_useful_line(detail: &str) -> &str {
+    detail
+        .trim()
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+}
+
 /// The plan question's body: the plan, as the developer reads it.
 fn plan_body(record: &Record, plan: &Plan) -> String {
     let mut out = String::from(
@@ -2137,7 +2589,27 @@ fn plan_body(record: &Record, plan: &Plan) -> String {
             out.push_str(&format!(" — {}", phase.why));
         }
         out.push_str("\n\n");
+        let requests = |n: usize| format!("{n} smoke request{}", if n == 1 { "" } else { "s" });
         for name in &phase.services {
+            if is_v1(record) {
+                // A v1 service the plan gives none keeps its baseline's.
+                let smoke = plan
+                    .smoke
+                    .get(name)
+                    .or(record.services.get(name).map(|s| &s.smoke))
+                    .map_or(0, Vec::len);
+                let requests = requests(smoke);
+                let tests = record
+                    .v1_baseline(name)
+                    .and_then(|b| b.tests)
+                    .is_some_and(|t| t.ran > 0);
+                out.push_str(&format!(
+                    "- {name} — {requests}{}\n",
+                    if tests { ", tests ran" } else { "" }
+                ));
+                continue;
+            }
+            let requests = requests(plan.smoke.get(name).map_or(0, Vec::len));
             let uses: Vec<String> = record
                 .resources_of(name)
                 .map(|r| match r.info.fit {
@@ -2146,15 +2618,13 @@ fn plan_body(record: &Record, plan: &Plan) -> String {
                     Fit::None => format!("{} (stays)", r.info.kind),
                 })
                 .collect();
-            let smoke = plan.smoke.get(name).map_or(0, Vec::len);
             out.push_str(&format!(
-                "- {name} — uses {}; {smoke} smoke request{}\n",
+                "- {name} — uses {}; {requests}\n",
                 if uses.is_empty() {
                     "nothing to swap".to_string()
                 } else {
                     uses.join(", ")
                 },
-                if smoke == 1 { "" } else { "s" },
             ));
         }
         out.push('\n');
@@ -2215,7 +2685,7 @@ const README: &str = "\
 # Migration record
 
 This folder is written by `encore migrate`: the record of moving this app's
-services onto Encore's Infra SDK — what was found, decided, asked and
+services onto the Encore Cloud SDK — what was found, decided, asked and
 changed, and why. It is meant to be committed, so that a teammate or a
 reviewer can read it, and so that the migration can continue from any
 checkout.
@@ -2350,6 +2820,7 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daemon::migrate::v1meta::{Access, V1Endpoint, V1Service};
 
     fn line(at: u64, event: Event) -> Line {
         Line { at, event }
@@ -2444,6 +2915,7 @@ mod tests {
                 smoke: SmokeResult::default(),
                 tests: None,
                 passed,
+                no_baseline: false,
             },
         }
     }
@@ -2510,6 +2982,7 @@ mod tests {
         take(&mut r, &mut lines, |_| {
             Ok(vec![Event::MigrationStarted {
                 target: "infra-sdk".into(),
+                lang: None,
                 playbook: 1,
                 agent: "claude-acp".into(),
             }])
@@ -3157,5 +3630,540 @@ mod tests {
         let text = serde_json::to_string(&check).unwrap();
         assert!(text.contains(r#""why":"change","change":"c-1""#), "{text}");
         assert_eq!(serde_json::from_str::<Line>(&text).unwrap(), check);
+    }
+
+    #[test]
+    fn a_journal_with_an_event_no_longer_written_still_reads() {
+        let app = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir(app.path())).unwrap();
+        std::fs::write(
+            dir(app.path()).join("journal.jsonl"),
+            "{\"at\":1,\"type\":\"migration.started\",\"target\":\"v1-upgrade\",\"playbook\":2,\"agent\":\"claude-acp\"}\n\
+             {\"at\":2,\"type\":\"v1.discovered\"}\n",
+        )
+        .unwrap();
+        let lines = Journal::at(app.path()).read().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(Record::fold(&lines).target, TARGET_V1);
+    }
+
+    #[test]
+    fn a_migration_started_before_lang_folds() {
+        let old = r#"{"at":1,"type":"migration.started","target":"infra-sdk","playbook":1,"agent":"claude-acp"}"#;
+        let r = Record::fold(&[serde_json::from_str::<Line>(old).unwrap()]);
+        assert_eq!(
+            (r.target.as_str(), r.lang, r.started_at),
+            ("infra-sdk", None, Some(1))
+        );
+    }
+
+    fn v1_app() -> V1App {
+        let endpoint = |name: &str, path: &str, access| V1Endpoint {
+            name: name.into(),
+            methods: vec!["GET".into()],
+            path: path.into(),
+            access,
+            raw: false,
+        };
+        V1App {
+            id: None,
+            secrets: Default::default(),
+            services: vec![
+                V1Service {
+                    name: "hello".into(),
+                    root: "hello".into(),
+                    endpoints: vec![endpoint("hi", "/hi", Access::Public)],
+                    calls: vec!["world".into()],
+                },
+                V1Service {
+                    name: "world".into(),
+                    root: "svc/world".into(),
+                    endpoints: vec![endpoint("me", "/me", Access::Auth)],
+                    calls: vec![],
+                },
+            ],
+        }
+    }
+
+    fn v1_started() -> Record {
+        let mut r = Record::default();
+        r.apply(&line(
+            1,
+            Event::MigrationStarted {
+                target: TARGET_V1.into(),
+                lang: Some(Lang::Go),
+                playbook: 1,
+                agent: "claude-acp".into(),
+            },
+        ));
+        r.apply(&line(2, Event::V1Read { app: v1_app() }));
+        r
+    }
+
+    #[test]
+    fn v1_read_reports_every_service() {
+        let r = v1_started();
+        assert_eq!(r.v1, Some(v1_app()));
+        let names: Vec<&String> = r.services.keys().collect();
+        assert_eq!(names, ["hello", "world"]);
+        let hello = &r.services["hello"];
+        assert_eq!(hello.stage, Stage::Found);
+        assert_eq!(hello.info.root, "hello");
+        assert_eq!(hello.info.language, "go");
+        assert_eq!(hello.info.depends_on, ["world"]);
+        assert_eq!(r.services["world"].info.root, "svc/world");
+        assert!(r.services["world"].info.depends_on.is_empty());
+        assert!(!r.v1_baselined());
+    }
+
+    #[test]
+    fn a_baseline_status_becomes_the_expected_status() {
+        let mut r = v1_started();
+        let smoke = |path: &str, status| Smoke {
+            method: "GET".into(),
+            path: path.into(),
+            body: None,
+            status,
+        };
+        let observed = vec![
+            smoke("/me", 401),
+            smoke("/ok", 200),
+            smoke("/broken", 500),
+            smoke("/gone", 0),
+        ];
+        r.apply(&line(
+            3,
+            Event::V1Baseline {
+                service: "world".into(),
+                smoke: observed.clone(),
+                tests: Some(V1Tests {
+                    passed: true,
+                    ran: 2,
+                }),
+                detail: String::new(),
+            },
+        ));
+        assert_eq!(
+            r.services["world"].smoke,
+            vec![smoke("/me", 401), smoke("/ok", 200)]
+        );
+        let baseline = r.v1_baseline("world").unwrap();
+        assert_eq!(baseline.smoke, observed);
+        assert_eq!(
+            baseline.tests,
+            Some(V1Tests {
+                passed: true,
+                ran: 2
+            })
+        );
+        assert!(r.v1_baseline("hello").is_none());
+        assert!(!r.v1_baselined());
+        r.apply(&line(
+            4,
+            Event::V1Baseline {
+                service: "hello".into(),
+                smoke: Vec::new(),
+                tests: None,
+                detail: "it did not start".into(),
+            },
+        ));
+        assert!(r.v1_baselined());
+        let text = serde_json::to_string(&line(5, Event::V1Read { app: v1_app() })).unwrap();
+        assert!(text.contains(r#""type":"v1.read""#), "{text}");
+    }
+
+    fn get(path: &str, status: u16) -> Smoke {
+        Smoke {
+            method: "GET".into(),
+            path: path.into(),
+            body: None,
+            status,
+        }
+    }
+
+    /// A v1 upgrade with both services baselined: `world` answered `/me`
+    /// and `/ok`, failed `/broken`.
+    fn v1_baselined() -> Record {
+        let mut r = v1_started();
+        let baselines = [
+            ("hello", vec![get("/hi", 200)]),
+            (
+                "world",
+                vec![get("/me", 401), get("/ok", 200), get("/broken", 500)],
+            ),
+        ];
+        for (i, (service, smoke)) in baselines.into_iter().enumerate() {
+            r.apply(&line(
+                3 + i as u64,
+                Event::V1Baseline {
+                    service: service.into(),
+                    smoke,
+                    tests: None,
+                    detail: String::new(),
+                },
+            ));
+        }
+        r.apply(&line(
+            5,
+            Event::NoteWritten {
+                session: LEAD.into(),
+            },
+        ));
+        r
+    }
+
+    fn one_phase(services: &[&str], smoke: &[(&str, Vec<Smoke>)]) -> Plan {
+        Plan {
+            phases: vec![Phase {
+                id: String::new(),
+                services: services.iter().map(|s| s.to_string()).collect(),
+                why: String::new(),
+            }],
+            smoke: smoke
+                .iter()
+                .map(|(name, requests)| (name.to_string(), requests.clone()))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn v1_plan_body() {
+        let mut r = v1_started();
+        for (i, (service, tests)) in [
+            (
+                "hello",
+                Some(V1Tests {
+                    passed: true,
+                    ran: 4,
+                }),
+            ),
+            ("world", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            r.apply(&line(
+                3 + i as u64,
+                Event::V1Baseline {
+                    service: service.into(),
+                    smoke: vec![get("/x", 200)],
+                    tests,
+                    detail: String::new(),
+                },
+            ));
+        }
+        let plan = one_phase(
+            &["hello", "world"],
+            &[
+                ("hello", vec![get("/x", 200), get("/y", 200)]),
+                ("world", vec![get("/x", 200)]),
+            ],
+        );
+        let body = plan_body(&r, &plan);
+        assert!(
+            body.contains("- hello — 2 smoke requests, tests ran\n"),
+            "{body}"
+        );
+        assert!(body.contains("- world — 1 smoke request\n"), "{body}");
+        assert!(
+            !body.contains("(stays)") && !body.contains("nothing to swap"),
+            "{body}"
+        );
+        let body = plan_body(&Record::default(), &plan);
+        assert!(
+            body.contains("- hello — uses nothing to swap; 2 smoke requests\n"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_v1_plan_with_no_smoke_counts_what_v1_answered() {
+        let r = v1_baselined();
+        let plan = one_phase(&["hello", "world"], &[]);
+        for body in [plan_body(&r, &plan), plan_question(&r, plan.clone()).body] {
+            assert!(body.contains("- hello — 1 smoke request\n"), "{body}");
+            assert!(body.contains("- world — 2 smoke requests\n"), "{body}");
+        }
+    }
+
+    /// The plan question `propose_plan` asks.
+    fn plan_question(r: &Record, plan: Plan) -> QuestionInfo {
+        let events = r.propose_plan(LEAD, plan).unwrap();
+        events
+            .into_iter()
+            .find_map(|e| match e {
+                Event::QuestionAsked { question } => Some(question),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn option_ids(q: &QuestionInfo) -> Vec<&str> {
+        q.options.iter().map(|c| c.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_plan_of_a_v1_app_that_did_not_start_is_only_the_plan() {
+        let mut r = v1_started();
+        for (i, service) in ["hello", "world"].into_iter().enumerate() {
+            r.apply(&line(
+                3 + i as u64,
+                Event::V1Baseline {
+                    service: service.into(),
+                    smoke: vec![get("/x", 0)],
+                    tests: None,
+                    detail: "Docker is not running\nstart Docker and try again".into(),
+                },
+            ));
+        }
+        r.apply(&line(
+            5,
+            Event::NoteWritten {
+                session: LEAD.into(),
+            },
+        ));
+        let q = plan_question(&r, one_phase(&["hello", "world"], &[]));
+        assert_eq!(option_ids(&q), [PLAN_APPROVE, "change"]);
+        assert!(q.body.starts_with("Migrate in phases"), "{}", q.body);
+        assert!(!q.body.contains("```"), "{}", q.body);
+        assert!(
+            q.body.contains("- hello — 0 smoke requests\n"),
+            "{}",
+            q.body
+        );
+    }
+
+    #[test]
+    fn the_plan_has_no_retry_with_a_baseline() {
+        let r = v1_baselined();
+        let q = plan_question(&r, one_phase(&["hello", "world"], &[]));
+        assert_eq!(option_ids(&q), [PLAN_APPROVE, "change"]);
+        assert!(q.body.starts_with("Migrate in phases"), "{}", q.body);
+        assert!(!q.body.contains("```"), "{}", q.body);
+        // Its smoke requests are its baseline's when the plan gives none.
+        assert!(
+            q.body.contains("- world — 2 smoke requests\n"),
+            "{}",
+            q.body
+        );
+    }
+
+    #[test]
+    fn an_infra_sdk_plan_question_is_unchanged() {
+        let mut r = Record::default();
+        let mut lines = Vec::new();
+        take(&mut r, &mut lines, |r| {
+            r.service_found(LEAD, service("hello"))
+        });
+        let q = plan_question(&r, one_phase(&["hello"], &[]));
+        assert_eq!(option_ids(&q), [PLAN_APPROVE, "change"]);
+        assert_eq!(
+            q.body,
+            "Migrate in phases: services in each phase run in parallel in separate git \
+             worktrees, then merge into your checkout and are verified together.\n\n\
+             **Phase 1**\n\n- hello — uses nothing to swap; 0 smoke requests\n\n"
+        );
+    }
+
+    #[test]
+    fn a_v1_plan_only_drops_baseline_requests() {
+        let r = v1_baselined();
+        let plan = |requests: Vec<Smoke>| one_phase(&["hello", "world"], &[("world", requests)]);
+        // Dropping a request v1 answered is what the plan's smoke is for.
+        assert!(r.propose_plan(LEAD, plan(vec![get("/ok", 200)])).is_ok());
+        assert!(r.propose_plan(LEAD, plan(vec![])).is_ok());
+        // Anything else redefines what v2 is to answer.
+        for requests in [
+            vec![get("/ok", 201)],
+            vec![get("/new", 200)],
+            vec![get("/broken", 500)],
+            vec![get("/ok", 200), get("/ok", 200)],
+        ] {
+            let err = r.propose_plan(LEAD, plan(requests.clone())).unwrap_err();
+            assert!(err.contains("world"), "{requests:?}: {err}");
+        }
+        let post = Smoke {
+            method: "POST".into(),
+            ..get("/ok", 200)
+        };
+        assert!(r.propose_plan(LEAD, plan(vec![post.clone()])).is_err());
+        let with_body = Smoke {
+            body: Some(serde_json::json!({"as": "admin"})),
+            ..get("/ok", 200)
+        };
+        assert!(r.propose_plan(LEAD, plan(vec![with_body])).is_err());
+        // The developer's plan holds to the same.
+        assert!(r.set_plan(plan(vec![post]), "andre", "dashboard").is_err());
+    }
+
+    #[test]
+    fn a_v1_service_that_moves_can_t_call_one_left_for_later() {
+        let r = v1_baselined();
+        let plan = |moves: &str, later: &str| Plan {
+            later: vec![later.into()],
+            ..one_phase(&[moves], &[])
+        };
+        // hello calls world.
+        let err = r.propose_plan(LEAD, plan("hello", "world")).unwrap_err();
+        assert!(err.contains("hello") && err.contains("world"), "{err}");
+        assert!(
+            r.set_plan(plan("hello", "world"), "andre", "dashboard")
+                .is_err()
+        );
+        assert!(r.propose_plan(LEAD, plan("world", "hello")).is_ok());
+    }
+
+    /// The runner's own question of `kind`, with options `options`.
+    fn runner_question(id: &str, kind: QuestionKind, options: &[&str]) -> QuestionInfo {
+        QuestionInfo {
+            irreversible: false,
+            replaces: None,
+            id: id.into(),
+            kind,
+            session: LEAD.into(),
+            service: None,
+            resource: None,
+            title: id.into(),
+            body: String::new(),
+            options: options
+                .iter()
+                .map(|o| Choice {
+                    id: o.to_string(),
+                    label: o.to_string(),
+                    detail: String::new(),
+                    suggested: false,
+                })
+                .collect(),
+            blocks: Blocks::Migration,
+        }
+    }
+
+    /// Applies `events` to `r`, each a second after the last.
+    fn apply_all(r: &mut Record, events: Vec<Event>) {
+        for event in events {
+            let at = r.updated_at + 1;
+            r.apply(&line(at, event));
+        }
+    }
+
+    #[test]
+    fn a_secrets_question_answered_again_has_them_looked_for() {
+        let mut r = v1_baselined();
+        let plan = r
+            .set_plan(one_phase(&["hello", "world"], &[]), "andre", "dashboard")
+            .unwrap();
+        apply_all(&mut r, plan);
+        let q = runner_question(
+            "q-s",
+            QuestionKind::Secrets,
+            &[SECRETS_SET, SECRETS_CONTINUE],
+        );
+        apply_all(
+            &mut r,
+            vec![
+                Event::SecretsChecked {
+                    missing: vec!["A".into()],
+                },
+                Event::QuestionAsked { question: q },
+            ],
+        );
+        let answered = r.answer("q-s", chose(SECRETS_CONTINUE)).unwrap();
+        apply_all(&mut r, answered);
+        assert!(r.secrets_checked);
+        let changed = r.change_answer("q-s", chose(SECRETS_SET)).unwrap();
+        apply_all(&mut r, changed);
+        assert!(!r.secrets_checked);
+    }
+
+    #[test]
+    fn a_v1_start_question_answered_again_runs_the_baseline_again() {
+        let mut r = v1_baselined();
+        let q = runner_question("q-v", QuestionKind::V1Start, &[V1_RETRY, "continue"]);
+        apply_all(&mut r, vec![Event::QuestionAsked { question: q }]);
+        let answered = r.answer("q-v", chose("continue")).unwrap();
+        apply_all(&mut r, answered);
+        assert!(r.v1_baselined());
+        let changed = r.change_answer("q-v", chose(V1_RETRY)).unwrap();
+        assert!(changed.contains(&Event::V1BaselineCleared), "{changed:?}");
+        apply_all(&mut r, changed);
+        assert!(!r.v1_baselined());
+    }
+
+    #[test]
+    fn a_v1_plan_has_one_phase_whoever_sets_it() {
+        let r = v1_baselined();
+        let two = Plan {
+            phases: vec![
+                Phase {
+                    id: String::new(),
+                    services: vec!["world".into()],
+                    why: String::new(),
+                },
+                Phase {
+                    id: String::new(),
+                    services: vec!["hello".into()],
+                    why: String::new(),
+                },
+            ],
+            ..Default::default()
+        };
+        let err = r.propose_plan(LEAD, two.clone()).unwrap_err();
+        assert!(err.contains("one phase"), "{err}");
+        let err = r.set_plan(two, "andre", "dashboard").unwrap_err();
+        assert!(err.contains("one phase"), "{err}");
+    }
+
+    #[test]
+    fn a_v1_upgrade_s_services_are_only_those_v1_read() {
+        let r = v1_baselined();
+        for name in ["hello", "extra"] {
+            let err = r.service_found(LEAD, service(name)).unwrap_err();
+            assert!(err.contains("Encore v1"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_v1_setup_is_done_only_after_a_change() {
+        let mut r = v1_baselined();
+        let mut at = 6;
+        let mut take = |r: &mut Record, events: Vec<Event>| {
+            for event in events {
+                at += 1;
+                r.apply(&line(at, event));
+            }
+        };
+        let plan = r
+            .set_plan(one_phase(&["hello", "world"], &[]), "andre", "dashboard")
+            .unwrap();
+        take(&mut r, plan);
+        take(&mut r, vec![check(LEAD, CheckWhy::Setup, true)]);
+        let err = r.advance(LEAD).unwrap_err();
+        assert!(err.contains("record_change"), "{err}");
+        let change = ChangeInfo {
+            id: String::new(),
+            session: LEAD.into(),
+            service: None,
+            resource: None,
+            summary: "Renamed encore.app to encore.app.json".into(),
+            files: Vec::new(),
+        };
+        let changed = r.record_change(LEAD, change).unwrap();
+        take(&mut r, changed);
+        take(&mut r, vec![check(LEAD, CheckWhy::Setup, true)]);
+        assert!(r.advance(LEAD).is_ok());
+    }
+
+    #[test]
+    fn a_v1_session_can_t_set_its_smoke_requests() {
+        let mut r = v1_baselined();
+        for event in r
+            .set_plan(one_phase(&["hello", "world"], &[]), "andre", "dashboard")
+            .unwrap()
+        {
+            r.apply(&line(6, event));
+        }
+        let err = r.set_smoke("world", vec![get("/ok", 200)]).unwrap_err();
+        assert!(err.contains("Encore v1"), "{err}");
     }
 }

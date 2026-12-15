@@ -1,0 +1,7 @@
+{
+  "name": "shop",
+  "type": "module",
+  "dependencies": {
+    "encore.dev": "^1.46.0"
+  }
+}

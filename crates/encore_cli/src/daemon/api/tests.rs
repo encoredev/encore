@@ -457,6 +457,61 @@ async fn tracking_an_app_lists_it_and_opens_nothing() {
 }
 
 #[tokio::test]
+async fn a_v1_app_being_upgraded_is_reached_by_its_ref() {
+    let daemon = Daemon::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = encore_lib::paths::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("encore.app"), r#"{"id": "automativity"}"#).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"dependencies": {"encore.dev": "^1.50.0"}}"#,
+    )
+    .unwrap();
+    within(async {
+        daemon
+            .client
+            .migrations
+            .get(v3::GetMigrationRequest {
+                workspace: workspace_at(&root),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        // The ref the migration's dashboard URL names it by.
+        let app_ref = daemon.apps.identify(&root).app_ref();
+        assert_eq!(app_ref, "automativity");
+        let migration = daemon
+            .client
+            .migrations
+            .get(v3::GetMigrationRequest {
+                workspace: buffa::MessageField::some(v3::WorkspaceRef {
+                    by: Some(By::Ref(app_ref)),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .into_owned();
+        assert_eq!(migration.app_root, root.to_string_lossy());
+
+        // `encore dashboard` tracks it as any app.
+        let tracked = daemon
+            .client
+            .apps
+            .track(v3::TrackAppRequest {
+                workspace: workspace_at(&root),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .into_owned();
+        assert_eq!(tracked.app_id, daemon.apps.identify(&root).app_id());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn the_dashboard_shows_a_checkout_by_its_ref() {
     let daemon = Daemon::start().await;
     let (app, cleanup) = app_on_disk("dashboard_ref");

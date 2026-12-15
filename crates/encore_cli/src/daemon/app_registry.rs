@@ -43,7 +43,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use encore_lib::manifest::Manifest;
+use encore_lib::manifest::{AppManifest, Manifest, WorkspaceManifest};
 use encore_migrate::rusqlite::{self, Connection};
 use serde::{Deserialize, Serialize};
 
@@ -995,9 +995,16 @@ impl Breadcrumb {
     }
 }
 
-/// Whether `root` is the root of an app.
-fn is_app(root: &Path) -> bool {
-    encore_lib::paths::is_app_root(root)
+/// Whether `root` is the root of an app, or of an Encore v1 app to upgrade.
+pub(crate) fn is_app(root: &Path) -> bool {
+    encore_lib::paths::is_app_root(root) || is_v1_app(root)
+}
+
+/// Whether `root` is an Encore v1 app's root, which `encore migrate` upgrades:
+/// it holds an `encore.app` and requires Encore v1's SDK, or has an upgrade
+/// under way.
+fn is_v1_app(root: &Path) -> bool {
+    root.join(AppManifest::LEGACY_RELATIVE_PATH).is_file() && crate::v1::is_v1_upgrade_root(root)
 }
 
 /// Runs `f`, which waits on the disk or on version control, without holding
@@ -1020,7 +1027,19 @@ fn canonical(path: &Path) -> PathBuf {
 /// The app's manifest, or the default one for an app whose manifest cannot be
 /// read: that is an app with no id and no namespace of its choosing.
 fn load_manifest(app_root: &Path) -> Manifest {
-    Manifest::load(app_root).unwrap_or_else(|err| {
+    let loaded = match !is_v1_app(app_root) {
+        true => Manifest::load(app_root),
+        // An Encore v1 app's id is in its `encore.app`, also beside an
+        // `encore.app.json`.
+        false => AppManifest::load_file(&app_root.join(AppManifest::LEGACY_RELATIVE_PATH))
+            .and_then(|app| {
+                Ok(Manifest {
+                    app,
+                    workspace: WorkspaceManifest::load(app_root)?.unwrap_or_default(),
+                })
+            }),
+    };
+    loaded.unwrap_or_else(|err| {
         tracing::warn!(error = %err, "failed to load app manifest; using defaults");
         Manifest::default()
     })
@@ -1503,6 +1522,61 @@ mod tests {
         // Nor is somewhere that is not there at all.
         let missing = m.path("src/missing");
         assert_eq!(m.registry.track(&missing).key, "missing");
+        assert!(m.registry.list().unwrap().is_empty());
+    }
+
+    /// Makes an Encore v1 TypeScript app at `root`: an `encore.app` naming
+    /// `cloud`, and a `package.json` requiring `encore.dev`.
+    fn write_v1_app(root: &Path, cloud: &str) {
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(
+            root.join("encore.app"),
+            format!("// v1\n{{\"id\": \"{cloud}\", \"lang\": \"typescript\"}}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"dependencies": {"encore.dev": "^1.50.0"}}"#,
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_v1_app_is_registered_under_its_encore_app_id() {
+        let m = Machine::new().await;
+        let root = m.path("src/v1shop");
+        write_v1_app(&root, "automativity");
+
+        let identity = m.identify(&root);
+        assert_eq!(identity.cloud_id.as_deref(), Some("automativity"));
+        assert_eq!(identity.app_ref(), "automativity");
+        let found = m.registry.find("automativity", "default").unwrap();
+        assert_eq!(found.map(|w| w.root), Some(root.to_string_lossy().into()));
+        // Listed, and not dropped as gone.
+        assert_eq!(m.listed().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_v1_app_with_both_manifests_is_registered() {
+        let m = Machine::new().await;
+        let root = m.path("src/v1both");
+        write_v1_app(&root, "automativity");
+        write_manifest(&root, Some("other"));
+
+        let identity = m.identify(&root);
+        assert_eq!(identity.app_ref(), "automativity");
+        let found = m.registry.find("automativity", "default").unwrap();
+        assert_eq!(found.map(|w| w.root), Some(root.to_string_lossy().into()));
+    }
+
+    #[tokio::test]
+    async fn an_encore_app_without_encore_v1_is_not_registered() {
+        let m = Machine::new().await;
+        let root = m.path("src/legacy");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("encore.app"), "{\"id\": \"legacy\"}").unwrap();
+
+        m.identify(&root);
         assert!(m.registry.list().unwrap().is_empty());
     }
 

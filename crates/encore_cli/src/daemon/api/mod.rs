@@ -81,7 +81,7 @@ pub struct Api {
     bug_reports: Option<Arc<BugReports>>,
     /// Where the daemon serves HTTP ("http://127.0.0.1:9400"), once it does.
     http: Arc<std::sync::OnceLock<String>>,
-    /// The migrations onto the Infra SDK (`encore migrate`). `None` without a
+    /// The migrations onto the Encore Cloud SDK (`encore migrate`). `None` without a
     /// management database, as for `apps`: a migration keeps what is this
     /// machine's there.
     migrations: Option<Arc<super::migrate::Migrations>>,
@@ -145,7 +145,7 @@ impl Api {
         }
     }
 
-    /// The migrations onto the Infra SDK, when the daemon keeps a record of
+    /// The migrations onto the Encore Cloud SDK, when the daemon keeps a record of
     /// apps.
     pub(crate) fn migrations(&self) -> Option<&Arc<super::migrate::Migrations>> {
         self.migrations.as_ref()

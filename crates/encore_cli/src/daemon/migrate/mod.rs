@@ -13,6 +13,8 @@
 //!   developer has.
 //! - [`checks`], [`snapshot`], [`store`], [`playbook`]: what the runner is
 //!   made of.
+//! - [`v1meta`], [`v1baseline`]: reading an Encore v1 app's services, and
+//!   what they do, through the bundled v1.
 
 pub(crate) mod acp;
 pub(crate) mod agents;
@@ -24,12 +26,16 @@ pub(crate) mod runner;
 pub(crate) mod snapshot;
 pub(crate) mod store;
 pub(crate) mod tools;
+pub(crate) mod v1baseline;
+pub(crate) mod v1meta;
+pub(crate) mod v1rules;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use runner::{Deps, Runner};
+use v1rules::Lang;
 
 use super::DaemonService;
 use super::app_registry::AppRegistry;
@@ -87,6 +93,7 @@ impl Migrations {
                 registry: tokio::sync::OnceCell::new(),
                 connect: runner::Connect::Registry,
                 worktrees: worktrees_dir(),
+                v1: runner::V1::Bundled,
             }),
             runners: Mutex::default(),
         }
@@ -156,5 +163,88 @@ impl Migrations {
             }
         };
         Some((runner, session.session))
+    }
+}
+
+/// The language of the Encore v1 app at `root`, if it is one: it requires
+/// `encore.dev` in its `go.mod` or its `package.json`. `Err` when it requires
+/// it in both, which is not an app this can upgrade.
+pub(crate) fn v1_lang(root: &Path) -> Result<Option<Lang>, String> {
+    match crate::v1::encore_v1_sdks(root) {
+        (true, true) => Err(format!(
+            "{} requires `encore.dev` in both go.mod and package.json: an app with both Go and \
+             TypeScript v1 code can't be upgraded in one migration. Remove the one it doesn't \
+             use, then try again",
+            root.display()
+        )),
+        (true, false) => Ok(Some(Lang::TypeScript)),
+        (false, true) => Ok(Some(Lang::Go)),
+        (false, false) => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(package: Option<&str>, go_mod: Option<&str>) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("encore.app.json"), "{}").unwrap();
+        if let Some(package) = package {
+            std::fs::write(dir.path().join("package.json"), package).unwrap();
+        }
+        if let Some(go_mod) = go_mod {
+            std::fs::write(dir.path().join("go.mod"), go_mod).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn a_package_json_with_encore_dev_is_typescript() {
+        let dir = app(Some(r#"{"dependencies": {"encore.dev": "^1.58.0"}}"#), None);
+        assert_eq!(v1_lang(dir.path()), Ok(Some(Lang::TypeScript)));
+    }
+
+    #[test]
+    fn a_half_ported_app_is_still_v1() {
+        let dir = app(
+            Some(r#"{"dependencies": {"encore.dev": "^1.58.0", "@encore.dev/sdk": "^2.0.0"}}"#),
+            None,
+        );
+        assert_eq!(v1_lang(dir.path()), Ok(Some(Lang::TypeScript)));
+    }
+
+    #[test]
+    fn a_go_mod_with_encore_dev_is_go() {
+        let dir = app(None, Some("module app\n\nrequire encore.dev v1.46.0\n"));
+        assert_eq!(v1_lang(dir.path()), Ok(Some(Lang::Go)));
+    }
+
+    #[test]
+    fn both_languages_are_refused() {
+        let dir = app(
+            Some(r#"{"dependencies": {"encore.dev": "^1.58.0"}}"#),
+            Some("module app\n\nrequire encore.dev v1.46.0\n"),
+        );
+        assert!(v1_lang(dir.path()).unwrap_err().contains("both"));
+    }
+
+    #[test]
+    fn a_v2_app_is_not_v1() {
+        let dir = app(
+            Some(
+                r#"{"dependencies": {"@encore.dev/sdk": "^2.0.0", "@encore.dev/framework": "^2.0.0"}}"#,
+            ),
+            None,
+        );
+        assert_eq!(v1_lang(dir.path()), Ok(None));
+    }
+
+    #[test]
+    fn an_app_without_manifests_is_not_v1() {
+        let dir = app(None, None);
+        assert_eq!(v1_lang(dir.path()), Ok(None));
+        let dir = app(Some("not json"), None);
+        assert_eq!(v1_lang(dir.path()), Ok(None));
     }
 }

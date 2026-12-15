@@ -24,7 +24,7 @@ pub const SERVER_NAME: &str = "encore-migration";
 
 pub const INSTRUCTIONS: &str = "\
 Tools for an Encore migration agent session (migrating an existing backend \
-onto Encore's Infra SDK). Report discovered services, resources, and changes \
+onto the Encore Cloud SDK). Report discovered services, resources, and changes \
 through these tools—anything only stated in text is not saved. Calling \
 `ask_developer` or `ask_agent` ends your turn. Use `status` to inspect \
 migration state and `playbook` for guidance.";
@@ -40,11 +40,13 @@ pub async fn call(
     match name {
         "status" => Ok(status(runner, session)),
         "playbook" => {
-            let topic = args["topic"].as_str().unwrap_or("fit");
-            playbook::topic(topic).map(str::to_string).ok_or_else(|| {
+            let record = runner.record();
+            let topics = playbook::topics(&record);
+            let topic = args["topic"].as_str().unwrap_or(topics[0]);
+            playbook::topic(&record, topic).ok_or_else(|| {
                 format!(
                     "unknown playbook topic {topic:?}; available topics: {}",
-                    playbook::TOPICS.join(", ")
+                    topics.join(", ")
                 )
             })
         }
@@ -174,6 +176,11 @@ async fn changing(
             Ok("smoke requests set".to_string())
         }
         "advance" => {
+            // A v1 upgrade's check is of the recorded tree: nothing may have
+            // changed since.
+            if super::record::is_v1(&runner.record()) {
+                runner.recorded(session).await?;
+            }
             let events = runner.keep_as(session, |r| r.advance(session))?;
             let stage = events.iter().find_map(|e| match e {
                 super::record::Event::StageChanged { stage, .. } => Some(stage.name()),
@@ -346,11 +353,12 @@ pub fn tools() -> Vec<Value> {
         json!({
             "name": "playbook",
             "description": "Migration guidance. `fit`: compatibility matrix for Encore infrastructure \
-                types (`compatible`, `incompatible`, `none`). `sdk`: Encore Infra SDK API \
-                references by language.",
+                types (`compatible`, `incompatible`, `none`). `sdk`: Encore Cloud SDK API \
+                references by language. `v1` (upgrading an Encore v1 app): every rule, a v1 construct \
+                and its v2 form.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "topic": { "type": "string", "enum": playbook::TOPICS } }
+                "properties": { "topic": { "type": "string", "enum": playbook::ALL_TOPICS } }
             },
             "annotations": read_only,
         }),
@@ -517,11 +525,12 @@ pub fn tools() -> Vec<Value> {
             "description": "Run a daemon verification check on your service: starts it, runs smoke \
                 requests, and checks that tests pass at least as well as the baseline. Use \
                 `baseline` before swapping resources, `change` after a recorded change, and \
-                `verify` before finishing.",
+                `verify` before finishing. Upgrading an Encore v1 app: `setup` (lead) once the \
+                app-wide setup is done, `parses` once a service is ported.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "why": { "type": "string", "enum": ["baseline", "change", "verify"] }
+                    "why": { "type": "string", "enum": ["baseline", "change", "verify", "parses", "setup"] }
                 },
                 "required": ["why"]
             },

@@ -554,7 +554,8 @@ impl Drop for Enrolled {
 /// nothing warns about a login there was never going to be.
 ///
 /// Settings that cannot be read leave the fetch on, the default: a run reports
-/// them where it reads the rest of its settings.
+/// them where it reads the rest of its settings. An Encore v1 checkout not yet
+/// upgraded has its id in `encore.app`, also beside an `encore.app.json`.
 pub(crate) fn cloud_app_id(app_root: &std::path::Path) -> String {
     let fetch = encore_lib::settings::ResolvedSettings::for_app(app_root)
         .map_err(|err| err.to_string())
@@ -566,9 +567,14 @@ pub(crate) fn cloud_app_id(app_root: &std::path::Path) -> String {
     if !fetch {
         return String::new();
     }
-    encore_lib::manifest::AppManifest::load(app_root)
-        .map(|manifest| manifest.app_id)
-        .unwrap_or_default()
+    use encore_lib::manifest::AppManifest;
+    let legacy = app_root.join(AppManifest::LEGACY_RELATIVE_PATH);
+    let v1 = legacy.is_file() && crate::v1::is_v1_upgrade_root(app_root);
+    let manifest = match !v1 && app_root.join(AppManifest::RELATIVE_PATH).is_file() {
+        true => AppManifest::load(app_root),
+        false => AppManifest::load_file(&legacy),
+    };
+    manifest.map(|manifest| manifest.app_id).unwrap_or_default()
 }
 
 /// One app's secret values, for as long as a command needs them.
@@ -909,6 +915,26 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn a_v1_app_takes_its_cloud_id_from_encore_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("encore.app"),
+            r#"{"id": "v1-app", "lang": "typescript"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"dependencies": {"encore.dev": "^1.50.0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("encore.app.json"), r#"{"id": "other"}"#).unwrap();
+        assert_eq!(cloud_app_id(root), "v1-app");
+        // Upgraded, the v2 manifest's.
+        std::fs::remove_file(root.join("encore.app")).unwrap();
+        assert_eq!(cloud_app_id(root), "other");
+    }
     #[test]
     fn an_offline_manager_knows_nothing_and_never_fails() {
         let manager = SecretManager::offline();
