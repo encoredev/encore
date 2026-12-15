@@ -167,6 +167,33 @@ fn a_service_directory_moved_away_and_back_is_followed() {
 }
 
 #[test]
+fn a_removed_ancestor_reloads_only_its_own_subtree() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_service(root, "orders", "invoices");
+    let group = root.join("orders/group");
+    fs::create_dir_all(group.join("nested")).unwrap();
+    fs::write(group.join("nested/items.ts"), "export const item = 1;").unwrap();
+    // A sibling whose name shares a byte prefix with the removed directory.
+    let sibling = root.join("orders/group-extra.ts");
+    fs::write(&sibling, "export const extra = 2;").unwrap();
+    let mut session = ParseSession::seed(root.to_path_buf());
+    let filter = session.watch_filter();
+
+    fs::remove_dir_all(&group).unwrap();
+    assert!(filter.should_reload(&group));
+    assert!(!filter.should_reload(&root.join("orders/grou")));
+    assert!(session.apply_changes(std::slice::from_ref(&group)));
+
+    let filter = session.watch_filter();
+    assert!(!filter.should_reload(&group));
+    assert!(filter.should_reload(&sibling));
+    let files = session.output().watch_set.files;
+    assert!(files.iter().any(|file| Path::new(file) == sibling));
+    assert!(!files.iter().any(|file| Path::new(file).starts_with(&group)));
+}
+
+#[test]
 fn editing_one_service_only_changes_its_fingerprint() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
