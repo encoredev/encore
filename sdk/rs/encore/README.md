@@ -20,7 +20,7 @@ cargo add encore-dev
 
 Keep `encore-dev` at the version of the Encore CLI you run it with
 (`encore version` prints it). To install the CLI, see
-[encore.dev/docs](https://encore.dev/docs).
+[encore.dev/docs/rs](https://encore.dev/docs/rs).
 
 ## Declare resources
 
@@ -68,7 +68,7 @@ test its own databases and other infrastructure.
 
 ## Learn more
 
-- [Documentation](https://encore.dev/docs)
+- [Documentation](https://encore.dev/docs/rs)
 - [API reference](https://docs.rs/encore-dev)
 - [Source and issues](https://github.com/encoredev/encore)
 - [Discord](https://encore.dev/discord)

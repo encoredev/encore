@@ -22,6 +22,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://encore.dev"
+Documentation = "https://encore.dev/docs/py"
 Repository = "https://github.com/encoredev/encore"
 Issues = "https://github.com/encoredev/encore/issues"
 
