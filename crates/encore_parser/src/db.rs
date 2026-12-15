@@ -18,7 +18,7 @@ pub struct Database {
     /// built with [`Database::with_event_log`]. The incremental-behavior tests
     /// drain this via [`Database::take_events`] and inspect it with the helpers
     /// in [`crate::testing`] to assert exactly which queries (re-)ran.
-    events: Arc<Mutex<Option<Vec<salsa::Event>>>>,
+    events: Option<Arc<Mutex<Vec<salsa::Event>>>>,
 }
 
 impl Default for Database {
@@ -29,37 +29,38 @@ impl Default for Database {
 
 impl Database {
     pub fn new() -> Self {
-        Self::build(false)
+        // With no callback Salsa skips constructing events entirely. In
+        // particular, parallel parses never contend on the test log.
+        Self {
+            storage: salsa::Storage::new(None),
+            events: None,
+        }
     }
 
     /// A database that records every salsa event into a buffer, drained by
     /// [`Database::take_events`]. Used only by incremental-behavior tests; the
     /// production constructor [`Database::new`] records nothing.
     pub fn with_event_log() -> Self {
-        Self::build(true)
-    }
-
-    fn build(record: bool) -> Self {
-        let events: Arc<Mutex<Option<Vec<salsa::Event>>>> =
-            Arc::new(Mutex::new(record.then(Vec::new)));
-        let events_for_cb = events.clone();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let log = events.clone();
         let storage = salsa::Storage::new(Some(Box::new(move |event| {
-            if let Ok(mut guard) = events_for_cb.lock()
-                && let Some(log) = guard.as_mut()
-            {
+            if let Ok(mut log) = log.lock() {
                 log.push(event);
             }
         })));
-        Self { storage, events }
+        Self {
+            storage,
+            events: Some(events),
+        }
     }
 
     /// Take and clear the recorded salsa events. Returns empty when the database
     /// was not built with [`Database::with_event_log`].
     pub fn take_events(&self) -> Vec<salsa::Event> {
         self.events
-            .lock()
-            .ok()
-            .and_then(|mut g| g.as_mut().map(std::mem::take))
+            .as_ref()
+            .and_then(|events| events.lock().ok())
+            .map(|mut log| std::mem::take(&mut *log))
             .unwrap_or_default()
     }
 }
