@@ -59,12 +59,13 @@ impl pubsub::Subscription for Subscription {
             let handler = handler.as_ref();
             let deadline = cfg.stream_ack_deadline_seconds;
             if subscription.enable_message_ordering {
-                receive_ordered(
+                return receive_ordered(
                     slots,
                     cancel,
                     |limit| sub.pull(limit, cfg.retry_setting.clone()),
                     |message| async move {
-                        // Unary pulls start with the subscription resource's deadline.
+                        // Give the handler its configured processing window. Once it
+                        // expires, Pub/Sub may redeliver even if the handler is still running.
                         if let Err(err) = message.modify_ack_deadline(deadline).await {
                             log::warn!("failed to set ordered Pub/Sub message deadline: {err}");
                             return;
@@ -72,8 +73,8 @@ impl pubsub::Subscription for Subscription {
                         handle_message(handler, message).await;
                     },
                 )
-                .await;
-                return Ok(());
+                .await
+                .map_err(api::Error::internal);
             }
             let config = gcp::subscription::SubscribeConfig::default()
                 .with_enable_multiple_subscriber(false)
@@ -174,31 +175,35 @@ impl InnerSubscription {
 // GCP allows only one outstanding unary Pull batch per ordering key. A batch
 // of one leaves retry and dead-letter progression with the broker, even when
 // the previous handler nacks or its acknowledgement fails.
-async fn receive_ordered<M, E: std::fmt::Display, P, H>(
+async fn receive_ordered<M, E, P, H>(
     slots: &Semaphore,
     cancel: CancellationToken,
     pull: impl Fn(i32) -> P,
     handle: impl Fn(M) -> H,
-) where
+) -> Result<(), E>
+where
     P: Future<Output = Result<Vec<M>, E>>,
     H: Future<Output = ()>,
 {
     let pulls = stream::repeat_with(|| async {
         let slot = slots.acquire().await.expect("semaphore stays open");
-        let messages = match pull(1).await {
-            Ok(messages) => messages,
-            Err(err) => {
-                log::warn!("ordered Pub/Sub pull failed: {err}");
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                Vec::new()
-            }
-        };
-        (slot, messages)
+        pull(1).await.map(|messages| (slot, messages))
     });
-    // Overlap long polls for independent keys while bounding idle RPCs.
+    let mut result = Ok(());
+    // The SDK retries transient RPC errors. End intake on a final error and
+    // drain deliveries already handed to handlers before returning it.
     pulls
         .buffer_unordered(10)
         .take_until(cancel.cancelled())
+        .scan((), |_, batch| {
+            futures::future::ready(match batch {
+                Ok(batch) => Some(batch),
+                Err(err) => {
+                    result = Err(err);
+                    None
+                }
+            })
+        })
         .for_each_concurrent(None, |(slot, messages)| {
             let handle = &handle;
             async move {
@@ -209,6 +214,7 @@ async fn receive_ordered<M, E: std::fmt::Display, P, H>(
             }
         })
         .await;
+    result
 }
 
 fn stream_ack_deadline(nanos: i64) -> i32 {
@@ -348,8 +354,42 @@ mod tests {
         );
         tokio::time::timeout(Duration::from_secs(2), receive)
             .await
+            .unwrap()
             .unwrap();
         assert_eq!(pulls.get(), 4);
+    }
+
+    #[tokio::test]
+    async fn ordered_pull_error_drains_accepted_deliveries_and_returns_the_error() {
+        let slots = Semaphore::new(2);
+        let attempts = Cell::new(0);
+        let failed = tokio::sync::Notify::new();
+        let handled = Cell::new(false);
+        let receive = receive_ordered(
+            &slots,
+            CancellationToken::new(),
+            |_| async {
+                match attempts.replace(attempts.get() + 1) {
+                    0 => Ok(vec![()]),
+                    1 => {
+                        failed.notify_one();
+                        Err("permission denied")
+                    }
+                    _ => panic!("pull after terminal error"),
+                }
+            },
+            |()| async {
+                failed.notified().await;
+                handled.set(true);
+            },
+        );
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), receive)
+                .await
+                .unwrap(),
+            Err("permission denied")
+        );
+        assert!(handled.get());
     }
 
     #[test]
