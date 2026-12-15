@@ -1,5 +1,7 @@
 use encore_sdk_core::objects as core;
+use futures::FutureExt as _;
 use napi::bindgen_prelude::Buffer;
+use napi::{Env, JsObject};
 use napi_derive::napi;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -285,10 +287,33 @@ pub struct UploadStream {
 impl UploadStream {
     /// Writes a chunk, waiting while the upload's buffer is full. Returns the
     /// upload's error if it has failed; the upload is then over.
-    #[napi]
-    pub async fn write(&self, chunk: Buffer) -> Option<TypedObjectError> {
-        let mut state = self.state.lock().await;
-        state.write(&chunk).await.err().map(TypedObjectError::from)
+    #[napi(ts_return_type = "null | Promise<TypedObjectError | null>")]
+    pub fn write(&self, env: Env, chunk: Buffer) -> napi::Result<Option<JsObject>> {
+        let mut remaining = &chunk[..];
+        let mut guard = self.state.clone().try_lock_owned().ok();
+        if guard
+            .as_mut()
+            .is_some_and(|state| state.write_buffered(&mut remaining))
+        {
+            return Ok(None);
+        }
+
+        // Hold the lock across a partial write so another chunk cannot
+        // interleave. Keep the original Buffer alive until the suffix is sent.
+        let offset = chunk.len() - remaining.len();
+        let state = self.state.clone();
+        env.spawn_future(async move {
+            let mut state = match guard {
+                Some(guard) => guard,
+                None => state.lock_owned().await,
+            };
+            Ok(state
+                .write(&chunk[offset..])
+                .await
+                .err()
+                .map(TypedObjectError::from))
+        })
+        .map(Some)
     }
 
     /// Ends the data and waits for the object to be stored.
@@ -309,6 +334,7 @@ impl UploadStream {
 
 struct UploadState {
     writer: Option<core::UploadWriter>,
+    buffered_writes: usize,
     task: tokio::task::JoinHandle<Result<core::ObjectAttrs, core::Error>>,
     finished: bool,
 }
@@ -320,12 +346,32 @@ impl UploadState {
     ) -> Self {
         Self {
             writer: Some(writer),
+            buffered_writes: 0,
             task,
             finished: false,
         }
     }
 
+    /// Advance the slice by what fits now. A full or broken pipe takes
+    /// the async path, which waits for space or reports the provider's error.
+    fn write_buffered(&mut self, data: &mut &[u8]) -> bool {
+        // Awaiting an immediate result only runs microtasks. Periodically
+        // yield to the event loop even when the producer never suspends.
+        if self.buffered_writes >= 64 || data.len() > UPLOAD_BUFFER_SIZE {
+            return false;
+        }
+        let Some(writer) = self.writer.as_mut() else {
+            return false;
+        };
+        if matches!(writer.write_all_buf(data).now_or_never(), Some(Ok(()))) {
+            self.buffered_writes += 1;
+            return true;
+        }
+        false
+    }
+
     async fn write(&mut self, data: &[u8]) -> Result<(), core::Error> {
+        self.buffered_writes = 0;
         let Some(writer) = self.writer.as_mut() else {
             return Err(upload_closed());
         };
@@ -1086,6 +1132,54 @@ mod tests {
         let invalid = TypedObjectError::from(invalid("metadata is 3.1 KiB"));
         assert!(matches!(invalid.kind, ObjectErrorKind::InvalidArgument));
         assert!(invalid.message.contains("metadata is 3.1 KiB"));
+    }
+
+    #[tokio::test]
+    async fn a_partial_write_resumes_after_the_buffered_bytes() {
+        let (writer, mut reader) = core::upload_pipe(4);
+        let mut state = UploadState::new(writer, tokio::spawn(std::future::pending()));
+        assert!(state.write_buffered(&mut &b"ab"[..]));
+        let mut chunk = &b"cdef"[..];
+        assert!(!state.write_buffered(&mut chunk));
+        assert_eq!(chunk, b"ef");
+        // The pipe is now full. A retry must leave the entire suffix.
+        assert!(!state.write_buffered(&mut chunk));
+        assert_eq!(chunk, b"ef");
+
+        let mut received = [0; 6];
+        let (write, read) = tokio::join!(state.write(chunk), reader.read_exact(&mut received));
+        write.unwrap();
+        read.unwrap();
+        assert_eq!(&received, b"abcdef");
+    }
+
+    #[tokio::test]
+    async fn tiny_writes_periodically_take_the_async_path() {
+        let (writer, _reader) = core::upload_pipe(UPLOAD_BUFFER_SIZE);
+        let mut state = UploadState::new(writer, tokio::spawn(std::future::pending()));
+        for _ in 0..64 {
+            assert!(state.write_buffered(&mut &b"x"[..]));
+        }
+        let mut next = &b"y"[..];
+        assert!(!state.write_buffered(&mut next));
+        assert_eq!(next, b"y");
+        state.write(next).await.unwrap();
+        assert!(state.write_buffered(&mut &b"z"[..]));
+    }
+
+    #[tokio::test]
+    async fn a_closed_pipe_preserves_the_provider_error() {
+        let (writer, reader) = core::upload_pipe(4);
+        drop(reader);
+        let task = tokio::spawn(async { Err(core::Error::PreconditionFailed) });
+        let mut state = UploadState::new(writer, task);
+        let mut chunk = &b"abc"[..];
+        assert!(!state.write_buffered(&mut chunk));
+        assert_eq!(chunk, b"abc");
+        assert!(matches!(
+            state.write(chunk).await,
+            Err(core::Error::PreconditionFailed)
+        ));
     }
 
     #[tokio::test]
