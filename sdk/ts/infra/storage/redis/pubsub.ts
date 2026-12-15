@@ -51,7 +51,7 @@ export class Subscription implements AsyncIterable<Message>, AsyncDisposable {
   async next(): Promise<Message | null> {
     const message = await this.impl.next();
     if (message === null) return null;
-    return new Message(message.channel.toString('utf8'), message.payload);
+    return new Message(message.channel, message.payload);
   }
 
   async *[Symbol.asyncIterator](): AsyncGenerator<Message> {

@@ -217,7 +217,7 @@ const native = {
         const message = server.messages.shift();
         if (!message) return null;
         return {
-          channel: Buffer.from(message.channel),
+          channel: message.channel,
           payload: Buffer.from(message.payload),
         };
       },
