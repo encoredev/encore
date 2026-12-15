@@ -37,8 +37,9 @@ test.skipIf(!process.env.ENCORE_TS_POSTGRES_TEST_HOST)(
           e => e.sqlState === "22012",
         );
 
-        // A row that doesn't decode (an infinite timestamp) fails after the
-        // rows before it, though it arrives in the same batch as them.
+        // All 2,999 rows before one that doesn't decode (an infinite
+        // timestamp) are yielded before the error, even when they share a
+        // batch with it.
         const decoded = [];
         await assert.rejects(async () => {
           for await (const row of conn.rawQuery("SELECT i, CASE WHEN i = 3000 THEN 'infinity'::timestamp ELSE '2026-01-02'::timestamp END AS at FROM generate_series(1, 5000) AS i")) {
