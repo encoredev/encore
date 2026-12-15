@@ -20,6 +20,16 @@ test.skipIf(!process.env.ENCORE_TS_POSTGRES_TEST_HOST)(
         await assert.rejects(conn.rawQueryRow("SELECT id FROM encore_ts_sql_test"), /more than one row/);
         assert.equal((await conn.rawQueryAll("SELECT id FROM encore_ts_sql_test")).length, 2);
 
+        // A repeated name keeps its first position and its last value.
+        const ordered = await conn.rawQueryAll(
+          "SELECT i AS z, NULL::text AS a, i + 1 AS z, 'ok' AS label FROM generate_series(1, 300) AS i",
+        );
+        assert.equal(ordered.length, 300);
+        for (const [i, row] of ordered.entries()) {
+          assert.deepEqual(Object.keys(row), ["z", "a", "label"]);
+          assert.deepEqual(row, { z: i + 2, a: null, label: "ok" });
+        }
+
         // A batch boundary must neither lose a row nor swallow a later error.
         const many = await conn.rawQueryAll("SELECT i FROM generate_series(1, 1000) AS i");
         assert.deepEqual(many.map(r => r.i), Array.from({length: 1000}, (_, i) => i + 1));

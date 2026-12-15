@@ -1385,10 +1385,19 @@ impl Row {
     /// not decode is a string in the server's text form, and an array of one
     /// an array of such strings.
     pub fn values(&self) -> anyhow::Result<HashMap<String, RowValue>> {
-        let cols = self.row.columns();
-        let mut map = HashMap::with_capacity(cols.len());
-        for (i, col) in cols.iter().enumerate() {
-            let name = col.name().to_string();
+        let mut map = HashMap::with_capacity(self.row.len());
+        for column in self.column_values() {
+            let (name, value) = column?;
+            map.insert(name.to_owned(), value);
+        }
+        Ok(map)
+    }
+
+    /// Decode columns in result order, including repeated names. Hosts that
+    /// build their own row objects can borrow the names from the statement.
+    pub fn column_values(&self) -> impl Iterator<Item = anyhow::Result<(&str, RowValue)>> {
+        self.row.columns().iter().enumerate().map(|(i, col)| {
+            let name = col.name();
             let value = match self.row.format(i) {
                 tokio_postgres::ResultFormat::Binary => self
                     .row
@@ -1399,9 +1408,8 @@ impl Row {
                         .map_err(|e| anyhow::anyhow!("unable to parse column {name}: {e}"))?
                 }
             };
-            map.insert(name, value);
-        }
-        Ok(map)
+            Ok((name, value))
+        })
     }
 }
 

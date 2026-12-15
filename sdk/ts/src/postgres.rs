@@ -5,9 +5,8 @@ use encore_sdk_core::postgres;
 use encore_sdk_core::telemetry::opentelemetry::trace::FutureExt as _;
 use mappable_rc::Marc;
 use napi::bindgen_prelude::{BigInt, Buffer};
-use napi::{Env, JsUnknown};
+use napi::{Env, JsObject, JsUnknown};
 use napi_derive::napi;
-use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::{Arc, OnceLock};
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -127,8 +126,8 @@ const MAX_ARRAY_DEPTH: usize = 128;
 /// JSON-shaped one when they all are, so it binds to a JSON column too.
 /// Anything else is a JSON-shaped value (see [`parse_pvalue`]).
 fn js_to_rowvalue(val: JsUnknown, depth: usize) -> napi::Result<postgres::RowValue> {
+    use napi::ValueType;
     use napi::bindgen_prelude::{Buffer, FromNapiValue};
-    use napi::{JsObject, ValueType};
     if val.is_buffer()? {
         // `Buffer`, not `JsBuffer`: an empty Buffer's data pointer may be
         // null, which `JsBuffer::into_value` builds a `Vec` from.
@@ -439,8 +438,8 @@ pub struct PostgresRowBatch {
 
 #[napi]
 impl PostgresRowBatch {
-    #[napi]
-    pub fn next(&mut self, env: Env) -> napi::Result<Option<HashMap<String, JsUnknown>>> {
+    #[napi(ts_return_type = "Record<string, unknown> | null")]
+    pub fn next(&mut self, env: Env) -> napi::Result<Option<JsObject>> {
         self.rows
             .next()
             .map(|row| row_values(env, &row))
@@ -448,14 +447,15 @@ impl PostgresRowBatch {
     }
 }
 
-fn row_values(env: Env, row: &postgres::Row) -> napi::Result<HashMap<String, JsUnknown>> {
-    let vals = row.values()?;
-    let mut map = HashMap::with_capacity(vals.len());
-    for (key, val) in vals {
-        let val = rowvalue_to_js(env, val)?;
-        map.insert(key, val);
+fn row_values(env: Env, row: &postgres::Row) -> napi::Result<JsObject> {
+    // Set properties in column order so rows from the same query share a JS
+    // object shape. As with the map, the last column of a given name wins.
+    let mut obj = env.create_object()?;
+    for column in row.column_values() {
+        let (name, val) = column?;
+        obj.set_named_property(name, rowvalue_to_js(env, val)?)?;
     }
-    Ok(map)
+    Ok(obj)
 }
 
 /// Converts one decoded column value to JS. Recursive so array elements keep
