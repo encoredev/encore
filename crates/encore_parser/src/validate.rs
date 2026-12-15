@@ -23,6 +23,7 @@ use std::path::Path;
 use salsa::Accumulator;
 
 use crate::db::Db;
+use crate::expose::Template;
 use crate::ir::{ApiEntry, Diagnostic, ErrorCode, Resource, ResourceKind, ServiceApi, SourceRange};
 use crate::queries::{
     Diag, FileRole, Item, SourceFile, Workspace, app_proto_includes, declared_gateways, frontend,
@@ -2999,16 +3000,32 @@ pub fn validate_expose(db: &dyn Db, ws: Workspace) {
         let Some(api) = crate::queries::framework_api(db, ws, file) else {
             continue;
         };
+        if !api
+            .endpoints
+            .iter()
+            .any(|ep| matches!(ep.expose, encore_apimodel::Expose::Gateways(_)))
+        {
+            continue;
+        }
         let exposes = |ep: &encore_apimodel::Endpoint, gateway: &str| match &ep.expose {
             encore_apimodel::Expose::Gateways(names) => names.iter().any(|g| g == gateway),
             _ => false,
         };
-        for ep in &api.endpoints {
+        let endpoints: Vec<_> = api
+            .endpoints
+            .iter()
+            .map(|ep| {
+                (
+                    ep,
+                    Template::new(crate::queries::framework_template_of(ep)),
+                    crate::queries::framework_methods(ep),
+                )
+            })
+            .collect();
+        for (ep, template, methods) in &endpoints {
             let encore_apimodel::Expose::Gateways(gateways) = &ep.expose else {
                 continue;
             };
-            let template = crate::queries::framework_template_of(ep);
-            let methods = crate::queries::framework_methods(ep);
             for gateway in gateways {
                 let routed_by_config = |path: &str| {
                     rules.iter().any(|r| {
@@ -3024,20 +3041,17 @@ pub fn validate_expose(db: &dyn Db, ws: Workspace) {
                             }
                     })
                 };
-                for other in &api.endpoints {
-                    let other_template = crate::queries::framework_template_of(other);
+                for (other, other_template, other_methods) in &endpoints {
                     if exposes(other, gateway)
-                        || !crate::expose::methods_meet(
-                            &methods,
-                            &crate::queries::framework_methods(other),
-                        )
-                        || !crate::expose::overlap(&template, &other_template)
-                        || (crate::expose::includes(&other_template, &template)
-                            && !crate::expose::includes(&template, &other_template))
-                        || routed_by_config(&other_template)
+                        || !crate::expose::methods_meet(methods, other_methods)
+                        || !template.overlaps(other_template)
+                        || (crate::expose::includes(other_template.path(), template.path())
+                            && !crate::expose::includes(template.path(), other_template.path()))
+                        || routed_by_config(other_template.path())
                     {
                         continue;
                     }
+                    let (template, other_template) = (template.path(), other_template.path());
                     error(
                         ErrorCode::InvalidExposeRule,
                         format!(
@@ -3173,31 +3187,35 @@ pub fn validate_expose(db: &dyn Db, ws: Workspace) {
     // What each route reaches on its service: a `dst` no route the service
     // declares takes is likely a mistake; a rewrite to a gRPC method breaks
     // its clients, which address it by its path.
+    //
+    // A service may have a claim per endpoint. Extract its routes once
+    // across all gateways, preserving their order for rewrite diagnostics.
+    let mut service_routes = HashMap::new();
     for (gateway, claims) in &claims {
         for claim in claims {
             let Some(&file) = services.get(&claim.service) else {
                 continue;
             };
-            let Some(api) = crate::queries::service_api_unexposed(db, ws, file) else {
+            let Some(routes) = service_routes.entry(file).or_insert_with(|| {
+                let api = crate::queries::service_api_unexposed(db, ws, file)?;
+                if api.specs.is_empty() {
+                    return None;
+                }
+                let mut routes = Vec::new();
+                for ep in api.specs.iter().flat_map(|spec| &spec.endpoints) {
+                    let grpc = matches!(ep.encoding, crate::ir::EndpointEncoding::Grpc { .. });
+                    for path in ep.encoding.route().router_paths() {
+                        routes.push((ep.name.clone(), Template::new(path), grpc));
+                    }
+                }
+                Some(routes)
+            }) else {
                 continue;
             };
-            let routes: Vec<(&str, String, bool)> = api
-                .specs
-                .iter()
-                .flat_map(|spec| &spec.endpoints)
-                .flat_map(|ep| {
-                    let grpc = matches!(ep.encoding, crate::ir::EndpointEncoding::Grpc { .. });
-                    ep.encoding
-                        .route()
-                        .router_paths()
-                        .into_iter()
-                        .map(move |t| (ep.name.as_str(), t, grpc))
-                })
-                .collect();
+            let dst = Template::new(&claim.dst);
             if claim.src != claim.dst
-                && let Some((name, _, _)) = routes
-                    .iter()
-                    .find(|(_, t, grpc)| *grpc && crate::expose::overlap(&claim.dst, t))
+                && let Some((name, _, _)) =
+                    routes.iter().find(|(_, t, grpc)| *grpc && dst.overlaps(t))
             {
                 error(
                     ErrorCode::InvalidExposeRule,
@@ -3212,10 +3230,8 @@ pub fn validate_expose(db: &dyn Db, ws: Workspace) {
                 );
                 continue;
             }
-            let reaches = routes
-                .iter()
-                .any(|(_, t, _)| crate::expose::overlap(&claim.dst, t));
-            if !reaches && !api.specs.is_empty() {
+            let reaches = routes.iter().any(|(_, t, _)| dst.overlaps(t));
+            if !reaches {
                 Diag(
                     Diagnostic::warning(
                         ErrorCode::InvalidExposeRule,

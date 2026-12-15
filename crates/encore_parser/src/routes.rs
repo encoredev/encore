@@ -30,6 +30,7 @@ use encore_lib::runtimepb::{
 };
 use encore_lib::{apipb, metapb};
 
+use crate::expose::Template;
 use crate::ir::{
     EndpointEncoding, ExtractedEndpoint, JsonFieldPath, JsonStep, OpenApiRedaction, ProtoFieldPath,
     Redaction, ServiceApi,
@@ -308,14 +309,18 @@ pub fn from_meta(data: &metapb::Data, type_set: Option<&apipb::TypeSet>) -> Meta
         .collect();
     for (name, service) in &resources.services {
         let base_tags = effective_service_tags(resources, service);
-        let gw_routes: Vec<(&str, &Route)> = out
+        let gw_routes: Vec<_> = out
             .gateways
             .iter()
             .flat_map(|(gw, routes)| {
-                routes
-                    .iter()
-                    .filter(|r| r.service == *name)
-                    .map(move |r| (gw.as_str(), r))
+                routes.iter().filter(|r| r.service == *name).map(move |r| {
+                    let dst = if r.service_path.is_empty() {
+                        &r.path
+                    } else {
+                        &r.service_path
+                    };
+                    (gw.as_str(), r, Template::new(dst))
+                })
             })
             .collect();
         let mut routes = Vec::new();
@@ -379,15 +384,18 @@ fn effective_service_tags(
 }
 
 /// Returns sorted, unique gateway names exposing `(path, methods)`.
-fn exposed_gateways(path: &str, methods: &[String], gw_routes: &[(&str, &Route)]) -> Vec<String> {
+fn exposed_gateways(
+    path: &str,
+    methods: &[String],
+    gw_routes: &[(&str, &Route, Template)],
+) -> Vec<String> {
     let mut out = Vec::new();
-    for &(gw, r) in gw_routes {
-        let dst = if r.service_path.is_empty() {
-            r.path.as_str()
-        } else {
-            r.service_path.as_str()
-        };
-        if crate::expose::overlap(dst, path) && crate::expose::methods_meet(&r.methods, methods) {
+    if gw_routes.is_empty() {
+        return out;
+    }
+    let path = Template::new(path);
+    for (gw, r, dst) in gw_routes {
+        if dst.overlaps(&path) && crate::expose::methods_meet(&r.methods, methods) {
             out.push(gw.to_string());
         }
     }
@@ -404,7 +412,7 @@ fn encore_routes(
     api: &apipb::EncoreApi,
     type_defs: &[encore_lib::schemapb::TypeDef],
     base_tags: &BTreeMap<String, String>,
-    gw_routes: &[(&str, &Route)],
+    gw_routes: &[(&str, &Route, Template)],
 ) -> Result<Vec<ServiceRoute>, String> {
     use apipb::endpoint::Encoding;
     let template = |path: Option<&apipb::Path>| -> Result<String, String> {
