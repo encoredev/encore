@@ -302,12 +302,20 @@ async def _handle(
     ctx = context_api.Context()
     traced = request.span_context()
     span_ctx = span_context_from_bytes(*traced) if traced is not None else None
+    sampled = span_ctx is not None and span_ctx.trace_flags.sampled
     if span_ctx is not None:
-        ctx = trace.set_span_in_context(RequestSpan(request, span_ctx), ctx)
+        # Keep the parent for downstream calls without building events and
+        # attributes that the native span would discard.
+        span = (
+            RequestSpan(request, span_ctx)
+            if sampled
+            else trace.NonRecordingSpan(span_ctx)
+        )
+        ctx = trace.set_span_in_context(span, ctx)
     fields = request.fields()
     if fields:
         ctx = reqfields.with_fields(dict(fields), ctx)
-        if span_ctx is not None:
+        if sampled:
             for key, value in reqfields.span_attributes(ctx).items():
                 request.span_set_attribute(key, value)
     if options.skip_framework_spans:
@@ -371,10 +379,14 @@ async def _handle(
                 )
             else:
                 _log.exception("encore: unhandled exception in ASGI application")
-        stack = "".join(
-            traceback.format_exception(type(error), error, error.__traceback__)
-        )
-        request.fail(type(error).__qualname__, str(error), stack)
+        # Logging above is independent of the exception event on the span.
+        if sampled:
+            stack = "".join(
+                traceback.format_exception(type(error), error, error.__traceback__)
+            )
+            request.fail(type(error).__qualname__, str(error), stack)
+        else:
+            request.fail(type(error).__qualname__, "", "")
         if not isinstance(error, Exception):
             raise
     else:

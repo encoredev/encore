@@ -1,7 +1,7 @@
 """Python view of the native request span managed by ``encore.run``.
 
-The Rust HTTP server starts and ends each request's span. While the app handles
-a request, ``RequestSpan`` is installed as the active OpenTelemetry span so
+The Rust HTTP server starts and ends each request's span. For sampled requests,
+``RequestSpan`` is installed as the active OpenTelemetry span so
 calls such as ``trace.get_current_span().set_attribute(...)`` update the
 server's span directly.
 """

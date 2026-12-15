@@ -249,8 +249,12 @@ def test_a_long_response_streams_through_backpressure(server: Server) -> None:
     assert received[-65536 : -65536 + 8] == b"%08d" % (n - 1)
 
 
-def test_failures_are_answered(server: Server) -> None:
-    raised = httpx.get(f"{server.url}/raise")
+@pytest.mark.parametrize("flags", ["00", "01"])
+def test_failures_are_answered(server: Server, flags: str) -> None:
+    # Unsampled requests still log the exception and fail the response.
+    raised = httpx.get(
+        f"{server.url}/raise", headers={"traceparent": TRACEPARENT[:-2] + flags}
+    )
     assert raised.status_code == 500
     assert raised.text == "Internal Server Error"
     assert httpx.get(f"{server.url}/nothing").status_code == 500
@@ -417,6 +421,22 @@ def test_a_client_going_away_is_a_disconnect(server: Server) -> None:
         sock.sendall(b"GET /disconnect HTTP/1.1\r\nHost: t\r\n\r\n")
         time.sleep(0.2)
     server.wait_for_event(disconnect="http.disconnect")
+
+
+def test_only_sampled_requests_format_span_exceptions(server: Server) -> None:
+    for flags, sampled in (("00", False), ("01", True)):
+        response = httpx.get(
+            f"{server.url}/handled",
+            headers={
+                "traceparent": TRACEPARENT[:-2] + flags,
+                "x-encore-meta-ctx-tenant": field("acme"),
+            },
+        )
+        assert response.json() == {
+            "formatted": sampled,
+            "trace_id": "0af7651916cd43dd8448eb211c80319c",
+            "tenant": "acme",
+        }
 
 
 def test_requests_continue_their_trace(server: Server) -> None:

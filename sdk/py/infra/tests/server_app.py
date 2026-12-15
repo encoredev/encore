@@ -140,6 +140,24 @@ async def app(scope, receive, send):
             "recording": span.is_recording(),
         }
         await respond(send, 200, json.dumps(out).encode(), b"application/json")
+    elif path == "/handled":
+
+        class HandledError(Exception):
+            formatted = False
+
+            def __str__(self) -> str:
+                self.formatted = True
+                return "handled"
+
+        span = trace.get_current_span()
+        error = HandledError()
+        span.record_exception(error)
+        out = {
+            "formatted": error.formatted,
+            "trace_id": f"{span.get_span_context().trace_id:032x}",
+            "tenant": tenant.get(),
+        }
+        await respond(send, 200, json.dumps(out).encode(), b"application/json")
     elif path == "/orders/synthetic":
         assert scope["method"] == "GET"
         await respond(send, 200, b'{"id":"synthetic"}', b"application/json")
