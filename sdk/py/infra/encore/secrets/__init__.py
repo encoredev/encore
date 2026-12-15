@@ -34,14 +34,14 @@ from __future__ import annotations
 
 import typing
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Generic, Literal, Optional, TypeVar, get_args
+from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
 
 if TYPE_CHECKING:
     from ..env import EnvSet
 
 from ..internal import testscope
 from ..internal.lazy import Lazy
-from ..internal.runtime import _native, runtime
+from ..internal.runtime import runtime
 
 #: What a secret holds: only str for now. The type argument leaves room for
 #: other kinds of value.
@@ -73,6 +73,22 @@ class _SecretAlias(_GenericAlias, _root=True):
 
     def copy_with(self, params: Any) -> _SecretAlias:
         return _SecretAlias(self.__origin__, params)
+
+
+class _Value:
+    """The process value, kept out of repr and instance dictionaries."""
+
+    __slots__ = ("text",)
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+
+def _load(name: str) -> _Value | None:
+    secret = runtime().secret(name)
+    if secret is None:
+        return None
+    return _Value(secret.get_bytes().decode("utf-8"))
 
 
 class Secret(Generic[_T]):
@@ -144,9 +160,7 @@ class Secret(Generic[_T]):
         self._name = name
         # A secret name has one scope across the app, so every scope reads
         # the secret by name alone.
-        self._handle: Lazy[Optional[_native.Secret]] = Lazy(
-            lambda: runtime().secret(name)
-        )
+        self._handle = Lazy(lambda: _load(name))
 
     @classmethod
     def named(cls, name: str) -> Secret[_T]:
@@ -184,8 +198,9 @@ class Secret(Generic[_T]):
             KeyError: If the secret is not set in a non-local environment.
             UnicodeDecodeError: If the secret value is not valid UTF-8.
         """
-        args = get_args(getattr(self, "__orig_class__", None))
-        if not args:
+        # __class_getitem__ already checked the argument. Only a subscripted
+        # declaration sets __orig_class__ on the instance.
+        if getattr(self, "__orig_class__", None) is None:
             raise TypeError(
                 f"Secret({self._name!r}) was declared without a type argument; "
                 f"use Secret[str]({self._name!r})"
@@ -201,7 +216,7 @@ class Secret(Generic[_T]):
             if runtime().unset_secrets_read_empty():
                 return ""
             raise KeyError(f'secret "{self._name}" is not set')
-        return secret.get_bytes().decode("utf-8")
+        return secret.text
 
     def __repr__(self) -> str:
         """Return a redacted representation showing only the secret's name."""
@@ -277,9 +292,7 @@ class OptionalSecret(Generic[_T]):
                 f"secret {name!r}: invalid scope {scope!r}; expected one of {list(_SCOPES)!r}"
             )
         self._name = name
-        self._handle: Lazy[Optional[_native.Secret]] = Lazy(
-            lambda: runtime().secret(name)
-        )
+        self._handle = Lazy(lambda: _load(name))
 
     @classmethod
     def named(cls, name: str) -> OptionalSecret[_T]:
@@ -302,8 +315,7 @@ class OptionalSecret(Generic[_T]):
             TypeError: If declared without a type argument.
             UnicodeDecodeError: If a configured secret value is not valid UTF-8.
         """
-        args = get_args(getattr(self, "__orig_class__", None))
-        if not args:
+        if getattr(self, "__orig_class__", None) is None:
             raise TypeError(
                 f"OptionalSecret({self._name!r}) was declared without a type argument; "
                 f"use OptionalSecret[str]({self._name!r})"
@@ -315,7 +327,7 @@ class OptionalSecret(Generic[_T]):
         secret = self._handle.get()
         if secret is None:
             return None
-        return secret.get_bytes().decode("utf-8")
+        return secret.text
 
     def __repr__(self) -> str:
         """Return a redacted representation showing only the secret's name."""

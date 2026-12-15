@@ -131,3 +131,36 @@ def test_optional_secret_named_reads_by_name(secret_runtime):
 def test_optional_secret_requires_type_argument(secret_runtime):
     with pytest.raises(TypeError):
         _ = secrets.OptionalSecret("OptKey").value
+
+
+@pytest.mark.parametrize("kind", [secrets.Secret[str], secrets.OptionalSecret[str]])
+def test_only_the_process_value_is_cached(secret_runtime, monkeypatch, kind):
+    read = Mock(return_value="blåbär".encode())
+    secret_runtime.secret.return_value = SimpleNamespace(get_bytes=read)
+    handle = kind("ApiKey")
+    secret_runtime.secret.assert_not_called()
+
+    assert handle.value == "blåbär"
+    assert handle.value == "blåbär"
+    assert "blåbär" not in repr(handle)
+    assert "blåbär" not in repr(vars(handle))
+
+    override = Mock(side_effect=[b"first", b"", None])
+    scope = SimpleNamespace(_core=lambda: SimpleNamespace(secret=override))
+    monkeypatch.setattr(secrets.testscope, "testing", lambda: True)
+    monkeypatch.setattr(secrets.testscope, "current", lambda: scope)
+    assert handle.value == "first"
+    assert handle.value == ""
+    assert handle.value == "blåbär"
+    read.assert_called_once_with()
+
+
+def test_a_failed_decode_can_be_retried(secret_runtime):
+    read = Mock(side_effect=[b"\xff", b"ok"])
+    secret_runtime.secret.return_value = SimpleNamespace(get_bytes=read)
+    handle = secrets.Secret[str]("ApiKey")
+    with pytest.raises(UnicodeDecodeError):
+        _ = handle.value
+    assert handle.value == "ok"
+    assert handle.value == "ok"
+    assert read.call_count == 2
