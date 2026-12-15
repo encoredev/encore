@@ -144,6 +144,9 @@ const (
 //
 //publicapigen:keep
 func (c ErrCode) String() string {
+	if c < 0 || int(c) >= len(codeNames) {
+		return codeNames[Unknown]
+	}
 	return codeNames[c]
 }
 
@@ -152,7 +155,7 @@ func (c ErrCode) String() string {
 //
 //publicapigen:keep
 func (c ErrCode) HTTPStatus() int {
-	if int(c) >= len(codeStatus) {
+	if c < 0 || int(c) >= len(codeStatus) {
 		return 500
 	}
 	return codeStatus[c]

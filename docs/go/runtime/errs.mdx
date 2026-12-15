@@ -382,7 +382,7 @@ func HTTPStatusToCode(status int) ErrCode
 ```
 
 #### ErrCode.HTTPStatus
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/codes.go#L154" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/codes.go#L157" />
 
 ```go
 func (c ErrCode) HTTPStatus() int
@@ -391,7 +391,7 @@ func (c ErrCode) HTTPStatus() int
 HTTPStatus returns the HTTP status code corresponding to c, or 500 if c is unrecognized.
 
 #### ErrCode.MarshalJSON
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/codes.go#L162" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go-api/errs/codes.go#L165" />
 
 ```go
 func (c ErrCode) MarshalJSON() ([]byte, error)
