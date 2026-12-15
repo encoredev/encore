@@ -1,6 +1,8 @@
 package env_test
 
 import (
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"sdk.encore.dev/v2/appruntime/shared/encoreenv"
 	"sdk.encore.dev/v2/env"
+	"sdk.encore.dev/v2/internal/svclookup"
 	"sdk.encore.dev/v2/internal/testruntime"
 )
 
@@ -37,9 +40,13 @@ func TestMain(m *testing.M) {
 			"env_type": "development", "cloud": "gcp",
 		},
 		"deployment": obj{
-			"deploy_id":       "deploy-1",
-			"deployed_at":     deployedAt.Format(time.RFC3339Nano),
-			"revision":        "abc123",
+			"deploy_id":   "deploy-1",
+			"deployed_at": deployedAt.Format(time.RFC3339Nano),
+			"revision":    "abc123",
+			"service_discovery": obj{"services": obj{
+				"users":  obj{"base_url": "http://users.internal:8080/api/"},
+				"orders": obj{"base_url": "https://reader@orders.internal/api/"},
+			}},
 			"hosted_services": []obj{{"name": "orders"}, {"name": "users"}},
 		},
 		"infra": obj{"resources": obj{
@@ -201,5 +208,52 @@ func TestMetaWithoutEncore(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("subprocess failed: %v\n%s", err, out)
+	}
+}
+
+func TestServiceURLIsIndependent(t *testing.T) {
+	svc := env.Service("orders")
+	if !svclookup.IsService(svc.URL) {
+		t.Fatal("service origin was not registered")
+	}
+	svc.Name = "changed"
+	svc.URL.Host = "external.example"
+	svc.URL.Path = "/changed"
+	*svc.URL.User = *url.User("changed")
+
+	again := env.Service("orders")
+	if again.Name != "orders" || again.URL.String() != "https://reader@orders.internal/api" {
+		t.Errorf("Service returned %q at %v after mutating a previous result", again.Name, again.URL)
+	}
+	if svclookup.IsService(svc.URL) {
+		t.Error("changing the returned URL registered an external origin")
+	}
+}
+
+func BenchmarkService(b *testing.B) {
+	env.Service("users")
+	for b.Loop() {
+		env.Service("users")
+	}
+}
+
+func BenchmarkServiceParallel(b *testing.B) {
+	env.Service("users")
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			env.Service("users")
+		}
+	})
+}
+
+func BenchmarkServiceRequest(b *testing.B) {
+	ctx := b.Context()
+	env.Service("users")
+	for b.Loop() {
+		_, err := http.NewRequestWithContext(ctx, http.MethodGet, env.Service("users").URL.JoinPath("users", "42").String(), nil)
+		if err != nil {
+			b.Fatal(err)
+		}
 	}
 }
