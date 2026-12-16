@@ -766,6 +766,13 @@ impl<'a> RuntimeConfigGenerator<'a> {
     /// the SDKs read one as the zero value, `""`, like one set empty, and the
     /// daemon says which have no value.
     fn app_secrets(&self) -> Vec<AppSecret> {
+        let Some(resources) = self.meta.data.resources.as_ref() else {
+            return Vec::new();
+        };
+        if resources.secrets.is_empty() {
+            return Vec::new();
+        }
+
         let embed = |name: &str, value: &str, rid: String, services: Vec<String>| AppSecret {
             rid,
             encore_name: name.to_string(),
@@ -788,17 +795,14 @@ impl<'a> RuntimeConfigGenerator<'a> {
             (!services.is_empty()).then(|| embed(name, value, format!("secret:{name}"), services))
         });
         let per_service = self.secrets.services.iter().flat_map(|(svc, secrets)| {
-            secrets
-                .iter()
-                .filter(|(name, _)| declares_own_secret(&self.meta.data, svc, name))
-                .map(move |(name, value)| {
-                    embed(
-                        name,
-                        value,
-                        format!("secret:{svc}.{name}"),
-                        vec![svc.clone()],
-                    )
-                })
+            secrets.iter().filter_map(move |(name, value)| {
+                // The parser keys local secrets by "<service>.<name>". Reuse
+                // that part of the resource ID instead of scanning all declarations.
+                const PREFIX: &str = "secret:";
+                let rid = format!("{PREFIX}{svc}.{name}");
+                let secret = resources.secrets.get(&rid[PREFIX.len()..])?;
+                is_own_secret(secret, svc, name).then(|| embed(name, value, rid, vec![svc.clone()]))
+            })
         });
         shared.chain(per_service).collect()
     }
@@ -1415,13 +1419,18 @@ pub(crate) fn service_at(meta: &AppProto, app_root: &Path, dir: &Path) -> Option
 
 /// Whether service `service` declares a secret `name` of its own.
 pub(crate) fn declares_own_secret(meta: &metapb::Data, service: &str, name: &str) -> bool {
-    use metapb::secret::Scope;
     meta.resources.as_ref().is_some_and(|resources| {
-        resources.secrets.values().any(|secret| {
-            secret.name == name
-                && matches!(&secret.scope, Some(Scope::Local(own)) if own.service == service)
-        })
+        resources
+            .secrets
+            .values()
+            .any(|secret| is_own_secret(secret, service, name))
     })
+}
+
+fn is_own_secret(secret: &metapb::Secret, service: &str, name: &str) -> bool {
+    use metapb::secret::Scope;
+    secret.name == name
+        && matches!(&secret.scope, Some(Scope::Local(own)) if own.service == service)
 }
 
 /// Whether the app declares `name` as a shared secret.
@@ -3539,6 +3548,29 @@ mod tests {
             .map(|b| b.encore_name.as_str())
             .collect();
         assert_eq!(names, ["logs"]);
+    }
+
+    #[test]
+    fn a_local_secret_must_match_its_name_and_owner() {
+        let mut meta = meta_with_secrets(
+            &["users", "billing"],
+            &[("Key", "service:users"), ("Other", "service:billing")],
+            &[],
+        );
+        let secrets = &mut meta.data.resources.as_mut().unwrap().secrets;
+        let users = secrets.remove("users.Key").unwrap();
+        let other = secrets.remove("billing.Other").unwrap();
+        secrets.insert("billing.Key".into(), users);
+        secrets.insert("billing.Token".into(), other);
+
+        let mut values = UserSecrets::default();
+        values.services.insert(
+            "billing".into(),
+            [("Key".into(), "x".into()), ("Token".into(), "y".into())].into(),
+        );
+        let generator =
+            RuntimeConfigGenerator::new(&meta, EnvDesc::local("app", "app"), "d").secrets(values);
+        assert!(generator.app_secrets().is_empty());
     }
 
     /// Each value is given to the services that should have it: a service's
