@@ -28,7 +28,7 @@ use encore_platform::service_templates::{MAX_QUERY_LEN, ServiceTemplate};
 use serde::Serialize;
 
 use self::catalog::{Category, Finder};
-use crate::term::{TICK, theme, unanswered};
+use crate::term::{TICK, escape_controls, theme, unanswered};
 use crate::{api_error, daemon_api, find_app_root, print_table, runtime, workspace};
 
 #[derive(Subcommand)]
@@ -231,7 +231,14 @@ fn templates(
             &["ID", "LANG", "CATEGORY", "TITLE"],
             found
                 .into_iter()
-                .map(|t| vec![t.id, t.lang, t.category, t.title])
+                .map(|t| {
+                    vec![
+                        escape_controls(&t.id),
+                        escape_controls(&t.lang),
+                        escape_controls(&t.category),
+                        escape_controls(&t.title),
+                    ]
+                })
                 .collect(),
         );
         println!(

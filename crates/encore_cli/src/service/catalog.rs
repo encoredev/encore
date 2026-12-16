@@ -18,6 +18,7 @@ use serde::Serialize;
 
 use super::setup::{SDK_VERSION, Sdk};
 use crate::app::template::{identifier, substitute};
+use crate::term::{escape_controls, escape_multiline};
 
 /// The section of the picker a template is listed in, as its `meta.json`
 /// declares it.
@@ -656,13 +657,13 @@ pub fn preview(template: &FetchedTemplate, file: Option<&str>) -> anyhow::Result
             .files
             .iter()
             .find(|f| f.path == path)
-            .map(|f| f.contents.clone())
+            .map(|f| escape_multiline(&f.contents))
             .ok_or_else(|| anyhow!("no file {path:?} in template {:?}", template.template.id));
     }
     Ok(template
         .files
         .iter()
-        .map(|f| format!("{}\n", f.path))
+        .map(|f| format!("{}\n", escape_controls(&f.path)))
         .collect())
 }
 
@@ -795,6 +796,25 @@ pub(super) mod tests {
             "fn main() {}"
         );
         assert!(preview(&template, Some("../README.md")).is_err());
+    }
+
+    #[test]
+    fn preview_escapes_controls_without_losing_source_layout() {
+        let path = "src/\x1b[2J\nmain.rs";
+        let source = "fn main() {\r\n\t// å\x1b]0;title\x07\r\u{9b}2J\n}\n";
+        let template = fetched(&[(path, source, false)]);
+        let names = preview(&template, None).unwrap();
+        assert_eq!(names.lines().count(), 1);
+        let text = preview(&template, Some(path)).unwrap();
+        assert!(text.starts_with("fn main() {\n\t// å"));
+        assert!(text.ends_with("\n}\n"));
+        assert!(
+            !names
+                .chars()
+                .chain(text.chars())
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+        );
+        assert_eq!(template.files[0].contents, source);
     }
 
     #[test]

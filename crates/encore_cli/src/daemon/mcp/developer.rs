@@ -7,7 +7,7 @@ use crate::docs;
 use clap::ValueEnum;
 use serde_json::{Map, Value, json};
 
-use super::{Tools, pretty, said, text};
+use super::{MAX_TEXT, Tools, pretty, said, text};
 use crate::service::Lang;
 
 impl Tools {
@@ -65,7 +65,8 @@ impl Tools {
                     .map(|v| v.as_bool().ok_or("compact must be a boolean"))
                     .transpose()?
                     .unwrap_or(false);
-                docs::get(&ids, examples, compact, page).await
+                let body = docs::get(&ids, examples, compact, page).await?;
+                Ok(section_reply(&ids[0], body))
             }
             "docs_get" => {
                 let root = self.checkout.as_ref().map(|c| PathBuf::from(&c.root));
@@ -125,6 +126,17 @@ impl Tools {
     }
 }
 
+// Only a single section can exceed the normal page budget, since the CLI
+// keeps fenced examples intact. Link to it instead of splitting the code.
+fn section_reply(id: &str, body: String) -> String {
+    if body.len() <= MAX_TEXT {
+        return body;
+    }
+    format!(
+        "This section exceeds the MCP response limit. Open https://encore.dev/docs/{id} in a browser to read it in full."
+    )
+}
+
 pub(super) fn tools() -> Vec<Value> {
     let read = json!({"readOnlyHint":true,"openWorldHint":false});
     let string = json!({"type":"string"});
@@ -135,4 +147,21 @@ pub(super) fn tools() -> Vec<Value> {
         json!({"name":"components_list","description":"List version-matched Encore components with installation status, active downloads, and whether the app needs them. Optionally select platform or component name prefix.","inputSchema":{"type":"object","properties":{"platform":string,"prefix":string}},"annotations":read}),
         json!({"name":"components_install","description":"Install named Encore components for a target platform or all components needed by the app when names is omitted. Returns a job ID for downloads.","inputSchema":{"type":"object","properties":{"names":{"type":"array","items":string},"platform":string,"wait_seconds":wait}},"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true}}),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_doc_examples_link_to_the_section_instead_of_truncating_code() {
+        let id = "py/primitives/pubsub#creating-a-topic";
+        let exact = "x".repeat(MAX_TEXT);
+        assert_eq!(section_reply(id, exact.clone()), exact);
+        let large = format!("```py\n{}\n```", "å".repeat(MAX_TEXT / 2));
+        let reply = section_reply(id, large);
+        assert!(reply.len() <= MAX_TEXT);
+        assert!(reply.contains(&format!("https://encore.dev/docs/{id}")));
+        assert!(!reply.contains("```"));
+    }
 }

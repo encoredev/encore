@@ -4,6 +4,7 @@ use std::time::Duration;
 use clap::Subcommand;
 
 use crate::service::Lang;
+use crate::term::{escape_controls, escape_multiline};
 
 mod cache;
 mod passage;
@@ -65,9 +66,9 @@ pub async fn run(command: Commands) -> anyhow::Result<()> {
                     };
                     println!(
                         "{} — {}\n  {}\n  {cmd}\n",
-                        row["title"].as_str().unwrap_or_default(),
-                        row["section"].as_str().unwrap_or_default(),
-                        row["excerpt"].as_str().unwrap_or_default()
+                        escape_controls(row["title"].as_str().unwrap_or_default()),
+                        escape_controls(row["section"].as_str().unwrap_or_default()),
+                        escape_multiline(row["excerpt"].as_str().unwrap_or_default())
                     );
                 }
             }
@@ -78,12 +79,10 @@ pub async fn run(command: Commands) -> anyhow::Result<()> {
             compact,
             page,
         } => {
-            println!(
-                "{}",
-                get(&sections, examples, compact, page)
-                    .await
-                    .map_err(anyhow::Error::msg)?
-            )
+            let text = get(&sections, examples, compact, page)
+                .await
+                .map_err(anyhow::Error::msg)?;
+            println!("{}", escape_multiline(&text));
         }
     }
     Ok(())

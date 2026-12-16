@@ -128,7 +128,9 @@ Search prefers the nearest service's SDK and dependencies when available.
 An explicit language wins. Dependency names and file paths stay local. Use
 `--examples` for complete fenced blocks or `--page 2` to continue a long
 passage (MCP arguments `examples` and `page`). A single section can exceed
-the usual 5,000-byte target to keep a code block intact.
+the usual 5,000-byte target to keep a code block intact. If that would
+exceed the 24 KiB MCP response limit, `docs_get` returns the section URL.
+The CLI still prints the complete block.
 
 Pass up to six section IDs as CLI arguments or as an array in MCP
 `sections` instead of `section`. Duplicate IDs are skipped. Multiple
