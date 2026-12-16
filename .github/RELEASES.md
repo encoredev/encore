@@ -184,15 +184,17 @@ access, and the IaC grant required before enabling the moved pipeline.
 
 ## Smoke tests
 
-On pushes to `main` and manual runs on that branch, `latest-v2.yml` calls
+On pushes to `main` and manual runs on any branch, `latest-v2.yml` calls
 `dist.yml` with `smoke_only: true` and version
 `v<CLI base version>-dev.<run number>`. It tests Linux x64 and arm64,
 Apple Silicon macOS and Windows x64. Only the Linux x64 container test
 needs image binaries. The workflow keeps temporary GitHub Actions artifacts
 and publishes no rolling build.
 
-The dev archives bundle the Rust SDK crates, npm tarballs and Python wheel
-in `sdk/` so fixture apps can use unpublished SDK versions. While the
+Smoke builds use a separate Cargo cache and skip link-time optimization.
+They stage the Rust SDK crates, npm tarballs and Python wheel once, then
+unpack them into each distribution's `sdk/` so fixture apps can use
+unpublished SDK versions. Only runs on `main` notify Slack. While the
 distributions build, each platform gets a local mirror of the pinned
 components Encore serves, checked against `components.toml`. This lets the
 tests exercise new pins before a release publishes them. The bundled

@@ -72,21 +72,31 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      # The smoke tests' own build, which changes rarely, and what Cargo
-      # fetches to resolve the workspace before it: its git dependencies and
-      # the crates.io index. A changed key falls back to the last one, so that
-      # only what changed is built again.
-      - name: Restore the smoke tests' build
-        id: harness
-        uses: actions/cache/restore@v4
+      - name: Locate smoke test files
+        id: scratch
+        shell: bash
+        run: |
+          root=/tmp/encore-smoke
+          if [ "$RUNNER_OS" = Windows ]; then
+            root="$(cygpath -m "$TEMP")/encore-smoke"
+          fi
+          echo "compiler=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+          echo "root=$root" >> "$GITHUB_OUTPUT"
+      # The harness builds in target/. Rust fixture apps share a second
+      # Cargo build directory (tests/smoke/src/util.rs). Cache dependencies
+      # from both, leaving out incremental state and all test homes and logs.
+      - name: Cache smoke test builds
+        uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: smoke-harness-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'tests/smoke/**', 'crates/encore_os/**') }}
-          restore-keys: smoke-harness-${{ matrix.target }}-
+            ${{ steps.scratch.outputs.root }}/cargo-build/
+            !${{ steps.scratch.outputs.root }}/cargo-build/**/incremental/
+          key: smoke-harness-${{ matrix.target }}-${{ steps.scratch.outputs.compiler }}-${{ hashFiles('Cargo.lock', 'tests/smoke/**', 'crates/encore_os/**') }}
+          restore-keys: smoke-harness-${{ matrix.target }}-${{ steps.scratch.outputs.compiler }}-
       - uses: ./.github/actions/setup-smoke
       - uses: actions/download-artifact@v4
         with:
@@ -188,38 +198,17 @@ jobs:
       - name: Run smoke tests
         id: smoke_tests
         run: cargo test --locked -p encore-smoke-tests --no-fail-fast
-      - name: Locate failed smoke test logs
-        if: failure() && steps.smoke_tests.outcome == 'failure'
-        id: smoke_logs
-        shell: bash
-        run: |
-          root=/tmp/encore-smoke
-          if [ "$RUNNER_OS" = Windows ]; then
-            root="$(cygpath -m "$TEMP")/encore-smoke"
-          fi
-          echo "root=$root" >> "$GITHUB_OUTPUT"
       - name: Upload failed smoke test logs
-        if: failure() && steps.smoke_logs.outcome == 'success'
+        if: failure() && steps.smoke_tests.outcome == 'failure'
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-logs-${{ matrix.target }}
+          name: smoke-logs-${{ matrix.target }}-attempt-${{ github.run_attempt }}
           retention-days: 7
           path: |
-            ${{ steps.smoke_logs.outputs.root }}/*/daemon.out
-            ${{ steps.smoke_logs.outputs.root }}/*/daemon*.log
-            ${{ steps.smoke_logs.outputs.root }}/*/*.stdout.log
-            ${{ steps.smoke_logs.outputs.root }}/*/*.err
-      # Whether or not the tests passed: the build is good either way.
-      - name: Save the smoke tests' build
-        if: always() && steps.harness.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: smoke-harness-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'tests/smoke/**', 'crates/encore_os/**') }}
+            ${{ steps.scratch.outputs.root }}/*/daemon.out
+            ${{ steps.scratch.outputs.root }}/*/daemon*.log
+            ${{ steps.scratch.outputs.root }}/*/*.stdout.log
+            ${{ steps.scratch.outputs.root }}/*/*.err
       # What it served, and whether it was still up: a download that failed
       # may have found it gone.
       - name: Show the components server's log
