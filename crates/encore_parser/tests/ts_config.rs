@@ -301,6 +301,76 @@ export const checkout = config<Checkout>("checkout");
 }
 
 #[test]
+fn schema_arguments_follow_their_bindings_across_edits() {
+    use encore_parser::ParseSession;
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let service = dir.path().join("orders");
+    fs::create_dir(&service).unwrap();
+    fs::write(service.join("encore.service.json"), SERVICE).unwrap();
+    let path = service.join("settings.tsx");
+    let source = r#"import { config } from "@encore.dev/sdk/config";
+import { Field } from "@encore.dev/sdk/reqctx";
+export const view = <div />;
+interface settings { id: string }
+export const settings = config<{
+  /** Number of orders. */
+  limit: number;
+}>("settings");
+const user = new Field<string>("user");
+export const current = Field.named<string>("user");
+"#;
+    fs::write(&path, source).unwrap();
+    let mut session = ParseSession::seed(dir.path().to_owned());
+    let check = |session: &ParseSession, expected: &str| {
+        let output = session.output();
+        assert!(output.diagnostics.is_empty(), "{:#?}", output.diagnostics);
+        let schema = output
+            .metadata
+            .resources
+            .iter()
+            .find_map(|r| match &r.resource {
+                Resource::Config(c) => c.json_schema.as_deref(),
+                _ => None,
+            })
+            .unwrap();
+        let schema: Value = serde_json::from_str(schema).unwrap();
+        assert_eq!(
+            schema["properties"]["limit"],
+            json!({
+                "description": "Number of orders.", "type": expected
+            })
+        );
+    };
+    check(&session, "number");
+
+    // The resource names and constructor expressions stay in place.
+    fs::write(&path, source.replace("limit: number", "limit: string")).unwrap();
+    session.apply_changes(std::slice::from_ref(&path));
+    check(&session, "string");
+
+    let invalid = format!(
+        "// moved\n{}",
+        source.replace("Field.named<string>", "Field.named<number>")
+    );
+    fs::write(&path, &invalid).unwrap();
+    session.apply_changes(&[path]);
+    let output = session.output();
+    assert_eq!(output.diagnostics.len(), 1, "{:#?}", output.diagnostics);
+    let diagnostic = &output.diagnostics[0];
+    assert_eq!(
+        diagnostic.code,
+        encore_parser::ir::ErrorCode::UnknownNamedResource
+    );
+    let range = diagnostic.range.unwrap();
+    assert_eq!(
+        &invalid[range.lo as usize..range.hi as usize],
+        r#"Field.named<number>("user")"#
+    );
+}
+
+#[test]
 fn a_config_needs_its_type() {
     let got = errors("export const checkout = config(\"checkout\");\n");
     assert_eq!(

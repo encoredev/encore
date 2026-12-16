@@ -21,19 +21,16 @@
 use std::collections::{BTreeMap, HashMap};
 
 use encore_appconfig::schema::{Document, Property, Schema, StringFormat};
-use encore_tstypes::items::{DeclKey, DeclKind, Lit, TypeExpr};
+use encore_tstypes::items::{DeclKey, DeclKind, Lit};
 use encore_tstypes::ty::{Basic, Invalid, ObjectTy, TyKind};
 use encore_tstypes::{Def, Env, ModuleOrigin, TsModule, TsWorkspace, Ty};
-use oxc_allocator::Allocator;
-use oxc_ast::ast;
-use oxc_span::{GetSpan, SourceType};
 use salsa::Accumulator;
 use serde_json::{Value, json};
 
 use crate::config::{ConfigLowering, SecretSite};
 use crate::db::Db;
 use crate::ir::{ConfigScope, Diagnostic, ErrorCode, Resource, SecretScope, SourceRange};
-use crate::queries::{Diag, Item, SourceFile, Workspace, files_by_id};
+use crate::queries::{Diag, Item, ParsedModule, SourceFile, Workspace, files_by_id, parse};
 
 mod pubsub;
 
@@ -76,14 +73,17 @@ pub fn ts_config_lowering<'db>(
     let Some(module) = crate::ts_workspace::app_module(db, tsws, file) else {
         return ConfigLowering::default();
     };
-    let Some(bind) = item.bind_name(db).clone() else {
+    let Some(ParsedModule::Ts(parsed)) = parse(db, file) else {
         return ConfigLowering::default();
     };
-    // The walk checked there is one type argument; read it from the text.
-    let Some((expr, (lo, hi))) = declared_type(file.text(db), &bind) else {
+    let Some(arg) = item
+        .bind_name(db)
+        .as_ref()
+        .and_then(|bind| parsed.schema_types.get(bind))
+    else {
         return ConfigLowering::default();
     };
-    let declared_at = SourceRange::new(file.file_id(db), lo, hi);
+    let declared_at = arg.range;
 
     let mut l = Lowerer {
         db,
@@ -100,7 +100,7 @@ pub fn ts_config_lowering<'db>(
         sites: Vec::new(),
         diagnostics: Vec::new(),
     };
-    let ty = encore_tstypes::resolve_type_expr(db, tsws, module, &expr, &Env::default());
+    let ty = encore_tstypes::resolve_type_expr(db, tsws, module, &arg.expr, &Env::default());
     let at = At {
         path: String::new(),
         range: declared_at,
@@ -182,7 +182,10 @@ pub fn ts_context_field_schema(
     let tsws = ws.ts(db)?;
     let module = crate::ts_workspace::app_module(db, tsws, file)?;
     // A declaration without a type argument is reported by the walk.
-    let (expr, (lo, hi)) = bound_field_type(file.text(db), &bind)?;
+    let ParsedModule::Ts(parsed) = parse(db, file)? else {
+        return None;
+    };
+    let arg = parsed.schema_types.get(&bind)?;
     let mut l = Lowerer {
         db,
         ws,
@@ -198,10 +201,10 @@ pub fn ts_context_field_schema(
         sites: Vec::new(),
         diagnostics: Vec::new(),
     };
-    let ty = encore_tstypes::resolve_type_expr(db, tsws, module, &expr, &Env::default());
+    let ty = encore_tstypes::resolve_type_expr(db, tsws, module, &arg.expr, &Env::default());
     let at = At {
         path: String::new(),
-        range: SourceRange::new(file.file_id(db), lo, hi),
+        range: arg.range,
     };
     let root = l.lower(ty, &at);
     for d in &l.diagnostics {
@@ -218,83 +221,6 @@ pub fn ts_context_field_schema(
     };
     inline_root(&mut doc);
     crate::config::lowered(&doc).json_schema
-}
-
-/// The type argument of the module-level `const <bind> = new Field<T>(…)` or
-/// `= Field.named<T>(…)`, lowered to `encore_tstypes`' type expression, with
-/// its byte range.
-fn bound_field_type(text: &str, bind: &str) -> Option<(TypeExpr, (u32, u32))> {
-    let allocator = Allocator::default();
-    let parsed =
-        oxc_parser::Parser::new(&allocator, text, SourceType::ts().with_module(true)).parse();
-    let docs = encore_tstypes::DocComments::build(text, &parsed.program);
-    for stmt in &parsed.program.body {
-        let decl = match stmt {
-            ast::Statement::VariableDeclaration(d) => &**d,
-            ast::Statement::ExportNamedDeclaration(e) => match &e.declaration {
-                Some(ast::Declaration::VariableDeclaration(d)) => &**d,
-                _ => continue,
-            },
-            _ => continue,
-        };
-        for declarator in &decl.declarations {
-            let ast::BindingPattern::BindingIdentifier(id) = &declarator.id else {
-                continue;
-            };
-            if id.name != bind {
-                continue;
-            }
-            let args = match &declarator.init {
-                Some(ast::Expression::NewExpression(new)) => new.type_arguments.as_ref(),
-                Some(ast::Expression::CallExpression(call)) => call.type_arguments.as_ref(),
-                _ => None,
-            };
-            let arg = args?.params.first()?;
-            let span = arg.span();
-            return Some((
-                encore_tstypes::lower_type(arg, &docs),
-                (span.start, span.end),
-            ));
-        }
-    }
-    None
-}
-
-/// The type argument of the module-level `const <bind> = config<T>(…)`,
-/// lowered to `encore_tstypes`' type expression, with its byte range.
-fn declared_type(text: &str, bind: &str) -> Option<(TypeExpr, (u32, u32))> {
-    let allocator = Allocator::default();
-    let parsed =
-        oxc_parser::Parser::new(&allocator, text, SourceType::ts().with_module(true)).parse();
-    let docs = encore_tstypes::DocComments::build(text, &parsed.program);
-    for stmt in &parsed.program.body {
-        let decl = match stmt {
-            ast::Statement::VariableDeclaration(d) => &**d,
-            ast::Statement::ExportNamedDeclaration(e) => match &e.declaration {
-                Some(ast::Declaration::VariableDeclaration(d)) => &**d,
-                _ => continue,
-            },
-            _ => continue,
-        };
-        for declarator in &decl.declarations {
-            let ast::BindingPattern::BindingIdentifier(id) = &declarator.id else {
-                continue;
-            };
-            if id.name != bind {
-                continue;
-            }
-            let Some(ast::Expression::CallExpression(call)) = &declarator.init else {
-                continue;
-            };
-            let arg = call.type_arguments.as_ref()?.params.first()?;
-            let span = arg.span();
-            return Some((
-                encore_tstypes::lower_type(arg, &docs),
-                (span.start, span.end),
-            ));
-        }
-    }
-    None
 }
 
 /// The root definition, written at the root when nothing else refers to it,
