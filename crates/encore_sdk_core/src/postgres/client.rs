@@ -329,7 +329,7 @@ impl Conn {
     /// may change what the connection's prepared statements mean forgets
     /// them: see [`Self::prepare_cached`].
     pub(crate) fn will_run(&self, statement: &str) {
-        let effects = effects(statement);
+        let effects = postgres::query_effects(statement);
         if effects.session {
             self.read_only.set(None);
             self.session_changed
@@ -578,8 +578,8 @@ impl StatementCache {
 }
 
 /// What a statement may change, as [`effects`] tells.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Effects {
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Effects {
     /// The session's settings or role.
     session: bool,
     /// The schema: what the connections' prepared statements mean.
@@ -599,7 +599,7 @@ struct Effects {
 ///   next checkout a reset it would not need.
 /// - The schema: one is a `CREATE`, `ALTER` or `DROP`.
 /// - The connection's prepared statements: one is a `DEALLOCATE`.
-fn effects(statement: &str) -> Effects {
+pub(super) fn effects(statement: &str) -> Effects {
     use super::lexer::{self, Token};
     let is = |text: &str, words: &[&str]| words.iter().any(|w| w.eq_ignore_ascii_case(text));
     let mut effects = Effects::default();
