@@ -855,6 +855,39 @@ paths:
     }
 
     #[test]
+    fn reusing_an_unmarked_schema_still_checks_ref_siblings() {
+        let out = parse_ok(
+            r##"
+openapi: 3.1.0
+components:
+  schemas:
+    Node:
+      properties:
+        next: { $ref: "#/components/schemas/Node" }
+paths:
+  /tree:
+    post:
+      operationId: tree
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Node" }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Node"
+                properties:
+                  token: { type: string, x-encore: { sensitive: true } }
+"##,
+        );
+        let redaction = redaction_of(by_name(&out)["tree"]);
+        assert!(redaction.request_body.is_empty());
+        assert_eq!(redaction.response_body, [scrub(&[field("token")])]);
+    }
+
+    #[test]
     fn recursion_redacts_the_reentering_value_whole() {
         let out = parse_ok(
             r##"
