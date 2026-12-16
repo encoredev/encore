@@ -24,6 +24,16 @@ pub fn policy_summary(findings: usize, blocking: u32) -> String {
     }
 }
 
+/// The app name comes from a directory entry. Keep it on one terminal
+/// line, without changing the app name in structured output.
+pub fn display_app_name(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.contains(char::is_control) {
+        name.escape_debug().to_string().into()
+    } else {
+        name.into()
+    }
+}
+
 /// A gap in the stream longer than this is pointed out.
 const QUIET_MS: u64 = 30_000;
 /// The width of the path column.
@@ -227,8 +237,9 @@ impl Pretty {
                     ""
                 };
                 one(format!(
-                    "{} {app} · namespace {namespace}{watching}",
-                    self.accent("encore run")
+                    "{} {} · namespace {namespace}{watching}",
+                    self.accent("encore run"),
+                    display_app_name(app)
                 ))
             }
             Ev::Gateway { name, url, default } => {
@@ -1312,6 +1323,22 @@ mod tests {
             "\
 12:04:31.000 encore run myapp · namespace default
 12:04:31.000 dev dashboard: http://127.0.0.1:9400/myapp"
+        );
+    }
+
+    #[test]
+    fn the_heading_escapes_controls_in_the_app_name() {
+        let text = render(vec![(
+            0,
+            RunEvent::Started(RunInfo {
+                app: "café\x1b[2J\r\n".into(),
+                namespace: "default".into(),
+                ..RunInfo::default()
+            }),
+        )]);
+        assert_eq!(
+            text,
+            r"12:04:31.000 encore run café\u{1b}[2J\r\n · namespace default"
         );
     }
 

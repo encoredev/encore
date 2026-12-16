@@ -14,7 +14,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use encore_run_model::{
-    Entry, Ev, Level, LogRec, ReqEnd, ReqStart, Row, StartRec, StartupEnd, human_ms,
+    Entry, Ev, Level, LogRec, ReqEnd, ReqStart, Row, StartRec, StartupEnd, display_app_name,
+    human_ms,
 };
 
 use super::{fit, tree, wrap};
@@ -800,7 +801,7 @@ fn summary_lines(model: &Model) -> Vec<FeedLine> {
             Span::styled(
                 format!(
                     "  ● {} is {}running",
-                    model.info.app,
+                    display_app_name(&model.info.app),
                     if model.opened { "" } else { "already " }
                 ),
                 theme::bold(theme::GOOD),
@@ -1871,6 +1872,22 @@ mod tests {
             rows[1]
         );
         assert!(rows[2].contains("GET    /b"), "{}", rows[2]);
+    }
+
+    #[test]
+    fn the_heading_escapes_controls_in_the_app_name() {
+        let mut m = model();
+        m.apply(at(
+            0,
+            RunEvent::Started(RunInfo {
+                app: "café\x1b]0;title\x07\n\t\u{9b}".into(),
+                ..RunInfo::default()
+            }),
+        ));
+        assert_eq!(
+            feed(&mut m, 3)[0],
+            r"  ● café\u{1b}]0;title\u{7}\n\t\u{9b} is running  ·  watch off"
+        );
     }
 
     #[test]
