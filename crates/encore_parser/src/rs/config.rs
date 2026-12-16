@@ -11,7 +11,7 @@
 //! type that is the problem: an approximate schema would let through values
 //! the service then fails to read. See `ENC0040`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use encore_appconfig::schema::{Document, Property, Schema, StringFormat};
@@ -169,18 +169,14 @@ pub fn rs_context_field_schema(
     bind: String,
     at: u32,
 ) -> Option<String> {
-    let text = file.text(db);
-    let parsed = syn::parse_file(text).ok()?;
-    let offsets = super::range::Offsets::of(text, &parsed);
-    let mut module = Vec::new();
-    let ty = bound_field_type(&parsed.items, &bind, at, &offsets, &mut module)?;
-    // A static without the value's type is reported by the walk.
-    let TypeExpr::Path { args, .. } = super::types::type_expr(ty) else {
+    let ParsedModule::Rs(parsed) = parse(db, file)? else {
         return None;
     };
-    let [value_type] = <[TypeExpr; 1]>::try_from(args).ok()?;
-    let (lo, hi) = offsets.span(syn::spanned::Spanned::span(ty));
-    let at = SourceRange::new(file.file_id(db), lo, hi);
+    let (_, field) = parsed.field_types.range(..=at).next_back()?;
+    if at >= field.end || field.bind != bind {
+        return None;
+    }
+    let at = SourceRange::new(file.file_id(db), field.range.0, field.range.1);
     let mut l = Lowerer {
         db,
         ws,
@@ -201,10 +197,10 @@ pub fn rs_context_field_schema(
     };
     let scope = Scope {
         file,
-        module,
+        module: field.module.clone(),
         env: Rc::new(HashMap::new()),
     };
-    let root = l.lower(&scope, &value_type, at);
+    let root = l.lower(&scope, &field.value_type, at);
     for d in &l.diagnostics {
         Diag(d.clone()).accumulate(db);
     }
@@ -225,38 +221,60 @@ pub fn rs_context_field_schema(
 const SECRET_IN_CONTEXT_FIELD: &str = "a context field cannot read a secret: its value travels \
     with the request, so a secret in it would be sent to every service the request reaches";
 
-/// The declared type of the `static` (or `const`, which is a resource's
-/// declaration too) named `bind` whose initializer holds offset `at`, among
-/// `items` or in their inline modules, whose path is left in `module`.
-fn bound_field_type<'a>(
-    items: &'a [syn::Item],
-    bind: &str,
-    at: u32,
+/// The parts of a field declaration needed after the syn tree is dropped.
+#[derive(Debug)]
+pub(super) struct FieldType {
+    bind: String,
+    end: u32,
+    module: Vec<String>,
+    value_type: TypeExpr,
+    range: super::types::Range,
+}
+
+/// Keep only the initializers the resource walk identified as fields. Inline
+/// modules can use the same binding name with different types.
+pub(super) fn collect_field_types(
+    items: &[syn::Item],
+    fields: &BTreeSet<u32>,
     offsets: &super::range::Offsets,
     module: &mut Vec<String>,
-) -> Option<&'a syn::Type> {
-    let holds = |expr: &syn::Expr| {
-        let (lo, hi) = offsets.expr_range(expr);
-        (lo..hi).contains(&at)
-    };
+    out: &mut BTreeMap<u32, FieldType>,
+) {
     for item in items {
-        match item {
-            syn::Item::Static(s) if s.ident == bind && holds(&s.expr) => return Some(&s.ty),
-            syn::Item::Const(c) if c.ident == bind && holds(&c.expr) => return Some(&c.ty),
+        let (bind, ty, expr) = match item {
+            syn::Item::Static(s) => (&s.ident, &s.ty, &s.expr),
+            syn::Item::Const(c) => (&c.ident, &c.ty, &c.expr),
             syn::Item::Mod(m) => {
-                let Some((_, inner)) = &m.content else {
-                    continue;
-                };
-                module.push(m.ident.to_string());
-                if let Some(ty) = bound_field_type(inner, bind, at, offsets, module) {
-                    return Some(ty);
+                if let Some((_, inner)) = &m.content {
+                    module.push(m.ident.to_string());
+                    collect_field_types(inner, fields, offsets, module, out);
+                    module.pop();
                 }
-                module.pop();
+                continue;
             }
-            _ => {}
+            _ => continue,
+        };
+        let (lo, end) = offsets.expr_range(expr);
+        if !fields.contains(&lo) {
+            continue;
         }
+        let TypeExpr::Path { args, .. } = super::types::type_expr(ty) else {
+            continue;
+        };
+        let Ok([value_type]) = <[TypeExpr; 1]>::try_from(args) else {
+            continue;
+        };
+        out.insert(
+            lo,
+            FieldType {
+                bind: bind.to_string(),
+                end,
+                module: module.clone(),
+                value_type,
+                range: offsets.span(syn::spanned::Spanned::span(ty)),
+            },
+        );
     }
-    None
 }
 
 /// The root definition, written at the root when nothing else refers to it,

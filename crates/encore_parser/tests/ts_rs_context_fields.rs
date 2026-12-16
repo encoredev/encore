@@ -490,3 +490,58 @@ mod b {
     assert_eq!(schema(&fields["user"]), json!({"type": "string"}));
     assert_eq!(schema(&fields["admin"]), json!({"type": "boolean"}));
 }
+
+#[test]
+fn rust_field_types_follow_edits_to_their_inline_module() {
+    use encore_parser::ParseSession;
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("encore.service.json"),
+        r#"{ "name": "auth", "lang": "rust" }"#,
+    )
+    .unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/main.rs");
+    let source = r#"mod declared {
+    use encore::reqctx::Field;
+    type Value = String;
+    pub static USER: Field<Value> = Field::new("user").trace();
+}
+mod named {
+    use encore::reqctx::Field;
+    type Value = bool;
+    pub const USER: Field<Value> = Field::named("user");
+}
+"#;
+    fs::write(&path, source).unwrap();
+    let mut session = ParseSession::seed(root.to_path_buf());
+    let check_mismatch = |session: &ParseSession, text: &str| {
+        let out = session.output();
+        assert_eq!(out.diagnostics.len(), 1, "{:#?}", out.diagnostics);
+        let d = &out.diagnostics[0];
+        assert_eq!(d.code, ErrorCode::UnknownNamedResource);
+        let range = d.range.unwrap();
+        assert_eq!(
+            &text[range.lo as usize..range.hi as usize],
+            r#"Field::named("user")"#
+        );
+    };
+    check_mismatch(&session, source);
+
+    let shifted = format!("// café\n{source}");
+    fs::write(&path, &shifted).unwrap();
+    session.apply_changes(std::slice::from_ref(&path));
+    check_mismatch(&session, &shifted);
+
+    fs::write(
+        &path,
+        shifted.replace("type Value = bool", "type Value = String"),
+    )
+    .unwrap();
+    session.apply_changes(&[path]);
+    let out = session.output();
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+}
