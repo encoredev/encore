@@ -1,0 +1,21 @@
+# language	query	acceptable section IDs relative to the language prefix
+py	migrate postgres schema with Alembic	primitives/databases#migrating-with-alembic
+py	test Postgres queries using pytest	develop/testing#testing-database-code
+py	trace custom spans	observability/tracing#adding-your-own-spans
+py	how to use SQLAlchemy with postgres	primitives/databases#using-sqlalchemy
+py	my database migration failed	primitives/databases#when-a-migration-fails
+go	set expiration time on Redis keys	primitives/redis#expiry-and-conditional-writes
+go	execute a Lua script in Redis	primitives/redis#lua-scripts
+go	reload config after it changes	develop/config#reacting-to-live-updates
+go	counter metric with labels	observability/metrics#counter-with-labels
+go	run a worker on my laptop	primitives/workers#running-workers-locally
+rs	watching Redis keys	primitives/redis#watching-keys
+rs	graceful shutdown of Axum server	develop/shutdown#shutting-down-an-axum-server
+rs	trigger a cron job manually	primitives/cron-jobs#running-a-job-by-hand
+rs	setting a secret on my machine	primitives/secrets#on-your-machine|primitives/secrets#setting-secret-values
+rs	stream a download from object storage	primitives/object-storage#streaming-downloads
+ts	pubsub message ordering	primitives/pubsub#ordered-topics
+ts	how to filter events in a subscription	primitives/pubsub#message-attributes-and-filtering-subscriptions
+ts	how to install Vitest	develop/testing#setting-up-vitest
+ts	delete an object from a bucket	primitives/object-storage#deleting-objects
+ts	publish files in a public bucket	primitives/object-storage#configuring-public-buckets|primitives/object-storage#accessing-public-objects

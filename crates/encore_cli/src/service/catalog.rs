@@ -238,8 +238,7 @@ impl Finder {
     }
 
     /// The templates best matching `query`, or every template when it is
-    /// empty, in `category` if one is given. Local templates aren't ranked:
-    /// all of them are offered.
+    /// empty, in `category` if one is given. Local templates match by keyword.
     pub async fn search(
         &self,
         query: &str,
@@ -257,9 +256,11 @@ impl Finder {
     ) -> anyhow::Result<Vec<ServiceTemplate>> {
         if let Some(root) = &self.local {
             let mut found = local::list(root)?;
+            let query = query.to_lowercase();
             found.retain(|t| {
                 lang.is_none_or(|lang| t.lang == lang)
                     && category.is_none_or(|c| Category::of(t) == c)
+                    && local::matches(t, &query)
             });
             return Ok(found);
         }
@@ -319,6 +320,30 @@ pub(crate) mod local {
         }
         found.sort_by(|a, b| a.title.cmp(&b.title));
         Ok(found)
+    }
+
+    /// Match each keyword in the metadata without sending unpublished templates
+    /// to the platform. Keep the listing's order for equally matching templates.
+    pub(super) fn matches(t: &ServiceTemplate, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        let fields = [
+            &t.id,
+            &t.title,
+            &t.description,
+            &t.lang,
+            &t.category,
+            &t.framework,
+        ];
+        let metadata = fields
+            .into_iter()
+            .chain(&t.tags)
+            .map(|s| s.to_lowercase())
+            .collect::<Vec<_>>();
+        query
+            .split_whitespace()
+            .all(|word| metadata.iter().any(|field| field.contains(word)))
     }
 
     fn template(root: &Path, id: &str) -> anyhow::Result<ServiceTemplate> {
@@ -624,6 +649,23 @@ fn with_schema(path: &Path, contents: String) -> String {
         .unwrap_or(contents)
 }
 
+/// Read from the fetched file list only. A preview never resolves local paths.
+pub fn preview(template: &FetchedTemplate, file: Option<&str>) -> anyhow::Result<String> {
+    if let Some(path) = file {
+        return template
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .map(|f| f.contents.clone())
+            .ok_or_else(|| anyhow!("no file {path:?} in template {:?}", template.template.id));
+    }
+    Ok(template
+        .files
+        .iter()
+        .map(|f| format!("{}\n", f.path))
+        .collect())
+}
+
 /// Writes the template's files into `dir`, filling in its placeholders, and
 /// returns the paths written, relative to `dir`. A file's `{{sdk_version}}`
 /// is `sdk`'s version, spelled for that file ([`Sdk::version_in`]), and a
@@ -717,6 +759,42 @@ pub(super) mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn local_search_matches_all_keywords_across_metadata() {
+        let mut stripe = template(
+            "typescript-stripe",
+            "Stripe Checkout",
+            "typescript",
+            "integration",
+        );
+        stripe.tags.push("Webhooks".into());
+        assert!(local::matches(&stripe, ""));
+        assert!(local::matches(&stripe, "stripe webhook"));
+        assert!(local::matches(&stripe, "typescript-stripe"));
+        assert!(!local::matches(&stripe, "github webhook"));
+        assert!(!local::matches(
+            &template("python-flask", "Flask", "python", "framework"),
+            "stripe webhook"
+        ));
+    }
+
+    #[test]
+    fn preview_lists_paths_and_returns_only_the_requested_source() {
+        let template = fetched(&[
+            ("src/main.rs", "fn main() {}", false),
+            ("README.md", "other", false),
+        ]);
+        assert_eq!(
+            preview(&template, None).unwrap(),
+            "src/main.rs\nREADME.md\n"
+        );
+        assert_eq!(
+            preview(&template, Some("src/main.rs")).unwrap(),
+            "fn main() {}"
+        );
+        assert!(preview(&template, Some("../README.md")).is_err());
     }
 
     #[test]

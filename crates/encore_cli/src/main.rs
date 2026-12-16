@@ -43,6 +43,7 @@ mod daemon_connect;
 mod dashboard;
 mod deploy;
 mod desktop;
+mod docs;
 mod envs;
 mod git;
 mod infra;
@@ -129,6 +130,7 @@ const COMMAND_GROUPS: &[(&str, &[&str])] = &[
             "telemetry",
             "daemon",
             "mcp",
+            "docs",
             "explain",
             "completion",
             "help",
@@ -430,6 +432,9 @@ enum Commands {
         /// The events, as JSON.
         events: String,
     },
+    /// Search and read the published Encore v2 documentation
+    #[command(subcommand)]
+    Docs(docs::Commands),
     /// Explain an Encore error code
     ///
     /// Prints a detailed offline explanation for an Encore error code (e.g.
@@ -495,7 +500,7 @@ enum Commands {
     Policy(policy::PolicyCommands),
     /// Manage services
     ///
-    /// List services in the app and add new ones from templates.
+    /// List services in the app, search and inspect templates, or add a new service.
     #[command(subcommand, alias = "services")]
     Service(service::ServiceCommands),
     /// Manage Encore's optional components
@@ -1809,6 +1814,7 @@ fn run_cli() -> anyhow::Result<()> {
             telemetry::run_courier(&events);
             Ok(())
         }
+        Commands::Docs(cmd) => runtime()?.block_on(docs::run(cmd)),
         Commands::Explain { code, lang } => run_explain(&code, lang),
         Commands::App(cmd) => app::run(cmd),
         Commands::LlmRules(cmd) => app::llm_rules::run(cmd),

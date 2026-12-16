@@ -1,0 +1,586 @@
+//! Ranked sections from the public index maintained by the Encore documentation site.
+
+use std::time::Duration;
+
+use crate::service::Lang;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{project::Project, rank, valid_section};
+
+const ENDPOINT: &str = "https://r7dahi8gel-dsn.algolia.net/1/indexes";
+const INDEX: &str = "encore_docs_v2_cli";
+const SITE_INDEX: &str = "encore_docs_v2";
+// Public search-only credential also distributed with the v1 CLI.
+const PUBLIC_SEARCH_KEY: &str = "85bf0533142cccdbbc6b9deb92b19fdf";
+
+pub(crate) async fn run(
+    query: &str,
+    language: Option<Lang>,
+    dir: Option<&std::path::Path>,
+) -> Result<Value, String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Err("provide a non-empty search query".into());
+    }
+    let dir = dir.map(std::path::Path::to_path_buf);
+    let mut hints = tokio::task::spawn_blocking(move || {
+        dir.as_deref().map(Project::detect).unwrap_or_default()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if language.is_some() && language != hints.lang {
+        hints.packages.clear();
+    }
+    let lang = language.or(hints.lang).map(|lang| match lang {
+        Lang::Typescript => "ts",
+        Lang::Go => "go",
+        Lang::Python => "py",
+        Lang::Rust => "rs",
+    });
+    let index = match std::env::var("ENCORE_DOCS_EVAL_INDEX") {
+        Ok(index) if index == "encore_docs_v2_cli_staging" => index,
+        Ok(index)
+            if index
+                .strip_prefix("encore_docs_v2_eval_")
+                .is_some_and(|id| {
+                    (6..=32).contains(&id.len())
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                }) =>
+        {
+            index
+        }
+        Ok(_) => return Err("Invalid ENCORE_DOCS_EVAL_INDEX".into()),
+        Err(_) => INDEX.to_owned(),
+    };
+    search(ENDPOINT, &index, query, lang, &hints.packages).await
+}
+
+#[derive(Deserialize)]
+struct SearchResponse {
+    hits: Vec<Hit>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Hit {
+    #[serde(default)]
+    pub(super) versions: Vec<String>,
+    pub(super) lang: String,
+    pub(super) path: String,
+    #[serde(rename = "sectionHeadingID")]
+    pub(super) heading: Option<String>,
+    pub(super) page_title: String,
+    pub(super) section_title: String,
+    pub(super) plaintext_content: String,
+    #[serde(default)]
+    pub(super) page_subtitle: String,
+    #[serde(default)]
+    pub(super) resource: String,
+    #[serde(default)]
+    pub(super) topics: Vec<String>,
+    #[serde(default)]
+    pub(super) symbols: Vec<String>,
+    #[serde(default)]
+    pub(super) frameworks: Vec<String>,
+    #[serde(default)]
+    pub(super) has_code_example: bool,
+    #[serde(default)]
+    pub(super) example: Option<String>,
+    #[serde(default)]
+    pub(super) kind: String,
+}
+
+// Algolia matches optional words throughout the document. Common English
+// words can crowd out guides before the local ranker sees the candidates.
+fn search_text(query: &str) -> String {
+    let words = query
+        .split_whitespace()
+        .filter(|word| {
+            !matches!(
+                word.to_ascii_lowercase().as_str(),
+                "in" | "a"
+                    | "to"
+                    | "the"
+                    | "is"
+                    | "how"
+                    | "on"
+                    | "and"
+                    | "with"
+                    | "at"
+                    | "an"
+                    | "by"
+                    | "of"
+                    | "my"
+                    | "for"
+                    | "from"
+                    | "i"
+                    | "do"
+                    | "can"
+                    | "using"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if words.is_empty() {
+        query.to_owned()
+    } else {
+        words
+    }
+}
+
+// Algolia's multi-query endpoint takes a URL-encoded parameter string per
+// search. Arrays inside that string use JSON, including nested facet filters.
+fn encoded_query(index: &str, params: &Value) -> Value {
+    let mut encoded = url::form_urlencoded::Serializer::new(String::new());
+    for (name, value) in params.as_object().expect("query parameters") {
+        if let Some(s) = value.as_str() {
+            encoded.append_pair(name, s);
+        } else {
+            encoded.append_pair(name, &value.to_string());
+        }
+    }
+    json!({"indexName": index, "params": encoded.finish()})
+}
+
+#[derive(Deserialize)]
+struct Batch {
+    results: [SearchResponse; 2],
+}
+
+async fn search(
+    endpoint: &str,
+    index: &str,
+    query: &str,
+    lang: Option<&str>,
+    packages: &[&str],
+) -> Result<Value, String> {
+    let mut filters = vec![vec!["versions:v2".to_owned()]];
+    if let Some(lang) = lang {
+        filters.push(vec![format!("lang:{lang}"), "lang:all".into()]);
+    }
+    let client = encore_platform::tls::http_client()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let text = search_text(query);
+    let mut general = json!({
+        "query": text,
+        "facetFilters": filters,
+        // Keep separate sections of the same page until after local ranking.
+        "distinct": false,
+        "hitsPerPage": 60,
+        "optionalWords": text.split_whitespace().collect::<Vec<_>>(),
+        "attributesToRetrieve": ["versions","lang","path","sectionHeadingID","pageTitle","sectionTitle","plaintextContent","pageSubtitle","kind","resource","topics","symbols","frameworks","hasCodeExample","example"],
+        "attributesToHighlight": []
+    });
+    if let Some(lang) = lang {
+        general["optionalFilters"] = json!([format!("lang:{lang}")]);
+    }
+    let mut guides = general.clone();
+    guides["hitsPerPage"] = json!(20);
+    guides["restrictSearchableAttributes"] = json!(["resource", "frameworks", "topics"]);
+    let batch = json!({"requests":[encoded_query(index, &general), encoded_query(index, &guides)]});
+    let post = |path: &str, request: &Value| {
+        client
+            .post(format!("{endpoint}/{path}"))
+            .header("X-Algolia-Application-Id", "R7DAHI8GEL")
+            .header("X-Algolia-API-Key", PUBLIC_SEARCH_KEY)
+            .json(request)
+            .send()
+    };
+    let trial = index != INDEX;
+    let err = |e| format!("search Encore documentation: {e}");
+    let response = post("*/queries", &batch).await.map_err(err)?;
+    // Older deployments have only the website index. It doesn't support the
+    // extra fields, so retry the original query there without the second pass.
+    // Evaluation indexes must fail visibly instead of measuring a fallback.
+    let hits = match response.status() {
+        status @ (reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::BAD_REQUEST) if !trial => {
+            if status == reqwest::StatusCode::BAD_REQUEST {
+                let error: Value = response.json().await.map_err(err)?;
+                if !error["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("restrictSearchableAttributes"))
+                {
+                    return Err("search Encore documentation: invalid request (400)".into());
+                }
+            }
+            general["query"] = json!(query);
+            general["optionalWords"] = json!(query.split_whitespace().collect::<Vec<_>>());
+            let site = post(&format!("{SITE_INDEX}/query"), &general)
+                .await
+                .map_err(err)?;
+            if site.status() == reqwest::StatusCode::NOT_FOUND {
+                return installed_results(query, lang);
+            }
+            site.error_for_status()
+                .map_err(err)?
+                .json::<SearchResponse>()
+                .await
+                .map_err(err)?
+                .hits
+        }
+        _ => {
+            let Batch {
+                results: [mut first, second],
+            } = response
+                .error_for_status()
+                .map_err(err)?
+                .json()
+                .await
+                .map_err(err)?;
+            first.hits.extend(second.hits);
+            first.hits
+        }
+    };
+    // Score against the user's full query, then deduplicate by exact section.
+    Ok(ranked(
+        hits,
+        query,
+        lang,
+        packages,
+        if trial { "evaluation" } else { "published" },
+    ))
+}
+
+fn ranked(
+    mut hits: Vec<Hit>,
+    query: &str,
+    lang: Option<&str>,
+    packages: &[&str],
+    source: &str,
+) -> Value {
+    hits.retain(|h| h.versions == ["v2"] && lang.is_none_or(|l| h.lang == l || h.lang == "all"));
+    // Keep Algolia's order for ties. Terms in the page title and a matching
+    // SDK example are stronger signals than incidental mentions in prose.
+    let lower = query.to_lowercase();
+    let terms = rank::terms(&lower);
+    let mut hits = hits
+        .into_iter()
+        .filter_map(|h| h.score(&terms, lang, packages).map(|score| (score, h)))
+        .collect::<Vec<_>>();
+    hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    let mut results = Vec::new();
+    for (_, hit) in hits {
+        let Some(id) = hit
+            .path
+            .strip_prefix("/docs/")
+            .filter(|p| !p.is_empty())
+            .or_else(|| (hit.path == "/docs").then_some("index"))
+        else {
+            continue;
+        };
+        let section = match hit.heading.as_deref() {
+            Some(heading) if !heading.is_empty() => format!("{id}#{heading}"),
+            _ => id.to_owned(),
+        };
+        if !valid_section(&section)
+            || results
+                .iter()
+                .any(|r: &Value| r["docs_get"]["section"] == section)
+        {
+            continue;
+        }
+        let url = format!(
+            "https://encore.dev{}{}",
+            hit.path,
+            hit.heading
+                .as_ref()
+                .map_or(String::new(), |v| format!("#{v}"))
+        );
+        results.push(json!({
+            "title":hit.page_title,"section":hit.section_title,"url":url,"language":hit.lang,
+            "excerpt":hit.excerpt(&terms),
+            "docs_get":{"section":section}
+        }));
+        if results.len() == 3 {
+            break;
+        }
+    }
+    json!({"version":"v2","source":source,"results":results})
+}
+
+/// Search passages the CLI can actually return with docs_get. Keep the
+/// published index authoritative when it exists, even for an empty result.
+fn installed_results(query: &str, language: Option<&str>) -> Result<Value, String> {
+    use crate::service::Lang;
+    use encore_parser::ir::{ErrorCode, Lang as ParserLang};
+    let languages = [
+        ("ts", "typescript", Lang::Typescript, ParserLang::TypeScript),
+        ("go", "go", Lang::Go, ParserLang::Go),
+        ("py", "python", Lang::Python, ParserLang::Python),
+        ("rs", "rust", Lang::Rust, ParserLang::Rust),
+    ];
+    let selected: Vec<_> = languages
+        .iter()
+        .filter(|(short, ..)| language.is_none_or(|l| *short == l))
+        .collect();
+    let terms = query.to_lowercase();
+    let terms: Vec<_> = terms.split_whitespace().collect();
+    let mut ranked = Vec::new();
+    let mut add = |title: &str, passage: &str, lang: &str, get: Value| {
+        let Some(score) = passage_score(&terms, title, passage) else {
+            return;
+        };
+        let hit = json!({
+            "title": title,
+            "language": lang,
+            "excerpt": passage.chars().take(360).collect::<String>(),
+            "docs_get": get,
+        });
+        ranked.push((score, hit));
+    };
+    for &code in ErrorCode::ALL {
+        let title = format!("{} · {}", code.as_str(), code.title());
+        let mut common = false;
+        for (_, name, _, parser) in &selected {
+            if !code.langs().contains(parser) {
+                continue;
+            }
+            let get = json!({"code":code.as_str(),"language":name});
+            if !common {
+                add(&title, code.common_explanation(), name, get.clone());
+                common = true;
+            }
+            if let Some(extra) = code.lang_explanation(*parser) {
+                add(&title, extra, name, get);
+            }
+        }
+    }
+    ranked.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    let results: Vec<_> = ranked.into_iter().map(|(_, hit)| hit).take(3).collect();
+    Ok(json!({"version":"v2", "source":"installed","results":results}))
+}
+
+fn passage_score(terms: &[&str], title: &str, passage: &str) -> Option<(usize, usize)> {
+    let heading = title.to_lowercase();
+    let body = passage.to_lowercase();
+    if !terms
+        .iter()
+        .all(|term| heading.contains(term) || body.contains(term))
+    {
+        return None;
+    }
+    let title_matches = terms.iter().filter(|term| heading.contains(**term)).count();
+    let body_matches: usize = terms.iter().map(|term| body.matches(term).count()).sum();
+    Some((title_matches, body_matches))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Json, Router, routing::post};
+
+    #[tokio::test]
+    async fn missing_index_searches_installed_diagnostics() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = Router::new().fallback(|| async { axum::http::StatusCode::NOT_FOUND });
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let endpoint = format!("http://{addr}");
+        let trial = "encore_docs_v2_eval_abcdef";
+        assert!(
+            search(&endpoint, trial, "ENC0053", None, &[])
+                .await
+                .is_err()
+        );
+        for (q, lang) in [("ENC0053", None), ("unknownxyz", None)] {
+            let answer: Value = search(&endpoint, INDEX, q, lang, &[]).await.unwrap();
+            assert_eq!(answer["source"], "installed");
+            let hits = answer["results"].as_array().unwrap();
+            assert_eq!(hits.is_empty(), q == "unknownxyz");
+            assert!(hits.iter().all(|hit| hit["docs_get"].is_object()));
+            if q == "ENC0053" {
+                assert_eq!(hits[0]["docs_get"]["code"], "ENC0053");
+            }
+        }
+        server.abort();
+    }
+
+    #[test]
+    fn search_keeps_symbols_and_never_sends_an_empty_query() {
+        assert_eq!(
+            search_text("How do I use A+B & reqctx.FieldConfig?"),
+            "use A+B & reqctx.FieldConfig?"
+        );
+        assert_eq!(search_text("to be"), "be");
+        assert_eq!(search_text("on"), "on");
+        let params = encoded_query(INDEX, &json!({"query":"a+b&c=/å"}));
+        let decoded = url::form_urlencoded::parse(params["params"].as_str().unwrap().as_bytes())
+            .next()
+            .unwrap();
+        assert_eq!(decoded.1, "a+b&c=/å");
+    }
+
+    #[tokio::test]
+    async fn only_incompatible_production_settings_retry_the_original_search() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new()
+            .route(
+                "/encore_docs_v2/query",
+                post(|Json(q): Json<Value>| async move {
+                    assert_eq!(q["query"], "how to create a database");
+                    assert_eq!(
+                        q["optionalWords"],
+                        json!(["how", "to", "create", "a", "database"])
+                    );
+                    Json(json!({"hits":[]}))
+                }),
+            )
+            .fallback(|| async {
+                (
+                    axum::http::StatusCode::BAD_REQUEST,
+                    Json(json!({"message":"invalid setting for restrictSearchableAttributes"})),
+                )
+            });
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let result = search(&endpoint, INDEX, "how to create a database", None, &[])
+            .await
+            .unwrap();
+        assert_eq!(result["source"], "published");
+        assert!(
+            search(&endpoint, "encore_docs_v2_eval_abcdef", "foo", None, &[])
+                .await
+                .is_err()
+        );
+        server.abort();
+    }
+
+    #[test]
+    fn installed_search_scores_body_relevance_for_hits_with_the_same_title() {
+        let terms = ["service", "manifest"];
+        let single = passage_score(&terms, "Configuration", "See the service manifest.").unwrap();
+        let repeated = passage_score(
+            &terms,
+            "Configuration",
+            "A service manifest overrides the app manifest.",
+        )
+        .unwrap();
+        assert!(repeated > single);
+        assert!(passage_score(&terms, "Configuration", "See the manifest.").is_none());
+    }
+
+    #[tokio::test]
+    async fn filters_the_public_index_and_returns_only_versioned_sections() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        async fn respond(Json(request): Json<Value>) -> Json<Value> {
+            let requests = request["requests"].as_array().unwrap();
+            assert_eq!(requests.len(), 2);
+            let parse = |q: &Value| {
+                assert_eq!(q["indexName"], INDEX);
+                let mut out = json!({});
+                for (key, val) in
+                    url::form_urlencoded::parse(q["params"].as_str().unwrap().as_bytes())
+                {
+                    out[key.as_ref()] = serde_json::from_str(&val).unwrap_or_else(|_| json!(val));
+                }
+                out
+            };
+            let request = parse(&requests[0]);
+            let mut guides = parse(&requests[1]);
+            assert_eq!(request["query"], "SQL pools");
+            assert_eq!(request["hitsPerPage"], 60);
+            assert_eq!(guides["hitsPerPage"], 20);
+            assert_eq!(
+                guides["restrictSearchableAttributes"],
+                json!(["resource", "frameworks", "topics"])
+            );
+            guides
+                .as_object_mut()
+                .unwrap()
+                .remove("restrictSearchableAttributes");
+            guides["hitsPerPage"] = json!(60);
+            assert_eq!(guides, request);
+            assert_eq!(request["distinct"], false);
+            assert_eq!(request["optionalWords"], json!(["SQL", "pools"]));
+            assert_eq!(request["optionalFilters"], json!(["lang:go"]));
+            assert_eq!(
+                request["facetFilters"],
+                json!([["versions:v2"], ["lang:go", "lang:all"]])
+            );
+            let mut hits = vec![];
+            for (lang, versions, path) in [
+                ("all", json!(["v2"]), "/docs"),
+                ("go", json!(["v2"]), "/docs/databases"),
+                ("go", json!(["v2"]), "/docs/databases"),
+                ("go", json!(["v2"]), "/docs/v1/databases"),
+                ("go", json!(["v2"]), "/docs/v1"),
+                ("go", json!(["v2"]), "/docs/go/../v1/sql"),
+                ("go", json!(["v2"]), ".example.org/docs"),
+                ("all", json!(["v1", "v2"]), "/docs/mixed-record"),
+                ("ts", json!(["v2"]), "/docs/ts"),
+                ("go", json!(["v1"]), "/docs/v1/databases"),
+                ("go", Value::Null, "/docs/databases"),
+            ] {
+                let mut hit = json!({
+                    "pageTitle":"SQL", "sectionTitle":"Pools", "sectionHeadingID":"pools",
+                    "lang":lang, "path":path, "plaintextContent":"Configure the pool size."
+                });
+                if !versions.is_null() {
+                    hit["versions"] = versions;
+                }
+                hits.push(hit);
+            }
+            Json(json!({"results":[{"hits":[hits[0]]},{"hits":hits}]}))
+        }
+        let routes = Router::new().fallback(post(respond));
+        let server = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        let result = search(
+            &format!("http://{addr}/1/indexes"),
+            INDEX,
+            "how to SQL pools",
+            Some("go"),
+            &[],
+        )
+        .await
+        .unwrap();
+        server.abort();
+
+        let rows = result["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["url"], "https://encore.dev/docs/databases#pools");
+        assert_eq!(rows[0]["language"], "go");
+        assert_eq!(rows[0]["docs_get"], json!({"section":"databases#pools"}));
+        assert_eq!(rows[1]["language"], "all");
+    }
+}
+
+#[cfg(test)]
+mod ranking_tests {
+    use super::*;
+    fn hit(title: &str, header: &str, text: &str) -> Hit {
+        serde_json::from_value(json!({"versions":["v2"],"lang":"py","path":"/docs/py/primitives/databases","pageTitle":title,"sectionHeadingID":header,"sectionTitle":header,"plaintextContent":text})).unwrap()
+    }
+    #[test]
+    fn excerpt_finds_a_late_keyword_and_keeps_unicode() {
+        let h = hit(
+            "Databases",
+            "declaring",
+            &format!("{} transaction", "Ä".repeat(900)),
+        );
+        let excerpt = h.excerpt(&["transaction"]);
+        assert!(excerpt.contains("transaction"));
+        assert!(excerpt.chars().count() <= 361);
+    }
+    #[test]
+    fn wrong_framework_does_not_win_on_keyword_repetition() {
+        let hits = vec![
+            hit("Databases", "Django", "Postgres SQLDatabase migrations"),
+            hit("Databases", "Migrations", "Postgres SQLDatabase"),
+        ];
+        let result = ranked(
+            hits,
+            "Postgres migrations FastAPI",
+            Some("py"),
+            &["django"],
+            "test",
+        );
+        assert_eq!(result["results"][0]["section"], "Migrations");
+    }
+}

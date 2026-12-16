@@ -40,6 +40,33 @@ pub enum ServiceCommands {
         #[arg(long)]
         json: bool,
     },
+    /// List or search service templates without creating a service
+    ///
+    /// Works outside an app. Combine filters, e.g. `encore service templates
+    /// --lang python --category framework`, or search by description with
+    /// `encore service templates --search "stripe webhook"`.
+    Templates {
+        /// Filter templates by language
+        #[arg(short, long, value_enum)]
+        lang: Option<Lang>,
+        /// Filter templates by category
+        #[arg(short, long, value_enum)]
+        category: Option<Category>,
+        /// Show the best matches first (only the first 100 characters are used)
+        #[arg(short, long)]
+        search: Option<String>,
+        /// Output an array of template metadata, including descriptions and tags
+        #[arg(long)]
+        json: bool,
+    },
+    /// List a template's files or print one source file without creating a service
+    Template {
+        /// Template ID from `encore service templates`
+        id: String,
+        /// Exact file path in the template. Placeholders are shown as written.
+        #[arg(long)]
+        file: Option<String>,
+    },
     /// Add a service from a template
     ///
     /// In an interactive terminal, opens a picker grouped by category,
@@ -142,6 +169,18 @@ impl Ui {
 pub fn run(cmd: ServiceCommands) -> anyhow::Result<()> {
     match cmd {
         ServiceCommands::List { json } => ls(json),
+        ServiceCommands::Templates {
+            lang,
+            category,
+            search,
+            json,
+        } => templates(lang, category, search.as_deref().unwrap_or_default(), json),
+        ServiceCommands::Template { id, file } => {
+            let fetched =
+                runtime()?.block_on(async { Finder::connect(None).await?.fetch(&id).await })?;
+            print!("{}", catalog::preview(&fetched, file.as_deref())?);
+            Ok(())
+        }
         ServiceCommands::New {
             name,
             template,
@@ -170,6 +209,36 @@ pub fn run(cmd: ServiceCommands) -> anyhow::Result<()> {
             result
         }
     }
+}
+
+fn templates(
+    lang: Option<Lang>,
+    category: Option<Category>,
+    query: &str,
+    json: bool,
+) -> anyhow::Result<()> {
+    let query = shorten_query(query);
+    let found = runtime()?.block_on(async {
+        let finder = Finder::connect(lang.map(|l| l.as_str().to_owned())).await?;
+        finder.search(&query, category).await
+    })?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&found)?);
+    } else if found.is_empty() {
+        println!("No matching templates. Run `encore service templates` to list all templates.");
+    } else {
+        print_table(
+            &["ID", "LANG", "CATEGORY", "TITLE"],
+            found
+                .into_iter()
+                .map(|t| vec![t.id, t.lang, t.category, t.title])
+                .collect(),
+        );
+        println!(
+            "\nInspect with `encore service template <id>` or create with `encore service new <name> --template <id>`."
+        );
+    }
+    Ok(())
 }
 
 // --- telemetry --------------------------------------------------------------
@@ -493,7 +562,7 @@ fn new(args: NewArgs, noted: &mut Noted) -> anyhow::Result<()> {
                 }
                 let best = found.first().ok_or_else(|| {
                     anyhow!(
-                        "no template matches {describe:?}; run `encore service new --ui plain` \
+                        "no template matches {describe:?}; run `encore service templates` \
                          to list all templates"
                     )
                 })?;
@@ -769,6 +838,44 @@ fn shorten_query(query: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn templates_combines_search_and_filters_without_creating_a_service() {
+        let cli = crate::Cli::try_parse_from([
+            "encore",
+            "service",
+            "templates",
+            "--lang",
+            "python",
+            "--category",
+            "framework",
+            "--search",
+            "notes api",
+            "--json",
+        ])
+        .unwrap();
+        let crate::Commands::Service(ServiceCommands::Templates {
+            lang: Some(Lang::Python),
+            category: Some(Category::Framework),
+            search,
+            json: true,
+        }) = cli.command
+        else {
+            panic!("expected a filtered template search");
+        };
+        assert_eq!(search.as_deref(), Some("notes api"));
+        assert!(
+            crate::Cli::try_parse_from([
+                "encore",
+                "service",
+                "templates",
+                "--template",
+                "python-flask"
+            ])
+            .is_err()
+        );
+    }
 
     #[test]
     fn lists_services_relative_to_the_app_root() {
