@@ -45,6 +45,9 @@ pub(super) struct Walker<'a> {
     pub(super) diags: Vec<Diagnostic>,
     /// The JSON pointers already diagnosed.
     reported: HashSet<String>,
+    /// Referenced schemas already walked without finding a Sensitive Value.
+    /// Only an empty result is reusable regardless of where a cycle closes.
+    unmarked: HashSet<&'a str>,
 }
 
 impl<'a> Walker<'a> {
@@ -54,6 +57,7 @@ impl<'a> Walker<'a> {
             file_id,
             diags: Vec::new(),
             reported: HashSet::new(),
+            unmarked: HashSet::new(),
         }
     }
 
@@ -172,6 +176,9 @@ impl<'a> Walker<'a> {
         if let Some(schemas) = components.get("schemas").and_then(Value::as_object) {
             for (name, schema) in schemas {
                 let target = format!("/components/schemas/{}", escape(name));
+                if self.unmarked.contains(target.as_str()) {
+                    continue;
+                }
                 let mut stack = vec![target.clone()];
                 self.schema(schema, &format!("#{target}"), &mut stack);
             }
@@ -287,15 +294,20 @@ impl<'a> Walker<'a> {
         }
         let mut paths = Vec::new();
         // A `$ref`'s siblings apply too, as OpenAPI 3.1 reads them.
-        if let Some(target) = internal_ref(obj) {
+        if let Some(target) = internal_ref(obj)
+            && !self.unmarked.contains(target)
+        {
             if stack.iter().any(|t| t == target) {
                 if self.reaches(target) {
                     paths.push(Vec::new());
                 }
             } else if let Some(resolved) = self.doc.pointer(target) {
                 stack.push(target.to_string());
-                paths.extend(self.schema(resolved, &format!("#{target}"), stack));
+                paths = self.schema(resolved, &format!("#{target}"), stack);
                 stack.pop();
+                if paths.is_empty() {
+                    self.unmarked.insert(target);
+                }
             }
         }
         for (edge, child, child_ptr) in children(obj, ptr) {
