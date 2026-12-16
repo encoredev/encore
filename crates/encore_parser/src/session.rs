@@ -16,6 +16,7 @@
 //! the box, and the always-skipped directories
 //! ([`crate::discover::is_skipped_dir`]) are pruned on top.
 
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
 use std::path::{Path, PathBuf};
@@ -1295,9 +1296,14 @@ impl ParseSession {
     fn adopt_local_modules(&mut self) {
         let _span = trace::span!("adopt_local_modules");
         loop {
-            let go_imports = encore_gotypes::external_import_paths(&self.db, self.go.ws);
-            let npm_imports = crate::ts::deps::unresolved_packages(&self.db, self.ws);
-            let py_imports = crate::py::deps::py_unresolved_modules(&self.db, self.ws);
+            // Only look for imports in languages with a local module left to
+            // adopt. A module we add can introduce new imports on the next pass.
+            let go_imports =
+                LazyCell::new(|| encore_gotypes::external_import_paths(&self.db, self.go.ws));
+            let npm_imports =
+                LazyCell::new(|| crate::ts::deps::unresolved_packages(&self.db, self.ws));
+            let py_imports =
+                LazyCell::new(|| crate::py::deps::py_unresolved_modules(&self.db, self.ws));
             let wanted: Vec<LocalModule> = self
                 .local
                 .modules

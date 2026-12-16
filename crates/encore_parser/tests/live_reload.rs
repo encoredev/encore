@@ -1119,7 +1119,7 @@ fn a_python_path_dependency_outside_the_app_joins_once_imported() {
     write(
         root,
         "app/pyproject.toml",
-        "[project]\nname = \"app\"\n\n[tool.uv.sources]\nacme-lib = { path = \"../lib\" }\n",
+        "[project]\nname = \"app\"\n\n[tool.uv.sources]\nacme-lib = { path = \"../lib\" }\nacme-util = { path = \"../util\" }\n",
     );
     write(
         root,
@@ -1137,12 +1137,23 @@ fn a_python_path_dependency_outside_the_app_joins_once_imported() {
         "lib/src/acme_lib/__init__.py",
         "from .core import f\n",
     );
-    write(root, "lib/src/acme_lib/core.py", "def f():\n    return 1\n");
+    write(
+        root,
+        "lib/src/acme_lib/core.py",
+        "from acme_util import value\n\ndef f():\n    return value\n",
+    );
+    write(
+        root,
+        "util/pyproject.toml",
+        "[project]\nname = \"acme-util\"\n",
+    );
+    write(root, "util/src/acme_util/__init__.py", "value = 1\n");
     let mut session = ParseSession::seed(root.join("app"));
     assert!(
         !watches(&session, "acme_lib/core.py"),
         "nothing imports it yet"
     );
+    assert!(!watches(&session, "acme_util/__init__.py"));
 
     edit(
         &mut session,
@@ -1151,11 +1162,13 @@ fn a_python_path_dependency_outside_the_app_joins_once_imported() {
         "from acme_lib import f\n\nprint(f())\n",
     );
     assert!(watches(&session, "acme_lib/core.py"));
+    // The newly adopted library is the only file importing acme_util.
+    assert!(watches(&session, "acme_util/__init__.py"));
     let (before, after) = edit(
         &mut session,
         root,
         "lib/src/acme_lib/core.py",
-        "def f():\n    return 2\n",
+        "from acme_util import value\n\ndef f():\n    return value + 1\n",
     );
     assert_ne!(
         before["worker"], after["worker"],
