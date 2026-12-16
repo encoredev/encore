@@ -34,6 +34,7 @@
 //!   validate_dotenv(ws)     the diagnostics
 //! ```
 
+use std::cell::LazyCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -46,7 +47,7 @@ use crate::ir::{
     SourceRange,
 };
 use crate::queries::{Diag, FileRole, SourceFile, Workspace, app_manifest_file, app_services};
-use crate::usage::location;
+use crate::usage::{line_starts, location};
 
 pub use encore_lib::dotenv::{FILES, Value};
 use encore_runtimecfg::env_vars::is_reserved;
@@ -123,23 +124,14 @@ fn dotenv_files(db: &dyn Db, ws: Workspace) -> BTreeMap<PathBuf, SourceFile> {
 
 /// The byte range of lines `first..=last` (1-based) of `text`, without the
 /// final line break.
-fn line_range(text: &str, first: usize, last: usize) -> (u32, u32) {
-    let mut starts = std::iter::once(0)
-        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-        .collect::<Vec<_>>();
-    starts.push(text.len() + 1);
-    let lo = starts.get(first - 1).copied().unwrap_or(text.len());
-    let hi = starts
-        .get(last)
-        .map(|next| next - 1)
-        .unwrap_or(text.len())
-        .max(lo);
-    let hi = if text[..hi].ends_with('\r') {
-        hi - 1
-    } else {
-        hi
-    };
-    (lo as u32, hi as u32)
+fn line_range(text: &str, starts: &[u32], first: usize, last: usize) -> (u32, u32) {
+    let end = text.len() as u32;
+    let lo = starts.get(first - 1).copied().unwrap_or(end);
+    let mut hi = starts.get(last).map_or(end, |next| next - 1).max(lo);
+    if hi > lo && text.as_bytes()[hi as usize - 1] == b'\r' {
+        hi -= 1;
+    }
+    (lo, hi)
 }
 
 /// What `scope`'s `.env` and `.env.local` set, the latter's values over the
@@ -161,8 +153,10 @@ pub fn scope_vars(db: &dyn Db, ws: Workspace, scope: Scope) -> ScopeVars {
             continue;
         };
         let text = file.text(db);
+        // Empty and comment-only files need no source ranges.
+        let starts = LazyCell::new(|| line_starts(db, file));
         let range = |first: usize, last: usize| {
-            let (lo, hi) = line_range(text, first, last);
+            let (lo, hi) = line_range(text, &starts, first, last);
             SourceRange::new(file.file_id(db), lo, hi)
         };
         let parse_scope = encore_lib::dotenv::Scope {
@@ -510,14 +504,25 @@ pub fn read(app_root: &Path) -> OnDisk {
 
 #[cfg(test)]
 mod tests {
-    use super::line_range;
+    use super::*;
 
     #[test]
     fn line_ranges_cover_whole_lines_without_their_break() {
-        let text = "A=1\nB=\"two\nlines\"\r\nC=3";
-        assert_eq!(line_range(text, 1, 1), (0, 3));
-        assert_eq!(&text[4..17], "B=\"two\nlines\"");
-        assert_eq!(line_range(text, 2, 3), (4, 17));
-        assert_eq!(line_range(text, 4, 4), (19, 22));
+        let mut db = Database::new();
+        let text = "A=1\nB=\"two\nlinés\"\r\nC=3";
+        let ws = crate::build_workspace(
+            &mut db,
+            vec![
+                FileInput::app_manifest("/app/encore.app.json", "{}"),
+                FileInput::dotenv("/app/.env", text),
+            ],
+        );
+        let scope = scopes(&db, ws)[0].clone();
+        let vars = &scope_vars(&db, ws, scope).vars;
+        let ranges: Vec<_> = vars
+            .iter()
+            .map(|v| &text[v.range.lo as usize..v.range.hi as usize])
+            .collect();
+        assert_eq!(ranges, ["A=1", "B=\"two\nlinés\"", "C=3"]);
     }
 }

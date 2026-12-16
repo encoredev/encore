@@ -151,8 +151,9 @@ fn a_service_rooted_at_the_app_root_shares_the_apps_files() {
 
 #[test]
 fn a_file_that_does_not_parse_sets_nothing_and_is_an_error() {
+    let text = "GOOD=1\nBAD=\"unterminated\n";
     let parsed = app(vec![
-        FileInput::dotenv("/app/.env", "GOOD=1\nBAD=\"unterminated\n"),
+        FileInput::dotenv("/app/.env", text),
         FileInput::dotenv("/app/.env.local", "LOCAL=2\n"),
     ]);
     let errors: Vec<_> = parsed
@@ -167,7 +168,11 @@ fn a_file_that_does_not_parse_sets_nothing_and_is_an_error() {
         "{}",
         errors[0].message
     );
-    assert!(errors[0].range.is_some());
+    let range = errors[0].range.unwrap();
+    assert_eq!(
+        &text[range.lo as usize..range.hi as usize],
+        "BAD=\"unterminated"
+    );
     // The other file still counts.
     assert_eq!(parsed.metadata.dotenv, [var(None, "LOCAL", "2")]);
 }
