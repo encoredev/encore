@@ -64,6 +64,17 @@ struct Attached {
 }
 
 impl Workspace {
+    /// A background terminal keeps its pin and rebuilds on every change,
+    /// just as it did in the foreground. An agent's pacing is independent.
+    pub(super) fn watch_background(self: &Arc<Self>, stop: CancellationToken) {
+        tokio::spawn(follow_changes(
+            self.clone(),
+            None,
+            self.store().cursor(),
+            stop,
+        ));
+    }
+
     /// Whether the session rebuilds what a change leaves stale of its own
     /// accord (see the module docs).
     pub async fn live_reload(&self) -> bool {
@@ -74,6 +85,7 @@ impl Workspace {
     /// changes. Returns whether it is on, which it cannot be once the
     /// session has ended.
     pub async fn set_live_reload(self: &Arc<Self>, on: bool) -> bool {
+        self.clients.lock().expect("clients poisoned").agent = true;
         let mut state = self.live.state.lock().await;
         state.chosen = Some(on);
         self.apply_live_reload(&mut state, on).await
@@ -82,6 +94,7 @@ impl Workspace {
     /// Turns live reload on or off unless it was explicitly asked to be one
     /// or the other ([`Self::set_live_reload`]). Returns whether it is on.
     pub async fn default_live_reload(self: &Arc<Self>, on: bool) -> bool {
+        self.clients.lock().expect("clients poisoned").agent = true;
         let mut state = self.live.state.lock().await;
         match state.chosen {
             Some(_) => state.client.is_some(),
@@ -136,7 +149,7 @@ impl Workspace {
                 let stop = self.done().child_token();
                 tokio::spawn(follow_changes(
                     self.clone(),
-                    self.live.failed.clone(),
+                    Some(self.live.failed.clone()),
                     cursor,
                     stop.clone(),
                 ));
@@ -192,7 +205,7 @@ impl Pacer {
 /// keeping in `failed` what of the latest change failed to build.
 async fn follow_changes(
     workspace: Arc<Workspace>,
-    failed: Arc<Mutex<Vec<String>>>,
+    failed: Option<Arc<Mutex<Vec<String>>>>,
     cursor: u64,
     stop: CancellationToken,
 ) {
@@ -232,6 +245,12 @@ async fn follow_changes(
                     continue;
                 }
                 if changes.observe(&msg).is_some() {
+                    let Some(failed) = &failed else {
+                        if workspace.control().rebuild(Vec::new()).await.is_none() {
+                            return;
+                        }
+                        continue;
+                    };
                     pacer.changed(Instant::now());
                     // What failed before is about source that is no more.
                     failed.lock().expect("live reload poisoned").clear();
@@ -247,7 +266,7 @@ async fn follow_changes(
             ended = ended(&mut outcome) => {
                 outcome = None;
                 let latest = pacer.finished();
-                if let (true, Some(names)) = (latest, ended) {
+                if let (true, Some(names), Some(failed)) = (latest, ended, &failed) {
                     *failed.lock().expect("live reload poisoned") = names;
                 }
             }

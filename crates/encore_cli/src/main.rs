@@ -196,15 +196,14 @@ enum Commands {
     },
     /// Run your application
     ///
-    /// Attaches to an existing session for this workspace, or opens a new one
-    /// in the daemon. Starts the selected services, keeps them running, and
-    /// displays live activity. The session keeps its assigned app port until
-    /// stopped; frontends start on demand when their URL is first opened.
+    /// Start the app or join it if it is already running. On a terminal,
+    /// Ctrl+C stops an app you started unless another client needs it.
+    /// Press q to keep it running in the background, or ? for shortcuts.
+    /// When joining an existing app, both keys just leave the view.
     ///
-    /// Quitting detaches from the session without stopping it. Services kept
-    /// alive only by this client may wind down when idle, and restart on the
-    /// next request. Use `encore run stop` to stop the session, or
-    /// `encore run new` to replace it.
+    /// Run `encore run -d` to start in the background, `encore run` to
+    /// return, and `encore run stop` to stop the whole app. With --json
+    /// or piped output, interrupting the stream leaves the app available.
     Run(RunCommand),
     /// Open the development dashboard
     ///
@@ -1411,6 +1410,10 @@ enum RunSubcommand {
 /// where one they open listens.
 #[derive(clap::Args, Clone)]
 struct RunArgs {
+    /// Start in the background and return to the shell. Use `encore run`
+    /// to see live activity and `encore run stop` to stop the app.
+    #[arg(short = 'd', long, conflicts_with_all = ["json", "ui"])]
+    background: bool,
     #[command(flatten)]
     client: ClientArgs,
     /// Listen address for the session's app port when opening a new session:
@@ -4171,16 +4174,18 @@ enum Attaching {
 /// `attaching` says, streaming its output to the terminal, and returns the
 /// command's exit code.
 fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
+    use encore_run_tui::Exit;
+
     let (client, opening, target, choice) = match attaching {
         Attaching::Workspace(args) => (
             args.client,
-            Some((args.listen, args.port, args.redact)),
+            Some((args.listen, args.port, args.redact, args.background)),
             None,
             v3::SessionChoice::SESSION_CHOICE_UNSPECIFIED,
         ),
         Attaching::New(args) => (
             args.client,
-            Some((args.listen, args.port, args.redact)),
+            Some((args.listen, args.port, args.redact, args.background)),
             None,
             v3::SessionChoice::SESSION_CHOICE_NEW,
         ),
@@ -4194,7 +4199,7 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
         ui,
         json,
     } = client;
-    let (listen, port, redact) = opening.unwrap_or_default();
+    let (listen, port, redact, background) = opening.unwrap_or_default();
     let socket_path = crate::daemon::default_socket_path()?;
     // Locate the app root by its `encore.app.json` marker, walking up from the
     // current directory, so the command works from any subdirectory. The daemon
@@ -4240,8 +4245,9 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
     // `--ui=plain` is the way out for anyone who wants the line-by-line log on
     // a terminal — piping already gets it.
     let is_tty = std::io::stdout().is_terminal() && std::io::stdin().is_terminal();
+    let interactive = (is_tty && !json) || background;
     let use_tui = match ui {
-        _ if json => false,
+        _ if json || background => false,
         UiMode::Plain => false,
         UiMode::Auto => is_tty,
         UiMode::Tui if is_tty => true,
@@ -4252,57 +4258,93 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
     };
 
     runtime()?.block_on(async {
-        let api = daemon_api(&socket_path).await?;
-
+        let show_progress = interactive && std::io::stderr().is_terminal();
+        // Keep listening while rendering a frame or printing a batch of logs.
+        // Re-registering on every select can lose Ctrl+C between iterations.
+        let interrupt = encore_os::signal::interrupt();
+        tokio::pin!(interrupt);
+        let connecting = show_progress.then(|| term::Spinner::start("Connecting to Encore"));
+        let api = tokio::select! {
+            result = daemon_api(&socket_path) => result?,
+            Ok(()) = &mut interrupt, if interactive => {
+                drop(connecting);
+                eprintln!("Cancelled");
+                return Ok(0);
+            }
+        };
         let workspace = match (&target, &app_root) {
             (Some(target), _) => session_workspace(&api, target).await?,
             (None, Some(app_root)) => api::workspace_at(app_root),
             (None, None) => unreachable!("a run names a session or is in a checkout"),
         };
-        // Attach to the app's session. The daemon keeps this client up to
-        // date for as long as it reads, and what it asks of the session goes
-        // up `req_tx`; dropping every sender of that detaches: the daemon
-        // stops what only this client kept up. The session itself is the
-        // daemon's, and carries on for whoever else is using it.
-        let attachment = run_client::attach(
-            api,
-            workspace,
-            run_client::Options {
-                services: services.clone(),
-                watch,
-                listen: listen.clone(),
-                port: port.clone(),
-                session: choice,
-                redact,
-                // The daemon renders diagnostics, so it can't see our
-                // terminal; whether to show their ANSI color is ours to say.
-                // The TUI draws text into ratatui cells, where ANSI would
-                // show as literal escapes, so it takes them plain.
-                color: !use_tui && term::colors_enabled_stderr(),
-            },
-        )
-        .await
-        .map_err(attach_error)?;
+        drop(connecting);
+        // Keep the handshake alive on the first interrupt. Only the daemon
+        // knows whether this invocation opened the app, and the reply gives
+        // us the exact session to stop, even during startup.
+        let mut progress = show_progress.then(|| term::Spinner::start("Parsing app"));
+        let mut cancelled = false;
+        let attachment = {
+            let (phases, mut phase_rx) = tokio::sync::mpsc::unbounded_channel();
+            let start = run_client::attach(
+                api,
+                workspace,
+                run_client::Options {
+                    services: services.clone(),
+                    watch,
+                    listen: listen.clone(),
+                    port: port.clone(),
+                    session: choice,
+                    redact,
+                    // The daemon renders diagnostics, so it can't see our
+                    // terminal; whether to show their ANSI color is ours to say.
+                    // The TUI draws text into ratatui cells, where ANSI would
+                    // show as literal escapes, so it takes them plain.
+                    color: !use_tui && term::colors_enabled_stderr(),
+                    interactive,
+                },
+                phases,
+            );
+            tokio::pin!(start);
+            loop {
+                tokio::select! {
+                    biased;
+                    signal = &mut interrupt, if interactive => {
+                        signal?;
+                        if cancelled {
+                            return Ok(130);
+                        }
+                        cancelled = true;
+                        interrupt.set(encore_os::signal::interrupt());
+                        progress.take();
+                        progress = show_progress.then(|| term::Spinner::start(
+                            "Cancelling · Ctrl+C again to exit immediately"
+                        ));
+                    }
+                    result = &mut start => break result,
+                    Some(phase) = phase_rx.recv(), if show_progress && !cancelled => {
+                        progress.take();
+                        progress = Some(term::Spinner::start(phase));
+                    }
+                }
+            }
+        };
+        drop(progress);
+        let attachment = attachment.map_err(attach_error)?;
+        let run = attachment.run;
+        if cancelled {
+            return run.finish(Exit::Cancel).await;
+        }
+        if background {
+            return run.finish(Exit::Background).await;
+        }
         let (req_tx, mut stream) = (attachment.commands, attachment.messages);
         // The checkout the session is of, as the daemon says.
         let app_root = match attachment.app_root.as_os_str().is_empty() {
             true => app_root.unwrap_or_default(),
             false => attachment.app_root,
         };
-        // Whether this client left, rather than the session ending: the
-        // session then goes on, which is worth saying (ADR 0001).
-        let detached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let left = || {
-            eprintln!(
-                "detached: the session is still running — use `encore run attach` to \
-                 reconnect or `encore run stop` to stop it"
-            );
-        };
-
-        // The full-screen TUI: a reader task maps the daemon's RunMessage stream
-        // into RunEvents, and a stopper task closes the request stream (a
-        // graceful stop) when the TUI asks. Ctrl-C is handled inside the TUI.
-        // Otherwise fall through to the plain line-by-line path below.
+        // The terminal returns the user's choice. Keep the stream open
+        // until the daemon has decided what can stop or taken over the run.
         if use_tui {
             let (ev_tx, ev_rx) = tokio::sync::mpsc::channel::<encore_run_tui::Stamped>(256);
             let (cmd_tx, mut cmd_rx) =
@@ -4315,8 +4357,7 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
             let diagnostics = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
             let reader = {
                 let diagnostics = diagnostics.clone();
-                // Weak, so that the commander dropping its sender is still what
-                // closes the request stream.
+                // The reader must not keep its own stream alive after we leave.
                 let rebuild_tx = req_tx.downgrade();
                 let mut changes = crate::run_ui::ChangeFollower::default();
                 tokio::spawn(async move {
@@ -4391,23 +4432,19 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
                         {
                             let _ = tx.send(request).await;
                         }
-                        if let Some(ev) = crate::run_ui::to_event(msg)
-                            && ev_tx.send(ev).await.is_err()
-                        {
-                            break;
+                        if let Some(ev) = crate::run_ui::to_event(msg) {
+                            // Keep draining until FinishRun replies.
+                            let _ = ev_tx.send(ev).await;
                         }
                     }
                 })
             };
-            let commander_detached = detached.clone();
+            let commands = req_tx.clone();
             let commander = tokio::spawn(async move {
-                // Hold the request stream open, passing the TUI's commands up
-                // it, until the TUI asks to stop (or its channel closes); then
-                // drop it for a graceful shutdown.
                 while let Some(cmd) = cmd_rx.recv().await {
                     match cmd {
                         encore_run_tui::TuiCommand::Run(command) => {
-                            if req_tx
+                            if commands
                                 .send(crate::run_ui::to_request(command))
                                 .await
                                 .is_err()
@@ -4423,48 +4460,38 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
                                 tokio::task::spawn_blocking(move || crate::browser::open(&url));
                             }
                         }
-                        // Quitting detaches: the session is the daemon's.
-                        encore_run_tui::TuiCommand::Stop
-                        | encore_run_tui::TuiCommand::ForceQuit => {
-                            commander_detached.store(true, std::sync::atomic::Ordering::Relaxed);
-                            break;
-                        }
                     }
                 }
             });
 
-            let code = encore_run_tui::run(ev_rx, cmd_tx, app_root.clone())
+            let outcome = encore_run_tui::run(ev_rx, cmd_tx, app_root, run.opened)
                 .await
                 .context("run TUI")?;
-            reader.abort();
             commander.abort();
-            // The screen is restored now, so this is the first place a failure
-            // can be written where it will still be there afterwards.
+            let code = run.finish(outcome.exit).await?;
+            reader.abort();
             if code != 0 {
                 for line in diagnostics.lock().unwrap().iter() {
                     eprintln!("{line}");
                 }
             }
-            if detached.load(std::sync::atomic::Ordering::Relaxed) {
-                left();
+            for problem in outcome.problems.iter().take(3) {
+                eprintln!("  ✗ {problem}");
             }
-            return anyhow::Ok(code);
+            if outcome.problems.len() > 3 {
+                eprintln!("  … and {} more", outcome.problems.len() - 3);
+            }
+            return Ok(code);
         }
 
-        // Intercept interrupts: the first closes the request stream's write end
-        // to detach; a second exits the CLI immediately.
-        let rebuild_tx = req_tx.downgrade();
+        if interactive {
+            let action = if run.opened { "stop" } else { "leave" };
+            let state = if run.opened { "Starting" } else { "Joining" };
+            eprintln!("{state} {} · Ctrl+C to {action}", run.name);
+        }
         let mut changes = crate::run_ui::ChangeFollower::default();
-        let signal_detached = detached.clone();
-        let signal_task = tokio::spawn(async move {
-            if encore_os::signal::interrupt().await.is_ok() {
-                signal_detached.store(true, std::sync::atomic::Ordering::Relaxed);
-                drop(req_tx);
-            }
-            if encore_os::signal::interrupt().await.is_ok() {
-                std::process::exit(130); // 128 + SIGINT
-            }
-        });
+        let mut sender = Some(req_tx);
+        let mut started = false;
 
         // Not drawn, so printed: the same events, put in an order where each
         // request (and startup, and reload) reads as one piece, then written as
@@ -4491,6 +4518,26 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
 
         loop {
             tokio::select! {
+                signal = &mut interrupt => {
+                    signal?;
+                    if interactive {
+                        print(renderer.finish())?;
+                        let exit = if !run.opened {
+                            Exit::Leave
+                        } else if started {
+                            Exit::Interrupt
+                        } else {
+                            Exit::Cancel
+                        };
+                        return run.finish(exit).await;
+                    }
+                    // Pipes and JSON keep their existing stream and exit
+                    // records. The first interrupt closes our end gracefully.
+                    if sender.take().is_none() {
+                        return Ok(130);
+                    }
+                    interrupt.set(encore_os::signal::interrupt());
+                }
                 msg = stream.recv() => {
                     let msg = match msg {
                         Some(Ok(msg)) => msg,
@@ -4500,10 +4547,11 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
                     if let Some(run_message::Msg::Exit(exit)) = &msg.msg {
                         code = exit.code;
                     }
+                    started |= matches!(msg.msg, Some(run_message::Msg::Started(_)));
                     // The source changed and left something stale: ask for the
                     // rebuild, since nothing else will.
                     if let Some(request) = changes.observe(&msg)
-                        && let Some(tx) = rebuild_tx.upgrade() {
+                        && let Some(tx) = &sender {
                             let _ = tx.send(request).await;
                         }
                     if let Some(event) = crate::run_ui::to_event(msg) {
@@ -4516,12 +4564,6 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
         }
         print(renderer.finish())?;
 
-        // The run ended (on its own or after our graceful stop); stop waiting on
-        // interrupts.
-        signal_task.abort();
-        if detached.load(std::sync::atomic::Ordering::Relaxed) {
-            left();
-        }
         anyhow::Ok(code)
     })
 }
@@ -6460,6 +6502,14 @@ mod tests {
 
         let bare = run(&[]).unwrap();
         assert!(bare.command.is_none());
+        assert!(!bare.run.background);
+        assert!(run(&["-d"]).unwrap().run.background);
+        assert!(run(&["--background"]).unwrap().run.background);
+        assert!(matches!(run(&["new", "-d"]).unwrap().command,
+            Some(RunSubcommand::New(args)) if args.background));
+        assert!(run(&["attach", "-d"]).is_err());
+        assert!(run(&["-d", "--json"]).is_err());
+        assert!(run(&["-d", "--ui", "tui"]).is_err());
         assert!(bare.run.port.is_empty() && bare.run.listen.is_empty());
 
         let flags = run(&["--port", "4000", "--services", "users", "--redact"]).unwrap();

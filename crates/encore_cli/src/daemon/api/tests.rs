@@ -938,6 +938,149 @@ async fn a_worker_is_stopped_and_restarted_by_its_name() {
     assert_eq!(refused.code, ErrorCode::NotFound, "{refused}");
 }
 
+/// The terminal may see progress before Attached. Keep the stream open
+/// throughout FinishRun, as the CLI does.
+async fn terminal(daemon: &Daemon, app: &Path, opened: bool) -> (impl Send, v3::FinishRunRequest) {
+    let mut stream = within(
+        daemon.client.workspaces.attach(v3::AttachRequest {
+            workspace: workspace_at(app),
+            client: "encore run".into(),
+            interactive: true,
+            ports: opened
+                .then(|| v3::Ports {
+                    port: vec!["0".into()],
+                    ..Default::default()
+                })
+                .into(),
+            ..Default::default()
+        }),
+    )
+    .await
+    .unwrap();
+    let mut progress = Vec::new();
+    let attached = loop {
+        match next!(stream) {
+            Msg::Progress(phase) => progress.push(phase),
+            Msg::Attached(info) => break info,
+            other => panic!("unexpected startup message {other:?}"),
+        }
+    };
+    assert_eq!(attached.opened, opened);
+    if opened {
+        assert_eq!(progress, ["Starting infrastructure", "Starting services"]);
+    }
+    let state = attached.state.as_option().unwrap();
+    assert!(!state.session.is_empty());
+    (
+        stream,
+        v3::FinishRunRequest {
+            session: state.session.clone(),
+            client_id: attached.client_id,
+            ..Default::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn foreground_interrupt_frees_the_port_and_cannot_stop_a_replacement() {
+    let daemon = Daemon::start().await;
+    let (app, _cleanup) = app_on_disk("foreground_stop");
+    let (_first_stream, first) = terminal(&daemon, &app, true).await;
+    let registry = &daemon.service.workspaces;
+    let addr = registry.get(&app).unwrap().app_addr().unwrap();
+    let api = &daemon.client.workspaces;
+    let reply = within(api.finish_run(first.clone()))
+        .await
+        .unwrap()
+        .into_owned();
+    assert!(reply.stopped);
+    assert!(registry.get(&app).is_none());
+    assert!(std::net::TcpStream::connect(addr).is_err());
+    let (_second_stream, second) = terminal(&daemon, &app, true).await;
+    assert_eq!(
+        within(api.finish_run(first)).await.unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(registry.get(&app).unwrap().session, second.session);
+    assert!(
+        within(api.finish_run(second))
+            .await
+            .unwrap()
+            .into_owned()
+            .stopped
+    );
+}
+
+#[tokio::test]
+async fn foreground_interrupt_respects_other_terminals_and_the_clients_that_joined() {
+    let daemon = Daemon::start().await;
+    let (app, _cleanup) = app_on_disk("foreground_shared");
+    let (owner_stream, owner) = terminal(&daemon, &app, true).await;
+    let (_other_stream, other) = terminal(&daemon, &app, false).await;
+    assert_eq!(owner.session, other.session);
+    let api = &daemon.client.workspaces;
+    let reply = within(api.finish_run(owner)).await.unwrap().into_owned();
+    assert!(!reply.stopped);
+    assert!(!reply.app_url.is_empty());
+    // Even as the only remaining terminal, the joiner doesn't own this run.
+    drop(owner_stream);
+    let ws = daemon.service.workspaces.get(&app).unwrap();
+    within(async {
+        while ws.state().clients.len() != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(
+        !within(api.finish_run(other))
+            .await
+            .unwrap()
+            .into_owned()
+            .stopped
+    );
+    ws.stop().await;
+}
+
+#[tokio::test]
+async fn foreground_interrupt_preserves_an_agent_even_between_calls() {
+    let daemon = Daemon::start().await;
+    let (app, _cleanup) = app_on_disk("foreground_agent");
+    let (_owner_stream, owner) = terminal(&daemon, &app, true).await;
+    let ws = daemon.service.workspaces.get(&app).unwrap();
+    ws.default_live_reload(false).await;
+    let reply = within(daemon.client.workspaces.finish_run(owner))
+        .await
+        .unwrap()
+        .into_owned();
+    assert!(!reply.stopped);
+    assert!(!ws.is_closed());
+    ws.stop().await;
+}
+
+#[tokio::test]
+async fn background_run_keeps_one_client_across_streams() {
+    let daemon = Daemon::start().await;
+    let (app, _cleanup) = app_on_disk("foreground_background");
+    let api = &daemon.client.workspaces;
+    for opened in [true, false] {
+        let (_run_stream, run) = terminal(&daemon, &app, opened).await;
+        let reply = within(api.finish_run(v3::FinishRunRequest {
+            background: true,
+            ..run
+        }))
+        .await
+        .unwrap()
+        .into_owned();
+        assert!(!reply.stopped);
+        assert!(reply.app_url.starts_with("http://127.0.0.1:"));
+    }
+    let ws = daemon.service.workspaces.get(&app).unwrap();
+    let state = ws.state();
+    assert_eq!(state.clients.len(), 1);
+    assert_eq!(state.clients[0].name, "encore run -d");
+    within(ws.stop()).await;
+}
+
 #[tokio::test]
 async fn a_client_attaches_and_is_told_what_happens() {
     let daemon = Daemon::start().await;

@@ -230,13 +230,39 @@ impl v3::Workspaces for Api {
         let (workspace, opened) = self
             .daemon
             .workspaces
-            .attach_session(&target.app_root, &params.ports, choice)
+            .select_session(&target.app_root, &params.ports, choice)
             .await
             .map_err(status)?;
         let client = self.daemon.workspaces.client_id();
         let (tx, rx) = mpsc::channel(64);
         tokio::spawn(serve_attach(workspace, client, opened, params, tx));
         Response::stream_ok(ReceiverStream::new(rx))
+    }
+
+    async fn finish_run(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, v3::FinishRunRequest>,
+    ) -> ServiceResult<v3::FinishRunResponse> {
+        let request = request.to_owned_message();
+        let workspace = self
+            .daemon
+            .workspaces
+            .session(&request.session)
+            .ok_or_else(|| ConnectError::not_found("this run has ended"))?;
+        let stopped = workspace
+            .finish_run(request.client_id, request.background)
+            .await
+            .map_err(status)?;
+        let mut reply = v3::FinishRunResponse {
+            stopped,
+            ..Default::default()
+        };
+        if !stopped {
+            reply.app_url = workspace.app_url();
+            reply.parse_error = workspace.unserved().await.unwrap_or_default();
+        }
+        Response::ok(reply)
     }
 
     async fn rebuild(
@@ -807,6 +833,7 @@ fn grpc_message(event: workspace::grpc::CallEvent) -> v3::CallGrpcMessage {
 /// What a client asked for when it attached, resolved against the app's
 /// settings.
 struct AttachParams {
+    interactive: bool,
     name: String,
     /// Where to carry on from, for a client that has what came before.
     cursor: Option<u64>,
@@ -841,6 +868,7 @@ impl AttachParams {
         })
         .map_err(status)?;
         Ok(Self {
+            interactive: request.interactive,
             name: match request.client.as_str() {
                 "" => "client".to_string(),
                 name => name.to_string(),
@@ -893,6 +921,13 @@ async fn serve_attach(
     tx: Outbox,
 ) {
     let identity = app_registry::identify(&workspace.id.app_root);
+    if params.interactive && opened {
+        let _ = send(&tx, Msg::Progress("Starting infrastructure".into())).await;
+    }
+    workspace.serve().await;
+    if params.interactive && workspace.is_serving() {
+        let _ = send(&tx, Msg::Progress("Starting services".into())).await;
+    }
 
     // Where the client starts reading, and how things stood there. The one
     // that opened the workspace reads the run from its start: what the run
@@ -933,6 +968,9 @@ async fn serve_attach(
             },
         )
         .await;
+    if params.interactive && attached.is_some() {
+        workspace.foreground(client, opened, params.watch);
+    }
     let (differs, redaction_differs) = attached
         .map(|a| (a.env_differs, a.redaction_differs))
         .unwrap_or_default();
@@ -940,23 +978,31 @@ async fn serve_attach(
     let mut said = Vec::new();
     // Said once, to whoever is first there to hear it.
     if let Some(note) = app_registry::take_notice(&workspace.id.app_root) {
-        said.push(notice(note, false));
+        said.push(note);
     }
     if !differs.is_empty() {
-        said.push(notice(workspace::environment_note(&differs), false));
+        said.push(workspace::environment_note(&differs));
     }
     if redaction_differs {
-        said.push(notice(
-            workspace::redaction_note(params.redact == Some(true)),
-            false,
-        ));
+        said.push(workspace::redaction_note(params.redact == Some(true)));
+    }
+    let mut background_notes = Vec::new();
+    if params.interactive {
+        background_notes.clone_from(&said);
+        background_notes.extend(workspace.app_addr().and_then(run::app_port_warning));
     }
 
     let first = Msg::Attached(Box::new(v3::Attached {
         client_id: client,
+        opened,
+        background_notes,
         state: state
             .as_ref()
-            .map(|state| state_of(state, &identity))
+            .map(|state| {
+                let mut state = state_of(state, &identity);
+                state.session = workspace.session.clone();
+                state
+            })
             .into(),
         environment_differs: differs,
         watch: params.watch,
@@ -967,8 +1013,8 @@ async fn serve_attach(
         ..Default::default()
     }));
     let mut here = send(&tx, first).await;
-    for msg in said {
-        here = here && send(&tx, msg).await;
+    for text in said {
+        here = here && send(&tx, notice(text, false)).await;
     }
     // Gone already: there is nobody to keep up to date.
     if !here {

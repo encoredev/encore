@@ -4838,16 +4838,8 @@ async fn serve(
             external_topics: run.external_topics(),
         })
         .await;
-    // Unlike a gateway the app port routes to *every* service, exposed or
-    // not, so a non-loopback bind puts all of them on the network.
-    if listen::is_externally_reachable(run.proxy_addr) {
-        run.out
-            .error(format!(
-                "warning: the app port on {} is reachable from your network — \
-                 it serves every service, and local runs require no authentication",
-                run.proxy_addr
-            ))
-            .await;
+    if let Some(warning) = super::app_port_warning(run.proxy_addr) {
+        run.out.error(warning).await;
     }
 
     // The database proxy routes app SQL connections, starting the backing

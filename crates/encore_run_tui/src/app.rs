@@ -234,7 +234,7 @@ pub struct Link {
 /// state; these are the things it can't do itself.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    /// Tell the host: stop the run, quit, or send a command to it.
+    /// Ask the host to send a command or open a URL.
     Host(TuiCommand),
     /// Put this text on the system clipboard.
     Copy(String),
@@ -297,9 +297,10 @@ pub struct Model {
     pub now_ms: u64,
     pub time: TimeFmt,
 
-    pub stopping: bool,
-    pub exit_code: Option<i32>,
-    pub should_quit: bool,
+    /// Whether this terminal opened the app or joined an existing run.
+    pub opened: bool,
+    pub help: bool,
+    pub exit: Option<Exit>,
     /// A transient note shown at the right of the key bar.
     pub status_msg: Option<String>,
 
@@ -340,9 +341,9 @@ impl Model {
             view: View::Feed,
             now_ms: 0,
             time,
-            stopping: false,
-            exit_code: None,
-            should_quit: false,
+            opened: true,
+            help: false,
+            exit: None,
             status_msg: None,
             inflight: HashMap::new(),
             ignored_requests: HashSet::new(),
@@ -484,8 +485,7 @@ impl Model {
                 ));
             }
             RunEvent::Exit(code) => {
-                self.exit_code = Some(code);
-                self.should_quit = true;
+                self.exit = Some(Exit::Ended(code));
             }
             RunEvent::Log(_)
             | RunEvent::Output(_)
@@ -853,9 +853,27 @@ impl Model {
         self.drag = None;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
 
-        // Ctrl-C always stops; `q` does from anywhere too.
-        if (ctrl && key.code == KeyCode::Char('c')) || key.code == KeyCode::Char('q') {
-            return Some(Action::Host(self.request_quit()));
+        if ctrl && key.code == KeyCode::Char('c') {
+            self.interrupt();
+            return None;
+        }
+        if key.code == KeyCode::Char('q') {
+            self.exit = Some(if self.opened {
+                Exit::Background
+            } else {
+                Exit::Leave
+            });
+            return None;
+        }
+        if key.code == KeyCode::Char('?') {
+            self.help = !self.help;
+            return None;
+        }
+        if self.help {
+            if key.code == KeyCode::Esc {
+                self.help = false;
+            }
+            return None;
         }
         // The banner that offers it is up in every view.
         if key.code == KeyCode::Char('m') && !ctrl {
@@ -887,6 +905,9 @@ impl Model {
     /// here: see [`view::hyperlink`](crate::view::hyperlink).
     /// Elsewhere the wheel does what the arrows do.
     pub fn on_mouse(&mut self, mouse: MouseEvent) -> Option<Action> {
+        if self.help {
+            return None;
+        }
         let dragging = self.is_dragging();
         // A click on the policy banner opens what it sums up (unless a drag
         // started in the feed moved up onto row 0).
@@ -1121,18 +1142,37 @@ impl Model {
         })))
     }
 
-    /// Handles a quit request (key or OS signal): detach gracefully first —
-    /// the session keeps running, the daemon's — then force-quit on a second
-    /// request.
-    pub fn request_quit(&mut self) -> TuiCommand {
-        if self.stopping {
-            self.should_quit = true;
-            TuiCommand::ForceQuit
+    /// Keyboard and OS interrupts have the same meaning in every view.
+    pub fn interrupt(&mut self) {
+        self.exit = Some(if !self.opened {
+            Exit::Leave
+        } else if self.info.proxy_url.is_empty()
+            || self.services.iter().any(|s| {
+                s.ready_at.is_none() && matches!(s.state, UnitState::Building | UnitState::Starting)
+            })
+        {
+            Exit::Cancel
         } else {
-            self.stopping = true;
-            self.status_msg =
-                Some("detaching… session stays running (press q again to force-quit)".into());
-            TuiCommand::Stop
+            Exit::Interrupt
+        });
+    }
+
+    pub fn outcome(&self) -> Outcome {
+        let problems = self
+            .open_problems()
+            .filter(|item| !item.problem.previous_build)
+            .map(|item| {
+                let p = &item.problem;
+                if p.unit.is_empty() {
+                    p.summary.clone()
+                } else {
+                    format!("{} · {}", p.unit, p.summary)
+                }
+            })
+            .collect();
+        Outcome {
+            exit: self.exit.unwrap_or(Exit::Ended(0)),
+            problems,
         }
     }
 
@@ -2275,10 +2315,12 @@ pub(crate) mod tests {
         m.apply(at(10, again));
         assert_eq!(m.problems.len(), 1);
         assert_eq!(m.problems[0].problem.attempts, 3);
+        assert_eq!(m.outcome().problems.len(), 1);
         assert_eq!(m.open_problems().count(), 1);
 
         m.apply(at(20, RunEvent::ProblemResolved("startup/reports".into())));
         assert_eq!(m.open_problems().count(), 0);
+        assert!(m.outcome().problems.is_empty());
         // Still there to look back on.
         assert_eq!(m.listed_problems(true).len(), 1);
         assert_eq!(m.listed_problems(false).len(), 0);
@@ -2344,30 +2386,47 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn quit_escalates_stop_then_force() {
-        let mut m = model();
-        assert_eq!(m.on_key(key('q')), Some(Action::Host(TuiCommand::Stop)));
-        assert!(!m.should_quit);
-        assert_eq!(
-            m.on_key(key('q')),
-            Some(Action::Host(TuiCommand::ForceQuit))
-        );
-        assert!(m.should_quit);
+    fn foreground_keys_are_distinct_and_joined_keys_only_leave() {
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        for (opened, key, exit) in [
+            (true, key('q'), Exit::Background),
+            (true, ctrl_c, Exit::Interrupt),
+            (false, key('q'), Exit::Leave),
+            (false, ctrl_c, Exit::Leave),
+        ] {
+            let mut m = model();
+            m.opened = opened;
+            m.info.proxy_url = "http://127.0.0.1:4000".into();
+            m.on_key(key);
+            assert_eq!(m.exit, Some(exit));
+        }
     }
 
     #[test]
-    fn ctrl_c_also_stops() {
+    fn interrupt_during_startup_cancels() {
         let mut m = model();
-        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-        assert_eq!(m.on_key(ctrl_c), Some(Action::Host(TuiCommand::Stop)));
+        m.opened = true;
+        m.interrupt();
+        assert_eq!(m.outcome().exit, Exit::Cancel);
+    }
+
+    #[test]
+    fn help_preserves_the_view_and_does_not_pass_commands_through() {
+        let mut m = model();
+        m.on_key(key('e'));
+        m.on_key(key('?'));
+        assert!(m.help);
+        assert!(m.on_key(key('r')).is_none());
+        m.on_key(KeyEvent::from(KeyCode::Esc));
+        assert!(!m.help);
+        assert!(matches!(m.view, View::Errors(_)));
     }
 
     #[test]
     fn exit_event_quits_with_code() {
         let mut m = model();
         m.apply(at(0, RunEvent::Exit(3)));
-        assert!(m.should_quit);
-        assert_eq!(m.exit_code, Some(3));
+        assert_eq!(m.outcome().exit, Exit::Ended(3));
     }
 
     #[test]

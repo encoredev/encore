@@ -86,9 +86,8 @@ does with a new parse).
 The stretch from a workspace being opened to serve the app to its being
 closed, with an id of its own (`s-4f2a9c`): a workspace opened again is a new
 session. Opened only to serve — by `encore run`, a test, or a call that needs
-the app running — never to read the parse (ADR 0010). The daemon's,
-not a client's: `encore run` attaches to it and detaches from it, as `tmux
-attach` does, and `encore run new` replaces it with a new one. Owns its app
+the app running — never to read the parse (ADR 0010). The daemon decides
+whether a foreground run can stop it. `encore run new` replaces it. Owns its app
 port from opening to closing (ADR 0009). What `encore run list` lists, and
 `encore run stop` ends — stopping everything it runs and the Postgres cluster
 it would otherwise leave for the next one, and keeping what is stored. What
@@ -170,8 +169,18 @@ to).
 
 **Attach**:
 How a client becomes one: it opens a stream, is told how things stand, and is
-then sent every event as it happens. Ending the stream is detaching. What the
-client asks of the session meanwhile it asks with calls of their own.
+then sent every event as it happens. Closing the stream releases the
+client unless the daemon took it over as a background run.
+
+**Foreground run**:
+An interactive `encore run`. Ctrl+C asks the daemon to stop the session if
+this terminal opened it and nobody else needs it. Joining a session gives
+the terminal no right to stop it on exit.
+
+**Background run**:
+The client the daemon keeps for `encore run -d` or `q` on a new run. Keeps
+the selected services up and follows source changes when watching is enabled.
+Another `-d` replaces its selection. `encore run stop` ends it.
 
 **Keeps up**:
 What a client holds running for as long as it stays attached: the services its

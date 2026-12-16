@@ -36,10 +36,10 @@ service Workspaces {
   rpc GetTestCommands(GetTestCommandsRequest) returns (GetTestCommandsResponse);
 
   // Attach brings a client up to date with the workspace and keeps it there.
-  // The first message says how things stand; every one after is something
-  // that happened since. The client is attached for as long as it reads the
-  // stream, and ending it detaches: what only this client kept up is stopped,
-  // and the session goes on serving.
+  // After optional startup progress, Attached says how things stand. Each
+  // event is something that happened since. When the stream ends, the
+  // session goes on serving but what only this client kept up is stopped,
+  // unless it handed that work to the daemon with FinishRun.
   //
   // A client attaches to the workspace's session if it is open, and opens
   // one if it is not; `session` says otherwise. The session it opens has its
@@ -47,6 +47,11 @@ service Workspaces {
   // with its app port elsewhere, they are FailedPrecondition, saying where it
   // is: the session's app port is its own until it closes.
   rpc Attach(AttachRequest) returns (stream AttachMessage);
+
+  // FinishRun either hands a foreground run to the daemon or stops it if
+  // this client opened it and nobody else needs it. Close the Attach stream
+  // after the reply. Dropping a stream alone never stops a shared session.
+  rpc FinishRun(FinishRunRequest) returns (FinishRunResponse);
 
   // Rebuild replaces stale services with a build of the source as it is now.
   // The daemon never does this on its own: a change to the source only marks
@@ -401,6 +406,26 @@ message AttachRequest {
   // Which session to attach to: the workspace's if it is open, else one
   // opened for it, unless this says otherwise.
   SessionChoice session = 10;
+  // A terminal or an explicit background run. Opts in to progress messages
+  // before Attached, and to FinishRun for this client.
+  bool interactive = 11;
+}
+
+message FinishRunRequest {
+  // Both are from Attached. Never act on a replacement at the same path.
+  string session = 1;
+  uint64 client_id = 2;
+  // Keep the client's services and watch setting in the background.
+  bool background = 3;
+}
+
+message FinishRunResponse {
+  // False if the app remains available to other clients.
+  bool stopped = 1;
+  // The app port if the app is still available.
+  string app_url = 2;
+  // When the source does not parse the app is open but cannot serve yet.
+  string parse_error = 3;
 }
 
 // SessionChoice is which session an Attach attaches to.
@@ -451,7 +476,9 @@ message Ports {
 // AttachMessage is one message of an Attach stream.
 message AttachMessage {
   oneof msg {
-    // First: who the client is, and how things stand.
+    // Only for interactive clients, while opening the app.
+    string progress = 6;
+    // Who the client is, and how things stand.
     Attached attached = 1;
     // Something that happened. It is stored, and has a `seq`.
     Event event = 2;
@@ -484,6 +511,11 @@ message Attached {
   // shows a feed of what happens rather than a state, which has somewhere to
   // put an event and nowhere to put a state. Set and unset as `state` is.
   repeated Event standing = 5;
+  // True only for the client that opened this session.
+  bool opened = 6;
+  // Notices to print when backgrounding, even if the terminal never reads
+  // the event stream (encore run -d).
+  repeated string background_notes = 7;
 }
 
 message Notice {

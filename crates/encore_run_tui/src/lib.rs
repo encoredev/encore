@@ -29,7 +29,7 @@ use crossterm::event::{
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 
-pub use event::{RunEvent, Stamped, TuiCommand};
+pub use event::{Exit, Outcome, RunEvent, Stamped, TuiCommand};
 
 use app::{Action, Model};
 
@@ -38,8 +38,8 @@ use app::{Action, Model};
 const TICK: Duration = Duration::from_millis(250);
 
 /// Runs the interactive TUI against an event stream, reporting user intentions
-/// (stop, force-quit, commands for the run) to the host over `commands`.
-/// Returns the run's exit code once it ends (or the user quits).
+/// to the host over `commands`. Returns the user's choice once the
+/// terminal is restored, or the run's own exit code if it ended first.
 ///
 /// `root` is the app's root directory, which the file paths in errors and
 /// traces are relative to — where an editor is started from.
@@ -54,7 +54,8 @@ pub async fn run(
     mut events: mpsc::Receiver<Stamped>,
     commands: mpsc::UnboundedSender<TuiCommand>,
     root: PathBuf,
-) -> io::Result<i32> {
+    opened: bool,
+) -> io::Result<Outcome> {
     // Before anything reads input: the terminal answers on stdin.
     theme::detect();
     let mut terminal = init_terminal();
@@ -65,7 +66,7 @@ pub async fn run(
         let _ = crossterm::execute!(io::stdout(), DisableMouseCapture);
         hook(info);
     }));
-    let result = run_loop(&mut terminal, &mut events, &commands, &root).await;
+    let result = run_loop(&mut terminal, &mut events, &commands, &root, opened).await;
     restore_terminal();
     result
 }
@@ -88,14 +89,15 @@ async fn run_loop(
     events: &mut mpsc::Receiver<Stamped>,
     commands: &mpsc::UnboundedSender<TuiCommand>,
     root: &std::path::Path,
-) -> io::Result<i32> {
+    opened: bool,
+) -> io::Result<Outcome> {
     let mut model = Model::default();
+    model.opened = opened;
     let mut input = EventStream::new();
+    let interrupt = encore_os::signal::interrupt();
+    tokio::pin!(interrupt);
     let mut ticker = tokio::time::interval(TICK);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    // Once the event stream closes we stop reading it but keep draining input so
-    // the final frame is visible until the user quits.
-    let mut stream_open = true;
     // Whether what woke the loop could have changed the screen: the pointer
     // moving over it doesn't.
     let mut redraw = true;
@@ -112,16 +114,16 @@ async fn run_loop(
             })?;
         }
         redraw = true;
-        if model.should_quit {
+        if model.exit.is_some() {
             break;
         }
 
         // A frame is drawn when something happens — an event, a key, a signal —
         // and on a timer only while something on screen is counting.
         let wake = tokio::select! {
-            maybe_ev = events.recv(), if stream_open => Wake::Run(maybe_ev),
+            maybe_ev = events.recv() => Wake::Run(maybe_ev),
             maybe_input = input.next() => Wake::Input(maybe_input),
-            _ = encore_os::signal::interrupt() => Wake::Signal,
+            _ = &mut interrupt => Wake::Signal,
             _ = ticker.tick(), if model.animating() => Wake::Tick,
         };
 
@@ -134,7 +136,9 @@ async fn run_loop(
                     model.apply(ev);
                 }
             }
-            Wake::Run(None) => stream_open = false,
+            // A normal end includes an Exit. A broken stream must not leave
+            // the user looking at a frozen screen.
+            Wake::Run(None) => model.exit = Some(Exit::Ended(1)),
             Wake::Input(Some(Ok(Event::Mouse(mouse))))
                 if mouse.kind == MouseEventKind::Moved && !model.is_dragging() =>
             {
@@ -170,14 +174,13 @@ async fn run_loop(
                 }
             }
             Wake::Input(Some(Ok(_))) => {} // a resize — redrawn next loop
-            Wake::Input(Some(Err(_)) | None) => break, // input closed
-            Wake::Signal => {
-                let _ = commands.send(model.request_quit());
-            }
+            // Losing the terminal isn't a request to stop the app.
+            Wake::Input(Some(Err(_)) | None) => model.exit = Some(Exit::Ended(0)),
+            Wake::Signal => model.interrupt(),
             Wake::Tick => {}
         }
     }
-    Ok(model.exit_code.unwrap_or(0))
+    Ok(model.outcome())
 }
 
 /// The wall clock, in milliseconds since the Unix epoch — the same clock the
