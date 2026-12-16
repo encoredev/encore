@@ -70,7 +70,12 @@
  */
 
 import type {Recorder} from '../internal/otel/meter';
-import {hostedService, meter, meterProvider} from '../internal/runtime/meter';
+import {
+  hostedService,
+  meter,
+  meterProvider,
+  metricsEnabled,
+} from '../internal/runtime/meter';
 import {StringLiteral} from '../internal/utils/constraints';
 
 export {meterProvider};
@@ -176,7 +181,8 @@ function own(opts: MetricOptions | undefined): boolean {
 }
 
 /** Encodes `labels` as a JSON attribute object with `snake_case` keys and floored numeric values. */
-function attributes(labels: object): string {
+function attributes(labels: object): string | undefined {
+  if (!metricsEnabled()) return undefined;
   const out: Record<string, string | number | boolean> = {};
   for (const [key, value] of Object.entries(labels)) {
     out[snakeCase(key)] = typeof value === 'number' ? Math.floor(value) : value;

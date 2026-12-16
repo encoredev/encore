@@ -54,6 +54,8 @@ export interface CollectReply {
 
 /** The runtime's instrument calls (the napi `Meters` class). */
 export interface MeterBackend {
+  /** False when the runtime has no metrics destination. */
+  readonly enabled?: boolean;
   instrument(opts: InstrumentOptions): InstrumentHandle;
   /** Adds this thread's collector, called once per collection. */
   addCollector(collect: (reply: CollectReply) => void): void;

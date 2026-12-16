@@ -9,16 +9,21 @@ import {MeterProvider} from '../internal/otel/meter';
 
 let provider: MeterProvider | undefined;
 let meter: Meter | undefined;
+let enabled = true;
 mock.module('../internal/runtime/meter', () => ({
   meterProvider: () => (provider ??= new MeterProvider(backend)),
   meter: () =>
     (meter ??= new MeterProvider(backend).getMeter('encore', '1.2.3')),
   hostedService: () => 'svc',
+  metricsEnabled: () => enabled,
 }));
 
 const registered: InstrumentOptions[] = [];
 const recorded: [string, number, string | undefined][] = [];
 const backend: MeterBackend = {
+  get enabled() {
+    return enabled;
+  },
   instrument(opts: InstrumentOptions): InstrumentHandle {
     registered.push(opts);
     return {
@@ -112,6 +117,24 @@ describe('Encore metrics', () => {
       ],
     ]);
     registered.length = 0;
+  });
+
+  test('without an exporter, binding and recording skip labels', () => {
+    enabled = false;
+    try {
+      const group = new m.CounterGroup<{method: string}>('disabled');
+      const counter = group.with({
+        get method(): string {
+          throw new Error('read disabled labels');
+        },
+      });
+      expect(counter).toBeInstanceOf(m.Counter);
+      counter.increment();
+      expect(registered).toHaveLength(0);
+      expect(recorded).toHaveLength(0);
+    } finally {
+      enabled = true;
+    }
   });
 
   test("a group's metric encodes its labels once", () => {
