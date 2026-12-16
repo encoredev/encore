@@ -163,6 +163,16 @@ impl RunControl {
         rx.await.ok()
     }
 
+    /// Hold all command slots so a test can cancel a caller before its
+    /// command has reached the driver, without racing the driver.
+    #[cfg(test)]
+    pub(crate) async fn hold_commands(&self) -> impl Drop + '_ {
+        self.ctrl
+            .reserve_many(self.ctrl.max_capacity())
+            .await
+            .unwrap()
+    }
+
     /// Requests that the run stop, returning once it has been torn down.
     pub async fn stop(&self) {
         self.request(Control::Stop).await;

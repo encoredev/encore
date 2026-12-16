@@ -968,6 +968,14 @@ async fn serve_attach(
             },
         )
         .await;
+    // If startup itself failed, the opener still needs the diagnostics
+    // recorded since it started. A late joiner that lost a race with
+    // shutdown must never receive an Attached message for a missing client.
+    if attached.is_none() && !opened {
+        let err = ConnectError::failed_precondition("the app is stopping or has stopped");
+        let _ = tx.send(Err(err)).await;
+        return;
+    }
     if params.interactive && attached.is_some() {
         workspace.foreground(client, opened, params.watch);
     }
