@@ -252,13 +252,13 @@ struct DepListing {
 /// listings kept on disk.
 fn list_go_deps(app_modules: &[PathBuf], fresh: bool) -> DepListing {
     use crate::go_workspace::golist_facts::{
-        DepFactsError, ModuleListing, kept_packages, list_groups, module_graph,
+        DepFactsError, ModuleListing, kept_packages, module_graphs,
     };
 
     let mut merged: Option<ModuleListing> = None;
     let mut warnings = Vec::new();
-    for group in list_groups(app_modules) {
-        match module_graph(&group, fresh) {
+    for (group, listing) in module_graphs(app_modules, fresh) {
+        match listing {
             Ok(found) => match &mut merged {
                 None => merged = Some(found),
                 Some(merged) => {
@@ -1924,6 +1924,38 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn one_failed_go_listing_does_not_hide_other_modules() {
+        if std::process::Command::new("go")
+            .arg("version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let dirs = ["one", "broken", "two"].map(|name| root.path().join(name));
+        if crate::discover::find_go_work(root.path()).is_some() {
+            // These modules need to be listed independently.
+            return;
+        }
+        for (dir, name) in dirs.iter().zip(["one", "broken", "two"]) {
+            std::fs::create_dir(dir).unwrap();
+            let text = if name == "broken" {
+                "module".to_string()
+            } else {
+                format!("module example.com/{name}\n\ngo 1.21\n")
+            };
+            std::fs::write(dir.join("go.mod"), text).unwrap();
+        }
+        let deps = list_go_deps(&dirs, true);
+        assert_eq!(deps.warnings.len(), 1, "{:?}", deps.warnings);
+        assert!(deps.warnings[0].contains(&dirs[1].display().to_string()));
+        let listing = deps.listing.unwrap();
+        let paths: Vec<_> = listing.modules.iter().map(|m| m.path.as_str()).collect();
+        assert_eq!(paths, ["example.com/one", "example.com/two"]);
+    }
 
     /// A prefetch whose list takes a moment, and says when it is done.
     fn slow_prefetch(modules: Vec<PathBuf>) -> (DepPrefetch, Arc<AtomicBool>) {

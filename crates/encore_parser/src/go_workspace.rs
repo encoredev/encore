@@ -550,6 +550,28 @@ pub mod golist_facts {
         module_dirs: &[PathBuf],
         fresh: bool,
     ) -> Result<ModuleListing, DepFactsError> {
+        module_graph_with_env(module_dirs, fresh, &mut None)
+    }
+
+    /// List each workspace separately, sharing only the environment for this
+    /// refresh. Unlike the list commands, `go env` runs in the parser's own
+    /// working directory for every group. Retry after a failed lookup.
+    pub(crate) fn module_graphs(
+        app_modules: &[PathBuf],
+        fresh: bool,
+    ) -> impl Iterator<Item = (Vec<PathBuf>, Result<ModuleListing, DepFactsError>)> {
+        let mut env = None;
+        list_groups(app_modules).into_iter().map(move |group| {
+            let listing = module_graph_with_env(&group, fresh, &mut env);
+            (group, listing)
+        })
+    }
+
+    fn module_graph_with_env(
+        module_dirs: &[PathBuf],
+        fresh: bool,
+        shared_env: &mut Option<GoEnv>,
+    ) -> Result<ModuleListing, DepFactsError> {
         let Some(first) = module_dirs.first() else {
             return Ok(ModuleListing {
                 modules: Vec::new(),
@@ -562,7 +584,10 @@ pub mod golist_facts {
             });
         };
         let _span = trace::span!("go_list_modules", modules = module_dirs.len());
-        let env = go_env()?;
+        let env = match shared_env {
+            Some(env) => env,
+            None => shared_env.insert(go_env()?),
+        };
         let var = |name: &str| env.get(name).cloned().unwrap_or_default();
         let author_work = crate::discover::find_go_work(first);
 
