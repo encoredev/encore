@@ -14,16 +14,18 @@
 //! `oxc_semantic` builds its symbol/reference tables as a pure function of the
 //! AST, so identical input always yields an equal result.
 
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use oxc_allocator::Allocator;
+use oxc_ast::{AstKind, ast};
 use oxc_parser::Parser;
-use oxc_semantic::SemanticBuilder;
-use oxc_span::SourceType;
+use oxc_semantic::{Semantic, SemanticBuilder};
+use oxc_span::{GetSpan, SourceType};
 
 use crate::ir::{
-    DiagDescriptor, Diagnostic, ErrorCode, NamedBind, PositionEntry, ResourceSummary, ServiceRef,
-    SourceRange, UsageCandidate,
+    DiagDescriptor, Diagnostic, ErrorCode, NamedBind, PositionEntry, ResourceKind, ResourceSummary,
+    ServiceRef, SourceRange, UsageCandidate,
 };
 
 use encore_tstypes::docs::DocComments;
@@ -42,6 +44,8 @@ pub struct ParsedTsModule {
     pub(super) diagnostics: Vec<DiagDescriptor>,
     /// The `named` Binds the walk found.
     pub(super) named_binds: Vec<NamedBind>,
+    /// Type arguments and their current ranges for configs and Request Context fields.
+    pub(super) schema_types: HashMap<String, SchemaType>,
     /// Every reference to a name that may be a Bind (see [`super::usage`]).
     pub(super) usage_candidates: Vec<UsageCandidate>,
     /// The services the module names (see [`crate::ir::ServiceRef`]).
@@ -124,6 +128,7 @@ pub fn parse_module(
     let index = SpanIndex::new(&positions);
     let (summaries, mut walk_diagnostics, named_binds) =
         super::walk::extract(&program, &semantic, &index);
+    let schema_types = schema_types(file_id, &semantic, &index, &docs, &summaries, &named_binds);
     let usage_candidates = super::usage::candidates(&program, &semantic, &index);
     let service_refs = super::usage::service_refs(&program, &semantic, &index);
     walk_diagnostics.extend(service_refs.diagnostics);
@@ -135,6 +140,7 @@ pub fn parse_module(
         summaries,
         diagnostics: walk_diagnostics,
         named_binds,
+        schema_types,
         usage_candidates,
         service_refs: service_refs.refs,
         env_reads,
@@ -142,6 +148,70 @@ pub fn parse_module(
         text_hash: hash_text(text),
     };
     (Some(module), diagnostics)
+}
+
+#[derive(Debug)]
+pub(super) struct SchemaType {
+    pub expr: encore_tstypes::items::TypeExpr,
+    pub range: SourceRange,
+}
+
+/// Keep just the type arguments needed for schema lowering before dropping
+/// the arena. Resolving them against the module graph stays in the queries.
+fn schema_types(
+    file_id: u32,
+    semantic: &Semantic<'_>,
+    index: &SpanIndex,
+    docs: &DocComments,
+    summaries: &[ResourceSummary],
+    named_binds: &[NamedBind],
+) -> HashMap<String, SchemaType> {
+    let declarations = summaries
+        .iter()
+        .filter(|r| matches!(r.kind, ResourceKind::Config | ResourceKind::ContextField))
+        .filter_map(|r| Some((r.bind_name.as_deref()?, r.node_id)));
+    let named_fields = named_binds
+        .iter()
+        .filter(|b| b.resource.kind == ResourceKind::ContextField)
+        .map(|b| (b.bind_name.as_str(), b.node_id));
+
+    let scopes = semantic.scoping();
+    let mut types = HashMap::new();
+    for (name, id) in declarations.chain(named_fields) {
+        let Some(symbol) = scopes.get_root_binding(name.into()) else {
+            continue;
+        };
+        // A type and a value can share a symbol. Only the variable holds
+        // the initializer we discovered in the resource walk.
+        for node in scopes.symbol_declarations(symbol) {
+            let AstKind::VariableDeclarator(decl) = semantic.nodes().kind(node) else {
+                continue;
+            };
+            let Some(init) = &decl.init else {
+                continue;
+            };
+            if index.lookup(init.span()) != Some(id) {
+                continue;
+            }
+            let args = match init {
+                ast::Expression::CallExpression(call) => call.type_arguments.as_ref(),
+                ast::Expression::NewExpression(new) => new.type_arguments.as_ref(),
+                _ => None,
+            };
+            if let Some(arg) = args.and_then(|args| args.params.first()) {
+                let span = arg.span();
+                types.insert(
+                    name.to_owned(),
+                    SchemaType {
+                        expr: encore_tstypes::lower_type(arg, docs),
+                        range: SourceRange::new(file_id, span.start, span.end),
+                    },
+                );
+            }
+            break;
+        }
+    }
+    types
 }
 
 /// How to parse the file at `path`: as TypeScript, TSX or a declaration
