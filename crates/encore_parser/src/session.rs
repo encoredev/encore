@@ -20,6 +20,7 @@ use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use salsa::Setter;
 
@@ -150,6 +151,9 @@ pub struct ParseSession {
     ts: crate::ts_workspace::TsMirror,
     rules: IgnoreRules,
     embeds: EmbedContents,
+    /// Rebuild on file set changes, new embed contents, or a walk that
+    /// can change ignore rules, referenced specs and local manifests.
+    watch_base: OnceLock<WatchFilter>,
     app_root: PathBuf,
     /// Absolute path -> its salsa input, so a change updates the one file.
     files: BTreeMap<PathBuf, SourceFile>,
@@ -351,6 +355,7 @@ impl ParseSession {
             ts,
             rules,
             embeds,
+            watch_base: OnceLock::new(),
             app_root,
             files,
             next_file_id,
@@ -813,17 +818,22 @@ impl ParseSession {
 
     /// Builds the watcher pre-filter from the current ignore rules and watch set.
     pub fn watch_filter(&self) -> WatchFilter {
-        let watch_set = self.widened_watch_set();
-        WatchFilter::new(
-            self.rules.app_root(&self.db),
-            self.rules.entries(&self.db),
-            &watch_set,
-        )
-        .with_roots(self.adopted.iter().map(|m| m.dir.clone()).collect())
-        .with_asset_dirs(self.embed_dirs.iter().cloned().collect())
-        .with_migration_dirs(self.migration_dirs.iter().cloned().collect())
-        .with_config_dirs(self.config_dirs.iter().cloned().collect())
-        .with_spec_dirs(self.spec_dirs.iter().cloned().collect())
+        // A body edit changes none of the indexed paths. Attach the
+        // current roots and directories separately on every publication.
+        self.watch_base
+            .get_or_init(|| {
+                WatchFilter::new(
+                    self.rules.app_root(&self.db),
+                    self.rules.entries(&self.db),
+                    &self.widened_watch_set(),
+                )
+            })
+            .clone()
+            .with_roots(self.adopted.iter().map(|m| m.dir.clone()).collect())
+            .with_asset_dirs(self.embed_dirs.iter().cloned().collect())
+            .with_migration_dirs(self.migration_dirs.iter().cloned().collect())
+            .with_config_dirs(self.config_dirs.iter().cloned().collect())
+            .with_spec_dirs(self.spec_dirs.iter().cloned().collect())
     }
 
     /// Paths watched in addition to those derived from the database. Keep
@@ -1277,6 +1287,7 @@ impl ParseSession {
 
     /// Publishes the session's file set to the workspace and the Go mirror.
     fn sync_file_set(&mut self) {
+        self.watch_base.take();
         let files: Vec<SourceFile> = self.files.values().copied().collect();
         self.go.sync(&mut self.db, &files);
         self.ts.sync(&mut self.db, &files);
@@ -1415,6 +1426,7 @@ impl ParseSession {
     /// Replaces the embedded-file set (see [`ParseSession::refresh_embeds`]).
     pub fn set_embeds(&mut self, files: Vec<EmbeddedFile>) {
         if self.embeds.files(&self.db) != &files {
+            self.watch_base.take();
             self.embeds.set_files(&mut self.db).to(files);
         }
     }
@@ -1583,6 +1595,7 @@ impl ParseSession {
             walk_overlay(overlay, &mut walk);
         }
         self.warnings = walk.warnings;
+        self.watch_base.take();
         self.spec_files = walk.spec_files;
         self.spec_dirs = walk.spec_dirs;
         self.local = walk.local;
