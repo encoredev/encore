@@ -468,6 +468,40 @@ fn the_copy_does_not_depend_on_the_chunks() {
 }
 
 #[test]
+fn a_payload_stops_at_its_field_and_enclosing_message() {
+    // Inside field 1, keep the 128-byte field 2 and redact field 1.
+    // The following top-level field 2 must still be read as a separate field.
+    let paths = [ProtoPath {
+        numbers: vec![1, 1],
+        leaves_out: false,
+    }];
+    let mut input = vec![10, 0x87, 1, 18, 0x80, 1];
+    input.extend([0xff; 128]);
+    input.extend_from_slice(b"\x0a\x02pw\x12\x01x");
+    let mut want = vec![10, 0x8f, 1, 18, 0x80, 1];
+    want.extend([0xff; 128]);
+    want.extend_from_slice(b"\x0a\x0a[REDACTED]\x12\x01x");
+
+    for split in 0..=input.len() {
+        let mut out = Vec::new();
+        let mut reader = Protobuf::new(&paths, &mut out);
+        reader.push(&paths, &input[..split], &mut out).unwrap();
+        assert_eq!(reader.read(), split);
+        reader.push(&paths, &input[split..], &mut out).unwrap();
+        reader.finish().unwrap();
+        assert_eq!(out, want, "split at {split}");
+        assert_eq!(reader.read(), input.len());
+    }
+
+    // A bad tag just after the payload is a top-level syntax error.
+    let mut out = Vec::new();
+    let mut reader = Protobuf::new(&paths, &mut out);
+    input.extend_from_slice(&[0, 1]);
+    assert_eq!(reader.push(&paths, &input, &mut out), Err(Error::Syntax));
+    assert_eq!(reader.read(), input.len() - 1);
+}
+
+#[test]
 fn overflowing_varints_are_rejected() {
     for last in 2..=127 {
         let mut varint = Varint::default();
