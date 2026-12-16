@@ -12,8 +12,8 @@ use encore_gotypes::testing::{
 };
 use encore_gotypes::{
     DefKind, FileOrigin, GoFile, GoWorkspace, PkgVariant, SourceFile, app_packages, body_names,
-    doc_index, field_doc_index, file_scope, item_tree, package_defs, package_imports,
-    package_scope, parse, pragma_index, structure,
+    doc_index, field_doc_index, file_scope, item_tree, package_by_path, package_defs,
+    package_imports, package_scope, parse, pragma_index, structure,
 };
 
 /// A downstream consumer of the semantic view, so backdating is observable:
@@ -329,6 +329,40 @@ fn packages_split_into_variants_and_respect_build_constraints() {
 
     let external = &packages[2];
     assert_eq!(&**external.name(&db), "svc_test");
+}
+
+#[test]
+fn import_lookup_follows_packages_entering_and_leaving_the_build() {
+    let mut db = TestDatabase::new();
+    let (ws, files) = TestWorkspace::new()
+        .modules(&[("example.com", "/app"), ("example.org/a", "/app/a")])
+        .file("a/a.go", "package a\n")
+        .file("b/b.go", "package b\n")
+        .file("b/b_test.go", "package b_test\n")
+        .parse_tests(true)
+        .build(&db);
+
+    // The nested module sorts before b by directory and after it by import
+    // path. Excluding it shifts both variants of b in the package list.
+    for included in [true, false, true] {
+        let source = if included {
+            "package a\n"
+        } else {
+            "//go:build never\n\npackage a\n"
+        };
+        edit(&mut db, files["/app/a/a.go"], source.to_string());
+        let lookup = |path: &str, variant| package_by_path(&db, ws, Arc::from(path), variant);
+        assert_eq!(
+            lookup("example.org/a", PkgVariant::Normal).is_some(),
+            included
+        );
+        for variant in [PkgVariant::Normal, PkgVariant::ExternalTest] {
+            let b = lookup("example.com/b", variant).unwrap();
+            assert_eq!(&**b.import_path(&db), "example.com/b");
+            assert_eq!(b.variant(&db), variant);
+        }
+        assert!(lookup("example.com/b", PkgVariant::Test).is_none());
+    }
 }
 
 #[test]
