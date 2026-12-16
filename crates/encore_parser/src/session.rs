@@ -957,7 +957,19 @@ impl ParseSession {
         let mut paths = paths.to_vec();
         let siblings: Vec<PathBuf> = paths
             .iter()
-            .flat_map(|p| crate::compiled_javascript(p))
+            .flat_map(|path| {
+                let mut outputs = crate::compiled_javascript(path);
+                // A tracked output may need removing. An untracked one
+                // can only become source if the TypeScript is gone and
+                // the JavaScript exists. Check before compiling ignore rules.
+                if !outputs.is_empty() {
+                    let source_exists = path.is_file();
+                    outputs.retain(|js| {
+                        self.files.contains_key(js) || (!source_exists && js.is_file())
+                    });
+                }
+                outputs
+            })
             .collect();
         if !siblings.is_empty() {
             let ignore = crate::watch::CompiledIgnore::build(

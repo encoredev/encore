@@ -566,6 +566,40 @@ fn typescript_beside_javascript_decides_whether_it_is_source() {
 }
 
 #[test]
+fn one_batch_can_hide_and_reveal_javascript_for_different_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_service(root, "users", "avatars");
+    let users = root.join("users");
+    fs::write(users.join("package.json"), "{}").unwrap();
+    let view = users.join("view.tsx");
+    let other = users.join("other.mts");
+    for name in ["view.js", "view.jsx", "other.mjs", "other.mts"] {
+        fs::write(users.join(name), "export {};").unwrap();
+    }
+    let mut session = ParseSession::seed(root.to_path_buf());
+    let visible = |session: &ParseSession| {
+        let files = session.output().watch_set.files;
+        ["view.js", "view.jsx", "other.mjs"]
+            .map(|name| files.iter().any(|file| Path::new(file) == users.join(name)))
+    };
+    assert_eq!(visible(&session), [true, true, false]);
+
+    fs::write(&view, "export {};").unwrap();
+    fs::remove_file(&other).unwrap();
+    session.apply_changes(&[view.clone(), other]);
+    assert_eq!(visible(&session), [false, false, true]);
+
+    fs::write(&view, "export const x = 1;").unwrap();
+    session.apply_changes(std::slice::from_ref(&view));
+    assert_eq!(visible(&session), [false, false, true]);
+
+    fs::remove_file(&view).unwrap();
+    session.apply_changes(&[view]);
+    assert_eq!(visible(&session), [true, true, true]);
+}
+
+#[test]
 fn ignored_typescript_reloads_siblings_only_in_source_directories() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
