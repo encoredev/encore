@@ -140,7 +140,10 @@ async fn calls_carry_their_context_only_to_services() {
         "deployment": {
             "deploy_id": "test-deploy",
             "hosted_services": [{"name": "users"}],
-            "service_discovery": {"services": {"billing": {"base_url": format!("{svc}/billing/")}}},
+            "service_discovery": {"services": {
+                "billing": {"base_url": format!("{svc}/billing/")},
+                "orders": {"base_url": "https://orders.example.com/orders/"},
+            }},
         },
     });
     // SAFETY: set before anything in this test binary reads the environment.
@@ -348,6 +351,18 @@ async fn calls_carry_their_context_only_to_services() {
             .body(())
             .unwrap()
     };
+    // A configured origin receives Request Context only once looked up.
+    let orders = "https://orders.example.com/orders";
+    let take_headers = || seen.lock().unwrap().pop().unwrap();
+    client.call(request(orders.into())).await.unwrap();
+    assert!(!take_headers().contains_key("x-encore-meta-ctx-plan"));
+    for _ in 0..2 {
+        let service = encore::env::service("orders");
+        assert_eq!(service.url, orders);
+        client.call(request(service.url.clone())).await.unwrap();
+        assert_eq!(take_headers()["x-encore-meta-ctx-plan"], "InBybyI");
+    }
+
     for uri in [
         format!("{svc}/billing/x"),
         format!("{third}/y"),

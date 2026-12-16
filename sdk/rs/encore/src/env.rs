@@ -33,7 +33,7 @@
 //! returns can be used freely.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 
 use encore_sdk_core::meta::Components;
 pub use encore_sdk_core::meta::{
@@ -101,11 +101,10 @@ pub fn service(service: &str) -> &'static ServiceMeta {
     find_service(service).unwrap_or_else(|| panic!("{}", crate::clients::unknown_service(service)))
 }
 
-/// The service named `name`, as [`service`] returns it, and `None` where that
-/// panics. Records the service's origin as one of the app's services', which
-/// Request Context is sent to.
+/// Like [`service`], returning `None` for unknown services. Only register an
+/// origin for Request Context propagation on the service's first lookup.
 pub(crate) fn find_service(name: &str) -> Option<&'static ServiceMeta> {
-    static SERVICES: OnceLock<HashMap<String, ServiceMeta>> = OnceLock::new();
+    static SERVICES: OnceLock<HashMap<String, (ServiceMeta, Once)>> = OnceLock::new();
     let services = SERVICES.get_or_init(|| {
         crate::runtime::core()
             .runtime_config()
@@ -116,13 +115,14 @@ pub(crate) fn find_service(name: &str) -> Option<&'static ServiceMeta> {
                     name: name.clone(),
                     url: url.trim_end_matches('/').to_string(),
                 };
-                (name.clone(), meta)
+                (name.clone(), (meta, Once::new()))
             })
             .collect()
     });
-    let found = services.get(name)?;
-    crate::clients::register(&found.url);
-    Some(found)
+
+    let (meta, register) = services.get(name)?;
+    register.call_once(|| crate::clients::register(&meta.url));
+    Some(meta)
 }
 
 /// Returns the API gateway named `gateway`, with the URL it is reached at in
