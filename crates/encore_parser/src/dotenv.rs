@@ -107,12 +107,18 @@ pub struct ScopeVars {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// The workspace's `.env` file in `dir` named `name`, if there is one.
-fn file_in(db: &dyn Db, ws: Workspace, dir: &str, name: &str) -> Option<SourceFile> {
-    let path = Path::new(dir).join(name);
-    ws.files(db).iter().copied().find(|f| {
-        f.role(db) == FileRole::DotEnv && Path::new(f.path(db).as_str()) == path.as_path()
-    })
+/// Index only the workspace's dotenv files once for all scopes. Keep the
+/// first file at each equivalent path, including paths containing `./`.
+/// A text edit only affects the scope that reads the file.
+#[salsa::tracked(returns(ref))]
+fn dotenv_files(db: &dyn Db, ws: Workspace) -> BTreeMap<PathBuf, SourceFile> {
+    let mut files = BTreeMap::new();
+    for &file in ws.files(db) {
+        if file.role(db) == FileRole::DotEnv {
+            files.entry(PathBuf::from(file.path(db))).or_insert(file);
+        }
+    }
+    files
 }
 
 /// The byte range of lines `first..=last` (1-based) of `text`, without the
@@ -141,13 +147,17 @@ fn line_range(text: &str, first: usize, last: usize) -> (u32, u32) {
 /// parse sets nothing.
 #[salsa::tracked(returns(ref))]
 pub fn scope_vars(db: &dyn Db, ws: Workspace, scope: Scope) -> ScopeVars {
+    let files = dotenv_files(db, ws);
+    if files.is_empty() {
+        return ScopeVars::default();
+    }
     let mut out = ScopeVars::default();
     let mut vars: BTreeMap<String, ScopeVar> = BTreeMap::new();
     // What the files set so far, which `$NAME` in a later one resolves to.
     let mut lower: BTreeMap<String, Value> = BTreeMap::new();
     let none = BTreeMap::new();
     for name in FILES {
-        let Some(file) = file_in(db, ws, &scope.dir, name) else {
+        let Some(&file) = files.get(&Path::new(&scope.dir).join(name)) else {
             continue;
         };
         let text = file.text(db);
