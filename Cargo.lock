@@ -3369,6 +3369,7 @@ dependencies = [
  "bytes",
  "chrono",
  "futures-util",
+ "memchr",
  "reqwest",
  "rustls",
  "serde_json",
