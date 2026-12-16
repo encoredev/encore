@@ -11,6 +11,7 @@ use std::{fmt::Debug, pin::Pin};
 use thiserror::Error;
 use tokio::io::AsyncRead;
 
+pub use download::DownloadReader;
 pub use manager::Manager;
 pub use pipe::{UploadReader, UploadWriter, upload_pipe};
 
@@ -21,6 +22,7 @@ use crate::telemetry::semconv::attr;
 use crate::telemetry::semconv::value::encore_bucket_operation as Op;
 use crate::telemetry::{self, Span, Tracer, result_status};
 
+mod download;
 #[cfg(feature = "gcs")]
 mod gcs;
 mod lifecycle;
@@ -522,15 +524,15 @@ pub struct Download {
 }
 
 impl Download {
+    /// Separate the metadata from a reader that batches small chunks for
+    /// the host language's event loop.
+    pub fn into_reader(self) -> (DownloadInfo, DownloadReader) {
+        (self.info, DownloadReader::new(self.stream, self.length))
+    }
+
     /// The rest of the download, in one piece.
-    pub async fn bytes(mut self) -> Result<Vec<u8>, Error> {
-        // Sized up front, but never by more than this on the provider's word.
-        const MAX_PREALLOC: u64 = 8 << 20;
-        let mut bytes = Vec::with_capacity(self.length.min(MAX_PREALLOC) as usize);
-        while let Some(chunk) = self.stream.next().await {
-            bytes.extend_from_slice(&chunk?);
-        }
-        Ok(bytes)
+    pub async fn bytes(self) -> Result<Vec<u8>, Error> {
+        DownloadReader::new(self.stream, self.length).read().await
     }
 }
 

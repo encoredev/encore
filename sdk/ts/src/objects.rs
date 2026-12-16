@@ -238,11 +238,13 @@ impl BucketObject {
             self.obj.download(options)
         };
         match fut.await {
-            Ok(download) => napi::Either::A(Download {
-                info: download.info,
-                length: download.length,
-                stream: tokio::sync::Mutex::new(Some(download.stream)),
-            }),
+            Ok(download) => {
+                let (info, reader) = download.into_reader();
+                napi::Either::A(Download {
+                    info,
+                    stream: tokio::sync::Mutex::new(Some(reader)),
+                })
+            }
             Err(err) => napi::Either::B(err.into()),
         }
     }
@@ -466,8 +468,7 @@ impl From<&core::DownloadInfo> for DownloadInfo {
 #[napi]
 pub struct Download {
     info: core::DownloadInfo,
-    length: u64,
-    stream: tokio::sync::Mutex<Option<core::DownloadStream>>,
+    stream: tokio::sync::Mutex<Option<core::DownloadReader>>,
 }
 
 #[napi]
@@ -480,17 +481,12 @@ impl Download {
     /// The rest of the download, in one piece. It closes the download.
     #[napi]
     pub async fn bytes(&self) -> napi::Either<Buffer, TypedObjectError> {
-        let Some(stream) = self.stream.lock().await.take() else {
+        let Some(mut reader) = self.stream.lock().await.take() else {
             return napi::Either::B(
                 core::Error::Other(anyhow::anyhow!("download is closed")).into(),
             );
         };
-        let download = core::Download {
-            info: self.info.clone(),
-            length: self.length,
-            stream,
-        };
-        match download.bytes().await {
+        match reader.read().await {
             Ok(bytes) => napi::Either::A(bytes.into()),
             Err(err) => napi::Either::B(err.into()),
         }
@@ -500,7 +496,6 @@ impl Download {
     /// and on an error.
     #[napi(ts_return_type = "Promise<Buffer | null | TypedObjectError>")]
     pub async fn next(&self) -> napi::Either<Option<Buffer>, TypedObjectError> {
-        use futures::StreamExt;
         let mut guard = self.stream.lock().await;
         let Some(stream) = guard.as_mut() else {
             return napi::Either::A(None);
