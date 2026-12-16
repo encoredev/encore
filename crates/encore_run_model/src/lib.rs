@@ -26,7 +26,7 @@ mod time;
 pub use correlate::Correlator;
 pub use event::{RunEvent, Stamped};
 pub use feed::{Entry, Feed, Row};
-pub use pretty::{Pretty, Style, policy_summary};
+pub use pretty::{Pretty, Style, display_app_name, policy_summary};
 pub use record::{
     Ev, Level, LogRec, OutputRec, PolicyRec, Record, ReqEnd, ReqStart, StartRec, StartupEnd,
     StartupStart, frontends_added, stale_counts,
