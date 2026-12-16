@@ -93,6 +93,16 @@ pub fn package_name(
         .filter(|name| !name.is_empty())
 }
 
+/// Keep the original directory order for callers of `app_packages`. It
+/// usually already matches import order, but nested modules can change it.
+/// A stable sort preserves the first match for duplicate paths.
+#[salsa::tracked(returns(ref))]
+fn packages_by_path<'db>(db: &'db dyn salsa::Database, ws: GoWorkspace) -> Vec<Package<'db>> {
+    let mut packages = app_packages(db, ws).clone();
+    packages.sort_by(|a, b| a.import_path(db).cmp(b.import_path(db)));
+    packages
+}
+
 /// The package an import path denotes, in the requested variant.
 ///
 /// App packages come from [`app_packages`]; dependencies are materialized on
@@ -106,9 +116,12 @@ pub fn package_by_path<'db>(
     variant: PkgVariant,
 ) -> Option<Package<'db>> {
     if is_app_import(db, ws, &import_path) {
-        return app_packages(db, ws)
+        let packages = packages_by_path(db, ws);
+        let start = packages.partition_point(|p| *p.import_path(db) < import_path);
+        return packages[start..]
             .iter()
-            .find(|p| *p.import_path(db) == import_path && p.variant(db) == variant)
+            .take_while(|p| *p.import_path(db) == import_path)
+            .find(|p| p.variant(db) == variant)
             .copied();
     }
     crate::pkg::dep_package(db, ws, import_path)
