@@ -14,11 +14,12 @@
 //! when the file is parsed from a string (outside a proc-macro), so a span maps
 //! straight to the byte offsets a [`SourceRange`] needs.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
 use crate::ir::{
-    DiagDescriptor, Diagnostic, ErrorCode, NamedBind, PositionEntry, ResourceSummary, ServiceRef,
-    SourceRange, UsageCandidate,
+    DiagDescriptor, Diagnostic, ErrorCode, NamedBind, PositionEntry, ResourceKind, ResourceSummary,
+    ServiceRef, SourceRange, UsageCandidate,
 };
 
 use super::ids::{index_file, structural_hash};
@@ -54,6 +55,8 @@ pub struct ParsedRsModule {
     /// The file's type definitions, for config schemas. Positioned, so read
     /// through `parse`, never the structural view (see [`super::types`]).
     pub(super) type_table: super::types::TypeTable,
+    /// Request Context field types by initializer offset, including named Binds.
+    pub(super) field_types: BTreeMap<u32, super::config::FieldType>,
     pub(super) message_types: super::config::pubsub::MessageTypes,
     /// The file's label types.
     pub(super) label_types: Vec<LabelType>,
@@ -157,6 +160,28 @@ fn reduce(file_id: u32, _path: &str, text: &str) -> (Option<ParsedRsModule>, Vec
     diagnostics.extend(candidates.diagnostics);
     let mod_decls = super::usage::mod_decls(&file);
     let type_table = super::types::type_table(&file);
+    let fields = summaries
+        .iter()
+        .filter(|s| s.kind == ResourceKind::ContextField)
+        .map(|s| s.node_id)
+        .chain(
+            named_binds
+                .iter()
+                .filter(|b| b.resource.kind == ResourceKind::ContextField)
+                .map(|b| b.node_id),
+        )
+        .map(|id| positions[id.0 as usize].range.lo)
+        .collect::<BTreeSet<_>>();
+    let mut field_types = BTreeMap::new();
+    if !fields.is_empty() {
+        super::config::collect_field_types(
+            &file.items,
+            &fields,
+            index.offsets(),
+            &mut Vec::new(),
+            &mut field_types,
+        );
+    }
     let message_types = super::config::pubsub::message_types(&file);
     let label_types = super::labels::label_types(&file);
 
@@ -172,6 +197,7 @@ fn reduce(file_id: u32, _path: &str, text: &str) -> (Option<ParsedRsModule>, Vec
         mod_decls,
         use_items,
         type_table,
+        field_types,
         message_types,
         label_types,
         structural,
