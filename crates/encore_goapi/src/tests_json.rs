@@ -834,6 +834,32 @@ func (s *Service) Put(ctx context.Context, p *P) error { return nil }
     assert_eq!(additional.as_ref().unwrap().kind, string());
 }
 
+#[test]
+fn a_deletes_untagged_fields_are_query_parameters() {
+    let ep = endpoint_of(
+        r#"
+type P struct {
+	ID    string `path:"id"`
+	Force bool
+}
+
+var API = api.Service[*Service]{
+	Routes: {
+		"DELETE /items/{id}": {Handle: api.NoResp((*Service).Delete)},
+	},
+}
+func (s *Service) Delete(ctx context.Context, p *P) error { return nil }
+"#,
+    );
+    let [req] = ep.request.as_slice() else {
+        panic!("{:#?}", ep.request)
+    };
+    assert_eq!(req.methods, ["DELETE"]);
+    let query: Vec<&str> = req.query.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(query, ["force"]);
+    assert!(req.body.is_none(), "{:#?}", req.body);
+}
+
 // ---- generic and recursive types ---------------------------------------------
 
 fn decl<'a>(api: &'a ServiceApi, name: &str) -> &'a TypeDecl {
