@@ -76,11 +76,7 @@ pub fn ts_config_lowering<'db>(
     let Some(ParsedModule::Ts(parsed)) = parse(db, file) else {
         return ConfigLowering::default();
     };
-    let Some(arg) = item
-        .bind_name(db)
-        .as_ref()
-        .and_then(|bind| parsed.schema_types.get(bind))
-    else {
+    let Some(arg) = parsed.schema_types.get(&item.context_range(db).lo) else {
         return ConfigLowering::default();
     };
     let declared_at = arg.range;
@@ -164,8 +160,8 @@ pub fn ts_config_lowering<'db>(
     }
 }
 
-/// The JSON Schema of the type the Request Context field Bind `bind`, in
-/// `file`, is declared with: `User` in `const user = new Field<User>("user")`
+/// The JSON Schema of the Request Context field Bind starting at `at`
+/// in `file`: `User` in `const user = new Field<User>("user")`
 /// or `Field.named<User>("user")`. `None` when it cannot be described, which
 /// is reported, or there is no such Bind.
 ///
@@ -177,7 +173,7 @@ pub fn ts_context_field_schema(
     db: &dyn Db,
     ws: Workspace,
     file: SourceFile,
-    bind: String,
+    at: u32,
 ) -> Option<String> {
     let tsws = ws.ts(db)?;
     let module = crate::ts_workspace::app_module(db, tsws, file)?;
@@ -185,7 +181,7 @@ pub fn ts_context_field_schema(
     let ParsedModule::Ts(parsed) = parse(db, file)? else {
         return None;
     };
-    let arg = parsed.schema_types.get(&bind)?;
+    let arg = parsed.schema_types.get(&at)?;
     let mut l = Lowerer {
         db,
         ws,

@@ -301,6 +301,37 @@ export const checkout = config<Checkout>("checkout");
 }
 
 #[test]
+fn redeclared_variables_keep_each_constructors_schema() {
+    let source = format!(
+        r#"{PRELUDE}
+import {{ Field }} from "@encore.dev/sdk/reqctx";
+var settings = config<string>("name");
+var settings = config<number>("count");
+var field = new Field<boolean>("active");
+var field = new Field<string>("region");
+"#
+    );
+    let (meta, diagnostics) = parse_app(service_files(&source));
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let mut schemas = serde_json::Map::new();
+    for item in &meta.resources {
+        let (name, schema) = match &item.resource {
+            Resource::Config(c) => (&c.name, &c.json_schema),
+            Resource::ContextField(f) => (&f.name, &f.json_schema),
+            _ => continue,
+        };
+        let schema: Value = serde_json::from_str(schema.as_deref().unwrap()).unwrap();
+        schemas.insert(name.clone(), schema["type"].clone());
+    }
+    assert_eq!(
+        Value::Object(schemas),
+        json!({
+            "name": "string", "count": "number", "active": "boolean", "region": "string"
+        })
+    );
+}
+
+#[test]
 fn schema_arguments_follow_their_bindings_across_edits() {
     use encore_parser::ParseSession;
     use std::fs;
