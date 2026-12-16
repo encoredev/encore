@@ -1145,6 +1145,7 @@ dependencies = [
  "bytes",
  "chrono",
  "futures-util",
+ "memchr",
  "reqwest",
  "serde_json",
  "thiserror 1.0.69",

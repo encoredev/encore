@@ -570,9 +570,7 @@ impl Rows {
     fn find_exception(&mut self) {
         let Some(marker) = &self.marker else { return };
         let from = self.scanned.saturating_sub(marker.len());
-        let found = self.buf[from..]
-            .windows(marker.len())
-            .position(|w| w == marker.as_slice());
+        let found = memchr::memmem::find(&self.buf[from..], marker);
         match found {
             Some(at) => {
                 let at = from + at;
@@ -758,6 +756,30 @@ mod tests {
         );
         assert_eq!(rows.next().await.unwrap(), Some(vec![Value::Array(vec![])]));
         assert_eq!(rows.next().await.unwrap(), None);
+    }
+
+    #[test]
+    fn only_the_complete_exception_tag_ends_the_rows() {
+        let marker = b"__exception__\r\nabcdefghijklmnop";
+        let data = b"\xff\0__exception__\r\nabcdefghijklmnoq";
+        for split in 0..marker.len() {
+            let mut rows = rows(b"", b"");
+            rows.marker = Some(marker.to_vec());
+            rows.buf.extend_from_slice(data);
+            rows.buf.extend_from_slice(b"\r\n");
+            rows.buf.extend_from_slice(&marker[..split]);
+            rows.find_exception();
+            assert!(rows.exception.is_none());
+
+            // Some row bytes were consumed while waiting for the next chunk.
+            rows.consume(1);
+            rows.buf.extend_from_slice(&marker[split..]);
+            rows.buf
+                .extend_from_slice(b"\nCode: 60. DB::Exception: failed");
+            rows.find_exception();
+            assert_eq!(&rows.buf[..], &data[1..], "split at {split}");
+            assert_eq!(rows.exception.unwrap().code(), Some(60));
+        }
     }
 
     #[tokio::test]
