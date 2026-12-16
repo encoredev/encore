@@ -1,3 +1,6 @@
+mod expand;
+pub use expand::{escape_literal, parse};
+
 use crate::pb::infrastructure::{Credentials, Resources};
 use crate::pb::{
     self as pbruntime, AppSecret, Deployment, Environment, Infrastructure, Observability,
@@ -778,11 +781,12 @@ pub struct ServiceDiscovery {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Secrets {
-    Map(HashMap<String, EnvString>),
     EnvRef(EnvRef),
+    Map(HashMap<String, EnvString>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EnvRef {
     #[serde(rename = "$env")]
     pub env: String,
@@ -1062,6 +1066,12 @@ pub enum MapError {
          auth_method is \"gcp_iam\""
     )]
     SqlPassword { database: String },
+    #[error("secrets: environment variable {0} must contain a JSON object of strings")]
+    Secrets(String),
+    #[error(
+        "redis.{0}.auth: expected acl with username and password, or auth_string with auth_string"
+    )]
+    RedisAuth(String),
     #[error("services.{service}.env.{name}: {message}")]
     EnvTemplate {
         service: String,
@@ -1071,6 +1081,13 @@ pub enum MapError {
 }
 
 pub fn map_infra_to_runtime(infra: InfraConfig) -> Result<RuntimeConfig, MapError> {
+    map_with_env(infra, &|name| std::env::var(name))
+}
+
+pub(crate) fn map_with_env(
+    infra: InfraConfig,
+    lookup: &impl Fn(&str) -> Result<String, std::env::VarError>,
+) -> Result<RuntimeConfig, MapError> {
     let mut next_rid = 0;
     let mut get_next_rid = || {
         let rid = next_rid;
@@ -1661,85 +1678,88 @@ pub fn map_infra_to_runtime(infra: InfraConfig) -> Result<RuntimeConfig, MapErro
     });
 
     // Map Redis
-    let redis_clusters = infra.redis.map(|redis_map| {
-        redis_map
-            .into_iter()
-            .map(|(name, redis)| {
-                let client_cert = redis
-                    .tls_config
-                    .as_ref()
-                    .and_then(|tls| tls.client_cert.as_ref())
-                    .map(|f| {
-                        let rid = get_next_rid();
-                        let client_cert = pbruntime::ClientCert {
-                            rid: rid.clone(),
-                            cert: f.cert.clone(),
-                            key: Some(map_env_string_to_secret_data(&f.key)),
-                        };
-                        credentials.client_certs.push(client_cert);
-                        rid
-                    });
-                let auth = redis.auth.map(|ra| match ra.r#type.as_str() {
-                    "auth_string" => redis_role::Auth::AuthString(map_env_string_to_secret_data(
-                        ra.auth_string.as_ref().unwrap(),
-                    )),
-                    "acl" => redis_role::Auth::Acl(redis_role::AuthAcl {
-                        username: ra.username.unwrap(),
-                        password: Some(map_env_string_to_secret_data(
-                            ra.password.as_ref().unwrap(),
-                        )),
-                    }),
-                    _ => redis_role::Auth::AuthString(map_env_string_to_secret_data(
-                        ra.auth_string.as_ref().unwrap(),
-                    )),
+    let redis_clusters = infra
+        .redis
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, redis)| {
+            let client_cert = redis
+                .tls_config
+                .as_ref()
+                .and_then(|tls| tls.client_cert.as_ref())
+                .map(|f| {
+                    let rid = get_next_rid();
+                    let client_cert = pbruntime::ClientCert {
+                        rid: rid.clone(),
+                        cert: f.cert.clone(),
+                        key: Some(map_env_string_to_secret_data(&f.key)),
+                    };
+                    credentials.client_certs.push(client_cert);
+                    rid
                 });
+            let auth = match redis.auth {
+                None => None,
+                Some(ra) => Some(
+                    match (ra.r#type.as_str(), ra.username, ra.password, ra.auth_string) {
+                        ("acl", Some(username), Some(password), _) => {
+                            redis_role::Auth::Acl(redis_role::AuthAcl {
+                                username,
+                                password: Some(map_env_string_to_secret_data(&password)),
+                            })
+                        }
+                        ("auth_string", _, _, Some(value)) => {
+                            redis_role::Auth::AuthString(map_env_string_to_secret_data(&value))
+                        }
+                        _ => return Err(MapError::RedisAuth(name)),
+                    },
+                ),
+            };
 
-                let role_rid = get_next_rid();
-                let role = RedisRole {
-                    rid: role_rid.clone(),
-                    client_cert_rid: client_cert,
-                    auth,
-                };
-                credentials.redis_roles.push(role);
-                let database = RedisDatabase {
-                    rid: get_next_rid(),
-                    encore_name: name, // Use the key as the name
-                    database_idx: redis.database_index,
-                    key_prefix: redis.key_prefix,
-                    conn_pools: vec![RedisConnectionPool {
-                        is_readonly: false,
-                        role_rid,
-                        min_connections: redis.min_connections.unwrap_or(0),
-                        max_connections: redis.max_connections.unwrap_or(100),
-                    }],
-                };
+            let role_rid = get_next_rid();
+            let role = RedisRole {
+                rid: role_rid.clone(),
+                client_cert_rid: client_cert,
+                auth,
+            };
+            credentials.redis_roles.push(role);
+            let database = RedisDatabase {
+                rid: get_next_rid(),
+                encore_name: name, // Use the key as the name
+                database_idx: redis.database_index,
+                key_prefix: redis.key_prefix,
+                conn_pools: vec![RedisConnectionPool {
+                    is_readonly: false,
+                    role_rid,
+                    min_connections: redis.min_connections.unwrap_or(0),
+                    max_connections: redis.max_connections.unwrap_or(100),
+                }],
+            };
 
-                RedisCluster {
+            Ok(RedisCluster {
+                rid: String::new(), // Assign a unique RID
+                servers: vec![RedisServer {
                     rid: String::new(), // Assign a unique RID
-                    servers: vec![RedisServer {
-                        rid: String::new(), // Assign a unique RID
-                        host: redis.host,
-                        kind: pbruntime::ServerKind::Primary as i32,
-                        tls_config: redis.tls_config.map_or_else(
-                            || Some(TlsConfig::default()),
-                            |tls| match tls.disabled {
-                                true => None,
-                                false => Some(TlsConfig {
-                                    server_ca_cert: tls.ca,
-                                    disable_tls_hostname_verification: tls
-                                        .disable_tls_hostname_verification,
-                                    disable_ca_validation: tls.disable_ca_validation,
-                                    require_tls: false,
-                                }),
-                            },
-                        ),
-                    }],
-                    databases: vec![database],
-                    in_memory: redis.in_memory,
-                }
+                    host: redis.host,
+                    kind: pbruntime::ServerKind::Primary as i32,
+                    tls_config: redis.tls_config.map_or_else(
+                        || Some(TlsConfig::default()),
+                        |tls| match tls.disabled {
+                            true => None,
+                            false => Some(TlsConfig {
+                                server_ca_cert: tls.ca,
+                                disable_tls_hostname_verification: tls
+                                    .disable_tls_hostname_verification,
+                                disable_ca_validation: tls.disable_ca_validation,
+                                require_tls: false,
+                            }),
+                        },
+                    ),
+                }],
+                databases: vec![database],
+                in_memory: redis.in_memory,
             })
-            .collect()
-    });
+        })
+        .collect::<Result<Vec<_>, _>>()?;
 
     // Map PubSub
     let pubsub_clusters = infra.pubsub.map(|pubsubs| {
@@ -1945,39 +1965,26 @@ pub fn map_infra_to_runtime(infra: InfraConfig) -> Result<RuntimeConfig, MapErro
             })
             .collect(),
         Some(Secrets::EnvRef(env_ref)) => {
-            // Fetch the environment variable
-            match std::env::var(env_ref.env) {
-                Ok(secrets_json) => {
-                    // Parse the JSON string into a HashMap
-                    match serde_json::from_str::<HashMap<String, String>>(&secrets_json) {
-                        Ok(secrets_map) => secrets_map
-                            .into_iter()
-                            .map(|(name, value)| AppSecret {
-                                rid: get_next_rid(),
-                                encore_name: name,
-                                data: Some(pbruntime::SecretData {
-                                    encoding: secret_data::Encoding::None as i32,
-                                    source: Some(secret_data::Source::Embedded(value.into_bytes())),
-                                    sub_path: None,
-                                }),
-                                // Flat JSON map, so given to every service —
-                                // same as the inline form above.
-                                services: vec![crate::EVERY_SERVICE.to_string()],
-                            })
-                            .collect(),
-                        Err(_) => {
-                            ::log::error!(
-                                "Failed to parse secrets JSON from secret environment variable"
-                            );
-                            Vec::new()
-                        }
-                    }
-                }
-                Err(_) => {
-                    ::log::error!("Failed to read secrets from environment variable");
-                    Vec::new()
-                }
-            }
+            // Discover the names, but keep the variable and JSON key so the
+            // supervisor can withhold each secret from processes that don't use it.
+            let name = env_ref.env;
+            let secrets = lookup(&name)
+                .ok()
+                .and_then(|json| serde_json::from_str::<BTreeMap<String, String>>(&json).ok())
+                .ok_or_else(|| MapError::Secrets(name.clone()))?;
+            secrets
+                .into_keys()
+                .map(|key| AppSecret {
+                    rid: get_next_rid(),
+                    encore_name: key.clone(),
+                    data: Some(pbruntime::SecretData {
+                        encoding: secret_data::Encoding::None as i32,
+                        source: Some(secret_data::Source::Env(name.clone())),
+                        sub_path: Some(secret_data::SubPath::JsonKey(key)),
+                    }),
+                    services: vec![crate::EVERY_SERVICE.to_string()],
+                })
+                .collect()
         }
         None => Vec::new(),
     };
@@ -2024,7 +2031,7 @@ pub fn map_infra_to_runtime(infra: InfraConfig) -> Result<RuntimeConfig, MapErro
         sql_clusters: sql_clusters.unwrap_or_default(),
         clickhouse_clusters,
         pubsub_clusters: pubsub_clusters.unwrap_or_default(),
-        redis_clusters: redis_clusters.unwrap_or_default(),
+        redis_clusters,
         app_secrets,
         bucket_clusters: buckets.unwrap_or_default(),
         // External secret providers are not configurable via the infra-config
@@ -2162,7 +2169,7 @@ mod tests {
         };
         let value = serde_json::to_value(&rule).unwrap();
         let schema: serde_json::Value =
-            serde_json::from_str(include_str!("../resources/infra.schema.json")).unwrap();
+            serde_json::from_str(include_str!("../resources/infra.schema.source.json")).unwrap();
         assert_eq!(
             undescribed(&schema, &schema["$defs"]["redaction_rules"], &value, "rule"),
             None
@@ -2359,12 +2366,12 @@ mod tests {
         );
     }
 
-    /// The schema at `resources/infra.schema.json` describes every field the
+    /// The schema at `resources/infra.schema.source.json` describes every field the
     /// config reads, at every depth, and every kind of service auth.
     #[test]
     fn the_schema_covers_the_config() {
         let schema: serde_json::Value =
-            serde_json::from_str(include_str!("../resources/infra.schema.json"))
+            serde_json::from_str(include_str!("../resources/infra.schema.source.json"))
                 .expect("the schema is json");
 
         // Configs as the config reads them back, so a field the schema calls
@@ -2511,10 +2518,10 @@ mod tests {
 
         let schema = resolve(root, schema);
         // A schema that says nothing of the value's shape admits any value.
-        if schema
-            .as_object()
-            .is_some_and(|s| s.keys().all(|k| k == "description"))
-        {
+        if schema.as_object().is_some_and(|s| {
+            s.keys()
+                .all(|k| k == "description" || k == "x-encore-literal")
+        }) {
             return None;
         }
         if let Some(parts) = schema.get("allOf").and_then(Value::as_array) {
@@ -3700,7 +3707,7 @@ mod tests {
     fn request_auth_roundtrips_infra_proto_and_provider_adapters() {
         use pbruntime::request_auth::Method;
         let schema: serde_json::Value =
-            serde_json::from_str(include_str!("../resources/infra.schema.json")).unwrap();
+            serde_json::from_str(include_str!("../resources/infra.schema.source.json")).unwrap();
         let auths = [
             serde_json::json!({"type": "header", "headers": {"authorization": {"$env": "OTLP_TOKEN"}}}),
             serde_json::json!({"type": "aws_sigv4", "region": "us-east-1", "service": "xray"}),
@@ -3760,7 +3767,7 @@ mod tests {
     #[test]
     fn secret_header_tls_schema_matches_infra_mapping() {
         let schema: serde_json::Value =
-            serde_json::from_str(include_str!("../resources/infra.schema.json")).unwrap();
+            serde_json::from_str(include_str!("../resources/infra.schema.source.json")).unwrap();
         let authenticated = serde_json::json!({"required": ["auth"]});
         let receiver = &schema["$defs"]["otlp_receiver"];
         assert_eq!(receiver["if"]["required"], authenticated["required"]);

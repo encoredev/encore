@@ -1,0 +1,448 @@
+//! Expand infra-config values before deserializing them. The schema tells us
+//! which strings must stay strings ("001", "false"), which are deferred
+//! credentials, and which JSON belongs to the application.
+use std::env::VarError;
+use std::sync::LazyLock;
+
+use serde::de::Error as _;
+use serde_json::{Error, Value, json};
+
+use super::InfraConfig;
+use crate::env_vars::is_valid_name;
+
+static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../resources/infra.schema.source.json"))
+        .expect("valid infra config schema")
+});
+
+/// Parse a self-hosted infra config with the container's environment. A
+/// reference to a credential stays a reference for the supervisor to scope.
+pub fn parse(
+    json: &str,
+    lookup: impl Fn(&str) -> Result<String, VarError>,
+) -> Result<InfraConfig, Error> {
+    let mut config: Value = serde_json::from_str(json)?;
+    let mut resolver = Resolver {
+        lookup,
+        inputs: Vec::new(),
+    };
+    resolver.expand(&mut config, &SCHEMA, "")?;
+    serde_path_to_error::deserialize(config).map_err(|err| {
+        // Serde errors (unknown variants, out-of-range numbers, etc.) may
+        // include the offending value. Never repeat an environment value.
+        let path = err.path().to_string();
+        for (field, name) in &resolver.inputs {
+            if path.starts_with(field) || field.starts_with(&path) || path == "." {
+                return Error::custom(format!(
+                    "{field}: invalid value from environment variable {name}"
+                ));
+            }
+        }
+        Error::custom(err)
+    })
+}
+
+/// The references in text, including escaped ones. Only names are special:
+/// in particular, leave service variables' ${secret:...} templates alone.
+fn references(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.match_indices("${").filter_map(|(at, _)| {
+        let after = &text[at + 2..];
+        let end = after.find(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.')?;
+        let name = &after[..end];
+        (after.as_bytes()[end] == b'}' && is_valid_name(name)).then_some((at, name))
+    })
+}
+
+/// Quote text from an app's .env files when writing it into an infra config.
+pub fn escape_literal(text: &str) -> String {
+    let mut out = String::new();
+    let mut start = 0;
+    for (at, _) in references(text) {
+        out.push_str(&text[start..at]);
+        out.push('$');
+        start = at;
+    }
+    out.push_str(&text[start..]);
+    out
+}
+
+fn schema_for(schema: &Value) -> &Value {
+    match schema["$ref"].as_str() {
+        Some(reference) => SCHEMA
+            .pointer(reference.strip_prefix('#').expect("local schema reference"))
+            .expect("known schema reference"),
+        None => schema,
+    }
+}
+
+// Find a field on an object, its base (OTLP receivers), or the selected
+// variant of a tagged union. Resolve the tag itself before its siblings.
+fn property<'a>(schema: &'a Value, key: &str, tag: Option<&str>) -> Option<&'a Value> {
+    let schema = schema_for(schema);
+    if let Some(field) = schema["properties"].get(key) {
+        return Some(field);
+    }
+    for keyword in ["allOf", "oneOf", "anyOf"] {
+        for branch in schema[keyword].as_array().into_iter().flatten() {
+            let kind = &branch["properties"]["type"];
+            let expected = kind["const"].as_str().or_else(|| kind["enum"][0].as_str());
+            if key != "type" && expected.is_some() && tag != expected {
+                continue;
+            }
+            if let Some(field) = property(branch, key, tag) {
+                return Some(field);
+            }
+        }
+    }
+    schema.get("additionalProperties").filter(|p| p.is_object())
+}
+
+fn reference<'a>(value: &'a Value, path: &str) -> Result<Option<&'a str>, Error> {
+    if let Some(env) = value.get("$env") {
+        if value.as_object().unwrap().len() != 1 || env.as_str().is_none_or(str::is_empty) {
+            return Err(Error::custom(format!(
+                "{path}: expected only $env with a non-empty variable name"
+            )));
+        }
+        Ok(env.as_str())
+    } else {
+        Ok(value
+            .as_str()
+            .and_then(|s| s.strip_prefix("${")?.strip_suffix('}'))
+            .filter(|name| is_valid_name(name)))
+    }
+}
+
+// An injected object is data. In particular a nested $env must not
+// become a deferred credential when Serde reads it as an EnvString.
+fn contains_reference(value: &Value, schema: &Value) -> bool {
+    if schema["x-encore-literal"] == true {
+        return false;
+    }
+    let schema = schema_for(schema);
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .any(|item| contains_reference(item, &schema["items"])),
+        Value::Object(map) => {
+            let tag = value["type"].as_str();
+            map.contains_key("$env")
+                || map.iter().any(|(key, item)| {
+                    property(schema, key, tag).is_some_and(|field| contains_reference(item, field))
+                })
+        }
+        _ => false,
+    }
+}
+
+struct Resolver<F> {
+    lookup: F,
+    inputs: Vec<(String, String)>,
+}
+
+impl<F: Fn(&str) -> Result<String, VarError>> Resolver<F> {
+    fn read(&mut self, path: &str, name: &str) -> Result<String, Error> {
+        self.inputs.push((path.to_owned(), name.to_owned()));
+        (self.lookup)(name).map_err(|err| {
+            let reason = match err {
+                VarError::NotPresent => "is not set",
+                VarError::NotUnicode(_) => "is not valid Unicode",
+            };
+            Error::custom(format!("{path}: environment variable {name} {reason}"))
+        })
+    }
+
+    fn expand(&mut self, value: &mut Value, field: &Value, path: &str) -> Result<(), Error> {
+        if field["x-encore-literal"] == true {
+            return Ok(());
+        }
+        let schema = schema_for(field);
+        let deferred = schema["x-encore-deferred"] == true;
+        let reference = reference(value, path)?;
+        if let Some(name) = reference {
+            if deferred {
+                *value = json!({"$env": name});
+            } else {
+                let text = self.read(path, name)?;
+                let resolved = convert(schema, text).map_err(|expected| {
+                    Error::custom(format!(
+                        "{path}: environment variable {name} must contain {expected}"
+                    ))
+                })?;
+                if contains_reference(&resolved, schema) {
+                    return Err(Error::custom(format!(
+                        "{path}: environment variable {name} must not contain nested $env references"
+                    )));
+                }
+                *value = resolved;
+            }
+            return Ok(());
+        }
+
+        match value {
+            Value::String(text) if text.contains("${") => {
+                let mut out = String::new();
+                let mut start = 0;
+                for (at, name) in references(text) {
+                    if text[..at].ends_with('$') {
+                        out.push_str(&text[start..at - 1]);
+                        start = at;
+                    } else {
+                        if deferred || !is_string(schema) {
+                            return Err(Error::custom(format!(
+                                "{path}: environment variable {name} must replace the entire value"
+                            )));
+                        }
+                        out.push_str(&text[start..at]);
+                        out.push_str(&self.read(path, name)?);
+                        start = at + name.len() + 3;
+                    }
+                }
+                out.push_str(&text[start..]);
+                *text = out;
+            }
+            Value::Object(map) => {
+                // A map entry named "type" is just another entry.
+                let tagged = !schema["additionalProperties"].is_object();
+                if tagged
+                    && let Some(tag) = map.get_mut("type")
+                    && let Some(kind) = property(schema, "type", None)
+                {
+                    self.expand(tag, kind, &format!("{path}.type"))?;
+                }
+                let tag = map.get("type").and_then(Value::as_str).map(str::to_owned);
+                for (key, item) in map {
+                    if tagged && key == "type" {
+                        continue;
+                    }
+                    if let Some(child) = property(schema, key, tag.as_deref()) {
+                        let path = if path.is_empty() {
+                            key.clone()
+                        } else {
+                            format!("{path}.{key}")
+                        };
+                        self.expand(item, child, &path)?;
+                    }
+                }
+            }
+            Value::Array(items) => {
+                let child = schema.get("items").or_else(|| {
+                    schema["oneOf"]
+                        .as_array()?
+                        .iter()
+                        .find_map(|s| s.get("items"))
+                });
+                if let Some(child) = child {
+                    for (index, item) in items.iter_mut().enumerate() {
+                        self.expand(item, child, &format!("{path}[{index}]"))?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn is_string(schema: &Value) -> bool {
+    schema["type"] == "string"
+        || schema["const"].is_string()
+        || schema["enum"][0].is_string()
+        || schema["oneOf"]
+            .as_array()
+            .is_some_and(|options| options.iter().any(|s| s["type"] == "string"))
+}
+
+fn convert(schema: &Value, text: String) -> Result<Value, &'static str> {
+    if is_string(schema) {
+        // NSQ accepts either a single address or a list of addresses.
+        if schema["oneOf"].is_array() && text.trim_start().starts_with('[') {
+            return serde_json::from_str::<Vec<String>>(&text)
+                .map(Value::from)
+                .map_err(|_| "a JSON list of hosts");
+        }
+        return Ok(Value::String(text));
+    }
+    let parsed = serde_json::from_str::<Value>(&text).ok();
+    let kind = schema["type"].as_str().unwrap_or("object");
+    let (valid, expected) = match kind {
+        "integer" => (
+            parsed.as_ref().is_some_and(|v| v.is_i64() || v.is_u64()),
+            "an integer",
+        ),
+        "number" => (parsed.as_ref().is_some_and(Value::is_number), "a number"),
+        "boolean" => (
+            parsed.as_ref().is_some_and(Value::is_boolean),
+            "true or false",
+        ),
+        "array" => (parsed.as_ref().is_some_and(Value::is_array), "a JSON array"),
+        // A gateway's csrf setting is either an object or false.
+        _ if schema["oneOf"][0]["const"] == false && parsed == Some(Value::Bool(false)) => {
+            return Ok(Value::Bool(false));
+        }
+        _ => (
+            parsed.as_ref().is_some_and(Value::is_object),
+            "a JSON object",
+        ),
+    };
+    parsed.filter(|_| valid).ok_or(expected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infracfg::{EnvString, TelemetryDestination};
+
+    #[test]
+    fn substitutes_once_and_only_in_infra_values() {
+        let config = parse(
+            r#"{
+            "metadata": {"app_id": "$${ID}-${ID}-${ID}", "env_name": "${EMPTY}"},
+            "hosted_services": "${SERVICES}",
+            "graceful_shutdown": "${SHUTDOWN}",
+            "app_configs": [{"name": "cfg", "value": {"$env": "UNKNOWN", "text": "${UNKNOWN}"}}],
+            "service_discovery": {"${UNKNOWN}": {"base_url": "https://${ID}"}},
+            "tracing": {"sampling": {"ratio": "${RATE}"}}
+        }"#,
+            |name| {
+                Ok(match name {
+                    "ID" => "${OTHER}",
+                    "EMPTY" => "",
+                    "SERVICES" => r#"["orders","${OTHER}"]"#,
+                    "SHUTDOWN" => r#"{"total":45}"#,
+                    "RATE" => "0.5",
+                    _ => panic!("unexpected lookup: {name}"),
+                }
+                .into())
+            },
+        )
+        .unwrap();
+        let meta = config.metadata.unwrap();
+        assert_eq!(meta.app_id.unwrap(), "${ID}-${OTHER}-${OTHER}");
+        assert_eq!(meta.env_name.unwrap(), "");
+        assert_eq!(config.hosted_services.unwrap(), ["orders", "${OTHER}"]);
+        assert_eq!(config.graceful_shutdown.unwrap().total, Some(45));
+        assert_eq!(
+            config.app_configs.unwrap()[0].value,
+            json!({"$env":"UNKNOWN","text":"${UNKNOWN}"})
+        );
+        assert_eq!(
+            config.service_discovery.unwrap()["${UNKNOWN}"].base_url,
+            "https://${OTHER}"
+        );
+        assert_eq!(
+            f64::from(config.tracing.unwrap().sampling.unwrap().ratio.unwrap()),
+            0.5
+        );
+    }
+
+    #[test]
+    fn injected_json_cannot_request_another_credential() {
+        let err = parse(r#"{"sql_servers":"${SERVERS}"}"#, |name| {
+            assert_eq!(name, "SERVERS");
+            Ok(r#"[{"host":"db","databases":{"orders":{"username":"user","password":{"$env":"OTHER"}}}}]"#.into())
+        }).unwrap_err().to_string();
+        assert!(
+            err.contains("sql_servers") && err.contains("SERVERS"),
+            "{err}"
+        );
+        assert!(!err.contains("OTHER"), "{err}");
+    }
+
+    #[test]
+    fn deferred_and_literal_fields_stay_out_of_the_environment_lookup() {
+        let config = parse(r#"{
+            "logs":{"destinations":[{"type":"${TRANSPORT}", "endpoint":"https://example.com",
+                "headers":{"private":"${PRIVATE}"}, "public_headers":{"visible":"${PUBLIC}"},
+                "auth":{"type":"header","name":"authorization","value":"${TOKEN}"}
+            }]},
+            "services":{"users":{"env":{"TOKEN":"${TOKEN}", "LITERAL":"$${TOKEN}", "URL":"db:${secret:Db}"}}},
+            "auth":[{"type":"key","id":1,"key":"${SIGNING}"}],
+            "object_storage":[{"type":"s3","region":"eu","access_key_id":"${ACCESS}","secret_access_key":"${KEY}"}]
+        }"#, |name| Ok(match name {
+            "TRANSPORT" => "otlp_http",
+            "ACCESS" => "id",
+            _ => panic!("unexpected lookup: {name}"),
+        }.into())).unwrap();
+        let TelemetryDestination::OtlpHttp(receiver) =
+            &config.logs.as_ref().unwrap().destinations[0]
+        else {
+            panic!("expected http")
+        };
+        assert_eq!(receiver.public_headers["visible"], "${PUBLIC}");
+        assert!(matches!(&receiver.headers["private"], EnvString::EnvRef(r) if r.env == "PRIVATE"));
+        let env = &config.services.as_ref().unwrap()["users"].env;
+        assert!(matches!(&env["TOKEN"], EnvString::EnvRef(r) if r.env == "TOKEN"));
+        assert_eq!(env["LITERAL"], EnvString::String("${TOKEN}".into()));
+        assert_eq!(env["URL"], EnvString::String("db:${secret:Db}".into()));
+        let written = serde_json::to_value(config).unwrap();
+        assert_eq!(written["auth"][0]["key"], json!({"$env":"SIGNING"}));
+        assert_eq!(written["object_storage"][0]["access_key_id"], "id");
+        assert_eq!(
+            written["object_storage"][0]["secret_access_key"],
+            json!({"$env":"KEY"})
+        );
+        assert_eq!(
+            written["logs"]["destinations"][0]["auth"]["value"],
+            json!({"$env":"TOKEN"})
+        );
+    }
+
+    #[test]
+    fn invalid_redis_credentials_and_secret_maps_fail_startup() {
+        let redis = parse(
+            r#"{"redis":{"cache":{"host":"localhost","database_index":0,"auth":"${AUTH}"}}}"#,
+            |_| Ok(r#"{"type":"acl"}"#.into()),
+        )
+        .unwrap();
+        assert!(matches!(
+            crate::infracfg::map_infra_to_runtime(redis),
+            Err(crate::infracfg::MapError::RedisAuth(_))
+        ));
+        let secrets = parse(r#"{"secrets":"${SECRETS}"}"#, |_| panic!()).unwrap();
+        let err = crate::infracfg::map_with_env(secrets, &|_| Ok("sensitive".into()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("SECRETS") && !err.contains("sensitive"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn invalid_substitutions_report_the_field_and_name_without_the_value() {
+        for (field, input, value) in [
+            ("username", "${VAR}", None),
+            ("auth_method", "${VAR}", Some("sensitive")),
+            ("max_connections", "${VAR}", Some("sensitive")),
+            ("max_connections", "${VAR}", Some("9999999999")),
+            ("max_connections", "1${VAR}", None),
+            ("password", "prefix-${VAR}", None),
+        ] {
+            let config = json!({"sql_servers":[{"host":"db","databases":{"orders":{
+                "username":"user","password":"pass", (field):input
+            }}}]});
+            let err = parse(&config.to_string(), |_| {
+                value.map(String::from).ok_or(VarError::NotPresent)
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(
+                err.contains(&format!("sql_servers[0].databases.orders.{field}")),
+                "{err}"
+            );
+            assert!(err.contains("VAR"), "{err}");
+            assert!(
+                !err.contains("sensitive") && !err.contains("9999999999"),
+                "{err}"
+            );
+        }
+        assert!(
+            parse(
+                r#"{"log_config":{"$env":"NAME","extra":true}}"#,
+                |_| panic!()
+            )
+            .is_err()
+        );
+    }
+}
