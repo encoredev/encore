@@ -491,7 +491,8 @@ struct Digest {
     frontends: Vec<ir::Frontend>,
     gateways: Vec<ir::Gateway>,
     default_gateway: Option<String>,
-    routes: encore_parser::routes::MetaRoutes,
+    /// Absent when the run already has these routes.
+    routes: Option<encore_parser::routes::MetaRoutes>,
     services: Vec<ir::Service>,
     launch_envs: HashMap<String, LaunchEnv>,
     launch_env_errors: Vec<String>,
@@ -502,7 +503,13 @@ struct Digest {
 impl Digest {
     /// Blocking: preparing the launch environments writes files and runs
     /// `go env`.
-    fn of(revision: &Revision, app_root: &std::path::Path, color: bool, first: bool) -> Self {
+    fn of(
+        revision: &Revision,
+        app_root: &std::path::Path,
+        color: bool,
+        first: bool,
+        previous: Option<&AppProto>,
+    ) -> Self {
         let out = &revision.snapshot.output;
         // The parse rendered it without color, which is what it is in color
         // when there is nothing to color: no diagnostics, no findings.
@@ -510,8 +517,7 @@ impl Digest {
             true => parser::render(out, revision.snapshot.files.clone(), app_root, true),
             false => (*revision.plain).clone(),
         };
-        // The routes, derived from the metadata's API specs.
-        let routes = meta_routes(&parse_out.meta);
+        let routes = changed_routes(previous, &parse_out.meta);
         let (launch_envs, launch_env_errors) = prepare_launch_envs(&out.metadata);
         let needs = first.then(|| {
             crate::daemon::components::needs(
@@ -2204,7 +2210,7 @@ fn spawn_inner(
         last_default_gateway: None,
         last_routes: Default::default(),
         handed_routes: Default::default(),
-        meta,
+        meta: meta.map(Arc::new),
         manager,
         units: BTreeMap::new(),
         addrs: HashMap::new(),
@@ -2305,7 +2311,7 @@ fn spawn_inner(
         fronts_after,
     };
     // The routes of the metadata it starts with, if any, until a parse.
-    if let Some(routes) = run.meta.as_ref().map(meta_routes) {
+    if let Some(routes) = run.meta.as_deref().map(meta_routes) {
         run.take_routes(routes);
     }
 
@@ -3718,9 +3724,9 @@ struct Run {
     /// Those routes as the run hands them out, to the run proxy and its
     /// services: as derived when it redacts, recorded as sent otherwise.
     handed_routes: Arc<encore_parser::routes::MetaRoutes>,
-    // The parsed application metadata, set once [`Control::Parse`] runs. Used to
-    // build the proxy router and to validate on-demand service names.
-    meta: Option<AppProto>,
+    /// The last accepted metadata. Each service launch and the next digest
+    /// can keep its snapshot without copying the entire application.
+    meta: Option<Arc<AppProto>>,
     /// The process manager owning all service processes (spawning, supervision,
     /// output capture, kill-on-stop).
     manager: Manager,
@@ -4427,7 +4433,7 @@ async fn orchestrate(run: &mut Run, ctrl_rx: &mut mpsc::Receiver<Control>) -> an
                         let _ = reply.send(run.fence().await);
                     }
                     Some(Control::Meta(reply)) => {
-                        let _ = reply.send(run.meta.clone());
+                        let _ = reply.send(run.meta.as_deref().cloned());
                     }
                     Some(Control::ParseError(reply)) => {
                         let _ = reply.send(run.parse_error.clone());
@@ -5082,7 +5088,7 @@ impl Run {
                 "parsed application: {svc_count} service(s), {resource_count} resource(s){fe_suffix}"
             ))
             .await;
-        self.meta = Some(parse_out.meta);
+        self.meta = Some(Arc::new(parse_out.meta));
         // Before any service starts, so the first is given the values.
         if let Some(configs) = revision.configs(&self.mode.config_target()) {
             self.refresh_configs(configs).await;
@@ -5127,9 +5133,12 @@ impl Run {
     /// What the run makes of `revision` ([`Digest`]), on the blocking pool.
     async fn digest(&mut self, revision: &Arc<Revision>, first: bool) -> anyhow::Result<Digest> {
         let (revision, app_root, color) = (revision.clone(), self.app_root.clone(), self.color);
-        tokio::task::spawn_blocking(move || Digest::of(&revision, &app_root, color, first))
-            .await
-            .context("parser task panicked")
+        let previous = self.meta.clone();
+        tokio::task::spawn_blocking(move || {
+            Digest::of(&revision, &app_root, color, first, previous.as_deref())
+        })
+        .await
+        .context("parser task panicked")
     }
 
     /// Starts installing the components the app needs and doesn't have, in
@@ -5499,28 +5508,29 @@ impl Run {
             .db_backends
             .keys()
             .filter(|name| {
-                database_def(self.meta.as_ref(), name) != database_def(Some(&parse_out.meta), name)
+                database_def(self.meta.as_deref(), name)
+                    != database_def(Some(&parse_out.meta), name)
             })
             .cloned()
             .collect();
         let hosts_before: BTreeSet<String> = self.frontend_hosts().into_iter().collect();
         // What the change took out of the app, to be forgotten below.
-        let gone_services: Vec<String> = declared_services(self.meta.as_ref())
+        let gone_services: Vec<String> = declared_services(self.meta.as_deref())
             .difference(&declared_services(Some(&parse_out.meta)))
             .cloned()
             .collect();
-        let gone_databases: Vec<String> = declared_databases(self.meta.as_ref())
+        let gone_databases: Vec<String> = declared_databases(self.meta.as_deref())
             .difference(&declared_databases(Some(&parse_out.meta)))
             .cloned()
             .collect();
         let clickhouse_before: BTreeSet<String> = self
             .meta
-            .as_ref()
+            .as_deref()
             .map(crate::daemon::infra::clickhouse::database_names)
             .unwrap_or_default()
             .into_iter()
             .collect();
-        self.meta = Some(parse_out.meta);
+        self.meta = Some(Arc::new(parse_out.meta));
         // The change may declare a config, or change one's schema.
         if let Some(configs) = revision.configs(&self.mode.config_target()) {
             self.refresh_configs(configs).await;
@@ -8159,7 +8169,7 @@ impl Run {
             addr,
             launch: self.service_launch(name, instance),
             working_dir: self.service_root_dir(name),
-            meta: Arc::new(self.meta.clone().unwrap_or_default()),
+            meta: self.meta.clone().unwrap_or_default(),
             env: self.env_desc(),
             deploy_id: "local".to_string(),
             proxy_base: self.service_base(),
@@ -8826,7 +8836,11 @@ impl Run {
             .iter()
             .map(|(name, build)| (name.clone(), build.instance))
             .collect();
-        metrics.set_instances(serving_processes(self.meta.as_ref(), &serving, &processes));
+        metrics.set_instances(serving_processes(
+            self.meta.as_deref(),
+            &serving,
+            &processes,
+        ));
     }
 
     /// The run's telemetry receiver, head sampling and resource metadata.
@@ -8930,7 +8944,7 @@ impl Run {
         let names = selection.names;
 
         if names.is_empty() {
-            let available = declared_services(self.meta.as_ref());
+            let available = declared_services(self.meta.as_deref());
             if let Some(example) = available.first() {
                 let names = available
                     .iter()
@@ -9117,7 +9131,7 @@ impl Run {
 
     /// The services that host a frontend.
     fn frontend_hosts(&self) -> Vec<String> {
-        frontend_hosts(self.meta.as_ref())
+        frontend_hosts(self.meta.as_deref())
     }
 
     /// Answers a request that takes the app being served while it cannot
@@ -9657,11 +9671,13 @@ impl Run {
 
     /// Takes `routes` as the last parse's, reporting the API specs they
     /// could not be read from.
-    async fn set_routes(&mut self, routes: encore_parser::routes::MetaRoutes) {
-        for why in &routes.unread {
+    async fn set_routes(&mut self, routes: Option<encore_parser::routes::MetaRoutes>) {
+        for why in &routes.as_ref().unwrap_or(&self.last_routes).unread {
             self.out.error(format!("routes: {why}")).await;
         }
-        self.take_routes(routes);
+        if let Some(routes) = routes {
+            self.take_routes(routes);
+        }
     }
 
     /// Takes `routes` as the last parse's, and hands them out.
@@ -11045,6 +11061,21 @@ fn redaction_changed(redact: bool) -> &'static str {
         true => "Sensitive Values are now redacted, matching deployed environments",
         false => "Sensitive Values are now recorded as sent",
     }
+}
+
+/// A body edit often leaves both inputs to `from_meta` unchanged. Keep
+/// the run's routes and compiled matchers in that case. The source index
+/// locates declarations but is not read when deriving routes.
+fn changed_routes(
+    previous: Option<&AppProto>,
+    meta: &AppProto,
+) -> Option<encore_parser::routes::MetaRoutes> {
+    if previous
+        .is_some_and(|prev| prev.data == meta.data && prev.repo.type_set == meta.repo.type_set)
+    {
+        return None;
+    }
+    Some(meta_routes(meta))
 }
 
 /// The routes `meta` describes: each gateway's table, and each service's
@@ -20716,6 +20747,51 @@ mod tests {
                 .contains(&("http.route".to_string(), "/charge".to_string())),
             "{:?}",
             series[0].labels
+        );
+    }
+
+    #[test]
+    fn route_reuse_checks_both_the_declarations_and_the_documents() {
+        use encore_lib::apipb;
+        let mut meta = meta_with_service("orders");
+        meta.data
+            .resources
+            .as_mut()
+            .unwrap()
+            .services
+            .get_mut("orders")
+            .unwrap()
+            .api_specs
+            .push(apipb::ApiSpec {
+                spec: Some(apipb::api_spec::Spec::Openapi(apipb::OpenApiApi {
+                    index: 0,
+                })),
+            });
+        meta.repo.type_set = Some(apipb::TypeSet {
+            openapi: vec![apipb::OpenApiSpec {
+                spec: r#"{ "openapi": "3.0.3", "paths": { "/orders": { "get": { "operationId": "listOrders" } } } }"#.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let first = changed_routes(None, &meta).unwrap();
+        assert_eq!(first.services["orders"][0].path, "/orders");
+        let mut edited = meta.clone();
+        edited.repo.source_index = Some(Default::default());
+        assert!(changed_routes(Some(&meta), &edited).is_none());
+
+        let doc = &mut edited.repo.type_set.as_mut().unwrap().openapi[0].spec;
+        *doc = doc.replace("/orders", "/sales");
+        let updated = changed_routes(Some(&meta), &edited).unwrap();
+        assert_eq!(updated.services["orders"][0].path, "/sales");
+
+        let mut removed = meta.clone();
+        removed.data.resources.as_mut().unwrap().services.clear();
+        assert!(
+            changed_routes(Some(&meta), &removed)
+                .unwrap()
+                .services
+                .is_empty()
         );
     }
 
