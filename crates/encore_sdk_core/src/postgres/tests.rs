@@ -1678,3 +1678,31 @@ fn a_remembered_query_info_is_the_querys_own() {
         }
     }
 }
+
+#[test]
+fn remembered_effects_belong_to_the_exact_statement() {
+    use super::{client::effects, query_effects, query_info_cached};
+
+    let long = format!("SELECT 1 /*{}*/; SET ROLE NONE", "x".repeat(4096));
+    let statements = [
+        "SELECT 1",
+        "SET ROLE",
+        "SELECT set_config('a', 'b', false)",
+        "SELECT 'set_config'",
+        "SELECT 1; DROP TABLE t",
+        "DEALLOCATE ALL",
+        "SELECT 'unterminated",
+        &long,
+    ];
+    for sql in statements {
+        query_info_cached(sql);
+        assert_eq!(query_effects(sql), effects(sql));
+        query_info_cached(sql);
+        assert_eq!(query_effects(sql), effects(sql));
+        // Another query may be ready to run before this one gets a connection.
+        for other in statements {
+            assert_eq!(query_effects(other), effects(other), "{sql} then {other}");
+        }
+        assert_eq!(query_effects(sql), effects(sql));
+    }
+}

@@ -48,21 +48,41 @@ pub(crate) struct SharedQueryInfo {
     pub summary: Option<std::sync::Arc<str>>,
 }
 
+const SLOTS: usize = 64;
+const MAX_QUERY_LEN: usize = 4096;
+
+struct CachedQuery {
+    sql: Box<str>,
+    info: Option<SharedQueryInfo>,
+    effects: std::cell::OnceCell<client::Effects>,
+}
+
+struct QueryCache {
+    slots: [Option<CachedQuery>; SLOTS],
+    last: usize,
+}
+
+impl QueryCache {
+    fn recent(&self, query: &str) -> Option<&CachedQuery> {
+        self.slots[self.last]
+            .as_ref()
+            .filter(|entry| &*entry.sql == query)
+    }
+}
+
+thread_local! {
+    static CACHE: std::cell::RefCell<QueryCache> = const {
+        std::cell::RefCell::new(QueryCache { slots: [const { None }; SLOTS], last: 0 })
+    };
+}
+
 /// [`query_info`], remembered by the thread for the queries it last ran. A
 /// service runs the same few queries over and over, and tokenizing one costs
 /// more than the rest of starting its span. Each thread keeps its own, so
 /// that looking one up takes no lock; a query too long to be one of those
 /// few is not kept.
 pub(crate) fn query_info_cached(query: &str) -> Option<SharedQueryInfo> {
-    use std::cell::RefCell;
     use std::hash::{Hash, Hasher};
-
-    const SLOTS: usize = 64;
-    const MAX_QUERY_LEN: usize = 4096;
-    type Slot = Option<(Box<str>, Option<SharedQueryInfo>)>;
-    thread_local! {
-        static CACHE: RefCell<[Slot; SLOTS]> = const { RefCell::new([const { None }; SLOTS]) };
-    }
 
     let compute = || {
         query_info(query).map(|info| SharedQueryInfo {
@@ -73,20 +93,44 @@ pub(crate) fn query_info_cached(query: &str) -> Option<SharedQueryInfo> {
     if query.len() > MAX_QUERY_LEN {
         return compute();
     }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    query.hash(&mut hasher);
-    let slot = hasher.finish() as usize % SLOTS;
     CACHE
         .try_with(|cache| {
             let mut cache = cache.borrow_mut();
-            if let Some((kept, info)) = &cache[slot]
-                && &**kept == query
+            if let Some(kept) = cache.recent(query) {
+                return kept.info.clone();
+            }
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            query.hash(&mut hasher);
+            let slot = hasher.finish() as usize % SLOTS;
+            cache.last = slot;
+            let entry = &mut cache.slots[slot];
+            if let Some(kept) = entry
+                && &*kept.sql == query
             {
-                return info.clone();
+                return kept.info.clone();
             }
             let info = compute();
-            cache[slot] = Some((query.into(), info.clone()));
+            *entry = Some(CachedQuery {
+                sql: query.into(),
+                info: info.clone(),
+                effects: std::cell::OnceCell::new(),
+            });
             info
         })
         .unwrap_or_else(|_| compute())
+}
+
+/// Starting a query span usually just looked up this SQL on the same thread.
+/// Reuse its slot without hashing the statement again. An await can interleave
+/// queries or move the task to another thread, so always check the whole SQL.
+fn query_effects(query: &str) -> client::Effects {
+    CACHE
+        .try_with(|cache| {
+            let cache = cache.borrow();
+            if let Some(kept) = cache.recent(query) {
+                return *kept.effects.get_or_init(|| client::effects(query));
+            }
+            client::effects(query)
+        })
+        .unwrap_or_else(|_| client::effects(query))
 }
