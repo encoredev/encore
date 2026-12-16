@@ -66,6 +66,12 @@ impl Meters {
 
 #[napi]
 impl Meters {
+    /// Whether this runtime exports metrics. Fixed for the provider's lifetime.
+    #[napi(getter)]
+    pub fn enabled(&self) -> bool {
+        self.meters.enabled()
+    }
+
     /// Registers an instrument. One identical to another shares its
     /// aggregation; every instrument records nothing when metrics are not
     /// exported.

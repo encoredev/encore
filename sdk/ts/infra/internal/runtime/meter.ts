@@ -5,6 +5,12 @@ import {SDK_SCOPE} from '../otel/scope';
 
 let provider: MeterProvider | undefined;
 let cached: Meter | undefined;
+let enabled: boolean | undefined;
+
+/** Label binding can precede the first instrument registration. */
+export function metricsEnabled(): boolean {
+  return (enabled ??= RT.meters().enabled !== false);
+}
 
 /** Encore's meter provider, over the runtime. Encore metrics record
  * through it; pass it to an instrumentation, or register it with

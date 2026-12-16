@@ -22,6 +22,7 @@ interface Recorded {
 }
 
 class FakeMeters implements MeterBackend {
+  enabled?: boolean;
   registered: InstrumentOptions[] = [];
   recorded: Recorded[] = [];
   collectors: ((reply: CollectReply) => void)[] = [];
@@ -111,6 +112,29 @@ describe('Meter', () => {
         boundaries,
       })),
     ]);
+  });
+
+  test('without an exporter, skips attributes and span lookup', () => {
+    backend.enabled = false;
+    const meter = provider.getMeter('lib');
+    const attrs = {
+      get route(): string {
+        throw new Error('read attributes');
+      },
+    };
+    const ctx = {
+      setValue: ROOT_CONTEXT.setValue,
+      deleteValue: ROOT_CONTEXT.deleteValue,
+      getValue(): never {
+        throw new Error('read span');
+      },
+    };
+    meter.createCounter('c').add(1, attrs, ctx);
+    meter.createUpDownCounter('u').add(-1, attrs, ctx);
+    meter.createHistogram('h').record(2, attrs, ctx);
+    meter.createGauge('g').record(3, attrs, ctx);
+    expect(backend.registered).toHaveLength(0);
+    expect(backend.recorded).toHaveLength(0);
   });
 
   test('records each measurement with its attributes as JSON', () => {

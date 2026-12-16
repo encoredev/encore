@@ -79,19 +79,19 @@ export class Meter implements ApiMeter {
   ) {}
 
   createCounter(name: string, options?: MetricOptions): ApiCounter {
-    return new Recorder(this.register(Kind.Counter, name, options));
+    return this.recorder(Kind.Counter, name, options);
   }
 
   createUpDownCounter(name: string, options?: MetricOptions): ApiUpDownCounter {
-    return new Recorder(this.register(Kind.UpDownCounter, name, options));
+    return this.recorder(Kind.UpDownCounter, name, options);
   }
 
   createHistogram(name: string, options?: MetricOptions): ApiHistogram {
-    return new Recorder(this.register(Kind.Histogram, name, options));
+    return this.recorder(Kind.Histogram, name, options);
   }
 
   createGauge(name: string, options?: MetricOptions): ApiGauge {
-    return new Recorder(this.register(Kind.Gauge, name, options));
+    return this.recorder(Kind.Gauge, name, options);
   }
 
   createObservableCounter(name: string, options?: MetricOptions): Observable {
@@ -121,6 +121,18 @@ export class Meter implements ApiMeter {
     observables: Observable[],
   ): void {
     this.collector.removeBatch(callback, observables);
+  }
+
+  private recorder(
+    kind: Kind,
+    name: string,
+    options: MetricOptions | undefined,
+  ): Recorder {
+    // Older runtimes without the flag still record as usual.
+    if (this.backend.enabled === false) {
+      return {add() {}, record() {}, recordEncoded() {}};
+    }
+    return new RuntimeRecorder(this.register(kind, name, options));
   }
 
   private observable(
@@ -158,9 +170,13 @@ export class Meter implements ApiMeter {
 }
 
 /** A synchronous instrument: counter, up-down counter, histogram, gauge. */
-export class Recorder
-  implements ApiCounter, ApiUpDownCounter, ApiHistogram, ApiGauge
-{
+export interface Recorder
+  extends ApiCounter, ApiUpDownCounter, ApiHistogram, ApiGauge {
+  /** Records `value` with `attrs`, attributes as a JSON object's text. */
+  recordEncoded(value: number, attrs?: string, ctx?: Context): void;
+}
+
+class RuntimeRecorder implements Recorder {
   constructor(private readonly handle: InstrumentHandle) {}
 
   add(value: number, attributes?: MetricAttributes, ctx?: Context): void {
@@ -175,7 +191,6 @@ export class Recorder
     this.add(value, attributes, ctx);
   }
 
-  /** Records `value` with `attrs`, attributes as a JSON object's text. */
   recordEncoded(value: number, attrs?: string, ctx?: Context): void {
     this.handle.record(value, attrs, sampledCtxBytes(ctx ?? activeContext()));
   }
