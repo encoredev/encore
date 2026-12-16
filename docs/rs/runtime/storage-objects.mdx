@@ -147,7 +147,7 @@ async fn on_upload(key: &str) -> Result<(), encore::Error> {
 ## Structs
 
 ### ListEntry
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L706" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L708" />
 
 ```rust
 pub struct ListEntry {
@@ -179,7 +179,7 @@ Whether the entry is a common prefix of a delimited listing rather
 than an object. A prefix has no size and an empty etag.
 
 ### ObjectAttrs
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L676" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L678" />
 
 ```rust
 pub struct ObjectAttrs {
@@ -227,7 +227,7 @@ pub fn revision(&self) -> Revision
 This revision of the object, for an `if_match` precondition.
 
 ### ObjectVersion
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L735" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L737" />
 
 ```rust
 pub struct ObjectVersion {
@@ -256,7 +256,7 @@ Whether this is the live version. A removed object has no latest
 version.
 
 ### Revision
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L636" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L638" />
 
 ```rust
 pub struct Revision { /* private fields */ }
@@ -1894,7 +1894,7 @@ See [`Bucket::public_url`](#bucketpublic_url).
 ## Enums
 
 ### ByteRange
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L803" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L805" />
 
 ```rust
 pub enum ByteRange {
@@ -1952,7 +1952,7 @@ pub fn header_value(&self) -> String
 The RFC 9110 `Range` header value describing this range.
 
 ### StorageClass
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L601" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/crates/encore_sdk_core/src/objects/mod.rs#L603" />
 
 ```rust
 pub enum StorageClass {
