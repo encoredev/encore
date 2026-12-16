@@ -683,7 +683,7 @@ async fn run_all(params: StartParams, tx: Tx, cancel: CancellationToken) -> i32 
         .map(|name| (name.clone(), parsed.frontends[name].clone()))
         .collect();
     if names.is_empty() && frontend_specs.is_empty() {
-        tx.errline("error: no services selected to build").await;
+        tx.errline(empty_selection_error(&parsed, &target)).await;
         return 1;
     }
     for name in names.iter().filter(|n| parsed.bun_locally.contains(*n)) {
@@ -1100,6 +1100,27 @@ async fn run_all(params: StartParams, tx: Tx, cancel: CancellationToken) -> i32 
         .await;
     }
     worst
+}
+
+/// Keep the remedy on the error line since it may be all a deployer shows.
+fn empty_selection_error(app: &ParsedApp, target: &OutputTarget) -> String {
+    // A frontend hosted by a service is built as that service.
+    if !app.services.is_empty() {
+        return "error: no services matched your selection. Change `--services` or omit it \
+                to build all services."
+            .into();
+    }
+    if app.frontends.is_empty() {
+        return "error: no services or static frontends found. Add `encore.frontend.json` in your \
+                static frontend's directory or `encore.service.json` in your service's directory."
+            .into();
+    }
+    let help = match target {
+        OutputTarget::Dist { .. } => "Remove `--no-frontends` to build them.",
+        OutputTarget::Oci { .. } => "Pass `--frontends-out <DIR>` to build them.",
+        OutputTarget::Docker { .. } => "Use `encore build dist` to build them as files.",
+    };
+    format!("error: this app has only static frontends. {help}")
 }
 
 /// Installs the packages of the JavaScript services in `specs` and of the
@@ -2303,19 +2324,8 @@ mod tests {
         );
     }
 
-    /// An app with a service and two static frontends, one built by a
-    /// custom command writing into `out`.
-    fn app_with_frontends() -> tempfile::TempDir {
+    fn frontend_only_app() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let users = dir.path().join("users");
-        std::fs::create_dir(&users).unwrap();
-        std::fs::write(users.join("svc.ts"), "export const hello = 1;\n").unwrap();
-        std::fs::write(
-            users.join("encore.service.json"),
-            r#"{ "name": "users", "lang": "typescript",
-                "build": { "cmd": ["sh", "-c", "echo built > \"$ENCORE_OUTPUT_DIR/artifact\""] } }"#,
-        )
-        .unwrap();
         let web = dir.path().join("web");
         std::fs::create_dir(&web).unwrap();
         std::fs::write(
@@ -2323,6 +2333,22 @@ mod tests {
             r#"{ "name": "web", "lang": "typescript",
                 "build": { "output": "out",
                            "cmd": ["sh", "-c", "mkdir -p out/assets && echo '<h1>hi</h1>' > out/index.html && echo \"${ENCORE_ROOT:-unset}\" > out/assets/root.txt"] } }"#,
+        )
+        .unwrap();
+        dir
+    }
+
+    /// An app with a service and two static frontends, one built by a
+    /// custom command writing into `out`.
+    fn app_with_frontends() -> tempfile::TempDir {
+        let dir = frontend_only_app();
+        let users = dir.path().join("users");
+        std::fs::create_dir(&users).unwrap();
+        std::fs::write(users.join("svc.ts"), "export const hello = 1;\n").unwrap();
+        std::fs::write(
+            users.join("encore.service.json"),
+            r#"{ "name": "users", "lang": "typescript",
+                "build": { "cmd": ["sh", "-c", "echo built > \"$ENCORE_OUTPUT_DIR/artifact\""] } }"#,
         )
         .unwrap();
         // Files as they are: nothing to run.
@@ -2355,6 +2381,100 @@ mod tests {
             color: false,
             env: BuildEnv::default(),
         }
+    }
+
+    fn oci() -> OutputTarget {
+        OutputTarget::Oci {
+            output_dir: None,
+            tag: None,
+            native: true,
+        }
+    }
+
+    async fn build_error(build: StartParams) -> String {
+        let (output, code) = drain(start(build, CancellationToken::new())).await;
+        assert_eq!(code, Some(1), "{output}");
+        output
+            .lines()
+            .find(|line| line.starts_with("error: "))
+            .unwrap_or_else(|| panic!("missing error line: {output}"))
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn empty_app_explains_how_to_declare_services_and_static_frontends() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("encore.app.json"), "{}").unwrap();
+        let mut build = params(dir.path(), oci(), FrontendsParams::default());
+        build.frontends.out = Some(dir.path().join("fe"));
+        let error = build_error(build).await;
+        assert!(error.contains("no services or static frontends"), "{error}");
+        assert!(error.contains("encore.frontend.json"), "{error}");
+        assert!(error.contains("encore.service.json"), "{error}");
+        assert!(!error.contains("--frontends-out"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn frontend_only_app_explains_how_to_enable_output_for_each_target() {
+        let dir = frontend_only_app();
+        let docker = OutputTarget::Docker {
+            tag: "example".into(),
+            push: false,
+            native: true,
+        };
+        let dist = OutputTarget::Dist { output_dir: None };
+        for (target, hint) in [
+            (oci(), "--frontends-out <DIR>"),
+            (docker, "encore build dist"),
+            (dist, "--no-frontends"),
+        ] {
+            let mut build = params(dir.path(), target, FrontendsParams::default());
+            build.frontends.none = matches!(build.target, OutputTarget::Dist { .. });
+            let error = build_error(build).await;
+            assert!(error.contains("only static frontends"), "{error}");
+            assert!(error.contains(hint), "{error}");
+            assert!(!error.contains("encore.service.json"), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_service_selection_counts_a_hosted_frontend_as_a_service() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("encore.service.json"),
+            r#"{ "name": "web", "lang": "typescript", "frontend": {} }"#,
+        )
+        .unwrap();
+        let mut build = params(dir.path(), oci(), FrontendsParams::default());
+        build.service_set = expr("lang(go)");
+        let error = build_error(build).await;
+        assert!(error.contains("--services"), "{error}");
+        assert!(!error.contains("--frontends-out"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn oci_builds_a_static_frontend_without_any_images() {
+        let dir = frontend_only_app();
+        std::fs::write(dir.path().join("encore.app.json"), "{}").unwrap();
+        let out = dir.path().join("fe");
+        let meta = dir.path().join("meta");
+        let mut build = params(dir.path(), oci(), FrontendsParams::default());
+        build.frontends.out = Some(out.clone());
+        build.metadata_out = Some(meta.clone());
+        let (output, code) = drain(start(build, CancellationToken::new())).await;
+        assert_eq!(code, Some(0), "{output}");
+        let info = encore_lib::buildpb::BuildInfo::decode(
+            std::fs::read(meta.join("build_info")).unwrap().as_slice(),
+        )
+        .unwrap();
+        assert!(info.services.is_empty());
+        assert!(info.images.is_empty());
+        assert_eq!(info.frontends.len(), 1);
+        let web = &info.frontends[0];
+        assert_eq!(web.name, "web");
+        assert_eq!(web.path, out.join("web").to_string_lossy());
+        assert!(out.join("web/index.html").is_file());
+        assert!(Path::new(&web.serving).is_file());
     }
 
     /// `dist` builds the static frontends beside its release, each into a
