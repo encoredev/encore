@@ -7,7 +7,7 @@
 //! (integrations, frameworks, examples), the language as its only filter, a
 //! search that matches a description on the platform, and a preview of what
 //! each template would add. Without a terminal the same categories are printed
-//! instead ([`catalog::render_plain`]), so an agent can choose an id, or
+//! instead ([`catalog::render_terminal`]), so an agent can choose an id, or
 //! `--describe` takes the best match. No account is needed; a logged-in CLI
 //! sends its token so the search is attributed. The daemon's MCP tools offer
 //! the same through [`catalog`].
@@ -573,7 +573,11 @@ fn new(args: NewArgs, noted: &mut Noted) -> anyhow::Result<()> {
                          to list all templates"
                     )
                 })?;
-                eprintln!("Using best match: {} ({}).", best.title, best.id);
+                eprintln!(
+                    "Using best match: {} ({}).",
+                    escape_controls(&best.title),
+                    escape_controls(&best.id)
+                );
                 best.id.clone()
             }
             (None, None) => unreachable!("with nothing to go on the templates are listed above"),
@@ -612,11 +616,11 @@ fn new(args: NewArgs, noted: &mut Noted) -> anyhow::Result<()> {
             style(TICK).green(),
             style(&name).bold(),
             shown.display(),
-            created.template.title,
-            created.template.id,
+            escape_controls(&created.template.title),
+            escape_controls(&created.template.id),
         );
         for path in &created.files {
-            println!("    {path}");
+            println!("    {}", escape_controls(path));
         }
         if sdk.source == setup::SdkSource::Unreleased {
             eprintln!(
@@ -707,7 +711,11 @@ fn new(args: NewArgs, noted: &mut Noted) -> anyhow::Result<()> {
         }
         println!(
             "{}",
-            style(format!("Next time, skip the picker with: {again}")).dim()
+            style(format!(
+                "Next time, skip the picker with: {}",
+                escape_controls(&again)
+            ))
+            .dim()
         );
     }
     Ok(())
@@ -801,7 +809,7 @@ fn list(templates: &[ServiceTemplate], category: Option<Category>, ui: Ui) -> an
         );
         return Ok(());
     }
-    print!("{}", catalog::render_plain(&sections));
+    print!("{}", catalog::render_terminal(sections));
     println!(
         "Create a service with `encore service new <name> --template <id>`, or match one by \
          description with `--describe \"...\"`."

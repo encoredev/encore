@@ -123,6 +123,18 @@ pub fn sections(templates: &[ServiceTemplate]) -> Vec<Section> {
         .collect()
 }
 
+/// Escape only the terminal's copy, before measuring columns and wrapping.
+/// MCP and JSON callers keep the original template identifiers.
+pub fn render_terminal(mut sections: Vec<Section>) -> String {
+    for t in sections.iter_mut().flat_map(|s| &mut s.templates) {
+        t.id = escape_controls(&t.id);
+        t.lang = escape_controls(&t.lang);
+        t.title = escape_controls(&t.title);
+        t.description = escape_controls(&t.description);
+    }
+    render_plain(&sections)
+}
+
 /// The sections as plain text: the picker for a reader that cannot drive it,
 /// such as an agent. Every template with the id that picks it.
 pub fn render_plain(sections: &[Section]) -> String {
@@ -815,6 +827,17 @@ pub(super) mod tests {
                 .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
         );
         assert_eq!(template.files[0].contents, source);
+    }
+
+    #[test]
+    fn terminal_listing_escapes_all_remote_fields_before_wrapping() {
+        let mut item = template("id\x1b[2J", "Title\r\nrow", "go\x07", "demo");
+        item.description = "Description\u{9b}2J".into();
+        let output = render_terminal(sections(&[item]));
+        assert!(!output.chars().any(|c| c.is_control() && c != '\n'));
+        for field in ["id\x1b[2J", "Title\r\nrow", "go\x07", "Description\u{9b}2J"] {
+            assert!(output.contains(&escape_controls(field)));
+        }
     }
 
     #[test]
