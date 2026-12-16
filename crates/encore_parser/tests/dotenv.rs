@@ -80,6 +80,24 @@ fn the_app_roots_files_are_the_apps_and_a_services_its_own() {
 }
 
 #[test]
+fn the_first_dotenv_input_at_an_equivalent_path_wins() {
+    let mut db = encore_parser::Database::new();
+    let ws = encore_parser::build_workspace(
+        &mut db,
+        vec![
+            FileInput::app_manifest("/app/encore.app.json", "{}"),
+            FileInput::typescript("/app/.env", "WRONG_ROLE=1"),
+            FileInput::dotenv("/app/./.env", "A=first"),
+            FileInput::dotenv("/app/.env", "A=second"),
+        ],
+    );
+    assert_eq!(
+        encore_parser::dotenv::dotenv_vars(&db, ws),
+        &[var(None, "A", "first")]
+    );
+}
+
+#[test]
 fn the_metadata_has_each_scopes_variables_where_they_were_set() {
     let parsed = app(vec![
         FileInput::dotenv("/app/.env", "LOG_LEVEL=info\n"),
@@ -391,6 +409,10 @@ fn an_edit_restarts_whom_the_file_sets_variables_for() {
             .dotenv
             .contains(&var(Some("billing"), "BILLING", "1"))
     );
+
+    fs::remove_file(&billing_local).unwrap();
+    session.apply_changes(&[billing_local]);
+    assert_eq!(fingerprints(&session), after_app);
 }
 
 // What a process of the app starts with.
