@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::db::Db;
 use crate::discover::{is_skipped_dir, resolve_spec_path};
 use crate::ir::{self, ClientGraphQl, GatewayGraphQl};
-use crate::queries::{FileRole, Workspace};
+use crate::queries::{FileRole, SourceFile, Workspace};
 
 /// Whether `pattern` contains glob metacharacters.
 pub(crate) fn is_glob(pattern: &str) -> bool {
@@ -428,20 +428,13 @@ fn collect_graphql_glob(
     }
 }
 
-/// Resolves `patterns` against the Salsa workspace's files under `root_dir`,
-/// returning deduplicated [`ir::GraphQlDocument`]s sorted by relative path.
-pub(crate) fn match_workspace_documents(
-    db: &dyn Db,
-    ws: Workspace,
-    root_dir: &str,
-    patterns: &[String],
-) -> Vec<ir::GraphQlDocument> {
-    let root = Path::new(root_dir);
-    let mut matched: BTreeMap<String, String> = BTreeMap::new();
-
-    // Collect candidate files from workspace under `root_dir` (not inside encore_gen).
-    let mut candidates: Vec<(String, String)> = Vec::new();
-    for file in ws.files(db) {
+/// Index query paths once per consumer. Validation depends only on the paths;
+/// attaching documents reads the contents of the files that actually matched.
+#[salsa::tracked(returns(ref))]
+fn query_files(db: &dyn Db, ws: Workspace, root_dir: String) -> BTreeMap<String, SourceFile> {
+    let root = Path::new(&root_dir);
+    let mut files = BTreeMap::new();
+    for &file in ws.files(db) {
         let role = file.role(db);
         if role != FileRole::GraphQlQuery {
             continue;
@@ -468,40 +461,52 @@ pub(crate) fn match_workspace_documents(
             .map(|c| c.as_os_str().to_string_lossy())
             .collect::<Vec<_>>()
             .join("/");
-        candidates.push((rel_str, file.text(db).clone()));
+        files.entry(rel_str).or_insert(file);
+    }
+    files
+}
+
+/// A literal may name a file (of any extension) or a directory of GraphQL
+/// files. Keep the two lookups separate so siblings sorting before the slash
+/// (e.g. `queries-old` before `queries/`) cannot hide the directory.
+fn matches<'a>(
+    files: &'a BTreeMap<String, SourceFile>,
+    pattern: &str,
+) -> Box<dyn Iterator<Item = (&'a String, &'a SourceFile)> + 'a> {
+    let norm = normalize_rel(pattern);
+    if is_glob(&norm) {
+        let Ok(glob) = globset::Glob::new(&norm) else {
+            return Box::new(std::iter::empty());
+        };
+        let matcher = glob.compile_matcher();
+        return Box::new(files.iter().filter(move |(path, _)| matcher.is_match(path)));
     }
 
-    for pattern in patterns {
-        let norm = normalize_rel(pattern);
-        if is_glob(&norm) {
-            let Ok(glob) = globset::Glob::new(&norm) else {
-                continue;
-            };
-            let matcher = glob.compile_matcher();
-            for (rel_str, text) in &candidates {
-                if matcher.is_match(rel_str) {
-                    matched
-                        .entry(rel_str.clone())
-                        .or_insert_with(|| text.clone());
-                }
-            }
-        } else {
-            let dir_prefix = format!("{norm}/");
-            for (rel_str, text) in &candidates {
-                if *rel_str == norm
-                    || (rel_str.starts_with(&dir_prefix) && is_graphql_file(Path::new(rel_str)))
-                {
-                    matched
-                        .entry(rel_str.clone())
-                        .or_insert_with(|| text.clone());
-                }
-            }
-        }
-    }
+    let exact = files.get_key_value(&norm);
+    let prefix = format!("{norm}/");
+    let children = files
+        .range(prefix.clone()..)
+        .take_while(move |(path, _)| path.starts_with(&prefix))
+        .filter(|(path, _)| is_graphql_file(Path::new(path)));
+    Box::new(exact.into_iter().chain(children))
+}
 
+/// Resolves `patterns` against the Salsa workspace's files under `root_dir`,
+/// returning deduplicated [`ir::GraphQlDocument`]s sorted by relative path.
+pub(crate) fn match_workspace_documents(
+    db: &dyn Db,
+    ws: Workspace,
+    root_dir: &str,
+    patterns: &[String],
+) -> Vec<ir::GraphQlDocument> {
+    let files = query_files(db, ws, root_dir.to_owned());
+    let matched: BTreeMap<_, _> = patterns.iter().flat_map(|p| matches(files, p)).collect();
     matched
         .into_iter()
-        .map(|(path, source)| ir::GraphQlDocument { path, source })
+        .map(|(path, file)| ir::GraphQlDocument {
+            path: path.clone(),
+            source: file.text(db).clone(),
+        })
         .collect()
 }
 
@@ -513,5 +518,7 @@ pub(crate) fn pattern_has_matches(
     root_dir: &str,
     pattern: &str,
 ) -> bool {
-    !match_workspace_documents(db, ws, root_dir, &[pattern.to_string()]).is_empty()
+    matches(query_files(db, ws, root_dir.to_owned()), pattern)
+        .next()
+        .is_some()
 }
