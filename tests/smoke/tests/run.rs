@@ -1,7 +1,7 @@
 //! `encore run`: what `encore check` leaves out, as a one-shot boot. An edit
 //! to the source reaches the running app, in every language, as do an edit
 //! to a config's file and one to code the app's services share, and the app
-//! stays open after the run quits, until `encore run stop`. A service stopped,
+//! stays open after a JSON stream ends, until `encore run stop`. A service stopped,
 //! for a reload, as the run quits or as the app stops, answers the requests it
 //! has in flight first.
 
@@ -128,6 +128,29 @@ fn config_changes(app: App, mut cmd: TestCommand) {
     let (status, _) = run.interrupt();
     assert!(status.success(), "encore run exited with {status}");
 }
+
+// No terminal or log follower remains to ask for a rebuild. The daemon
+// keeps the selected services and watches for changes on their behalf.
+smoketest!(
+    background_reload,
+    "conformance/basics/go",
+    |app, mut cmd| {
+        cmd.args(["run", "-d", "--port", "0"]).stdout();
+        let status = || -> serde_json::Value {
+            serde_json::from_str(&app.command().args(["status", "--json"]).stdout()).unwrap()
+        };
+        let running = status();
+        assert_eq!(running["clients"][0]["name"], "encore run -d");
+        let gateway = running["gateways"]["api"].as_str().unwrap();
+        let nobody = format!("{gateway}/users/nobody");
+        answers(&nobody, r#"{"error":"user not found"}"#);
+        app.edit("basics/main.go", "user not found", "no such user");
+        answers(&nobody, r#"{"error":"no such user"}"#);
+
+        app.command().args(["run", "stop"]).stdout();
+        assert_eq!(status()["open"], false);
+    }
+);
 
 smoketest!(
     session_outlives_run,

@@ -349,6 +349,19 @@ impl Registry {
         wanted: &port::Wanted,
         choice: Choice,
     ) -> Result<(Arc<Workspace>, bool), Status> {
+        let (workspace, opened) = self.select_session(app_root, wanted, choice).await?;
+        workspace.serve().await;
+        Ok((workspace, opened))
+    }
+
+    /// Select and parse the workspace before starting infrastructure, so a
+    /// terminal can report each step as it happens.
+    pub(crate) async fn select_session(
+        self: &Arc<Self>,
+        app_root: &Path,
+        wanted: &port::Wanted,
+        choice: Choice,
+    ) -> Result<(Arc<Workspace>, bool), Status> {
         match choice {
             Choice::Open => {
                 let workspace = self.get(app_root).ok_or_else(|| {
@@ -360,7 +373,6 @@ impl Registry {
                 if let Some(why) = workspace.elsewhere(wanted) {
                     return Err(Status::failed_precondition(why));
                 }
-                workspace.serve().await;
                 return Ok((workspace, false));
             }
             Choice::New => {
@@ -374,7 +386,6 @@ impl Registry {
         if let (false, Some(why)) = (opened, workspace.elsewhere(wanted)) {
             return Err(Status::failed_precondition(why));
         }
-        workspace.serve().await;
         Ok((workspace, opened))
     }
 
@@ -765,9 +776,29 @@ impl Registry {
     }
 }
 
+/// Admission and the decision to stop a foreground run share one lock.
+/// Once closing, a concurrent client cannot attach to a dying session.
+#[derive(Default)]
+struct Clients {
+    attached: BTreeMap<u64, ClientInfo>,
+    closing: bool,
+    // MCP has no persistent connection between calls.
+    agent: bool,
+    // A background run keeps its original service selection, even after
+    // the terminal's stream closes. Only one per workspace.
+    background: Option<(u64, CancellationToken)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Foreground {
+    opened: bool,
+    watch: bool,
+}
+
 /// A client attached to a workspace, as the other clients see it.
 #[derive(Clone, Debug, Default)]
 struct ClientInfo {
+    foreground: Option<Foreground>,
     name: String,
     services: Vec<String>,
     frontends: bool,
@@ -833,7 +864,7 @@ pub struct Workspace {
     /// The store's cursor when the run was started: where to read the run from
     /// to read all of it.
     opened_cursor: u64,
-    clients: Mutex<BTreeMap<u64, ClientInfo>>,
+    clients: Mutex<Clients>,
     /// When the workspace last had a client or something running.
     last_needed: Mutex<Instant>,
     /// Set once the workspace serves (see [`Workspace::serve`]).
@@ -1010,7 +1041,7 @@ impl Workspace {
             hub,
             postgres,
             opened_cursor,
-            clients: Mutex::new(BTreeMap::new()),
+            clients: Mutex::default(),
             last_needed: Mutex::new(Instant::now()),
             serving: OnceCell::new(),
             test_cluster: Mutex::new(test_cluster),
@@ -1129,18 +1160,25 @@ impl Workspace {
         let (client, frontends) = (attach.client, attach.frontends);
         // Listed from the start, so the workspace is not thought idle while
         // the attach is under way.
-        self.clients.lock().expect("clients poisoned").insert(
-            client,
-            ClientInfo {
-                name: name.to_string(),
-                frontends,
-                ..Default::default()
-            },
-        );
+        {
+            let mut clients = self.clients.lock().expect("clients poisoned");
+            if clients.closing {
+                return None;
+            }
+            clients.attached.insert(
+                client,
+                ClientInfo {
+                    name: name.to_string(),
+                    frontends,
+                    ..Default::default()
+                },
+            );
+        }
         let Some(attached) = self.control.attach(attach).await else {
             self.clients
                 .lock()
                 .expect("clients poisoned")
+                .attached
                 .remove(&client);
             return None;
         };
@@ -1148,6 +1186,7 @@ impl Workspace {
             .clients
             .lock()
             .expect("clients poisoned")
+            .attached
             .get_mut(&client)
         {
             info.services.clone_from(&attached.services);
@@ -1156,12 +1195,76 @@ impl Workspace {
         Some(attached)
     }
 
-    /// Detaches a client: what only it kept up is stopped.
-    pub async fn detach(&self, client: u64) {
-        self.clients
+    /// Record the daemon's decision about who opened the session. A client
+    /// that merely joined one can never stop it by pressing Ctrl+C.
+    pub(crate) fn foreground(&self, client: u64, opened: bool, watch: bool) {
+        if let Some(info) = self
+            .clients
             .lock()
             .expect("clients poisoned")
-            .remove(&client);
+            .attached
+            .get_mut(&client)
+        {
+            info.foreground = Some(Foreground { opened, watch });
+        }
+    }
+
+    /// Returns true once the app has stopped and released its port. Leave the
+    /// checkout's separate test session and its databases alone.
+    pub(crate) async fn finish_run(
+        self: &Arc<Self>,
+        client: u64,
+        background: bool,
+    ) -> Result<bool, Status> {
+        let previous = {
+            let mut clients = self.clients.lock().expect("clients poisoned");
+            let info = clients
+                .attached
+                .get_mut(&client)
+                .ok_or_else(|| Status::not_found("this run has ended"))?;
+            let foreground = info
+                .foreground
+                .take()
+                .ok_or_else(|| Status::failed_precondition("this client has no foreground run"))?;
+            if background {
+                info.name = "encore run -d".to_string();
+                let stop = self.done().child_token();
+                if foreground.watch {
+                    self.watch_background(stop.clone());
+                }
+                clients.background.replace((client, stop))
+            } else {
+                if !foreground.opened || clients.attached.len() > 1 || clients.agent {
+                    return Ok(false);
+                }
+                clients.closing = true;
+                None
+            }
+        };
+        if background {
+            if let Some((old, stop)) = previous {
+                stop.cancel();
+                self.detach(old).await;
+            }
+            return Ok(false);
+        }
+        self.stop().await;
+        Ok(true)
+    }
+
+    /// Detaches a client unless it handed its work to the daemon.
+    pub async fn detach(&self, client: u64) {
+        {
+            let mut clients = self.clients.lock().expect("clients poisoned");
+            if clients
+                .background
+                .as_ref()
+                .is_some_and(|(id, _)| *id == client)
+                || clients.attached.remove(&client).is_none()
+            {
+                return;
+            }
+        }
         *self.last_needed.lock().expect("last_needed poisoned") = Instant::now();
         self.control.detach(client).await;
     }
@@ -1208,7 +1311,13 @@ impl Workspace {
         redact: Option<bool>,
     ) {
         self.control.reset(env, redact).await;
-        for (id, info) in self.clients.lock().expect("clients poisoned").iter_mut() {
+        for (id, info) in self
+            .clients
+            .lock()
+            .expect("clients poisoned")
+            .attached
+            .iter_mut()
+        {
             info.environment = *id == client;
         }
     }
@@ -1230,7 +1339,7 @@ impl Workspace {
         state.open = !self.is_closed();
         doc.fill(&mut state);
         let clients = self.clients.lock().expect("clients poisoned");
-        for (id, info) in clients.iter() {
+        for (id, info) in clients.attached.iter() {
             state.clients.push(pb::WorkspaceClient {
                 id: *id,
                 name: info.name.clone(),
@@ -1377,7 +1486,12 @@ impl Workspace {
                     self.end_because_gone().await;
                     return;
                 }
-                let needed = !self.clients.lock().expect("clients poisoned").is_empty()
+                let needed = !self
+                    .clients
+                    .lock()
+                    .expect("clients poisoned")
+                    .attached
+                    .is_empty()
                     || (!test_session && self.hub.with_state(StateDoc::anything_running));
                 let expired = {
                     let mut last = self.last_needed.lock().expect("last_needed poisoned");

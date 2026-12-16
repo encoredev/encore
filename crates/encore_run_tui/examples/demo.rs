@@ -27,9 +27,7 @@ async fn main() -> std::io::Result<()> {
     let cmd_task = tokio::spawn(async move {
         while let Some(cmd) = cmd_rx.recv().await {
             match cmd {
-                // On a graceful stop, emit Exit so the TUI drains and quits.
-                TuiCommand::Stop => send(&ev_tx, RunEvent::Exit(0)).await,
-                TuiCommand::ForceQuit | TuiCommand::OpenUrl(_) => {}
+                TuiCommand::OpenUrl(_) => {}
                 TuiCommand::Run(Command::Warm { .. }) => {
                     tokio::spawn(start_service(ev_tx.clone(), "reports", "py", 4105, "warm"));
                 }
@@ -53,10 +51,13 @@ async fn main() -> std::io::Result<()> {
     });
 
     let root = std::env::current_dir()?;
-    let code = encore_run_tui::run(ev_rx, cmd_tx, root).await?;
+    let outcome = encore_run_tui::run(ev_rx, cmd_tx, root, true).await?;
     feeder.abort();
     cmd_task.abort();
-    std::process::exit(code);
+    std::process::exit(match outcome.exit {
+        Exit::Ended(code) => code,
+        _ => 0,
+    });
 }
 
 fn now_ms() -> u64 {

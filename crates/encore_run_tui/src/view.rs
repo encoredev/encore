@@ -43,11 +43,15 @@ pub fn render(frame: &mut Frame, model: &mut Model) {
 
     // Only the feed has links; the views over it don't.
     model.layout.links.clear();
-    match model.view {
-        View::Feed => feed::render(frame, model, main),
-        View::Errors(_) => errors::render(frame, model, main),
-        View::Inspector(_) => inspector::render(frame, model, main),
-        View::Policies(_) => policies::render(frame, model, main),
+    if model.help {
+        render_help(frame, model, main);
+    } else {
+        match model.view {
+            View::Feed => feed::render(frame, model, main),
+            View::Errors(_) => errors::render(frame, model, main),
+            View::Inspector(_) => inspector::render(frame, model, main),
+            View::Policies(_) => policies::render(frame, model, main),
+        }
     }
     // After the body: laying the feed out starts the layout afresh.
     model.layout.banner = None;
@@ -333,45 +337,31 @@ fn unit_name_color(state: UnitState) -> ratatui::style::Color {
 
 // ---- the key bar ----------------------------------------------------------
 
-/// The bottom line: what the keys do in the current view, and a transient note
-/// on the right while one is up.
-fn render_key_bar(frame: &mut Frame, model: &Model, area: Rect) {
-    let keys: Vec<(&str, String)> = match &model.view {
+/// The shortcuts for the active view. Keep the common actions first so
+/// the footer can show just those that fit alongside help and exit.
+fn shortcuts(model: &Model) -> Vec<(&'static str, String)> {
+    match &model.view {
         View::Feed => {
-            let mut keys = vec![("↑↓", "select".to_string())];
+            let mut keys = vec![("↑↓", "select".into()), ("e", "errors".into())];
             let selected = model.selected_entry();
             if selected.is_some_and(|(_, entry)| entry.request().is_some()) {
                 keys.push(("⏎", "trace".into()));
             }
-            // Only worth offering when the feed isn't already following.
-            if !model.following_tail() {
-                keys.push(("G", "tail".into()));
-            }
-            keys.push(("e", "errors".into()));
             if !model.policy.findings.is_empty() {
                 keys.push(("p", "policies".into()));
             }
-            keys.push(("f", model.filter_label()));
-            keys.push((
-                "z",
-                if model.expand_startup {
-                    "fold startup".into()
-                } else {
-                    "startup".into()
-                },
-            ));
-            keys.push(("w", "warm".into()));
-            if let Some((serial, entry)) = selected {
-                keys.push((
-                    "tab",
-                    if model.expanded(serial, entry) {
-                        "collapse".into()
-                    } else {
-                        "expand".into()
-                    },
-                ));
+            keys.push(("f", format!("filter · {}", model.filter_label())));
+            if !model.following_tail() {
+                keys.push(("G", "tail".into()));
             }
-            keys.push(("q", "quit".into()));
+            keys.extend([
+                ("tab", "expand or collapse selection".into()),
+                ("← →", "collapse or expand".into()),
+                ("z", "toggle startup output".into()),
+                ("w", "warm cold services".into()),
+                ("pgup pgdn", "scroll".into()),
+                ("esc", "follow live activity".into()),
+            ]);
             keys
         }
         View::Errors(view) => vec![
@@ -383,35 +373,20 @@ fn render_key_bar(frame: &mut Frame, model: &Model, area: Rect) {
             (
                 "a",
                 if view.show_resolved {
-                    "hide resolved".into()
+                    "hide resolved"
                 } else {
-                    "show resolved".into()
-                },
+                    "show resolved"
+                }
+                .into(),
             ),
-            (
-                "x",
-                if view.expanded {
-                    "less".into()
-                } else {
-                    "expand".into()
-                },
-            ),
-            ("q", "quit".into()),
+            ("x", if view.expanded { "less" } else { "expand" }.into()),
         ],
         View::Policies(view) => vec![
             ("esc", "feed".into()),
             ("↑↓", "select".into()),
             ("⏎", "open in editor".into()),
             ("c", "copy".into()),
-            (
-                "x",
-                if view.expanded {
-                    "less".into()
-                } else {
-                    "expand".into()
-                },
-            ),
-            ("q", "quit".into()),
+            ("x", if view.expanded { "less" } else { "expand" }.into()),
         ],
         View::Inspector(_) => vec![
             ("esc", "feed".into()),
@@ -420,12 +395,81 @@ fn render_key_bar(frame: &mut Frame, model: &Model, area: Rect) {
             ("c", "copy as curl".into()),
             ("o", "open source".into()),
             ("⏎", "refetch".into()),
-            ("q", "quit".into()),
         ],
-    };
+    }
+}
+
+fn render_help(frame: &mut Frame, model: &Model, area: Rect) {
+    let mut keys = shortcuts(model);
+    if !keys.iter().any(|(key, _)| *key == "p") {
+        keys.push(("p", "policies".into()));
+    }
+    if model.pending_migrations().next().is_some() {
+        keys.push(("m", "apply pending migrations".into()));
+    }
+    if model.opened {
+        keys.push(("q", "keep running in the background".into()));
+        keys.push(("Ctrl+C", "stop unless another client needs the app".into()));
+    } else {
+        keys.push(("q / Ctrl+C", "leave this app running".into()));
+    }
+    let mut lines = vec![
+        Line::styled("  Keyboard shortcuts", theme::bold(theme::ACCENT)),
+        Line::default(),
+    ];
+    lines.extend(keys.into_iter().map(|(key, label)| {
+        Line::from(vec![
+            Span::styled(format!("  {key:<12}"), theme::bold(theme::INK)),
+            Span::styled(label, theme::ink()),
+        ])
+    }));
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn render_key_bar(frame: &mut Frame, model: &Model, area: Rect) {
     let mut left = vec![Span::raw(" ")];
+    let mut keys = if model.help {
+        Vec::new()
+    } else {
+        shortcuts(model)
+    };
+    keys.truncate(4);
+    let mut fixed = if model.help {
+        vec![("esc", "back")]
+    } else {
+        vec![("?", "help")]
+    };
+    if model.opened {
+        fixed.extend([("q", "background"), ("^C", "stop")]);
+    } else {
+        fixed.push(("q / ^C", "leave running"));
+    }
+    // Budget the exit keys first. Omit whole hints on narrow terminals.
+    let mut remaining = usize::from(area.width).saturating_sub(1);
+    let width = |key: &str, label: &str| key.chars().count() + label.chars().count() + 3;
+    while fixed.len() > 1
+        && fixed
+            .iter()
+            .map(|(key, label)| width(key, label))
+            .sum::<usize>()
+            > remaining
+    {
+        fixed.remove(0);
+    }
+    for (key, label) in &fixed {
+        remaining = remaining.saturating_sub(width(key, label));
+    }
+    keys.retain(|(key, label)| {
+        let n = width(key, label);
+        if n > remaining {
+            return false;
+        }
+        remaining -= n;
+        true
+    });
+    keys.extend(fixed.into_iter().map(|(k, l)| (k, l.into())));
     for (key, label) in keys {
-        left.push(Span::styled(key.to_string(), theme::bold(theme::INK)));
+        left.push(Span::styled(key, theme::bold(theme::INK)));
         left.push(Span::styled(format!(" {label}  "), theme::dim()));
     }
     // The left paragraph paints the whole bar's background; the right one then
@@ -806,7 +850,7 @@ pub(crate) mod tests {
     fn the_feed_opens_with_where_to_reach_the_run_however_wide_the_screen() {
         for width in [100, 160] {
             let rows = rows(&mut populated(), width, 12);
-            assert_eq!(rows[0], "  Encore development server running!");
+            assert_eq!(rows[0], "  ● myapp is running  ·  watching for changes");
             assert_eq!(rows[2], "  Dev Dashboard:  http://127.0.0.1:9400/myapp");
             assert_eq!(rows[3], "  App:            http://127.0.0.1:4000/");
             assert!(
@@ -825,8 +869,28 @@ pub(crate) mod tests {
                 "{}",
                 rows[10]
             );
-            assert!(rows[11].contains("q quit"), "{}", rows[11]);
+            assert!(
+                rows[11].contains("? help  q background  ^C stop"),
+                "{}",
+                rows[11]
+            );
         }
+    }
+
+    #[test]
+    fn joining_a_run_and_the_help_screen_explain_how_to_leave() {
+        let mut m = populated();
+        m.opened = false;
+        let screen = rows(&mut m, 80, 16);
+        assert!(screen[0].contains("myapp is already running"));
+        assert!(screen[15].contains("q / ^C leave running"));
+        m.help = true;
+        let help = rows(&mut m, 80, 24);
+        assert!(help.iter().any(|s| s.contains("warm cold services")));
+        assert!(help.iter().any(|s| s.contains("leave this app running")));
+        m.help = false;
+        m.opened = true;
+        assert!(rows(&mut m, 28, 8)[7].contains("q background  ^C stop"));
     }
 
     #[test]

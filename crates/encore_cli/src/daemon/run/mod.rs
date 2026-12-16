@@ -42,6 +42,16 @@ pub use state::State;
 pub(crate) use state::invalid_remapped_topic;
 pub use stub::serve_stub;
 
+/// Unlike a gateway, the app port routes to every service.
+pub(crate) fn app_port_warning(addr: std::net::SocketAddr) -> Option<String> {
+    encore_lib::settings::listen::is_externally_reachable(addr).then(|| {
+        format!(
+            "warning: the app port on {addr} is reachable from your network — \
+             it serves every service, and local runs require no authentication"
+        )
+    })
+}
+
 /// A run's output stream. `Sync` so that a [`RunHandle`] (which owns one) can
 /// be borrowed across awaits inside a handler's `Send` future.
 pub type RunStream = Pin<Box<dyn Stream<Item = Result<RunMessage, Status>> + Send + Sync>>;

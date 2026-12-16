@@ -686,9 +686,9 @@ Each file under `tests/smoke/tests` is one kind of test:
   `meta.expected`: the metadata a deploy is made from.
 - `run.rs` — `encore run`: an edit reaches the running app in every language,
   as do an edit to a config's file and one to code the services share, and
-  the app stays open after the run quits, until `encore run stop`. A service
-  stopped, for a reload, as the run quits or as the app stops, answers the
-  request it has in flight first.
+  `encore run -d` keeps rebuilding after the command returns. Interrupting
+  a JSON stream leaves the app open until `encore run stop`. A service
+  answers in-flight requests before stopping for a reload or shutdown.
 - `exec.rs` — `encore exec`: a command run against the app's local infrastructure.
 - `cron.rs` — `encore cron trigger` runs each language's `cron` app's jobs
   under `encore run`, as the platform runs them when they are due.

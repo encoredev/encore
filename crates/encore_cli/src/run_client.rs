@@ -14,6 +14,7 @@
 use std::path::PathBuf;
 
 use encore_daemon_api as v3;
+use encore_run_tui::Exit;
 use tokio::sync::mpsc;
 use v3::__buffa::oneof::attach_message::Msg;
 use v3::__buffa::oneof::event::Kind;
@@ -44,18 +45,117 @@ pub struct Options {
     pub redact: bool,
     /// Whether this terminal shows color.
     pub color: bool,
+    /// A human at a terminal, or an explicit background run.
+    pub interactive: bool,
 }
 
 /// A client's attachment to its app's run.
 pub struct Attachment {
     /// The checkout the session is of.
     pub app_root: PathBuf,
+    pub run: Run,
     /// What the run reports, as its renderers read it. Ends when the run
     /// does, or when this client has left; an `Err` is the stream failing.
     pub messages: mpsc::Receiver<Result<RunMessage, String>>,
     /// What this client asks of the run. Dropping every sender is leaving:
     /// what only this client kept up is stopped, and the run carries on.
     pub commands: mpsc::Sender<RunRequest>,
+}
+
+/// The exact run this terminal joined, even if another run replaces it.
+pub struct Run {
+    api: api::Client,
+    session: String,
+    client_id: u64,
+    background_notes: Vec<String>,
+    watch: bool,
+    pub opened: bool,
+    pub name: String,
+}
+
+impl Run {
+    /// Finish while still attached. A second interrupt gives the terminal
+    /// back immediately even if a service is slow to drain.
+    pub async fn finish(&self, exit: Exit) -> anyhow::Result<i32> {
+        use std::io::IsTerminal as _;
+        if let Exit::Ended(code) = exit {
+            return Ok(code);
+        }
+        let background = exit == Exit::Background;
+        let request = v3::FinishRunRequest {
+            session: self.session.clone(),
+            client_id: self.client_id,
+            background,
+            ..Default::default()
+        };
+        let finish = self.api.workspaces.finish_run(request);
+        tokio::pin!(finish);
+        let mut progress = None;
+        let interrupt = encore_os::signal::interrupt();
+        tokio::pin!(interrupt);
+        let response = loop {
+            tokio::select! {
+                result = &mut finish => break result,
+                Ok(()) = &mut interrupt => return Ok(130),
+                _ = tokio::time::sleep(std::time::Duration::from_millis(250)),
+                    if progress.is_none() && std::io::stderr().is_terminal() => {
+                    let message = match exit {
+                        Exit::Cancel => "Cancelling",
+                        Exit::Background => "Moving to the background",
+                        Exit::Leave => "Leaving",
+                        _ => "Stopping",
+                    };
+                    progress = Some(crate::term::Spinner::start(format!(
+                        "{message} {} · Ctrl+C again to exit immediately", self.name
+                    )));
+                }
+            }
+        };
+        drop(progress);
+        let reply = match response {
+            Ok(reply) => reply.into_owned(),
+            Err(err) if !background && err.code == connectrpc::ErrorCode::NotFound => return Ok(0),
+            Err(err) => return Err(crate::said(err)),
+        };
+        if background {
+            for note in &self.background_notes {
+                eprintln!("{note}");
+            }
+        }
+        if reply.stopped {
+            if exit == Exit::Cancel {
+                eprintln!("Cancelled");
+            } else {
+                eprintln!("✓ Stopped {}", self.name);
+            }
+        } else if !reply.parse_error.is_empty() {
+            eprintln!("{}", reply.parse_error.trim_end());
+            eprintln!(
+                "{} is waiting for a fix. Stop it with `encore run stop`.",
+                self.name
+            );
+        } else if background {
+            eprintln!(
+                "● {} is running in the background at {} · {}",
+                self.name,
+                reply.app_url,
+                if self.watch {
+                    "watching for changes"
+                } else {
+                    "watch off"
+                }
+            );
+            eprintln!("\n  Resume   encore run\n  Stop     encore run stop");
+        } else if self.opened {
+            eprintln!(
+                "● {} is still available at {} · shared with another client",
+                self.name, reply.app_url
+            );
+        } else {
+            eprintln!("● {} is still available at {}", self.name, reply.app_url);
+        }
+        Ok(0)
+    }
 }
 
 /// Attaches to the session of the workspace `workspace` names, as
@@ -66,6 +166,7 @@ pub async fn attach(
     api: api::Client,
     workspace: buffa::MessageField<v3::WorkspaceRef>,
     options: Options,
+    progress: mpsc::UnboundedSender<String>,
 ) -> Result<Attachment, connectrpc::ConnectError> {
     // Our environment, for the daemon to start services in. The daemon's own
     // is whatever shell started it, possibly days ago; the user's expectation
@@ -76,6 +177,7 @@ pub async fn attach(
         .attach(v3::AttachRequest {
             workspace: workspace.clone(),
             client: "encore run".to_string(),
+            interactive: options.interactive,
             // The frontends are not kept up: each starts on the first
             // connection to its URL, as a service does on its first request.
             keep_up: buffa::MessageField::some(v3::KeepUp {
@@ -102,19 +204,39 @@ pub async fn attach(
     // The first message says how things stand, and which checkout the
     // session is of: what this client asks of it from here on names it.
     let mut view = View::new(options.color);
-    let first = stream
-        .message()
-        .await?
-        .map(|first| first.to_owned_message());
-    let app_root = first
-        .as_ref()
-        .and_then(|first| match &first.msg {
-            Some(Msg::Attached(attached)) => attached.state.as_option(),
-            _ => None,
-        })
-        .map(|state| PathBuf::from(&state.app_root))
-        .unwrap_or_default();
-    let standing = first.map(|first| view.read(first)).unwrap_or_default();
+    let mut first = loop {
+        let next = stream
+            .message()
+            .await?
+            .ok_or_else(|| connectrpc::ConnectError::unavailable("the app closed during startup"))?
+            .to_owned_message();
+        if let Some(Msg::Progress(phase)) = next.msg {
+            let _ = progress.send(phase);
+        } else {
+            break next;
+        }
+    };
+    let Some(Msg::Attached(attached)) = &mut first.msg else {
+        return Err(connectrpc::ConnectError::internal(
+            "missing run information",
+        ));
+    };
+    let state = attached
+        .state
+        .as_option()
+        .ok_or_else(|| connectrpc::ConnectError::internal("missing app information"))?;
+    let app_root = PathBuf::from(&state.app_root);
+    let name = crate::daemon::run::namespace::app_dir_name(&app_root);
+    let run = Run {
+        api: api.clone(),
+        session: state.session.clone(),
+        client_id: attached.client_id,
+        opened: attached.opened,
+        background_notes: std::mem::take(&mut attached.background_notes),
+        watch: attached.watch,
+        name: crate::term::escape_controls(&name),
+    };
+    let standing = view.read(first);
 
     let (messages_tx, messages) = mpsc::channel(64);
     let (commands, mut asked) = mpsc::channel::<RunRequest>(4);
@@ -173,6 +295,7 @@ pub async fn attach(
     });
     Ok(Attachment {
         app_root,
+        run,
         messages,
         commands,
     })
@@ -238,7 +361,7 @@ impl View {
                 vec![now(run_message::Msg::Output(output))]
             }
             // The run's own exit was among its events; the stream ends next.
-            Some(Msg::Closed(_)) | None => Vec::new(),
+            Some(Msg::Closed(_) | Msg::Progress(_)) | None => Vec::new(),
         }
     }
 

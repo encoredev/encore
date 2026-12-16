@@ -178,7 +178,8 @@ impl Spinner {
     /// Starts a spinner, or prints `message` once if this is not a terminal.
     ///
     /// Must be called from inside a tokio runtime.
-    pub fn start(message: &'static str) -> Self {
+    pub fn start(message: impl Into<String>) -> Self {
+        let message = message.into();
         let term = Term::stderr();
         if !term.is_term() {
             let _ = term.write_line(&format!("{message}..."));

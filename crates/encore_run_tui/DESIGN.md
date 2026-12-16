@@ -13,7 +13,7 @@ consolidates the design; the durable decisions live in
 | 1 | TUI role & layout | Default TTY UI: full-width chronological entry feed opening with addresses over a one-line status bar, with Errors, Policies, and trace inspector views behind keys; no rail, tiled panes, or embedded explorers | [0001](./docs/adr/0001-tui-is-default-primary-run-ui.md) |
 | 2 | Spine & wire protocol | Proxy is the spine (every request → a row, traces optional) over a structured `RunMessage` event stream from the daemon | [0002](./docs/adr/0002-proxy-spined-request-feed-with-trace-enrichment.md) |
 | 3 | Plain & JSON output | NDJSON records ordered by entry; `--ui=plain` / non-TTY text is a formatter over them | [0003](./docs/adr/0003-entries-ordered-like-a-build-log.md) |
-| 4 | Attach model | The session is the daemon's; the TUI attaches and quitting detaches (what only it kept up stops; second press force-quits) | [workspace 0001](../encore_cli/src/daemon/workspace/docs/adr/0001-the-daemon-owns-the-run.md) |
+| 4 | Attach model | Ctrl+C stops a foreground app when safe. `q` backgrounds it. Both leave an existing run alone. | [workspace 0001](../encore_cli/src/daemon/workspace/docs/adr/0001-the-daemon-owns-the-run.md) |
 
 ## The pipeline
 
@@ -89,7 +89,7 @@ client ─HTTP─▶ gateway ─▶ reverse proxy (pingora)
 ## The screen
 
 ```
-  Encore development server running!
+  ● myapp is running  ·  watching for changes
 
   Dev Dashboard:  http://127.0.0.1:9400/myapp
   App:            http://127.0.0.1:4000/
@@ -110,7 +110,7 @@ client ─HTTP─▶ gateway ─▶ reverse proxy (pingora)
   12:08:10.114 ✗ changed email/subscriptions.py · 1 error — keeping the previous build running  e errors
   12:08:14.301 GET    /orders/export.csv          ◍     800ms  ██████████  orders    in flight
  ◍ billing  ● orders  ● users  ● web                                                            ✗ 1 failed request · ▲ 1 error e
- ↑↓ select  e errors  f all  z startup  w warm  q quit
+ ↑↓ select  e errors  f filter · all  ? help  q background  ^C stop
 ```
 
 There is no fixed header: the addresses open the feed and the counts are in
@@ -183,8 +183,11 @@ opens the span's source location.
 - Feed: `↑↓`/`jk` select a request or startup (with alt or cmd: the oldest / newest) · `⏎` trace · `PgUp`/`PgDn` scroll · `G`/`End`/`esc`
   back to the tail · `e` errors · `f` level filter (`all` → `≥info` → `≥warn` →
   `≥error` → `everything`) · `z` startup output · `w` warm cold services · `tab` fold/unfold the selected
-  request or startup, `←`/`→` (`h`/`l`) fold / unfold it · `q` /
-  Ctrl-C stop (again = force quit)
+  request or startup, `←`/`→` (`h`/`l`) fold / unfold it
+- In any view, `?` shows the shortcuts and `esc` returns. Ctrl+C stops a run
+  this terminal started if nobody else needs it. A second interrupt exits
+  without waiting. `q` keeps the app running in the background. When joining
+  an existing run, both Ctrl+C and `q` leave it running.
 - Errors: `↑↓` · `⏎`/`o` open in editor · `r` retry · `c` copy · `a` resolved ·
   `x` expand · `esc`
 - Inspector: `↑↓` span · `r` replay · `c` copy as curl · `o` open source · `⏎`

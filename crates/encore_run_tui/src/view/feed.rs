@@ -796,10 +796,24 @@ fn summary_lines(model: &Model) -> Vec<FeedLine> {
         + 2;
 
     let mut lines = vec![
-        Line::from(Span::styled(
-            "  Encore development server running!",
-            theme::bold(theme::GOOD),
-        )),
+        Line::from(vec![
+            Span::styled(
+                format!(
+                    "  ● {} is {}running",
+                    model.info.app,
+                    if model.opened { "" } else { "already " }
+                ),
+                theme::bold(theme::GOOD),
+            ),
+            Span::styled(
+                if model.info.watch {
+                    "  ·  watching for changes"
+                } else {
+                    "  ·  watch off"
+                },
+                theme::dim(),
+            ),
+        ]),
         Line::default(),
     ];
     for (name, url, suffix) in urls {
@@ -1885,7 +1899,7 @@ mod tests {
         assert_eq!(
             feed(&mut m, 4),
             [
-                "  Encore development server running!",
+                "  ● myapp is running  ·  watching for changes",
                 "",
                 "  12:04:31.002 ▲ warning: secret StripeKey is not set",
                 "",
@@ -1926,7 +1940,7 @@ mod tests {
         assert_eq!(
             feed(&mut m, 6),
             [
-                "  Encore development server running!",
+                "  ● myapp is running  ·  watch off",
                 "",
                 "  App:             http://127.0.0.1:4000/",
                 "  Database users:  postgres://app@db.example.com:5432/users_prod",
@@ -1951,7 +1965,7 @@ mod tests {
         assert_eq!(
             feed(&mut m, 5),
             [
-                "  Encore development server running!",
+                "  ● myapp is running  ·  watch off",
                 "",
                 "  Dev Dashboard:  http://127.0.0.1:9400/myapp",
                 "  App:            http://127.0.0.1:4000/",

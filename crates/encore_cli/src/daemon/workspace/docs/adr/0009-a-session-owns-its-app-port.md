@@ -12,12 +12,11 @@ reaches the app there rather than through per-client port mappings.
   that opens the session. The workspace's port is remembered for the next
   session, as a frontend's front is (ADR 0008), and fronts are allocated
   above it.
-- **`encore run` attaches,** as `tmux attach` does: to the workspace's
-  session if it has one, else to one it opens. Leaving it detaches; the
-  session goes on serving, and what only that client kept up is released
-  (ADR 0001). `--port` and `--listen` say where a session it opens listens;
-  given for one that is open elsewhere, they are an error that says where it
-  is and how to replace it.
+- **`encore run` attaches** to the workspace's session if it has one,
+  else to one it opens. An interactive run can release the port on Ctrl+C
+  if it opened the session and nobody else needs it (ADR 0001). `--port` and
+  `--listen` say where a session it opens listens. Given for one that is open
+  elsewhere, they are an error that says where it is and how to replace it.
 - **`encore run new` replaces the session:** it stops the workspace's
   session, if any, and opens one in this client's environment, with its
   flags. A workspace still has one session (and a test session, ADR 0007); a

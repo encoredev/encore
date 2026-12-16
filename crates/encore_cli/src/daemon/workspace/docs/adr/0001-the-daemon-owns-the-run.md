@@ -58,9 +58,16 @@ over ports.
 
 ## Consequences
 
-- Quitting `encore run` detaches without stopping the app. The session stays
-  open (listeners bound, emulators alive) until `encore run stop`, two hours
-  idle with no client and nothing running, or daemon exit.
+- An interactive `encore run` tells the daemon how it is leaving. Ctrl+C
+  stops a session this terminal opened if no other client is attached and
+  no agent has used the session. This releases its port and leaves test
+  sessions alone. The daemon checks the session and client together so an
+  old terminal can never stop a replacement session.
+- `q` on a fresh run and `encore run -d` hand the client's selection and
+  watch setting to the daemon until `encore run stop` or daemon exit. A
+  second `-d` replaces the background client. Both keys on a joined run
+  simply leave. A dropped stream, a pipe, or `--json` still releases only
+  that client's services and leaves the session available until idle.
 - Live output reaches clients after it is committed to the telemetry store in a
   transaction.
 - Stored events keep their `RunMessage` form so `encore logs` replays history
