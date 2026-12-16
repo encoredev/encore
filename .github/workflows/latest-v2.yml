@@ -92,6 +92,10 @@ jobs:
         with:
           name: encore-${{ matrix.target }}
           path: ${{ runner.temp }}/dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: smoke-sdk
+          path: ${{ runner.temp }}/dist
       - name: Unpack distribution
         if: runner.os != 'Windows'
         env:
@@ -99,6 +103,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/encore"
           tar -xzf "$RUNNER_TEMP/dist/encore-$TARGET.tar.gz" -C "$RUNNER_TEMP/encore"
+          tar -xzf "$RUNNER_TEMP/dist/smoke-sdk.tar.gz" -C "$RUNNER_TEMP/encore"
           echo "ENCORE_SMOKE_BIN=$RUNNER_TEMP/encore/bin/encore" >> "$GITHUB_ENV"
       # Windows' own tar: Git's reads a drive letter as a remote host.
       - name: Unpack distribution
@@ -111,6 +116,8 @@ jobs:
           New-Item -ItemType Directory -Force $root | Out-Null
           tar -xzf (Join-Path $env:RUNNER_TEMP "dist\encore-$env:TARGET.tar.gz") -C $root
           if ($LASTEXITCODE -ne 0) { throw 'Could not extract distribution' }
+          tar -xzf (Join-Path $env:RUNNER_TEMP 'dist\smoke-sdk.tar.gz') -C $root
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract SDK packages' }
           "ENCORE_SMOKE_BIN=$root\bin\encore.exe" >> $env:GITHUB_ENV
       # Dev archives bundle their runtimes. Serve the pinned components
       # from this checkout, including any pins that have yet to ship.
@@ -263,6 +270,10 @@ jobs:
         with:
           name: encore-x86_64-unknown-linux-gnu
           path: ${{ runner.temp }}/dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: smoke-sdk
+          path: ${{ runner.temp }}/dist
       # The CLI looks for them in image-bin/ beside its bin/.
       - uses: actions/download-artifact@v4
         with:
@@ -270,7 +281,9 @@ jobs:
           path: ${{ runner.temp }}/encore/image-bin
           merge-multiple: true
       - name: Unpack distribution
-        run: tar -xzf "$RUNNER_TEMP/dist/encore-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP/encore"
+        run: |
+          tar -xzf "$RUNNER_TEMP/dist/encore-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP/encore"
+          tar -xzf "$RUNNER_TEMP/dist/smoke-sdk.tar.gz" -C "$RUNNER_TEMP/encore"
       - name: Run containers test
         run: ENCORE="$RUNNER_TEMP/encore/bin/encore" tests/containers/run.sh
 

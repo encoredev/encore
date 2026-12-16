@@ -175,6 +175,13 @@ enum Task {
     /// Add the SDK packages to a distribution archive `dist` built without
     /// them, as `dist --sdk-packages` would have, and rewrite its checksum.
     BundleSdkPackages(BundleSdkPackagesArgs),
+    /// Stage the platform-independent SDK packages for an unpacked distribution.
+    StageSdkPackages {
+        #[arg(long)]
+        sdk_packages: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Pack a directory as one release component for a platform (the image
     /// binaries), with a fragment of the release's component manifest.
     PackComponent(components::PackComponentArgs),
@@ -373,6 +380,10 @@ fn main() -> ExitCode {
         Task::BundleSdkPackages(args) => {
             dist::bundle_sdk_packages(&args.archive, &args.sdk_packages)
         }
+        Task::StageSdkPackages {
+            sdk_packages,
+            output,
+        } => dist::stage_sdk_packages(&sdk_packages, &output),
         Task::PackComponent(args) => components::pack_component(&args),
         Task::StageComponents(args) => components::stage_components(&repo_root(), &args),
     };

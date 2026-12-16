@@ -657,7 +657,7 @@ jobs:
   # them, as only this needs them.
   sdk-packages:
     name: Bundle SDK packages into ${{ matrix.target }}
-    if: inputs.channel == 'dev'
+    if: inputs.channel == 'dev' && !inputs.smoke_only
     needs: [encore-v1, dist, python, npm, rust-sdk]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
@@ -712,6 +712,42 @@ jobs:
             dist/encore-${{ matrix.target }}.tar.gz.sha256
           if-no-files-found: error
           overwrite: true
+          compression-level: 0
+          retention-days: 2
+
+  # All smoke runners use identical packages. Stage them once while the
+  # native builds run, without downloading and repacking each distribution.
+  smoke-sdk:
+    if: inputs.smoke_only
+    needs: [python, npm, rust-sdk]
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: xtask-${{ hashFiles('Cargo.toml') }}
+      - name: Download SDK packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '{python-packages,npm-packages,rust-sdk}'
+          merge-multiple: true
+          path: ${{ runner.temp }}/sdk-packages
+      - name: Stage shared SDK files
+        run: |
+          cargo xtask stage-sdk-packages --sdk-packages "$RUNNER_TEMP/sdk-packages" --output "$RUNNER_TEMP/sdk"
+          tar -czf smoke-sdk.tar.gz -C "$RUNNER_TEMP" sdk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-sdk
+          path: smoke-sdk.tar.gz
+          if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
