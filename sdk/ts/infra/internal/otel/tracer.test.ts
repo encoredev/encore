@@ -274,6 +274,40 @@ describe('Tracer', () => {
     );
   });
 
+  test('counts distinct span attributes and accepts updates at the limit', () => {
+    const span = tracer.startSpan('s', {attributes: {a: 1}});
+    span.setAttribute('', 2);
+    span.setAttributes({a: 3, missing: undefined, b: 4});
+    for (let i = 2; i < MAX_COUNT; i++) span.setAttribute('k' + i, i);
+    span.setAttribute('extra', 5);
+    span.setAttributes({a: 6, b: 7});
+    span.setAttribute('k2', 8);
+    span.end();
+
+    const attributes = decodeAttributes(backend.ends[0]!);
+    expect(Object.keys(attributes)).toHaveLength(MAX_COUNT);
+    expect(attributes).toMatchObject({a: 6, b: 7, k2: 8});
+    expect(attributes['k' + (MAX_COUNT - 1)]).toBe(MAX_COUNT - 1);
+    expect(attributes).not.toHaveProperty('extra');
+  });
+
+  test('counts attribute names inherited from Object like any other key', () => {
+    const span = tracer.startSpan('s');
+    span.setAttribute('__proto__', 'first');
+    span.setAttribute('constructor', 'second');
+    for (let i = 0; i < MAX_COUNT; i++) span.setAttribute('k' + i, i);
+    span.setAttribute('toString', 'extra');
+    span.end();
+
+    const packed = backend.ends[0]!;
+    expect(packed.readUInt32LE(4)).toBe(MAX_COUNT);
+    expect(str(packed, HEADER_LEN)).toBe('__proto__');
+    expect(str(packed, HEADER_LEN + ATTR_LEN)).toBe('constructor');
+    expect(str(packed, HEADER_LEN + (MAX_COUNT - 1) * ATTR_LEN)).toBe(
+      'k' + (MAX_COUNT - 3),
+    );
+  });
+
   test('end twice packs once', () => {
     const span = tracer.startSpan('s');
     expect(span.isRecording()).toBe(true);
