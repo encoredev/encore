@@ -44,8 +44,9 @@ pub struct ParsedTsModule {
     pub(super) diagnostics: Vec<DiagDescriptor>,
     /// The `named` Binds the walk found.
     pub(super) named_binds: Vec<NamedBind>,
-    /// Type arguments and their current ranges for configs and Request Context fields.
-    pub(super) schema_types: HashMap<String, SchemaType>,
+    /// Config and Request Context type arguments by constructor start offset.
+    /// A module can declare the same `var` name more than once.
+    pub(super) schema_types: HashMap<u32, SchemaType>,
     /// Every reference to a name that may be a Bind (see [`super::usage`]).
     pub(super) usage_candidates: Vec<UsageCandidate>,
     /// The services the module names (see [`crate::ir::ServiceRef`]).
@@ -165,7 +166,7 @@ fn schema_types(
     docs: &DocComments,
     summaries: &[ResourceSummary],
     named_binds: &[NamedBind],
-) -> HashMap<String, SchemaType> {
+) -> HashMap<u32, SchemaType> {
     let declarations = summaries
         .iter()
         .filter(|r| matches!(r.kind, ResourceKind::Config | ResourceKind::ContextField))
@@ -201,7 +202,7 @@ fn schema_types(
             if let Some(arg) = args.and_then(|args| args.params.first()) {
                 let span = arg.span();
                 types.insert(
-                    name.to_owned(),
+                    init.span().start,
                     SchemaType {
                         expr: encore_tstypes::lower_type(arg, docs),
                         range: SourceRange::new(file_id, span.start, span.end),

@@ -21,8 +21,8 @@ use crate::queries::{Diag, FileRole, SourceFile, Workspace, module_items, positi
 /// described, which the frontend reports, or when the language declares no
 /// fields.
 ///
-/// `at` is an offset in the Bind's constructor call, for a language whose
-/// file may declare two Binds of one name: Rust, in inline modules.
+/// `at` is the start of the constructor call. It distinguishes Rust inline
+/// modules and TypeScript declarations that reuse a binding name.
 pub fn bind_schema(
     db: &dyn Db,
     ws: Workspace,
@@ -38,7 +38,7 @@ pub fn bind_schema(
             crate::py::config::py_context_field_schema(db, ws, file, bind.to_string()).clone()
         }
         FileRole::TypeScript => {
-            crate::ts::config::ts_context_field_schema(db, ws, file, bind.to_string()).clone()
+            crate::ts::config::ts_context_field_schema(db, ws, file, at).clone()
         }
         FileRole::Rust => {
             crate::rs::config::rs_context_field_schema(db, ws, file, bind.to_string(), at).clone()
