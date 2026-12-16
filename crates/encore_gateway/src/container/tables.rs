@@ -9,6 +9,7 @@
 //! one is reached through the gateways whose routes reach it, as any service
 //! is, and its frontend's origins are data for its URL and for CORS.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -445,74 +446,55 @@ impl Tables {
     /// beats by being more specific. None when nothing matches and there is
     /// no catch-all. Frontends' origins pick nothing (ADR 0008).
     pub fn pick(&self, host: Option<&str>) -> Option<Picked> {
-        let here: Vec<(Picked, &[HostPattern], bool)> = self
+        // A lone catch-all serves every request, even one without a Host.
+        match (&self.gateways[..], &self.remote_gateways[..]) {
+            ([g], []) if g.catch_all => return Some(Picked::Hosted(0)),
+            ([], [g]) if g.catch_all => return Some(Picked::Remote(0)),
+            ([], []) => return None,
+            _ => {}
+        }
+
+        let here = self
             .gateways
             .iter()
             .enumerate()
-            .map(|(i, g)| (Picked::Hosted(i), &g.hosts[..], g.catch_all))
-            .collect();
-        let elsewhere: Vec<(Picked, &[HostPattern], bool)> = self
+            .map(|(i, g)| (Picked::Hosted(i), &g.hosts, g.catch_all));
+        let elsewhere = self
             .remote_gateways
             .iter()
             .enumerate()
-            .map(|(i, g)| (Picked::Remote(i), &g.hosts[..], g.catch_all))
-            .collect();
-        let host = host.map(normalize_host);
-        if let Some(host) = &host {
-            if let Some(picked) = exact(&here, host) {
+            .map(|(i, g)| (Picked::Remote(i), &g.hosts, g.catch_all));
+        let mut gateways = here.chain(elsewhere);
+        if let Some(host) = host.map(normalize_host) {
+            // Look for an exact match before testing any wildcard suffixes.
+            if let Some((picked, _, _)) = gateways.clone().find(|(_, hosts, _)| {
+                hosts
+                    .iter()
+                    .any(|pattern| matches!(pattern, HostPattern::Exact(h) if h == host.as_ref()))
+            }) {
                 return Some(picked);
             }
-            if let Some(picked) = exact(&elsewhere, host) {
-                return Some(picked);
-            }
-            match (pattern(&here, host), pattern(&elsewhere, host)) {
-                (Some((h, _)), Some((r, picked))) if r > h => return Some(picked),
-                (Some((_, picked)), _) => return Some(picked),
-                (None, Some((_, picked))) => return Some(picked),
-                (None, None) => {}
-            }
-        }
-        here.iter()
-            .chain(&elsewhere)
-            .find(|(_, _, catch_all)| *catch_all)
-            .map(|(picked, _, _)| *picked)
-    }
-}
 
-/// The first of `surfaces`, by their hosts, that names `host` exactly.
-fn exact(surfaces: &[(Picked, &[HostPattern], bool)], host: &str) -> Option<Picked> {
-    surfaces
-        .iter()
-        .find(|(_, hosts, _)| {
-            hosts
-                .iter()
-                .any(|p| matches!(p, HostPattern::Exact(h) if h == host))
-        })
-        .map(|(picked, _, _)| *picked)
-}
-
-/// The one of `surfaces`, by their hosts, whose pattern matches `host` most
-/// specifically, with the length of its suffix; the first of those as
-/// specific.
-fn pattern(surfaces: &[(Picked, &[HostPattern], bool)], host: &str) -> Option<(usize, Picked)> {
-    let mut best: Option<(usize, Picked)> = None;
-    for (picked, hosts, _) in surfaces {
-        let len = hosts
-            .iter()
-            .filter_map(|p| match p {
-                HostPattern::Wildcard(suffix) if host.ends_with(suffix.as_str()) => {
-                    Some(suffix.len())
+            // Hosted gateways come first. Keep the first match on ties.
+            let mut best: Option<(usize, Picked)> = None;
+            for (picked, hosts, _) in gateways.clone() {
+                for pattern in hosts {
+                    if let HostPattern::Wildcard(suffix) = pattern
+                        && best.is_none_or(|(len, _)| suffix.len() > len)
+                        && host.ends_with(suffix.as_str())
+                    {
+                        best = Some((suffix.len(), picked));
+                    }
                 }
-                _ => None,
-            })
-            .max();
-        if let Some(len) = len
-            && best.is_none_or(|(b, _)| len > b)
-        {
-            best = Some((len, *picked));
+            }
+            if let Some((_, picked)) = best {
+                return Some(picked);
+            }
         }
+        gateways
+            .find(|(_, _, catch_all)| *catch_all)
+            .map(|(picked, _, _)| picked)
     }
-    best
 }
 
 /// Whether the gateway holds the keys calls between containers are signed
@@ -576,17 +558,24 @@ fn hosts_of(origins: &[String], problem: &mut dyn FnMut(String)) -> (Vec<HostPat
 }
 
 /// A `Host` value without its port, lowercased.
-fn normalize_host(host: &str) -> String {
+fn normalize_host(host: &str) -> Cow<'_, str> {
     let host = host.trim();
     let host = if let Some(rest) = host.strip_prefix('[') {
         // `[::1]:8080`
         rest.split(']').next().unwrap_or(rest)
-    } else if host.matches(':').count() == 1 {
-        host.split(':').next().unwrap_or(host)
+    } else if let Some((name, port)) = host.split_once(':')
+        && !port.contains(':')
+    {
+        name
     } else {
         host
     };
-    host.trim_end_matches('.').to_ascii_lowercase()
+    let host = host.trim_end_matches('.');
+    if host.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(host.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(host)
+    }
 }
 
 /// A service's `base_url`, as the gateway dials it.
@@ -811,6 +800,50 @@ mod tests {
         assert_eq!(picked(&tables, None).as_deref(), Some("remote fallback"));
         // `gateway_for` names hosted gateways only.
         assert!(tables.gateway_for(Some("admin.example.com")).is_none());
+    }
+
+    #[test]
+    fn a_lone_catch_all_serves_every_host_here_or_elsewhere() {
+        let origins = &["https://api.dev", "*"];
+        let (here, _) = Tables::build(&slice(
+            vec![gateway("gw:api", "api", origins, vec![])],
+            &["gw:api"],
+        ));
+        let (elsewhere, _) = Tables::build(&with_remote(slice(vec![], &[]), &[("api", origins)]));
+        for host in [None, Some("api.dev"), Some("other.dev")] {
+            assert_eq!(here.pick(host), Some(Picked::Hosted(0)));
+            assert_eq!(elsewhere.pick(host), Some(Picked::Remote(0)));
+        }
+    }
+
+    #[test]
+    fn an_exact_match_elsewhere_beats_a_hosted_pattern_and_catch_all() {
+        let (tables, _) = Tables::build(&with_remote(
+            slice(
+                vec![gateway(
+                    "gw:api",
+                    "api",
+                    &["https://api.dev", "https://*.example.com", "*"],
+                    vec![],
+                )],
+                &["gw:api"],
+            ),
+            &[("admin", &["https://admin.example.com"])],
+        ));
+        assert_eq!(
+            tables.pick(Some(" ADMIN.Example.com.:443 ")),
+            Some(Picked::Remote(0))
+        );
+        assert_eq!(
+            tables.pick(Some("other.example.com")),
+            Some(Picked::Hosted(0))
+        );
+    }
+
+    #[test]
+    fn normalizing_a_host_preserves_ipv6_addresses() {
+        assert_eq!(normalize_host("[2001:DB8::1]:8080"), "2001:db8::1");
+        assert_eq!(normalize_host("2001:db8::1"), "2001:db8::1");
     }
 
     #[test]
