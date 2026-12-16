@@ -163,6 +163,12 @@ impl<'a> Validator<'a> {
         std::mem::replace(&mut self.errors, saved)
     }
 
+    /// A match-only trial keeps its own errors. Once one check fails, the
+    /// remaining members cannot make the branch match.
+    fn branch_failed(&self) -> bool {
+        self.match_only && !self.errors.is_empty()
+    }
+
     fn resolve(&self, reference: &str) -> Option<&'a Value> {
         let path = reference.strip_prefix('#')?;
         let mut node = self.root;
@@ -241,7 +247,13 @@ impl<'a> Validator<'a> {
         if let Some(Value::Array(options)) = schema.get("enum")
             && !self.enum_contains(options, value)
         {
-            self.error(at, format!("must be one of {}", list(options)));
+            // The caller discards trial diagnostics. Avoid serializing every
+            // option for each rejected value in an array of unions.
+            if self.match_only {
+                self.error(at, "not an allowed enum value");
+            } else {
+                self.error(at, format!("must be one of {}", list(options)));
+            }
             return;
         }
 
@@ -515,6 +527,9 @@ impl<'a> Validator<'a> {
                 format!("must have at most {max} {}", plural(max, "item")),
             );
         }
+        if self.branch_failed() {
+            return;
+        }
         if schema.get("uniqueItems") == Some(&Value::Bool(true)) {
             // Scanning a short prefix saves allocating a set for small arrays.
             // For larger ones, borrow the values and check each only once.
@@ -526,6 +541,9 @@ impl<'a> Validator<'a> {
                 };
                 if duplicate {
                     self.error(&pointer::push_index(at, i), "duplicates an earlier item");
+                    if self.match_only {
+                        return;
+                    }
                 }
             }
         }
@@ -533,6 +551,9 @@ impl<'a> Validator<'a> {
             // A layer replaces an array whole, so its items are complete.
             for (i, item) in items.iter().enumerate() {
                 self.check(item_schema, item, &pointer::push_index(at, i), false);
+                if self.branch_failed() {
+                    return;
+                }
             }
         }
     }
@@ -564,6 +585,9 @@ impl<'a> Validator<'a> {
         let properties = schema.get("properties").and_then(Value::as_object);
         let additional = schema.get("additionalProperties");
         for (key, member) in members {
+            if self.branch_failed() {
+                return;
+            }
             let here = pointer::push(at, key);
             if let Some(prop) = properties.and_then(|p| p.get(key)) {
                 self.check(prop, member, &here, partial);
@@ -979,6 +1003,57 @@ mod tests {
             messages(&validate(&schema, &layer, Mode::Full)),
             ["does not match any allowed type"]
         );
+    }
+
+    #[test]
+    fn any_of_stops_checking_a_failed_collection_branch() {
+        let item = json!({"type": "string", "pattern": "^unused"});
+        for (branch, value) in [
+            (json!({"items": item}), json!([1, "later"])),
+            (
+                json!({"additionalProperties": item}),
+                json!({"a": 1, "b": "later"}),
+            ),
+            (json!({"maxItems": 1, "items": item}), json!(["a", "b"])),
+            (
+                json!({"uniqueItems": true, "items": item}),
+                json!(["a", "a"]),
+            ),
+        ] {
+            let schema = json!({"anyOf": [branch, {"type": "boolean"}]});
+            let mut patterns = PatternCache::default();
+            let errors = patterns.validate(&schema, &value, Mode::Full);
+            assert_eq!(messages(&errors), ["does not match any allowed type"]);
+            // Reaching a later string would have compiled the pattern.
+            assert!(patterns.compiled.get_mut().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn enum_trials_keep_detailed_errors_when_they_are_reported() {
+        let schema = json!({"properties": {
+            "codes": {"items": {"anyOf": [{"enum": ["A", "B"]}, {"type": "number"}]}},
+            "other": {"anyOf": [{"enum": ["A", "B"]}, {"type": "null"}]}
+        }});
+        let value = json!({"codes": [1, "A", "bad", 2], "other": "bad"});
+        let errors = validate(&schema, &value, Mode::Full);
+        assert_eq!(errors.len(), 2);
+        assert_eq!(errors[0].pointer, "/codes/2");
+        assert_eq!(errors[0].message, "does not match any allowed type");
+        assert_eq!(errors[1].pointer, "/other");
+        assert_eq!(errors[1].message, r#"must be one of "A", "B""#);
+    }
+
+    #[test]
+    fn nullable_collections_keep_all_item_errors() {
+        let schema = json!({"anyOf": [
+            {"type": "null"},
+            {"type": "array", "items": {"type": "string"}}
+        ]});
+        let errors = validate(&schema, &json!([1, 2]), Mode::Full);
+        assert_eq!(errors.len(), 2);
+        assert_eq!(errors[0].pointer, "/0");
+        assert_eq!(errors[1].pointer, "/1");
     }
 
     #[test]
