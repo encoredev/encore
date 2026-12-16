@@ -6,6 +6,7 @@
 //! This module knows nothing of JavaScript: it produces a JSON value and the
 //! places in it that are `Date`s, which the napi layer turns into a JS value.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
@@ -174,6 +175,7 @@ impl fmt::Display for EncodingError {
 #[derive(Debug)]
 pub struct Decoder {
     params: Vec<CompiledParam>,
+    query: HashMap<String, QueryField>,
     schema: Option<Value>,
     patterns: PatternCache,
 }
@@ -183,8 +185,14 @@ struct CompiledParam {
     param: Param,
     kind: Kind,
     array: bool,
-    /// The lowercase header name, for a header.
-    header: String,
+    /// The slot shared by fields with the same query name.
+    query_slot: usize,
+}
+
+#[derive(Debug)]
+struct QueryField {
+    slot: usize,
+    array: bool,
 }
 
 /// What a parameter's values are coerced to.
@@ -201,6 +209,7 @@ enum Kind {
 impl Decoder {
     pub fn new(encoding: Encoding) -> Result<Self, EncodingError> {
         let mut params = Vec::with_capacity(encoding.params.len());
+        let mut query = HashMap::new();
         for param in encoding.params {
             let (kind, array) = param_kind(&param.schema).ok_or_else(|| {
                 EncodingError(format!(
@@ -219,12 +228,20 @@ impl Decoder {
                     param.name
                 )));
             }
-            let header = param.name.to_ascii_lowercase();
+            let mut query_slot = 0;
+            if param.location == Location::Query {
+                let slot = query.len();
+                let field = query
+                    .entry(param.name.clone())
+                    .or_insert(QueryField { slot, array });
+                field.array |= array;
+                query_slot = field.slot;
+            }
             params.push(CompiledParam {
                 param,
                 kind,
                 array,
-                header,
+                query_slot,
             });
         }
         if let Some(schema) = &encoding.schema {
@@ -236,6 +253,7 @@ impl Decoder {
         }
         Ok(Self {
             params,
+            query,
             schema: encoding.schema,
             patterns: PatternCache::default(),
         })
@@ -249,39 +267,39 @@ impl Decoder {
             Map::new()
         };
 
-        let mut query: Option<Vec<(String, String)>> = None;
+        let query = self.parse_query(req.query);
         let mut cookies: Option<Vec<(String, String)>> = None;
         let mut issues = Vec::new();
         for p in &self.params {
             // Whatever the body holds for a field that travels elsewhere, the
             // field's location decides.
             obj.remove(&p.param.field);
-            let raw: Vec<&str> = match p.param.location {
-                Location::Path => req
+            let raw: &[&str] = match p.param.location {
+                Location::Path => &req
                     .path_params
                     .get(&p.param.name)
                     .map(|v| vec![v.as_str()])
                     .unwrap_or_default(),
-                Location::Query => query
-                    .get_or_insert_with(|| parse_query(req.query))
-                    .iter()
-                    .filter(|(k, _)| *k == p.param.name)
-                    .map(|(_, v)| v.as_str())
-                    .collect(),
-                Location::Header => req
+                Location::Query => {
+                    let Some(values) = query.get(p.query_slot) else {
+                        continue;
+                    };
+                    values
+                }
+                Location::Header => &req
                     .headers
                     .iter()
-                    .filter(|(k, _)| k.eq_ignore_ascii_case(&p.header))
+                    .filter(|(k, _)| k.eq_ignore_ascii_case(&p.param.name))
                     .map(|(_, v)| v.as_str())
-                    .collect(),
-                Location::Cookie => cookies
+                    .collect::<Vec<_>>(),
+                Location::Cookie => &cookies
                     .get_or_insert_with(|| parse_cookies(req.headers))
                     .iter()
                     .filter(|(k, _)| *k == p.param.name)
                     .map(|(_, v)| v.as_str())
-                    .collect(),
+                    .collect::<Vec<_>>(),
             };
-            match p.coerce(&raw) {
+            match p.coerce(raw) {
                 Ok(Some(v)) => {
                     obj.insert(p.param.field.clone(), v);
                 }
@@ -306,6 +324,34 @@ impl Decoder {
                 dates: Dates::None,
             }),
         }
+    }
+
+    /// Scan once, retaining only the values the handler reads. A scalar
+    /// uses the first occurrence, even if it is empty or fails coercion.
+    fn parse_query<'a>(&self, query: &'a str) -> Vec<Vec<&'a str>> {
+        if query.is_empty() || self.query.is_empty() {
+            return Vec::new();
+        }
+        let mut values = vec![Vec::new(); self.query.len()];
+        // Arrays keep the scan open for later occurrences.
+        let mut remaining = self.query.len();
+        for pair in query.split('&').filter(|s| !s.is_empty()) {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            let Some(field) = self.query.get(unescape_query(name).as_ref()) else {
+                continue;
+            };
+            let slot = &mut values[field.slot];
+            if field.array {
+                slot.push(value);
+            } else if slot.is_empty() {
+                slot.push(value);
+                remaining -= 1;
+                if remaining == 0 {
+                    break;
+                }
+            }
+        }
+        values
     }
 
     fn describe_path(&self, path: &[String]) -> String {
@@ -435,10 +481,14 @@ impl CompiledParam {
     /// The field's value from its raw values: `None` when it has none. An
     /// empty value is no value, except for a string.
     fn coerce(&self, raw: &[&str]) -> Result<Option<Value>, String> {
+        let coerce = |s: &str| match self.param.location {
+            Location::Query => coerce_one(&self.kind, &unescape_query(s)),
+            _ => coerce_one(&self.kind, s),
+        };
         if self.array {
             let mut items = Vec::with_capacity(raw.len());
             for r in raw {
-                if let Some(v) = coerce_one(&self.kind, r)? {
+                if let Some(v) = coerce(r)? {
                     items.push(v);
                 }
             }
@@ -448,7 +498,7 @@ impl CompiledParam {
             return Ok(Some(Value::Array(items)));
         }
         match raw.first() {
-            Some(r) => coerce_one(&self.kind, r),
+            Some(r) => coerce(r),
             None => Ok(None),
         }
     }
@@ -661,23 +711,16 @@ fn union(mut kinds: Vec<Kind>) -> Option<Kind> {
     }
 }
 
-/// Parses `a=1&b=2` query pairs, decoding `+` and percent-escapes.
-fn parse_query(query: &str) -> Vec<(String, String)> {
-    query
-        .split('&')
-        .filter(|s| !s.is_empty())
-        .map(|pair| {
-            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            (unescape_query(k), unescape_query(v))
-        })
-        .collect()
-}
-
-fn unescape_query(s: &str) -> String {
-    let plus = s.replace('+', " ");
-    percent_encoding::percent_decode_str(&plus)
-        .decode_utf8_lossy()
-        .into_owned()
+/// Decode form escapes without allocating for plain names and values.
+fn unescape_query(s: &str) -> Cow<'_, str> {
+    if s.contains('+') {
+        return Cow::Owned(
+            percent_encoding::percent_decode_str(&s.replace('+', " "))
+                .decode_utf8_lossy()
+                .into_owned(),
+        );
+    }
+    percent_encoding::percent_decode_str(s).decode_utf8_lossy()
 }
 
 /// Parses all `Cookie` headers following Go's `http.Request.Cookies` rules:

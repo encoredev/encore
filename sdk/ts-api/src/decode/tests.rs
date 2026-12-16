@@ -125,6 +125,46 @@ fn query_values_are_unescaped() {
 }
 
 #[test]
+fn scalar_query_fields_use_only_the_first_value() {
+    let d = decoder(json!({
+        "params": [
+            {"field": "count", "name": "n", "location": "query", "schema": {"type": "integer"}},
+            {"field": "page", "name": "page", "location": "query", "schema": {"type": "integer"}},
+        ]
+    }));
+    assert_eq!(
+        ok(
+            &d,
+            Req::new("POST")
+                .body(r#"{"count":3,"page":5}"#)
+                .query("n&n=9&&ignore=x&%70age=2&page=bad")
+        ),
+        json!({"page": 2})
+    );
+    assert_eq!(
+        err(&d, Req::new("GET").query("page=bad&page=3&n=no&n=1")),
+        r#"the query parameter "n": "no" is not an integer; the query parameter "page": "bad" is not an integer"#
+    );
+}
+
+#[test]
+fn a_query_name_shared_with_an_array_keeps_every_value_in_order() {
+    let d = decoder(json!({
+        "params": [
+            {"field": "first", "name": "my tag", "location": "query", "schema": {"type": "string"}},
+            {"field": "tags", "name": "my tag", "location": "query", "schema": {"type": "array", "items": {"type": "string"}}},
+        ]
+    }));
+    assert_eq!(
+        ok(
+            &d,
+            Req::new("GET").query("my+tag=a%2Bb&other=X&my%20tag=%FF&my+tag&my+tag=x=y%zz")
+        ),
+        json!({"first": "a+b", "tags": ["a+b", "�", "", "x=y%zz"]})
+    );
+}
+
+#[test]
 fn cookie_values_are_unescaped() {
     let d = get_user();
     let session = |cookie: &str| {
