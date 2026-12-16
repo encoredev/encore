@@ -1780,6 +1780,12 @@ async fn migrate(conn: Arc<Mutex<Connection>>) -> Result<(), MigrateError> {
             up: include_str!("migrations/15_request_spans.up.sql").to_string(),
             down: Some(include_str!("migrations/15_request_spans.down.sql").to_string()),
         },
+        EmbeddedMigration {
+            version: 16,
+            identifier: "cache_calls_by_workspace".to_string(),
+            up: include_str!("migrations/16_cache_calls_by_workspace.up.sql").to_string(),
+            down: Some(include_str!("migrations/16_cache_calls_by_workspace.down.sql").to_string()),
+        },
     ])
     .map_err(MigrateError::from)?;
     let driver = SqliteDriver::new(
