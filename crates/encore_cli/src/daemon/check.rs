@@ -35,6 +35,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
+use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, sleep_until};
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{Stream, StreamExt};
 use tokio_util::sync::CancellationToken;
@@ -44,8 +45,8 @@ use encore_lib::settings::listen;
 
 use super::infra::InfraManager;
 use super::pb::{
-    CheckMessage, CommandOutput, CurlCommand, RunMessage, SpecCommand, SpecCommandResult,
-    SpecComplete, check_message, curl_command, run_message, spec_command,
+    CheckMessage, CommandOutput, CurlCommand, RunMessage, RunUnitState, SpecCommand,
+    SpecCommandResult, SpecComplete, check_message, curl_command, run_message, spec_command,
 };
 use super::run;
 use super::workspace::Registry;
@@ -118,6 +119,7 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
     } = params;
     let total = commands.len() as i32;
     let ready_timeout = ready_timeout.unwrap_or(DEFAULT_READY_TIMEOUT);
+    let mut progress = Progress::new(&tx);
 
     // The app port binds `127.0.0.1:0` — a check must not collide with the
     // app's configured ports (see the module docs). Frontends likewise get
@@ -142,7 +144,10 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
     // the check is — but it follows that parse rather than parsing again,
     // and no session is opened for it.
     let parse = workspaces.parse(&app_root);
-    let revision = match workspaces.revision(&app_root).await {
+    let revision = match progress
+        .during("parsing the app", workspaces.revision(&app_root))
+        .await
+    {
         Ok(revision) => revision,
         Err(status) => {
             send_complete(
@@ -197,13 +202,7 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
     })
     .split();
 
-    let mut obs = RunObserver {
-        tx: tx.clone(),
-        proxy_url: None,
-        gateways_known: false,
-        gateway_urls: BTreeMap::new(),
-        exit_code: None,
-    };
+    let mut obs = RunObserver::new(tx.clone());
 
     obs.status(format!(
         "check: waiting for the app to become ready (timeout {}s)...",
@@ -215,7 +214,7 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
     // any gateways) while relaying its output. The parse is polled concurrently
     // with the stream — the run's output channel is bounded, so awaiting the
     // parse without draining could deadlock a chatty startup.
-    let deadline = tokio::time::Instant::now() + ready_timeout;
+    let deadline = Instant::now() + ready_timeout;
     let failure = {
         let parse = control.parse();
         tokio::pin!(parse);
@@ -238,7 +237,15 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
                 };
                 // The app port and gateways are advertised; wait for the app
                 // port socket to accept connections.
-                match wait_for_socket(&proxy_url, deadline, &mut stream, &mut obs, &shutdown).await
+                match wait_for_socket(
+                    &proxy_url,
+                    deadline,
+                    &mut stream,
+                    &mut obs,
+                    &shutdown,
+                    &mut progress,
+                )
+                .await
                 {
                     SocketWait::Ready => break None,
                     SocketWait::Failed(err) => break Some(err),
@@ -250,11 +257,9 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
             }
             tokio::select! {
                 _ = &mut parse, if !parsed => parsed = true,
-                _ = tokio::time::sleep_until(deadline) => {
-                    break Some(format!(
-                        "timed out waiting for the app to become ready ({}s)",
-                        ready_timeout.as_secs()
-                    ));
+                _ = progress.timer.tick() => progress.readiness("starting the app", deadline),
+                _ = sleep_until(deadline) => {
+                    break Some(readiness_timeout("waiting for the app to become ready", ready_timeout));
                 }
                 _ = shutdown.cancelled() => break Some("the daemon is shutting down".to_string()),
                 _ = tx.closed() => {
@@ -292,11 +297,9 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
                 readiness = &mut ready => {
                     break readiness.ok_or_else(|| "the run ended unexpectedly".to_string());
                 }
-                _ = tokio::time::sleep_until(deadline) => {
-                    break Err(format!(
-                        "timed out waiting for the services and their databases to be ready ({}s)",
-                        ready_timeout.as_secs()
-                    ));
+                _ = progress.timer.tick() => progress.readiness(&obs.waiting_for(), deadline),
+                _ = sleep_until(deadline) => {
+                    break Err(readiness_timeout(&obs.waiting_for(), ready_timeout));
                 }
                 _ = shutdown.cancelled() => break Err("the daemon is shutting down".to_string()),
                 _ = tx.closed() => {
@@ -344,6 +347,7 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
         let result = loop {
             tokio::select! {
                 out = &mut curl_fut => break Some(out),
+                _ = progress.timer.tick() => progress.command(i + 1, total),
                 _ = shutdown.cancelled() => break None,
                 _ = tx.closed() => {
                     shutdown_run(&control, &mut stream, &mut obs).await;
@@ -382,7 +386,12 @@ async fn drive(params: CheckParams, tx: mpsc::Sender<Result<CheckMessage, Status
 
     // Tear the instance down before completing, so its shutdown output reaches
     // the client before the final message (the client's cue to exit).
-    shutdown_run(&control, &mut stream, &mut obs).await;
+    progress
+        .during(
+            "stopping the app",
+            shutdown_run(&control, &mut stream, &mut obs),
+        )
+        .await;
     send_complete(&tx, succeeded, total, services, error).await;
 }
 
@@ -441,10 +450,11 @@ enum SocketWait {
 /// it, so a successful connect means the app port is serving.
 async fn wait_for_socket(
     url: &str,
-    deadline: tokio::time::Instant,
+    deadline: Instant,
     stream: &mut run::RunStream,
     obs: &mut RunObserver,
     shutdown: &CancellationToken,
+    progress: &mut Progress<'_>,
 ) -> SocketWait {
     let addr = match localhost_name(url) {
         Some((_, port)) => format!("127.0.0.1:{port}"),
@@ -462,7 +472,8 @@ async fn wait_for_socket(
                 // Not accepting yet; pause so the retries don't spin.
                 Err(_) => tokio::time::sleep(PROBE_INTERVAL).await,
             },
-            _ = tokio::time::sleep_until(deadline) => {
+            _ = progress.timer.tick() => progress.readiness("waiting for the app port", deadline),
+            _ = sleep_until(deadline) => {
                 return SocketWait::Failed(format!(
                     "timed out waiting for the app port at {addr} to accept connections"
                 ));
@@ -520,6 +531,82 @@ async fn send_complete(
         .await;
 }
 
+fn readiness_timeout(phase: &str, timeout: Duration) -> String {
+    format!(
+        "timed out {phase} ({}s). Use --timeout <seconds> to allow more startup time.",
+        timeout.as_secs()
+    )
+}
+
+/// One clock for the whole check, even across a long series of short commands.
+/// The readiness deadline starts later and applies only during startup.
+struct Progress<'a> {
+    tx: &'a mpsc::Sender<Result<CheckMessage, Status>>,
+    started: Instant,
+    timer: Interval,
+    curl_hint: &'static str,
+}
+
+impl<'a> Progress<'a> {
+    fn new(tx: &'a mpsc::Sender<Result<CheckMessage, Status>>) -> Self {
+        let started = Instant::now();
+        let mut timer = interval_at(started + Duration::from_secs(10), Duration::from_secs(20));
+        timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        Self {
+            tx,
+            started,
+            timer,
+            curl_hint: " (add --max-time <seconds> after the curl target to limit a transfer)",
+        }
+    }
+
+    fn command(&mut self, index: usize, total: i32) {
+        self.report(&format!(
+            "running command {index}/{total}{}",
+            self.curl_hint
+        ));
+        self.curl_hint = "";
+    }
+
+    fn report(&self, phase: &str) {
+        let elapsed = self.started.elapsed().as_secs();
+        let line = format!("check: {elapsed}s elapsed, {phase}\n");
+        // A reminder may be skipped. Never block draining the run or handling
+        // cancellation for a client that isn't keeping up.
+        let _ = self
+            .tx
+            .try_send(Ok(output_message(Vec::new(), line.into_bytes())));
+    }
+
+    fn readiness(&self, phase: &str, deadline: Instant) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        // Avoid a reminder just as the timeout itself is about to fire.
+        if remaining >= Duration::from_secs(1) {
+            let seconds = remaining.as_secs_f64().round() as u64;
+            self.report(&format!("{phase} ({seconds}s left for readiness)"));
+        }
+    }
+
+    /// Keep polling the same operation across reminders. Finishing it (or
+    /// dropping this future) also stops the reminders.
+    async fn during<T>(&mut self, phase: &str, work: impl Future<Output = T>) -> T {
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut work => return result,
+                _ = self.timer.tick() => self.report(phase),
+            }
+        }
+    }
+}
+
+fn output_message(stdout: Vec<u8>, stderr: Vec<u8>) -> CheckMessage {
+    CheckMessage {
+        msg: Some(check_message::Msg::Output(CommandOutput { stdout, stderr })),
+    }
+}
+
 /// Relays a run's output stream to the check's client, remembering the events
 /// the orchestration turns on: the app port starting, the gateways coming up,
 /// and the run ending.
@@ -532,11 +619,49 @@ struct RunObserver {
     gateways_known: bool,
     /// Every running gateway's base URL, by name.
     gateway_urls: BTreeMap<String, String>,
+    /// Services and databases the run last reported building or starting.
+    pending: BTreeSet<String>,
     /// The run's exit code, once it has ended.
     exit_code: Option<i32>,
 }
 
 impl RunObserver {
+    fn new(tx: mpsc::Sender<Result<CheckMessage, Status>>) -> Self {
+        Self {
+            tx,
+            proxy_url: None,
+            gateways_known: false,
+            gateway_urls: BTreeMap::new(),
+            pending: BTreeSet::new(),
+            exit_code: None,
+        }
+    }
+
+    fn unit_state(&mut self, unit: String, state: RunUnitState) {
+        if matches!(state, RunUnitState::Building | RunUnitState::Starting) {
+            self.pending.insert(unit);
+        } else {
+            self.pending.remove(&unit);
+        }
+    }
+
+    fn waiting_for(&self) -> String {
+        if self.pending.is_empty() {
+            return "waiting for services and their databases to be ready".into();
+        }
+        let names = self
+            .pending
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        match self.pending.len().saturating_sub(3) {
+            0 => format!("waiting for {names}"),
+            more => format!("waiting for {names} and {more} more"),
+        }
+    }
+
     /// Handles one run message, forwarding anything textual to the client.
     async fn observe(&mut self, msg: RunMessage) {
         match msg.msg {
@@ -582,8 +707,18 @@ impl RunObserver {
                 self.gateway_urls = gw.urls.into_iter().collect();
             }
             Some(run_message::Msg::Exit(exit)) => self.exit_code = Some(exit.code),
-            // Service/infra state and request events drive the run TUI; a
-            // check client has no use for them.
+            Some(run_message::Msg::ServiceState(s)) if !s.frontend => {
+                // The run reports a worker as <service>.<worker>.
+                let kind = if s.name.contains('.') {
+                    "worker"
+                } else {
+                    "service"
+                };
+                self.unit_state(format!("{kind} {}", s.name), s.state());
+            }
+            Some(run_message::Msg::DatabaseState(db)) => {
+                self.unit_state(format!("database {}", db.name), db.state());
+            }
             _ => {}
         }
     }
@@ -595,12 +730,7 @@ impl RunObserver {
         if stdout.is_empty() && stderr.is_empty() {
             return;
         }
-        let _ = self
-            .tx
-            .send(Ok(CheckMessage {
-                msg: Some(check_message::Msg::Output(CommandOutput { stdout, stderr })),
-            }))
-            .await;
+        let _ = self.tx.send(Ok(output_message(stdout, stderr))).await;
     }
 
     /// Sends a check status line (boot/readiness progress) to the client.
@@ -1043,6 +1173,113 @@ fn curl_display(curl: &CurlCommand) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daemon::pb::{RunDatabaseState, RunServiceState};
+    use tokio::time::{advance, sleep};
+
+    fn reminder(rx: &mut mpsc::Receiver<Result<CheckMessage, Status>>) -> String {
+        let Some(check_message::Msg::Output(out)) = rx.try_recv().unwrap().unwrap().msg else {
+            panic!("expected check output");
+        };
+        assert!(out.stdout.is_empty());
+        String::from_utf8(out.stderr).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn progress_is_quiet_for_fast_checks_and_stops_with_the_work() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let mut progress = Progress::new(&tx);
+        progress
+            .during("parsing the app", sleep(Duration::from_secs(9)))
+            .await;
+        assert!(rx.is_empty());
+
+        // A phase change doesn't reset the clock. Finishing exactly when the
+        // next reminder is due takes precedence over that reminder.
+        progress
+            .during("stopping the app", sleep(Duration::from_secs(21)))
+            .await;
+        assert_eq!(reminder(&mut rx), "check: 10s elapsed, stopping the app\n");
+        advance(Duration::from_secs(60)).await;
+        assert!(rx.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn progress_tracks_pending_units_and_only_counts_down_during_readiness() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let mut obs = RunObserver::new(tx.clone());
+        let mut progress = Progress::new(&tx);
+        let service = |state: RunUnitState| RunMessage {
+            msg: Some(run_message::Msg::ServiceState(RunServiceState {
+                name: "notes".into(),
+                state: state as i32,
+                command: "secret".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        obs.observe(service(RunUnitState::Building)).await;
+        obs.observe(RunMessage {
+            msg: Some(run_message::Msg::DatabaseState(RunDatabaseState {
+                name: "store".into(),
+                state: RunUnitState::Starting as i32,
+                ..Default::default()
+            })),
+            ..Default::default()
+        })
+        .await;
+        assert_eq!(
+            obs.waiting_for(),
+            "waiting for database store, service notes"
+        );
+        obs.observe(service(RunUnitState::Active)).await;
+
+        // The workspace parse consumed two seconds before readiness began.
+        advance(Duration::from_secs(2)).await;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        progress.timer.tick().await;
+        progress.readiness(&obs.waiting_for(), deadline);
+        assert_eq!(
+            reminder(&mut rx),
+            "check: 10s elapsed, waiting for database store (7s left for readiness)\n"
+        );
+
+        progress.timer.tick().await;
+        progress.command(2, 3);
+        let line = reminder(&mut rx);
+        assert!(
+            line.starts_with("check: 30s elapsed, running command 2/3"),
+            "{line}"
+        );
+        assert!(
+            line.contains("--max-time") && !line.contains("readiness"),
+            "{line}"
+        );
+        progress.timer.tick().await;
+        progress.command(2, 3);
+        assert_eq!(
+            reminder(&mut rx),
+            "check: 50s elapsed, running command 2/3\n"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn progress_skips_a_full_stream_and_a_readiness_timeout() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut progress = Progress::new(&tx);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        progress.timer.tick().await;
+        progress.readiness("starting the app", deadline);
+        assert!(rx.is_empty());
+
+        // Output that fills the stream must not block the operation or
+        // leave stale reminders queued for the client to catch up on.
+        RunObserver::new(tx.clone()).status("app output").await;
+        progress
+            .during("stopping the app", sleep(Duration::from_secs(45)))
+            .await;
+        assert_eq!(reminder(&mut rx), "app output\n");
+        assert!(rx.is_empty());
+    }
 
     #[test]
     fn a_check_leaves_failing_to_a_command_that_picks_how() {

@@ -226,6 +226,8 @@ cap-tempfile = "3"
 mimalloc = { version = "0.1", default-features = false }
 
 [dev-dependencies]
+# Paused time for the check progress tests.
+tokio = { version = "1.38", features = ["test-util"] }
 # An in-process HTTP/2 server for `Workspaces.CallGrpc`'s tests.
 hyper = { version = "1", features = ["server", "http2"] }
 reqwest = { version = "0.13", default-features = false }
