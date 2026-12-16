@@ -118,24 +118,24 @@ pub(super) fn record(
     } else {
         serde_json::to_string(&call.keys).unwrap_or_default()
     };
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO cache_calls (trace_id, span_id, seq, workspace, start_unix_nanos,
                                   database, operation, key, keys, result)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT (trace_id, span_id) DO NOTHING",
-        params![
-            item.trace_id.0.as_slice(),
-            item.span_id.0.as_slice(),
-            seq as i64,
-            workspace,
-            item.span.start_time_unix_nano as i64,
-            call.database,
-            call.operation,
-            key,
-            keys,
-            call.result,
-        ],
-    )?;
+    )?
+    .execute(params![
+        item.trace_id.0.as_slice(),
+        item.span_id.0.as_slice(),
+        seq as i64,
+        workspace,
+        item.span.start_time_unix_nano as i64,
+        call.database,
+        call.operation,
+        key,
+        keys,
+        call.result,
+    ])?;
     Ok(())
 }
 
@@ -150,26 +150,38 @@ impl TraceStore {
             n => n.min(MAX_PAGE),
         };
         let conn = self.reader();
-        // After a cursor, the oldest that follow it; without one, the
-        // newest. Either way they are returned oldest first.
-        let mut stmt = conn.prepare_cached(
-            "SELECT * FROM (
-                 SELECT c.seq, c.trace_id, c.span_id, c.start_unix_nanos, c.operation, c.key,
-                        c.result, COALESCE(r.service_name, ''),
-                        COALESCE(t.root_name, ''), COALESCE(t.route, ''), c.keys,
-                        c.database
-                 FROM cache_calls c
-                 LEFT JOIN spans s ON s.trace_id = c.trace_id AND s.span_id = c.span_id
-                 LEFT JOIN resources r ON r.id = s.resource_id
-                 LEFT JOIN trace_summaries t ON t.trace_id = c.trace_id
-                 WHERE (?1 IS NULL OR c.workspace = ?1 OR c.workspace = '')
-                   AND (?2 IS NULL OR c.seq > ?2)
-                 ORDER BY CASE WHEN ?2 IS NULL THEN -c.seq ELSE c.seq END
-                 LIMIT ?3
-             ) ORDER BY seq",
-        )?;
+        // Seek past the cursor and read in page order. Sequences start at
+        // one, so zero includes every call on the newest page.
+        let order = if query.after.is_some() { "ASC" } else { "DESC" };
+        // SQLite can merge two ordered scans of cache_calls_workspace_seq
+        // and stop at the limit. An IN list sorts all matching calls. A
+        // query for the empty workspace must only read its calls once.
+        let source = if query.workspace.is_some() {
+            "(SELECT * FROM cache_calls WHERE workspace = ?1
+              UNION ALL
+              SELECT * FROM cache_calls WHERE workspace = '' AND ?1 <> '')"
+        } else {
+            "cache_calls"
+        };
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT c.seq, c.trace_id, c.span_id, c.start_unix_nanos, c.operation, c.key,
+                    c.result, COALESCE(r.service_name, ''),
+                    COALESCE(t.root_name, ''), COALESCE(t.route, ''), c.keys,
+                    c.database
+             FROM {source} c
+             LEFT JOIN spans s ON s.trace_id = c.trace_id AND s.span_id = c.span_id
+             LEFT JOIN resources r ON r.id = s.resource_id
+             LEFT JOIN trace_summaries t ON t.trace_id = c.trace_id
+             WHERE c.seq > ?2
+             ORDER BY c.seq {order}
+             LIMIT ?3"
+        ))?;
         let rows = stmt.query_map(
-            params![query.workspace, query.after.map(|n| n as i64), limit],
+            params![
+                query.workspace,
+                query.after.unwrap_or_default() as i64,
+                limit
+            ],
             |row| {
                 let trace_id: Vec<u8> = row.get(1)?;
                 let span_id: Vec<u8> = row.get(2)?;
@@ -207,6 +219,10 @@ impl TraceStore {
             call.trace_id = trace_id;
             call.span_id = span_id;
             calls.push(call);
+        }
+        // The newest page was read backwards. Return every page oldest first.
+        if query.after.is_none() {
+            calls.reverse();
         }
         Ok(calls)
     }
@@ -398,6 +414,49 @@ mod tests {
             .unwrap();
         let keys: Vec<&str> = rest.iter().map(|c| c.key.as_str()).collect();
         assert_eq!(keys, ["k4", "k5", "k6"]);
+    }
+
+    #[tokio::test]
+    async fn pages_count_only_calls_visible_to_the_workspace() {
+        let store = TraceStore::in_memory().await.unwrap();
+        let users = origin("users");
+        for (id, workspace) in [
+            (2, "main"),
+            (3, ""),
+            (4, "other"),
+            (5, "main"),
+            (6, "other"),
+        ] {
+            store
+                .insert_for(
+                    workspace,
+                    &[call(&users, 1, id, "get", &format!("k{id}"), "hit")],
+                )
+                .unwrap();
+        }
+        let page = |after| {
+            store
+                .cache_calls(&CacheCallQuery {
+                    workspace: Some("main"),
+                    after,
+                    limit: 2,
+                })
+                .unwrap()
+        };
+        let first = page(Some(0));
+        assert_eq!(ops(&first), [("get", "k2", "hit"), ("get", "k3", "hit")]);
+        let newest = page(None);
+        assert_eq!(ops(&newest), [("get", "k3", "hit"), ("get", "k5", "hit")]);
+        assert_eq!(page(Some(first[1].seq)), newest[1..]);
+        assert!(page(Some(newest[1].seq)).is_empty());
+
+        let unscoped = store
+            .cache_calls(&CacheCallQuery {
+                workspace: Some(""),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(ops(&unscoped), [("get", "k3", "hit")]);
     }
 
     #[tokio::test]
