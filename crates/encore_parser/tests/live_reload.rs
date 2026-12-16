@@ -429,6 +429,54 @@ fn ts_app() -> tempfile::TempDir {
 }
 
 #[test]
+fn services_track_imports_even_from_a_frontend() {
+    let dir = ts_app();
+    let root = dir.path();
+    // Frontend sources are skipped when attributing files to services, but
+    // an explicit import still makes the source part of that service's build.
+    write(
+        root,
+        "ui/encore.frontend.json",
+        r#"{ "name": "ui", "lang": "typescript" }"#,
+    );
+    write(root, "ui/theme.ts", "export const color = 1;\n");
+    write(
+        root,
+        "worker/encore.service.json",
+        &service("worker", "typescript"),
+    );
+    for path in ["web/theme.ts", "worker/theme.ts"] {
+        write(root, path, "export { color } from \"../ui/theme\";\n");
+    }
+    let mut session = ParseSession::seed(root.to_path_buf());
+    let (before, after) = edit(
+        &mut session,
+        root,
+        "ui/theme.ts",
+        "export const color = 2;\n",
+    );
+    assert_ne!(before["web"], after["web"]);
+    assert_ne!(before["worker"], after["worker"]);
+    assert_eq!(before["admin"], after["admin"]);
+
+    edit(
+        &mut session,
+        root,
+        "web/theme.ts",
+        "export const color = 0;\n",
+    );
+    let (before, after) = edit(
+        &mut session,
+        root,
+        "ui/theme.ts",
+        "export const color = 3;\n",
+    );
+    assert_eq!(before["web"], after["web"]);
+    assert_ne!(before["worker"], after["worker"]);
+    assert_eq!(before["admin"], after["admin"]);
+}
+
+#[test]
 fn typescript_services_restart_on_exactly_what_they_import() {
     let dir = ts_app();
     let root = dir.path();

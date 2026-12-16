@@ -23,7 +23,7 @@
 //! contents that feed [`IgnoreRules`].
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -202,6 +202,9 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
     // The app root's `.env` files, which every service's process starts with.
     let mut app_dotenv: Vec<u64> = Vec::new();
     let dotenv_scopes = crate::dotenv::scopes(db, ws);
+    // Many services can reach the same shared files. Reuse the owner and
+    // hash we already need here across all their import closures.
+    let mut inputs = HashMap::with_capacity(ws.files(db).len());
 
     for file in ws.files(db) {
         // A process reads its environment once, as it starts: an `.env` file
@@ -257,7 +260,9 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
             continue;
         }
         let h = file_hash(db, *file);
-        match roots.owner(path) {
+        let owner = roots.owner(path);
+        inputs.insert(*file, (owner, h));
+        match owner {
             Some(name) => per_service.entry(name.to_string()).or_default().push(h),
             None => h.hash(&mut shared),
         }
@@ -269,7 +274,8 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
     // paths of the whole closure, to attribute embedded files by embedder.
     let mut reached: std::collections::BTreeMap<String, Vec<u64>> =
         std::collections::BTreeMap::new();
-    let mut compiled: std::collections::BTreeMap<String, BTreeSet<String>> =
+    let embeds = embeds.files(db);
+    let mut compiled: std::collections::BTreeMap<String, BTreeSet<&str>> =
         std::collections::BTreeMap::new();
     for &config in ws.files(db) {
         let Some(svc) = crate::queries::service(db, config) else {
@@ -280,14 +286,21 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
         };
         let mut hashes: Vec<u64> = closure
             .iter()
-            .filter(|f| roots.owner(f.path(db)) != Some(svc.name.as_str()))
-            .map(|f| file_hash(db, *f))
+            .filter_map(|&file| {
+                // A service may import a file skipped above (e.g. a frontend's).
+                let (owner, hash) = *inputs
+                    .entry(file)
+                    .or_insert_with(|| (roots.owner(file.path(db)), file_hash(db, file)));
+                (owner != Some(svc.name.as_str())).then_some(hash)
+            })
             .collect();
         hashes.sort_unstable();
-        compiled.insert(
-            svc.name.clone(),
-            closure.iter().map(|f| f.path(db).clone()).collect(),
-        );
+        if !embeds.is_empty() {
+            compiled.insert(
+                svc.name.clone(),
+                closure.iter().map(|f| f.path(db).as_str()).collect(),
+            );
+        }
         reached.insert(svc.name, hashes);
     }
 
@@ -329,9 +342,9 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
             }
             // A service's embedded files are those its closure's sources embed
             // — or, untracked, those its own sources do.
-            for embed in embeds.files(db) {
+            for embed in embeds {
                 let embedded = match compiled.get(&svc.name) {
-                    Some(paths) => paths.contains(&embed.embedder),
+                    Some(paths) => paths.contains(embed.embedder.as_str()),
                     None => roots.owner(&embed.embedder) == Some(svc.name.as_str()),
                 };
                 if embedded {
