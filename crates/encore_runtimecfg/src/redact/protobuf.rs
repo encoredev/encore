@@ -154,12 +154,34 @@ impl Protobuf {
     pub fn push(
         &mut self,
         paths: &[ProtoPath],
-        chunk: &[u8],
+        mut chunk: &[u8],
         out: &mut Vec<u8>,
     ) -> Result<(), Error> {
-        for &c in chunk {
-            self.read += 1;
-            self.byte(paths, c, out)?;
+        while let Some((&c, rest)) = chunk.split_first() {
+            if let Field::Data { left, emit } = &mut self.field {
+                // The length was checked against the enclosing message.
+                // Copy or skip this payload up to the field or chunk boundary.
+                let n = (*left).min(chunk.len() as u64) as usize;
+                if *emit && !self.whole {
+                    match &chunk[..n] {
+                        [byte] => out.push(*byte),
+                        bytes => out.extend_from_slice(bytes),
+                    }
+                }
+                self.read += n;
+                if let Some(top) = self.open.last_mut() {
+                    top.remaining -= n as u64;
+                }
+                *left -= n as u64;
+                if *left == 0 {
+                    self.field_done(out);
+                }
+                chunk = &chunk[n..];
+            } else {
+                self.read += 1;
+                self.byte(paths, c, out)?;
+                chunk = rest;
+            }
         }
         Ok(())
     }
@@ -253,15 +275,7 @@ impl Protobuf {
                     }
                 }
             }
-            Field::Data { left, emit } => {
-                if *emit && copy {
-                    out.push(c);
-                }
-                *left -= 1;
-                if *left == 0 {
-                    self.field_done(out);
-                }
-            }
+            Field::Data { .. } => unreachable!("payload consumed in push"),
         }
         Ok(())
     }
