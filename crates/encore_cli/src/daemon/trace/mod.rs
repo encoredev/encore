@@ -866,60 +866,57 @@ fn summaries(
          ORDER BY started_at_unix_nanos DESC, t.trace_id DESC
          LIMIT ?1",
     )?;
-    let rows = stmt
-        .query_map(
-            params![
-                limit,
-                query.workspace,
-                before.map(|c| c.started_at_unix_nanos as i64),
-                before.map(|c| c.trace_id.0.to_vec()),
-                filter.service,
-                (!filter.routes.is_empty())
-                    .then(|| serde_json::Value::from(filter.routes.clone()).to_string()),
-                filter.errors_only,
-                filter
-                    .min_duration_nanos
-                    .map(|d| i64::try_from(d).unwrap_or(i64::MAX)),
-                filter.trace_id,
-                counted,
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, Vec<u8>>(0)?,
-                    TraceSummaryRow {
-                        trace_id: TraceId([0; 16]),
-                        service_name: row.get(1)?,
-                        root_name: row.get(2)?,
-                        started_at_unix_nanos: row.get::<_, i64>(3)? as u64,
-                        duration_nanos: row.get::<_, i64>(4)? as u64,
-                        is_error: row.get::<_, i64>(5)? != 0,
-                        span_count: row.get::<_, i64>(6)? as u64,
-                        log_count: row.get::<_, Option<i64>>(7)?.unwrap_or_default() as u64,
-                        payload_count: row.get::<_, Option<i64>>(9)?.unwrap_or_default() as u64,
-                        status_code: row.get::<_, i64>(10)? as u32,
-                        route: row.get(8)?,
-                        // Read from its spans once listed (see `read_request`).
-                        kind: TraceKind::Unspecified,
-                        method: String::new(),
-                        path: String::new(),
-                        grpc_status_code: None,
-                        graphql: None,
-                        gateway: String::new(),
-                        caller: None,
-                    },
-                ))
-            },
-        )?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|(id, row)| {
-            Some(TraceSummaryRow {
-                trace_id: TraceId::from_slice(&id)?,
-                ..row
-            })
-        })
-        .collect())
+    let mut rows = stmt.query(params![
+        limit,
+        query.workspace,
+        before.map(|c| c.started_at_unix_nanos as i64),
+        before.map(|c| c.trace_id.0.to_vec()),
+        filter.service,
+        (!filter.routes.is_empty())
+            .then(|| serde_json::Value::from(filter.routes.clone()).to_string()),
+        filter.errors_only,
+        filter
+            .min_duration_nanos
+            .map(|d| i64::try_from(d).unwrap_or(i64::MAX)),
+        filter.trace_id,
+        counted,
+    ])?;
+    let since = filter.since_unix_nanos.unwrap_or(0);
+    let mut page = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id = row.get_ref(0)?.as_blob().map_err(rusqlite::Error::from)?;
+        let Some(trace_id) = TraceId::from_slice(id) else {
+            continue;
+        };
+        let started_at_unix_nanos = row.get::<_, i64>(3)? as u64;
+        page.push(TraceSummaryRow {
+            trace_id,
+            service_name: row.get(1)?,
+            root_name: row.get(2)?,
+            started_at_unix_nanos,
+            duration_nanos: row.get::<_, i64>(4)? as u64,
+            is_error: row.get::<_, i64>(5)? != 0,
+            span_count: row.get::<_, i64>(6)? as u64,
+            log_count: row.get::<_, Option<i64>>(7)?.unwrap_or_default() as u64,
+            payload_count: row.get::<_, Option<i64>>(9)?.unwrap_or_default() as u64,
+            status_code: row.get::<_, i64>(10)? as u32,
+            route: row.get(8)?,
+            // Read from its spans once listed (see `read_request`).
+            kind: TraceKind::Unspecified,
+            method: String::new(),
+            path: String::new(),
+            grpc_status_code: None,
+            graphql: None,
+            gateway: String::new(),
+            caller: None,
+        });
+        // Newest first. Keep the first older row for list_traces to decide
+        // the next cursor, but don't read the rest of the batch.
+        if started_at_unix_nanos < since {
+            break;
+        }
+    }
+    Ok(page)
 }
 
 /// How many lines were logged in the trace `trace_id`, and how many payload
@@ -2885,6 +2882,35 @@ mod tests {
         assert_eq!(since(3_000, route()), (vec![4, 3], None));
         assert_eq!(since(4_001, route()), (vec![], None));
         assert_eq!(since(0, route()).0, [4, 3, 2, 1]);
+
+        // A full attribute page leaves a cursor if another candidate
+        // follows, even when that candidate is outside the window.
+        let mut query = TraceQuery {
+            limit: 2,
+            filter: TraceFilter {
+                attributes: route(),
+                since_unix_nanos: Some(3_000),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (ids, next) = page(&store, &query);
+        assert_eq!(ids, [4, 3]);
+        query.before = Some(next.unwrap());
+        assert_eq!(page(&store, &query), (vec![], None));
+
+        // The first older trace ends the scan. Reading the summary beyond
+        // it would fail on this invalid UTF-8 name.
+        store
+            .conn()
+            .execute(
+                "UPDATE trace_summaries SET root_name = CAST(x'ff' AS TEXT)
+                 WHERE started_at_unix_nanos = 1000",
+                [],
+            )
+            .unwrap();
+        assert_eq!(since(3_000, Vec::new()), (vec![4, 3], None));
+        assert_eq!(since(3_000, route()), (vec![4, 3], None));
     }
 
     #[tokio::test]
