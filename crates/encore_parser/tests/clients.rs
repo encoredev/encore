@@ -716,6 +716,78 @@ fn client_graphql_globs_dirs_and_by_api_attach_per_consumer() {
 }
 
 #[test]
+fn graphql_query_paths_are_shared_across_patterns_and_text_edits() {
+    let mut db = Database::with_event_log();
+    let files = vec![
+        FileInput::app_manifest(native_path("encore.app.json"), r#"{ "id": "test-app" }"#),
+        FileInput::encore_service(
+            native_path("users/encore.service.json"),
+            r#"{ "name": "users", "lang": "go", "api": {"specs": [{"type": "graphql", "schema": "schema.graphql"}]} }"#,
+        ),
+        FileInput::graphql_schema(native_path("users/schema.graphql"), USERS_GRAPHQL),
+        FileInput::encore_service(
+            native_path("web/encore.service.json"),
+            r#"{ "name": "web", "lang": "typescript", "clients": [{
+                "service": "users", "graphql": ["./queries/", "queries/*.gql", "queries/b.gql", "custom.txt"]
+            }] }"#,
+        ),
+        FileInput::graphql_query(native_path("web/queries/b.gql"), "B"),
+        FileInput::graphql_query(native_path("web/queries/nested/a.graphql"), "A"),
+        FileInput::graphql_query(native_path("web/custom.txt"), "custom"),
+        FileInput::graphql_query(native_path("web/queries-old/c.graphql"), "other"),
+        FileInput::graphql_query(native_path("web/queries/notes.txt"), "notes"),
+    ];
+    let ws = encore_parser::build_workspace(&mut db, files);
+    let docs = |db: &Database| {
+        service_clients(db, ws)[0].clients[0].surface.specs[0]
+            .graphql_documents
+            .clone()
+    };
+    let before = docs(&db);
+    assert_eq!(
+        before.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(),
+        ["custom.txt", "queries/b.gql", "queries/nested/a.graphql"]
+    );
+    let missing = |db: &Database| {
+        queries::diagnostics(db, ws)
+            .into_iter()
+            .filter(|d| d.message.contains("matched no .graphql files"))
+            .map(|d| d.message)
+            .collect::<Vec<_>>()
+    };
+    assert!(missing(&db).is_empty());
+    let events = db.take_events();
+    assert_eq!(
+        executed_queries(&db, &events)
+            .iter()
+            .filter(|q| *q == "query_files")
+            .count(),
+        1
+    );
+
+    // Non-matching files contribute paths only. A matching edit refreshes
+    // the document without having to rediscover its path.
+    let other = queries::file_index(&db, ws)[&native_path("web/queries-old/c.graphql")];
+    other.set_text(&mut db).to("changed".into());
+    assert_eq!(docs(&db), before);
+    assert!(!ran(&db, &db.take_events(), "service_clients"));
+    let query = queries::file_index(&db, ws)[&native_path("web/queries/b.gql")];
+    query.set_text(&mut db).to("edited".into());
+    assert_eq!(docs(&db)[1].source, "edited");
+    assert!(!ran(&db, &db.take_events(), "query_files"));
+
+    query
+        .set_path(&mut db)
+        .to(native_path("web/queries/d.graphql"));
+    assert_eq!(docs(&db)[1].path, "queries/d.graphql");
+    assert!(ran(&db, &db.take_events(), "query_files"));
+    let errors = missing(&db);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors.iter().any(|m| m.contains("queries/*.gql")));
+    assert!(errors.iter().any(|m| m.contains("queries/b.gql")));
+}
+
+#[test]
 fn client_graphql_validation_catches_empty_glob_unknown_api_and_ambiguity() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
