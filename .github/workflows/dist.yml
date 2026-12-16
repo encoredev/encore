@@ -164,10 +164,12 @@ jobs:
         with:
           key: rust-sdk-${{ hashFiles('Cargo.toml') }}
       - name: Install native build dependencies
+        if: ${{ !inputs.smoke_only }}
         run: |
           sudo apt-get update
           sudo apt-get install -y clang libclang-dev cmake pkg-config libssl-dev
       - name: Install Protoc
+        if: ${{ !inputs.smoke_only }}
         uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
         with:
           version: "36.0"
@@ -175,7 +177,13 @@ jobs:
       - name: Validate release metadata
         run: bash .github/scripts/release.sh prepare-build
       - name: Package and check the Rust SDK crates
+        if: ${{ !inputs.smoke_only }}
         run: cargo xtask rust-release validate --version "$RELEASE_VERSION"
+      # ci.yml verifies the archives and a standalone SDK consumer on every
+      # push to main. Smoke fixtures compile the packaged crates themselves.
+      - name: Package the Rust SDK crates for smoke tests
+        if: inputs.smoke_only
+        run: cargo xtask rust-release package --version "$RELEASE_VERSION"
       - name: Upload Rust SDK crates
         uses: actions/upload-artifact@v4
         with:
@@ -833,7 +841,6 @@ jobs:
       - name: Copy the pinned archives
         run: python3 .github/scripts/components.py pinned --to "$RUNNER_TEMP/components-out"
       - name: Upload components
-        if: ${{ !inputs.smoke_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: components
