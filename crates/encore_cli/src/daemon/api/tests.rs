@@ -1012,6 +1012,43 @@ async fn foreground_interrupt_frees_the_port_and_cannot_stop_a_replacement() {
 }
 
 #[tokio::test]
+async fn cancelling_finish_run_still_stops_the_app_and_refuses_new_clients() {
+    let daemon = Daemon::start().await;
+    let (app, _cleanup) = app_on_disk("cancel_finish");
+    let (_stream, owner) = terminal(&daemon, &app, true).await;
+    let ws = daemon.service.workspaces.get(&app).unwrap();
+    let addr = ws.app_addr().unwrap();
+
+    // A second interrupt drops the handler after it has decided to stop,
+    // but before the stop command fits in the driver's queue.
+    let held = ws.control().hold_commands().await;
+    tokio::select! {
+        biased;
+        result = ws.finish_run(owner.client_id, false) => panic!("finished early: {result:?}"),
+        _ = std::future::ready(()) => {}
+    }
+
+    let join = within(daemon.client.workspaces.attach(v3::AttachRequest {
+        workspace: workspace_at(&app),
+        session: v3::SessionChoice::SESSION_CHOICE_OPEN.into(),
+        ..Default::default()
+    }))
+    .await;
+    let refused = match join {
+        Err(err) => err,
+        Ok(mut stream) => match within(stream.message()).await {
+            Err(err) => err,
+            Ok(_) => panic!("a closing session must reject the attachment"),
+        },
+    };
+    assert_eq!(refused.code, ErrorCode::FailedPrecondition, "{refused}");
+
+    drop(held);
+    within(ws.done().cancelled()).await;
+    assert!(std::net::TcpStream::connect(addr).is_err());
+}
+
+#[tokio::test]
 async fn foreground_interrupt_respects_other_terminals_and_the_clients_that_joined() {
     let daemon = Daemon::start().await;
     let (app, _cleanup) = app_on_disk("foreground_shared");

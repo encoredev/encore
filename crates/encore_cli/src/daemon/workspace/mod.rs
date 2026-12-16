@@ -1216,7 +1216,11 @@ impl Workspace {
         client: u64,
         background: bool,
     ) -> Result<bool, Status> {
-        let previous = {
+        // Once the decision is visible to other clients, the daemon must
+        // finish it even if a second Ctrl+C cancels the RPC while the
+        // driver's command queue is full. Only waiting belongs to the RPC.
+        let workspace = self.clone();
+        let finishing = {
             let mut clients = self.clients.lock().expect("clients poisoned");
             let info = clients
                 .attached
@@ -1232,24 +1236,23 @@ impl Workspace {
                 if foreground.watch {
                     self.watch_background(stop.clone());
                 }
-                clients.background.replace((client, stop))
+                let Some((old, stop)) = clients.background.replace((client, stop)) else {
+                    return Ok(false);
+                };
+                stop.cancel();
+                tokio::spawn(async move { workspace.detach(old).await })
             } else {
                 if !foreground.opened || clients.attached.len() > 1 || clients.agent {
                     return Ok(false);
                 }
                 clients.closing = true;
-                None
+                tokio::spawn(async move { workspace.stop().await })
             }
         };
-        if background {
-            if let Some((old, stop)) = previous {
-                stop.cancel();
-                self.detach(old).await;
-            }
-            return Ok(false);
-        }
-        self.stop().await;
-        Ok(true)
+        finishing
+            .await
+            .map_err(|err| Status::internal(format!("finish run: {err}")))?;
+        Ok(!background)
     }
 
     /// Detaches a client unless it handed its work to the daemon.
