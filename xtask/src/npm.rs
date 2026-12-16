@@ -250,6 +250,20 @@ fn prepare_metadata(metadata: &mut Value, name: &str, version: &str) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frontend_export_conditions_keep_their_priority() {
+        let path = crate::repo_root().join(FRONTEND).join("package.json");
+        let mut metadata: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        prepare_metadata(&mut metadata, "@encore.dev/frontend", "2.0.6").unwrap();
+
+        let conditions = metadata["exports"]["."].as_object().unwrap();
+        assert_eq!(
+            conditions.keys().collect::<Vec<_>>(),
+            ["types", "bun", "default"]
+        );
+    }
+
     #[test]
     fn version_is_prepared_without_local_paths() {
         assert_eq!(release_version("v2.0.0-alpha.1").unwrap(), "2.0.0-alpha.1");
