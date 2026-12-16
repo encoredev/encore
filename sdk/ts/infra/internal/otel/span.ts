@@ -60,7 +60,8 @@ export class Span implements ApiSpan {
   private readonly startMonoNanos: bigint;
   private ctx?: SpanContext;
   private name: string;
-  private attrs: Attributes;
+  private readonly attrs: Attributes = {};
+  private attrCount = 0;
   private links: Link[];
   private events: PackedEvent[] = [];
   private status: SpanStatus = {code: SpanStatusCode.UNSET};
@@ -78,7 +79,6 @@ export class Span implements ApiSpan {
     this.startUnixNanos = init.startUnixNanos;
     this.startMonoNanos = init.startMonoNanos;
     this.sampled = (init.ctxBytes[24]! & TraceFlags.SAMPLED) !== 0;
-    this.attrs = {};
     if (this.sampled && init.attributes) this.setAttributes(init.attributes);
     this.links =
       this.sampled && init.links ? init.links.slice(0, MAX_COUNT) : [];
@@ -114,8 +114,18 @@ export class Span implements ApiSpan {
   setAttribute(key: string, value: AttributeValue): this {
     if (!this.mutable('setAttribute')) return this;
     if (key.length === 0 || value == null) return this;
-    if (!(key in this.attrs) && Object.keys(this.attrs).length >= MAX_COUNT) {
-      return this;
+    if (!Object.hasOwn(this.attrs, key)) {
+      if (this.attrCount >= MAX_COUNT) return this;
+      this.attrCount++;
+      // A span attribute named __proto__ is data, like any other key.
+      if (key === '__proto__') {
+        Object.defineProperty(this.attrs, key, {
+          value,
+          enumerable: true,
+          writable: true,
+        });
+        return this;
+      }
     }
     this.attrs[key] = value;
     return this;
