@@ -24,7 +24,7 @@ def build_result(jobs):
     if any(result in ("failure", "timed_out") for result in jobs.values()):
         return "failure"
     smoke = [result for name, result in jobs.items() if name.startswith("Smoke test ")]
-    required = [*smoke, jobs.get("Containers test"), jobs.get("upload")]
+    required = [*smoke, jobs.get("Containers test")]
     if smoke and all(result == "success" for result in required):
         return "success"
     return None

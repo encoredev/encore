@@ -26,7 +26,7 @@ This repository retains `.github/workflows/dist.yml`, a reusable build-only
 workflow. Its caller supplies the exact source SHA, release metadata, and a source
 checkout token. The archives bundle no Go toolchain: Go services build with the
 `go` on `PATH`. The workflow builds and verifies
-four archives and uploads them as artifacts to the caller's workflow run.
+five release archives and uploads them as artifacts to the caller's workflow run.
 One additional job builds and verifies the `@encore.dev/sdk` and
 `@encore.dev/framework` (the TypeScript API Framework) npm tarballs from that same
 source SHA and release version, uploading them as the `npm-packages` artifact.
@@ -182,35 +182,18 @@ The caller owns GitHub/S3 publication and downstream deployment. See
 `releaser/docs/releases-v2.md` for sequencing, credentials, private-workflow
 access, and the IaC grant required before enabling the moved pipeline.
 
-Rolling builds run through `latest-v2.yml` on pushes to `main` or manual
-runs on that branch. They reuse `dist.yml` with version
-`v<CLI base version>-dev.<run number>` and upload the four distribution archives
-and the npm tarballs to `gs://encore-releases2/latest-v2/<source SHA>/`. Their
-archives bundle their release components (above); they publish no components.
-For this `dev` channel only, `dist.yml` also builds the Rust SDK crates and
-bundles them, the npm tarballs and the Python wheel into each archive's `sdk/`:
-nothing of a dev version is published, so a dev CLI depends apps on these
-instead. Releases bundle none and depend apps on the registries' packages.
-`cargo xtask dist` and `cargo xtask pack-npm` generate a `.sha256` sidecar
-containing the bare hex digest for each archive. The rolling upload job verifies
-these checksums before uploading. npm packages
-live under `npm/`; archive names are the same as the `dist.yml` artifacts.
-After every upload succeeds, `latest-v2/COMMIT` is updated with the source SHA.
-Consumers should read that pointer once, then fetch artifacts from that SHA's
-folder. These builds do not publish numbered releases or deploy packages.
+## Smoke tests
 
-Encore v2 is the `main` branch of encoredev/encore. Encore v1 is the `v1`
-branch, with workflows of its own, among them `latest-release.yml`, which
-uploads v1's rolling builds from the `latest` environment. The upload job here
-runs in the `latest-v2` environment instead: configure it to allow only `main`,
-apply the `../iac` grants (for the `encore` repository: `LatestV2Releases` in
-that environment, `ReadEncoreGo`, `ReadDevdash`, `ReadPostgres` and
-`ReadClickhouse`; `ReadLatestV2Releases` for platform), and expose the
-organization `GCP_WIF_PROVIDER` variable to the repository. Platform still consumes the v1 `latest/` folder;
-using v2 requires adapting its consumer to the v2 archive contents (which do
-not include the v1 supervisor).
+On pushes to `main` and manual runs on that branch, `latest-v2.yml` calls
+`dist.yml` with `smoke_only: true` and version
+`v<CLI base version>-dev.<run number>`. It tests Linux x64 and arm64,
+Apple Silicon macOS and Windows x64. Only the Linux x64 container test
+needs image binaries. The workflow keeps temporary GitHub Actions artifacts
+and publishes no rolling build.
 
-Like the existing encore rolling workflow, reruns can overwrite the same SHA's
-artifacts and move the pointer to an older commit. This flow does not provide immutable or idempotent builds.
-Concurrency finishes the active run but may replace pending runs during a burst
-of pushes, so not every intermediate commit is guaranteed a build.
+The dev archives bundle the Rust SDK crates, npm tarballs and Python wheel
+in `sdk/` so fixture apps can use unpublished SDK versions. While the
+distributions build, each platform gets a local mirror of the pinned
+components Encore serves, checked against `components.toml`. This lets the
+tests exercise new pins before a release publishes them. The bundled
+runtimes need no release manifest.
