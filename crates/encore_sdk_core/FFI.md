@@ -754,7 +754,10 @@ Recording never fails and is safe from any thread; it drops what the
 instrument cannot take (a negative value for `ENCORE_NUMBER_U64`, attributes
 that are not a JSON object). Identical registrations share one aggregation;
 an invalid name or unit records nothing. Without a metrics destination (and
-under `encore test`) every instrument records nothing.
+under `encore test`) every instrument records nothing. A host can check
+`encore_metrics_enabled(rt)` once at registration and skip preparing and
+sending measurements when it returns zero. The result is fixed for the
+lifetime of the runtime.
 
 **Encoded attributes** are the UTF-8 text of one JSON object, each member an
 attribute: a string is a string, `true`/`false` a bool, a number without

@@ -1549,6 +1549,15 @@ int encore_reqctx_field(struct EncoreRuntime *rt,
                         char **out_err);
 
 /**
+ * 1 if the runtime exports metrics, 0 otherwise or for a NULL handle.
+ * The result is fixed for the lifetime of the runtime.
+ *
+ * # Safety
+ * `rt` must be NULL or a valid runtime handle.
+ */
+int encore_metrics_enabled(struct EncoreRuntime *rt);
+
+/**
  * Registers the instrument `desc` and returns its handle, writing its id
  * (which its observations name) to `out_id`. An instrument identical to
  * one registered shares its aggregation; an invalid one (name, unit)

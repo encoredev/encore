@@ -67,6 +67,14 @@ func TestSpanThroughTheABI(t *testing.T) {
 // TestInstrumentThroughTheABI registers instruments and records through the
 // real runtime, which, without a metrics destination, records nothing.
 func TestInstrumentThroughTheABI(t *testing.T) {
+	counter, err := metrics.MeterProvider().Meter("test").Int64Counter("requests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counter.Enabled(t.Context()) {
+		t.Error("counter enabled without a metrics destination")
+	}
+
 	m := sdkcore.CoreMeters{}
 	c, err := m.Instrument(sdkcore.InstrumentDesc{
 		ScopeName:  "test",

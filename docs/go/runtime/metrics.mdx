@@ -526,7 +526,7 @@ func MeterProvider() *Provider
 MeterProvider returns Encore's OpenTelemetry MeterProvider, which records metrics into the Encore runtime (initialized lazily on first instrument). Pass it to instrumentation libraries or register it globally with otel.SetMeterProvider so OpenTelemetry API instruments are exported alongside Encore metrics.
 
 #### Provider.Meter
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/metrics/provider.go#L57" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/metrics/provider.go#L62" />
 
 ```go
 func (p *Provider) Meter(name string, opts ...metric.MeterOption) metric.Meter

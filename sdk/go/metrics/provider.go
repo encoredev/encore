@@ -33,7 +33,7 @@ var meterProvider = sync.OnceValue(func() *Provider {
 type Provider struct {
 	embedded.MeterProvider
 
-	backend sdkcore.Meters
+	backend meterBackend
 	meters  sync.Map // meterKey -> *meter
 
 	collectorOnce sync.Once
@@ -42,8 +42,13 @@ type Provider struct {
 
 var _ metric.MeterProvider = (*Provider)(nil)
 
+type meterBackend interface {
+	sdkcore.Meters
+	Enabled() bool
+}
+
 // newProvider creates a Provider backed by backend.
-func newProvider(backend sdkcore.Meters) *Provider {
+func newProvider(backend meterBackend) *Provider {
 	return &Provider{backend: backend}
 }
 
@@ -107,6 +112,12 @@ func cachedSync[T any](m *meter, kind sdkcore.InstrumentKind, number sdkcore.Num
 	inst, err := m.instrument(kind, number, name, unit, desc, boundaries)
 	if err != nil {
 		return wrap(nil), err
+	}
+	// Register even without a destination so malformed descriptors still
+	// report errors. Cache a no-op in that case to skip preparing attributes
+	// and exemplars and calling the core on every measurement.
+	if !m.provider.backend.Enabled() {
+		inst = nil
 	}
 	v, _ := m.syncs.LoadOrStore(key, wrap(inst))
 	return v.(T), nil
