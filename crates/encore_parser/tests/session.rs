@@ -194,6 +194,40 @@ fn a_removed_ancestor_reloads_only_its_own_subtree() {
 }
 
 #[test]
+fn filters_keep_their_own_ignore_rules_and_embedded_files() {
+    use encore_parser::watch::EmbeddedFile;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_service(root, "orders", "invoices");
+    let mut session = ParseSession::seed(root.to_path_buf());
+    let original = session.watch_filter();
+    let future = root.join("orders/future.ts");
+    let asset = root.join("orders/data.bin");
+
+    // Only the rules change. No file in the workspace matches yet.
+    let ignore = root.join(".encoreignore");
+    fs::write(&ignore, "future.ts\n").unwrap();
+    assert!(session.apply_changes(&[ignore]));
+    let ignored = session.watch_filter();
+    assert!(!ignored.should_reload(&future));
+    assert!(original.should_reload(&future));
+
+    // An embedded file can enter and leave the watch set without changing
+    // the workspace file list or the ignore rules.
+    session.set_embeds(vec![EmbeddedFile {
+        embedder: root.join("orders/api.ts").to_string_lossy().into_owned(),
+        path: asset.to_string_lossy().into_owned(),
+        hash: 1,
+    }]);
+    let embedded = session.watch_filter();
+    session.set_embeds(Vec::new());
+    assert!(!session.watch_filter().should_reload(&asset));
+    assert!(embedded.should_reload(&asset));
+    assert!(!ignored.should_reload(&asset));
+}
+
+#[test]
 fn editing_one_service_only_changes_its_fingerprint() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -26,6 +26,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -429,15 +430,22 @@ impl CompiledIgnore {
     }
 }
 
-/// The watcher's pre-filter: given a filesystem event path, decide whether it
-/// should wake the run loop. Built from the same ignore contents as
-/// [`IgnoreRules`] plus the current [`WatchSet`], and republished whenever
-/// either changes.
-pub struct WatchFilter {
+/// The immutable part of a filter shared by sessions and their watchers.
+/// A watcher can keep using its snapshot while the session builds the next.
+struct WatchIndex {
     app_root: PathBuf,
     matcher: CompiledIgnore,
     watched: HashSet<PathBuf>,
     watched_dirs: HashSet<PathBuf>,
+}
+
+/// The watcher's pre-filter: given a filesystem event path, decide whether it
+/// should wake the run loop. Built from the same ignore contents as
+/// [`IgnoreRules`] plus the current [`WatchSet`], and republished whenever
+/// either changes.
+#[derive(Clone)]
+pub struct WatchFilter {
+    index: Arc<WatchIndex>,
     roots: Vec<PathBuf>,
     assets: Vec<PathBuf>,
     migrations: Vec<PathBuf>,
@@ -467,10 +475,12 @@ impl WatchFilter {
             }
         }
         Self {
-            app_root: PathBuf::from(app_root),
-            matcher: CompiledIgnore::build(app_root, entries),
-            watched: watch_set.files.iter().map(PathBuf::from).collect(),
-            watched_dirs,
+            index: Arc::new(WatchIndex {
+                app_root: PathBuf::from(app_root),
+                matcher: CompiledIgnore::build(app_root, entries),
+                watched: watch_set.files.iter().map(PathBuf::from).collect(),
+                watched_dirs,
+            }),
             roots: Vec::new(),
             assets: Vec::new(),
             migrations: Vec::new(),
@@ -581,7 +591,7 @@ impl WatchFilter {
             .is_some_and(|parent| self.configs.iter().any(|dir| dir == parent));
         if in_config_dir && encore_appconfig::files::is_config_file(path) {
             return if encore_appconfig::files::is_user_override(path)
-                || !self.matcher.is_ignored(path)
+                || !self.index.matcher.is_ignored(path)
             {
                 Reload::Direct
             } else {
@@ -592,7 +602,7 @@ impl WatchFilter {
         // ignored only because the app references it, as an API spec. A
         // directory moved or deleted as a whole is reported once, by its own
         // path, not by the files that were in it.
-        if self.watched.contains(path) || self.watched_dirs.contains(path) {
+        if self.index.watched.contains(path) || self.index.watched_dirs.contains(path) {
             return Reload::Direct;
         }
         // A referenced spec directory, or one it is in, gone: perhaps empty,
@@ -611,7 +621,7 @@ impl WatchFilter {
             return Reload::Direct;
         }
         let is_dir = path.is_dir();
-        if self.matcher.is_ignored_as(path, is_dir) {
+        if self.index.matcher.is_ignored_as(path, is_dir) {
             return Reload::Ignored;
         }
         // A directory moved in, likewise.
@@ -622,7 +632,7 @@ impl WatchFilter {
         // adopted local module against that module's directory, so the
         // directories Go ignores there wake nothing either.
         if crate::rooted_file_role(
-            &self.app_root,
+            &self.index.app_root,
             self.roots.iter().map(PathBuf::as_path),
             path,
         )
@@ -638,7 +648,7 @@ impl WatchFilter {
     /// `path` below the root it is in: the app root, or the deepest of the
     /// roots holding it. A path in none is all its own.
     fn below_root<'a>(&self, path: &'a Path) -> &'a Path {
-        std::iter::once(&self.app_root)
+        std::iter::once(&self.index.app_root)
             .chain(&self.roots)
             .filter_map(|root| path.strip_prefix(root).ok())
             .min_by_key(|rel| rel.components().count())
@@ -650,7 +660,7 @@ impl WatchFilter {
     /// of a path that would wake the run: it takes a look at each directory
     /// on the way.
     fn in_virtualenv(&self, path: &Path) -> bool {
-        std::iter::once(&self.app_root)
+        std::iter::once(&self.index.app_root)
             .chain(&self.roots)
             .any(|root| crate::discover::in_virtualenv(root, path))
     }
@@ -665,7 +675,9 @@ impl WatchFilter {
             Reload::Skip => Vec::new(),
             Reload::Ignored => crate::compiled_javascript(path)
                 .into_iter()
-                .filter(|js| (self.watched.contains(js) || js.is_file()) && self.should_reload(js))
+                .filter(|js| {
+                    (self.index.watched.contains(js) || js.is_file()) && self.should_reload(js)
+                })
                 .collect(),
         }
     }
