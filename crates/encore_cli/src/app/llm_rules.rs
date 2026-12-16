@@ -1,7 +1,6 @@
 //! Agent instructions embedded in the CLI, selected for the application's languages.
 //! No daemon, build toolchain, or network connection is needed to install them.
 
-use std::borrow::Cow;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -74,40 +73,21 @@ pub fn run(cmd: Commands) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The instructions published for `lang`, as the CLI was built from them: with
-/// CRLF line endings when built from a Windows checkout that converts them.
-fn embedded(lang: Lang) -> &'static str {
-    match lang {
-        Lang::Go => include_str!("../../../../go_llm_instructions.txt"),
-        Lang::Typescript => include_str!("../../../../ts_llm_instructions.txt"),
-        Lang::Python => include_str!("../../../../py_llm_instructions.txt"),
-        Lang::Rust => include_str!("../../../../rs_llm_instructions.txt"),
-    }
-}
-
-/// The heading that starts `lang`'s own section of its instructions.
-fn marker(lang: Lang) -> &'static str {
-    match lang {
-        Lang::Go => "\n## Go\n",
-        Lang::Typescript => "\n## TypeScript\n",
-        Lang::Python => "\n## Python\n",
-        Lang::Rust => "\n## Rust\n",
-    }
-}
-
-/// `text` with LF line endings, so that every build writes the same files and
-/// finds the LF section markers.
-fn lf(text: &str) -> Cow<'_, str> {
-    if text.contains("\r\n") {
-        Cow::Owned(text.replace("\r\n", "\n"))
-    } else {
-        Cow::Borrowed(text)
-    }
-}
-
-/// Keep shared guidance once and append each selected language in a stable order.
+/// Keep the same small starting point for all tools, even in a mixed app.
 fn body(languages: &[Lang]) -> String {
-    body_from(languages, embedded)
+    let mut text = include_str!("llm_rules.md").replace("\r\n", "\n");
+    for lang in LANGUAGES.iter().filter(|lang| languages.contains(lang)) {
+        let (name, path, sdk) = match lang {
+            Lang::Go => ("Go", "go", "`sdk.encore.dev/v2`"),
+            Lang::Typescript => ("TypeScript", "ts", "`@encore.dev/sdk`"),
+            Lang::Python => ("Python", "py", "`encore-dev` (import `encore`)"),
+            Lang::Rust => ("Rust", "rs", "`encore-dev` (crate `encore`)"),
+        };
+        text.push_str(&format!(
+            "\n## {name}\n\n[SDK docs](https://encore.dev/docs/{path}) · {sdk}\n"
+        ));
+    }
+    text
 }
 
 /// The same version-matched instructions offered by the CLI and the local MCP.
@@ -125,25 +105,6 @@ pub(crate) fn covered(app_root: Option<&Path>, languages: &[Lang]) -> io::Result
         Some(root) => detect_languages(root),
         None => Ok(LANGUAGES.to_vec()),
     }
-}
-
-fn body_from<'a>(languages: &[Lang], embedded: impl Fn(Lang) -> &'a str) -> String {
-    let go = lf(embedded(Lang::Go));
-    let mut text = go
-        .split_once(marker(Lang::Go))
-        .expect("Go instructions have a language section")
-        .0
-        .to_string();
-    for &lang in LANGUAGES.iter().filter(|lang| languages.contains(lang)) {
-        let instructions = lf(embedded(lang));
-        let marker = marker(lang);
-        let (_, section) = instructions
-            .split_once(marker)
-            .expect("instructions have a language section");
-        text.push_str(marker);
-        text.push_str(section);
-    }
-    text
 }
 
 /// Read only manifests, honoring the same ignore files as application discovery.
@@ -383,11 +344,6 @@ pub fn listing() -> String {
 mod tests {
     use super::*;
 
-    /// The instructions for `lang` as they are written.
-    fn source(lang: Lang) -> Cow<'static, str> {
-        lf(embedded(lang))
-    }
-
     /// Every tool except `none`, which writes nothing by definition.
     fn writing_tools() -> Vec<LlmRules> {
         LlmRules::ALL
@@ -510,29 +466,23 @@ mod tests {
     }
 
     #[test]
-    fn each_language_is_the_complete_published_file() {
+    fn instructions_are_compact_and_point_to_the_same_docs() {
+        let all = body(LANGUAGES);
+        assert!(all.len() < 2048);
+        assert!(!all.contains('\r'));
         for &lang in LANGUAGES {
-            // Also guards against silently dropping divergent shared guidance.
-            assert_eq!(body(&[lang]), source(lang));
+            let text = body(&[lang]);
+            for term in [
+                "encore docs search",
+                "docs_get",
+                "api.specs",
+                "api.expose",
+                "encore.gateway.json",
+            ] {
+                assert!(text.contains(term));
+            }
+            assert_eq!(text.matches("## ").count(), 1);
         }
-    }
-
-    #[test]
-    fn a_crlf_checkout_writes_the_same_lf_instructions() {
-        // A Windows checkout with core.autocrlf embeds the files with CRLF.
-        let crlf: Vec<(Lang, String)> = LANGUAGES
-            .iter()
-            .map(|&lang| (lang, source(lang).replace('\n', "\r\n")))
-            .collect();
-        let embedded = |lang: Lang| {
-            let (_, text) = crlf.iter().find(|(l, _)| *l == lang).unwrap();
-            text.as_str()
-        };
-        for &lang in LANGUAGES {
-            assert!(!source(lang).contains('\r'), "{lang:?}");
-            assert_eq!(body_from(&[lang], embedded), source(lang), "{lang:?}");
-        }
-        assert_eq!(body_from(LANGUAGES, embedded), body(LANGUAGES));
     }
 
     #[test]
@@ -547,7 +497,7 @@ mod tests {
         write(tmp.path(), &[LlmRules::AgentsMd]).unwrap();
         assert_eq!(
             std::fs::read_to_string(tmp.path().join("AGENTS.md")).unwrap(),
-            source(Lang::Python)
+            body(&[Lang::Python])
         );
     }
 
@@ -563,7 +513,7 @@ mod tests {
         }
         write(tmp.path(), &[LlmRules::AgentsMd]).unwrap();
         let text = std::fs::read_to_string(tmp.path().join("AGENTS.md")).unwrap();
-        assert_eq!(text.matches("## Application model").count(), 1);
+        assert_eq!(text.matches("# Encore Cloud SDK").count(), 1);
         assert_eq!(text.matches("## Rust\n").count(), 1);
         assert_eq!(text.matches("## Python\n").count(), 1);
         assert!(!text.contains("## Go\n"));
@@ -618,7 +568,7 @@ mod tests {
             write_with(tmp.path(), &[LlmRules::AgentsMd], &[Lang::Rust], false).unwrap();
             assert_eq!(
                 std::fs::read_to_string(tmp.path().join("AGENTS.md")).unwrap(),
-                source(Lang::Rust)
+                body(&[Lang::Rust])
             );
         }
     }
@@ -627,7 +577,7 @@ mod tests {
     fn force_replaces_existing_files_for_every_tool() {
         let tmp = tempfile::tempdir().unwrap();
         for tool in writing_tools() {
-            let (relative, expected) = instruction_file(tool, &source(Lang::Python)).unwrap();
+            let (relative, expected) = instruction_file(tool, &body(&[Lang::Python])).unwrap();
             let path = tmp.path().join(&relative);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, "custom instructions").unwrap();

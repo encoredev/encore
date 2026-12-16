@@ -2797,6 +2797,7 @@ const APP_OPTIONAL: &[&str] = &[
     "service_templates",
     "bug_report",
     "docs_get",
+    "docs_search",
 ];
 
 /// `tool`, taking the app it is about as `app`: required, but for the tools
@@ -2806,7 +2807,7 @@ fn with_app(mut tool: Value) -> Value {
     let name = tool["name"].as_str().unwrap_or_default().to_string();
     if matches!(
         name.as_str(),
-        "sessions_list" | "bug_reports" | "docs_search" | "app_init" | "app_new"
+        "sessions_list" | "bug_reports" | "app_init" | "app_new"
     ) {
         return tool;
     }
@@ -5364,10 +5365,11 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler)
             let required = tool["inputSchema"]["required"].as_array();
             let requires_app = required.is_some_and(|r| r.contains(&json!("app")));
             match tool["name"].as_str().unwrap() {
-                "sessions_list" | "bug_reports" | "docs_search" => {
+                "sessions_list" | "bug_reports" => {
                     assert!(tool["inputSchema"]["properties"]["app"].is_null())
                 }
-                "sessions_stop" | "service_templates" | "bug_report" | "docs_get" => {
+                "sessions_stop" | "service_templates" | "bug_report" | "docs_get"
+                | "docs_search" => {
                     assert!(!requires_app);
                     assert!(tool["inputSchema"]["properties"]["app"].is_object());
                 }

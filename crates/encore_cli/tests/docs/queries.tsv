@@ -1,0 +1,26 @@
+# query	acceptable section IDs relative to the language prefix, separated by |
+declare gateway encore.gateway.json	primitives/gateways#declaring-a-gateway
+http routing gateway	primitives/gateways#routing-requests-to-services
+configure CORS at the gateway	primitives/gateways#configuring-cors|primitives/gateways#cors-options
+auth middleware	primitives/gateways#writing-authentication-middleware
+expose route prefix	primitives/apis#exposure-and-gateways|primitives/gateways#routing-requests-to-services|primitives/services#exposing-routes-on-a-gateway
+generate typed API clients	primitives/apis#generating-typed-clients
+OpenAPI spec	primitives/apis#openapi-3x
+create a postgres database	primitives/databases#creating-a-database
+database migrations	primitives/databases#migrations|primitives/databases#database-migrations
+postgres transactions	primitives/databases#transactions
+clickhouse migrations	primitives/clickhouse#migrations
+redis cache	primitives/redis#creating-a-redis-database|primitives/redis#creating-a-database
+run redis commands	primitives/redis#running-commands
+read a secret API key	primitives/secrets#using-secrets-in-your-application|primitives/secrets#declaring-a-secret|primitives/secrets#reading-values
+create a bucket	primitives/object-storage#creating-a-bucket
+upload a file to a bucket	primitives/object-storage#uploading-objects|primitives/object-storage#uploading-files
+list bucket objects	primitives/object-storage#listing-objects
+pubsub topic	primitives/pubsub#creating-a-topic
+publish a message to pubsub	primitives/pubsub#publishing-events|primitives/pubsub#publishing-messages
+subscribe to a topic with retries	primitives/pubsub#subscription-options|primitives/pubsub#subscription-configuration|primitives/pubsub#error-handling|primitives/pubsub#subscribing-to-events|primitives/pubsub#subscribing-to-messages
+exactly once delivery	primitives/pubsub#exactly-once-delivery
+schedule recurring cron job	primitives/cron-jobs#declaring-a-cron-job|primitives/cron-jobs#defining-a-cron-job|primitives/cron-jobs#schedules|primitives/cron-jobs#cron-schedules
+configure a background worker	primitives/workers#declaring-workers|primitives/workers#writing-a-worker
+local system tests	develop/testing#system-tests
+metric types	observability/metrics#metric-types

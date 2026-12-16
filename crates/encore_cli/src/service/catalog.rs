@@ -18,6 +18,7 @@ use serde::Serialize;
 
 use super::setup::{SDK_VERSION, Sdk};
 use crate::app::template::{identifier, substitute};
+use crate::term::{escape_controls, escape_multiline};
 
 /// The section of the picker a template is listed in, as its `meta.json`
 /// declares it.
@@ -120,6 +121,18 @@ pub fn sections(templates: &[ServiceTemplate]) -> Vec<Section> {
             }
         })
         .collect()
+}
+
+/// Escape only the terminal's copy, before measuring columns and wrapping.
+/// MCP and JSON callers keep the original template identifiers.
+pub fn render_terminal(mut sections: Vec<Section>) -> String {
+    for t in sections.iter_mut().flat_map(|s| &mut s.templates) {
+        t.id = escape_controls(&t.id);
+        t.lang = escape_controls(&t.lang);
+        t.title = escape_controls(&t.title);
+        t.description = escape_controls(&t.description);
+    }
+    render_plain(&sections)
 }
 
 /// The sections as plain text: the picker for a reader that cannot drive it,
@@ -238,8 +251,7 @@ impl Finder {
     }
 
     /// The templates best matching `query`, or every template when it is
-    /// empty, in `category` if one is given. Local templates aren't ranked:
-    /// all of them are offered.
+    /// empty, in `category` if one is given. Local templates match by keyword.
     pub async fn search(
         &self,
         query: &str,
@@ -257,9 +269,11 @@ impl Finder {
     ) -> anyhow::Result<Vec<ServiceTemplate>> {
         if let Some(root) = &self.local {
             let mut found = local::list(root)?;
+            let query = query.to_lowercase();
             found.retain(|t| {
                 lang.is_none_or(|lang| t.lang == lang)
                     && category.is_none_or(|c| Category::of(t) == c)
+                    && local::matches(t, &query)
             });
             return Ok(found);
         }
@@ -319,6 +333,30 @@ pub(crate) mod local {
         }
         found.sort_by(|a, b| a.title.cmp(&b.title));
         Ok(found)
+    }
+
+    /// Match each keyword in the metadata without sending unpublished templates
+    /// to the platform. Keep the listing's order for equally matching templates.
+    pub(super) fn matches(t: &ServiceTemplate, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        let fields = [
+            &t.id,
+            &t.title,
+            &t.description,
+            &t.lang,
+            &t.category,
+            &t.framework,
+        ];
+        let metadata = fields
+            .into_iter()
+            .chain(&t.tags)
+            .map(|s| s.to_lowercase())
+            .collect::<Vec<_>>();
+        query
+            .split_whitespace()
+            .all(|word| metadata.iter().any(|field| field.contains(word)))
     }
 
     fn template(root: &Path, id: &str) -> anyhow::Result<ServiceTemplate> {
@@ -624,6 +662,23 @@ fn with_schema(path: &Path, contents: String) -> String {
         .unwrap_or(contents)
 }
 
+/// Read from the fetched file list only. A preview never resolves local paths.
+pub fn preview(template: &FetchedTemplate, file: Option<&str>) -> anyhow::Result<String> {
+    if let Some(path) = file {
+        return template
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .map(|f| escape_multiline(&f.contents))
+            .ok_or_else(|| anyhow!("no file {path:?} in template {:?}", template.template.id));
+    }
+    Ok(template
+        .files
+        .iter()
+        .map(|f| format!("{}\n", escape_controls(&f.path)))
+        .collect())
+}
+
 /// Writes the template's files into `dir`, filling in its placeholders, and
 /// returns the paths written, relative to `dir`. A file's `{{sdk_version}}`
 /// is `sdk`'s version, spelled for that file ([`Sdk::version_in`]), and a
@@ -716,6 +771,72 @@ pub(super) mod tests {
                     executable: *executable,
                 })
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn local_search_matches_all_keywords_across_metadata() {
+        let mut stripe = template(
+            "typescript-stripe",
+            "Stripe Checkout",
+            "typescript",
+            "integration",
+        );
+        stripe.tags.push("Webhooks".into());
+        assert!(local::matches(&stripe, ""));
+        assert!(local::matches(&stripe, "stripe webhook"));
+        assert!(local::matches(&stripe, "typescript-stripe"));
+        assert!(!local::matches(&stripe, "github webhook"));
+        assert!(!local::matches(
+            &template("python-flask", "Flask", "python", "framework"),
+            "stripe webhook"
+        ));
+    }
+
+    #[test]
+    fn preview_lists_paths_and_returns_only_the_requested_source() {
+        let template = fetched(&[
+            ("src/main.rs", "fn main() {}", false),
+            ("README.md", "other", false),
+        ]);
+        assert_eq!(
+            preview(&template, None).unwrap(),
+            "src/main.rs\nREADME.md\n"
+        );
+        assert_eq!(
+            preview(&template, Some("src/main.rs")).unwrap(),
+            "fn main() {}"
+        );
+        assert!(preview(&template, Some("../README.md")).is_err());
+    }
+
+    #[test]
+    fn preview_escapes_controls_without_losing_source_layout() {
+        let path = "src/\x1b[2J\nmain.rs";
+        let source = "fn main() {\r\n\t// å\x1b]0;title\x07\r\u{9b}2J\n}\n";
+        let template = fetched(&[(path, source, false)]);
+        let names = preview(&template, None).unwrap();
+        assert_eq!(names.lines().count(), 1);
+        let text = preview(&template, Some(path)).unwrap();
+        assert!(text.starts_with("fn main() {\n\t// å"));
+        assert!(text.ends_with("\n}\n"));
+        assert!(
+            !names
+                .chars()
+                .chain(text.chars())
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+        );
+        assert_eq!(template.files[0].contents, source);
+    }
+
+    #[test]
+    fn terminal_listing_escapes_all_remote_fields_before_wrapping() {
+        let mut item = template("id\x1b[2J", "Title\r\nrow", "go\x07", "demo");
+        item.description = "Description\u{9b}2J".into();
+        let output = render_terminal(sections(&[item]));
+        assert!(!output.chars().any(|c| c.is_control() && c != '\n'));
+        for field in ["id\x1b[2J", "Title\r\nrow", "go\x07", "Description\u{9b}2J"] {
+            assert!(output.contains(&escape_controls(field)));
         }
     }
 

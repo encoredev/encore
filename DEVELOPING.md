@@ -96,6 +96,79 @@ target/debug/encore check        # run a request spec against a fresh app instan
 target/debug/encore build ...    # dist/OCI/docker image outputs
 ```
 
+### Looking up SDK examples
+
+`encore llm-rules init` writes a short starting guide. Keep detailed SDK
+examples in the published documentation. The CLI and MCP share a search
+implementation in `crates/encore_cli/src/docs`.
+
+```sh
+encore docs search "database migrations" --lang python
+encore docs get py/primitives/databases#creating-a-database --examples
+encore docs get py/primitives/pubsub#creating-a-topic py/primitives/pubsub#publishing-events
+```
+
+Search sends the query and language filter to the public CLI index
+(`encore_docs_v2_cli`). Keep secrets and private code out of queries.
+Use `--json` on search to get the same result objects as MCP `docs_search`.
+Pass a result's `docs_get` object
+to MCP `docs_get` to read just that section from encore.dev. Published
+pages can change independently of the installed CLI. Without a network
+connection, `docs_get` still supports a short overview and local ENC
+diagnostics.
+
+The Algolia client sends two searches in one HTTP request. It asks for 60
+general results and up to 20 matches on resource, framework and topic fields.
+The client ranks both sets against the original query and returns at most
+three unique sections. If the CLI index or its search fields are missing,
+search falls back to one query against the existing website index
+(`encore_docs_v2`). Evaluation indexes report that error directly.
+
+Search prefers the nearest service's SDK and dependencies when available.
+An explicit language wins. Dependency names and file paths stay local. Use
+`--examples` for complete fenced blocks or `--page 2` to continue a long
+passage (MCP arguments `examples` and `page`). A single section can exceed
+the usual 5,000-byte target to keep a code block intact. If that would
+exceed the 24 KiB MCP response limit, `docs_get` returns the section URL.
+The CLI still prints the complete block.
+
+Pass up to six section IDs as CLI arguments or as an array in MCP
+`sections` instead of `section`. Duplicate IDs are skipped. Multiple
+sections share a 5,000-byte response limit in request order. Keep the same
+IDs and options when advancing pages. For a first look at several sections,
+use `--compact` (MCP `compact: true`). The preview selects whole paragraphs
+and examples where possible. Omit it for all details, pagination or
+examples-only reads. Oversized code blocks have a link to
+read the individual section instead. The CLI and MCP share a five-minute
+local cache of public Markdown pages under Encore's cache directory
+(`docs/v2`, 64 slots of up to 1 MiB each). For development, set `ENCORE_DOCS_EVAL_INDEX` to
+`encore_docs_v2_cli_staging` or to a temporary `encore_docs_v2_eval_<id>`
+index. Markdown still comes from encore.dev.
+
+To measure exact section matches, run
+`python3 crates/encore_cli/tests/docs/eval.py target/debug/encore results.json`
+from the repository root. Add `--holdout` with a different output file for
+the reserved questions. The default set expands 25 prompts across four SDKs.
+
+### Finding service templates
+
+```sh
+encore service templates --lang python
+encore service templates --lang python --category framework
+encore service templates --search "stripe webhook"
+encore service template python-fastapi --file main.py
+```
+
+`encore service templates` and MCP `service_templates` use the same platform
+catalog of `services/` on the `cloud-sdk` branch of `encoredev/examples`.
+Combine `--lang`, `--category` and `--search` (MCP `query`). Search sends up to
+100 characters to the platform to rank templates by metadata.
+Use `--json` for the metadata array, including descriptions and tags.
+To try unpublished templates locally, point `ENCORE_SERVICE_TEMPLATES_DIR` at
+the checkout's `services/` directory. Local search matches all keywords in
+the metadata. Listing and previewing work outside an app and write no
+service files. Use `encore service new <name> --template <id>` to create one.
+
 ### The SDK an app's services depend on
 
 `encore run`, `encore test` and `encore build` make each TypeScript, Python and

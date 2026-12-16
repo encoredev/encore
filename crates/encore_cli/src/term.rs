@@ -28,15 +28,26 @@ pub const TICK: &str = "✓";
 /// the app wrote — a doc comment, a metric's labels — without letting it
 /// drive the terminal: clear the screen, move the cursor, open a link.
 pub fn escape_controls(s: &str) -> String {
+    escape_controls_inner(s, false)
+}
+
+/// Preserve line breaks and indentation in remote Markdown and source files.
+pub fn escape_multiline(s: &str) -> String {
+    escape_controls_inner(s, true)
+}
+
+fn escape_controls_inner(s: &str, multiline: bool) -> String {
     if !s.chars().any(char::is_control) {
         return s.to_string();
     }
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if c.is_control() {
-            out.extend(c.escape_default());
-        } else {
-            out.push(c);
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' if multiline && chars.peek() == Some(&'\n') => continue,
+            '\n' | '\t' if multiline => out.push(c),
+            c if c.is_control() => out.extend(c.escape_default()),
+            c => out.push(c),
         }
     }
     out
