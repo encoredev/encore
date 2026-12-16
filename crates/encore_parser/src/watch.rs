@@ -399,7 +399,10 @@ impl CompiledIgnore {
     /// Whether `path` is excluded by the ignore rules. Consults the
     /// deepest-rooted applicable matcher first and returns on its first decision.
     pub fn is_ignored(&self, path: &Path) -> bool {
-        let is_dir = path.is_dir();
+        self.is_ignored_as(path, path.is_dir())
+    }
+
+    fn is_ignored_as(&self, path: &Path, is_dir: bool) -> bool {
         for (base, gi) in &self.matchers {
             if path.starts_with(base) {
                 match gi.matched_path_or_any_parents(path, is_dir) {
@@ -427,6 +430,13 @@ pub struct WatchFilter {
     migrations: Vec<PathBuf>,
     configs: Vec<PathBuf>,
     specs: Vec<PathBuf>,
+}
+
+/// Only a path excluded by ignore rules can cause a sibling reload.
+enum Reload {
+    Direct,
+    Ignored,
+    Skip,
 }
 
 impl WatchFilter {
@@ -510,10 +520,14 @@ impl WatchFilter {
     /// deleted as a whole is reported by its own path alone); and for any
     /// not-yet-known file of a parser-relevant role.
     pub fn should_reload(&self, path: &Path) -> bool {
+        matches!(self.reload(path), Reload::Direct)
+    }
+
+    fn reload(&self, path: &Path) -> Reload {
         // Embedded assets first: they are compiled in whether or not the
         // parser would read them — build output and gitignored files included.
         if self.assets.iter().any(|dir| path.starts_with(dir)) {
-            return true;
+            return Reload::Direct;
         }
         // Mirror discovery's pruning: nothing under a never-descended dir
         // ([`SKIP_DIRS`]: build output, generated clients, VCS internals;
@@ -529,19 +543,23 @@ impl WatchFilter {
                     if name.to_str().is_some_and(crate::discover::is_skipped_dir_name)
             )
         }) {
-            return false;
+            return Reload::Skip;
         }
         if is_ignore_file(path) {
-            return !self.in_virtualenv(path);
+            return if self.in_virtualenv(path) {
+                Reload::Skip
+            } else {
+                Reload::Direct
+            };
         }
         // Made or removed, it changes which directories the walk skips, as
         // an ignore file does: the session walks the app again.
         if crate::discover::is_virtualenv_marker(path) {
-            return true;
+            return Reload::Direct;
         }
         // Listed whatever the ignore rules say, as the migrator reads them.
         if self.migrations.iter().any(|dir| path.starts_with(dir)) {
-            return true;
+            return Reload::Direct;
         }
         // Ignored as the session lists them: a user override, gitignored by
         // design, all the same.
@@ -549,15 +567,20 @@ impl WatchFilter {
             .parent()
             .is_some_and(|parent| self.configs.iter().any(|dir| dir == parent));
         if in_config_dir && encore_appconfig::files::is_config_file(path) {
-            return encore_appconfig::files::is_user_override(path)
-                || !self.matcher.is_ignored(path);
+            return if encore_appconfig::files::is_user_override(path)
+                || !self.matcher.is_ignored(path)
+            {
+                Reload::Direct
+            } else {
+                Reload::Ignored
+            };
         }
         // Watched whatever the ignore rules say: a file is watched although
         // ignored only because the app references it, as an API spec. A
         // directory moved or deleted as a whole is reported once, by its own
         // path, not by the files that were in it.
         if self.watched.contains(path) || self.watched_dirs.contains(path) {
-            return true;
+            return Reload::Direct;
         }
         // A referenced spec directory, or one it is in, gone: perhaps empty,
         // so holding no watched file, but whether it exists is checked.
@@ -566,31 +589,37 @@ impl WatchFilter {
             .iter()
             .any(|dir| path.starts_with(dir) || dir.starts_with(path))
         {
-            return true;
+            return Reload::Direct;
         }
         // An `.env` file sets variables gitignored or not, as `.env.local` is
         // by design: whether it is in a directory whose files count is the
         // parse's to say, so any one reloads.
         if crate::dotenv::is_dotenv_file(path) {
-            return true;
+            return Reload::Direct;
         }
-        if self.matcher.is_ignored(path) {
-            return false;
+        let is_dir = path.is_dir();
+        if self.matcher.is_ignored_as(path, is_dir) {
+            return Reload::Ignored;
         }
         // A directory moved in, likewise.
-        if path.is_dir() {
-            return true;
+        if is_dir {
+            return Reload::Direct;
         }
         // Classified as the session classifies a new file: a path in an
         // adopted local module against that module's directory, so the
         // directories Go ignores there wake nothing either.
-        crate::rooted_file_role(
+        if crate::rooted_file_role(
             &self.app_root,
             self.roots.iter().map(PathBuf::as_path),
             path,
         )
         .is_some()
             && !self.in_virtualenv(path)
+        {
+            Reload::Direct
+        } else {
+            Reload::Skip
+        }
     }
 
     /// `path` below the root it is in: the app root, or the deepest of the
@@ -618,16 +647,14 @@ impl WatchFilter {
     /// rules keep out reloads the JavaScript beside it instead: whether that
     /// is source depends on the TypeScript being there, ignored or not.
     pub fn reload_paths(&self, path: &Path) -> Vec<PathBuf> {
-        if self.should_reload(path) {
-            return vec![path.to_path_buf()];
+        match self.reload(path) {
+            Reload::Direct => vec![path.to_path_buf()],
+            Reload::Skip => Vec::new(),
+            Reload::Ignored => crate::compiled_javascript(path)
+                .into_iter()
+                .filter(|js| (self.watched.contains(js) || js.is_file()) && self.should_reload(js))
+                .collect(),
         }
-        if !self.matcher.is_ignored(path) {
-            return Vec::new();
-        }
-        crate::compiled_javascript(path)
-            .into_iter()
-            .filter(|js| (self.watched.contains(js) || js.is_file()) && self.should_reload(js))
-            .collect()
     }
 }
 

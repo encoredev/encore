@@ -531,6 +531,36 @@ fn typescript_beside_javascript_decides_whether_it_is_source() {
     assert_eq!(binds(&session), ["avatars", "uploads"]);
 }
 
+#[test]
+fn ignored_typescript_reloads_siblings_only_in_source_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(root.join(".gitignore"), "*.tsx\n").unwrap();
+    for folder in ["src", "encore_gen"] {
+        let folder = root.join(folder);
+        fs::create_dir(&folder).unwrap();
+        for ext in ["js", "jsx"] {
+            fs::write(folder.join(format!("view.{ext}")), "").unwrap();
+        }
+    }
+
+    let filter = ParseSession::seed(root.to_path_buf()).watch_filter();
+    // An ignored .tsx appearing or disappearing changes whether the
+    // JavaScript beside it is source, but generated clients stay out.
+    let tsx = root.join("src/view.tsx");
+    assert!(!filter.should_reload(&tsx));
+    assert_eq!(
+        filter.reload_paths(&tsx),
+        [root.join("src/view.js"), root.join("src/view.jsx")]
+    );
+    assert!(
+        filter
+            .reload_paths(&root.join("encore_gen/view.tsx"))
+            .is_empty()
+    );
+}
+
 /// Ignored JavaScript stays out when the TypeScript beside it goes.
 #[test]
 fn ignored_javascript_stays_out_when_its_typescript_goes() {
