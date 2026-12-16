@@ -15,7 +15,7 @@
 //! series, as concurrent recorders' or a restarted process's, each have stats
 //! of their own, then combined (see [`group_series`]).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -857,7 +857,9 @@ impl TraceStore {
         app_wide: &BTreeSet<String>,
         window: &Window,
     ) -> Result<Vec<MetricSummaryRow>, TraceStoreError> {
-        let conn = self.reader();
+        // Keep the series and point reads on the same snapshot during exports and GC.
+        let mut reader = self.reader();
+        let conn = reader.transaction()?;
         let mut stmt = conn.prepare(
             "SELECT m.service_name, m.scope_name, m.name, m.kind, m.temporality, m.monotonic,
                     m.unit, m.description, s.attributes
@@ -954,7 +956,8 @@ impl TraceStore {
     /// Series folded together add up, but for gauges' of different services
     /// or scopes by default: their values do not add.
     pub fn get_metric(&self, query: &MetricQuery) -> Result<Vec<SeriesRow>, TraceStoreError> {
-        let conn = self.reader();
+        let mut reader = self.reader();
+        let conn = reader.transaction()?;
         let streams = read_streams(
             &conn,
             Some(&query.name),
@@ -1104,122 +1107,148 @@ fn read_streams(
     wanted: &[(String, String)],
     since: u64,
 ) -> Result<Vec<Stream>, TraceStoreError> {
-    let filter = "(?1 IS NULL OR m.name = ?1)
-                  AND (?2 IS NULL OR m.workspace = ?2)
-                  AND p.time_unix_nanos >= ?3";
-    let args = params![name, workspace, since as i64];
-
-    let mut stmt = conn.prepare(&format!(
-        "SELECT e.point_id, e.time_unix_nanos, e.value, e.trace_id, e.span_id
-         FROM metric_exemplars e
-         JOIN metric_points p ON p.id = e.point_id
-         JOIN metrics m ON m.id = p.metric_id
-         WHERE {filter}
-         ORDER BY e.time_unix_nanos"
-    ))?;
-    let mut exemplars: HashMap<i64, Vec<ExemplarRow>> = HashMap::new();
-    for row in stmt.query_map(args, |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            ExemplarRow {
-                time_unix_nanos: row.get::<_, i64>(1)? as u64,
-                value: row.get(2)?,
-                trace_id: row.get(3)?,
-                span_id: row.get(4)?,
-            },
-        ))
-    })? {
-        let (point, exemplar) = row?;
-        exemplars.entry(point).or_default().push(exemplar);
-    }
-
-    let mut stmt = conn.prepare(
-        "SELECT m.id, m.resource, m.scope, m.workspace FROM metrics m
-         WHERE (?1 IS NULL OR m.name = ?1) AND (?2 IS NULL OR m.workspace = ?2)",
-    )?;
-    // Each metric's checkout, and its resource's and scope's labels.
-    let mut streams_of: HashMap<i64, (String, BTreeMap<String, String>)> = HashMap::new();
-    for row in stmt.query_map(params![name, workspace], |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, Vec<u8>>(1)?,
-            row.get::<_, Vec<u8>>(2)?,
-            row.get::<_, String>(3)?,
-        ))
-    })? {
-        let (id, resource, scope, workspace) = row?;
-        streams_of.insert(id, (workspace, stream_labels(&resource, &scope)?));
-    }
-
-    let mut stmt = conn.prepare(&format!(
-        "SELECT m.service_name, m.scope_name, m.name, m.kind, m.temporality, m.monotonic,
-                m.unit, m.description, p.time_unix_nanos, p.value, p.count, p.sum, p.min,
-                p.max, p.point, p.start_unix_nanos, p.attributes, p.id, m.id
-         FROM metric_points p JOIN metrics m ON m.id = p.metric_id
-         WHERE {filter}
-         ORDER BY p.time_unix_nanos, p.id"
-    ))?;
-    let points = stmt
-        .query_map(args, |row| {
-            Ok((
-                descriptor(row, 0)?,
-                stored_point(row, 8)?,
-                row.get::<_, i64>(15)? as u64,
-                row.get::<_, Vec<u8>>(16)?,
-                row.get::<_, i64>(17)?,
-                row.get::<_, i64>(18)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    // By metric, whatever its description, then labels, point attributes
-    // and checkout.
-    type StreamKey = (MetricDescriptor, Vec<(String, String)>, Vec<u8>, String);
-    let mut streams: BTreeMap<StreamKey, Stream> = BTreeMap::new();
-    let mut unwanted: BTreeSet<StreamKey> = BTreeSet::new();
-    for (metric, point, start, attributes, id, metric_id) in points {
-        let (checkout, base) = streams_of.get(&metric_id).cloned().unwrap_or_default();
-        let key = (
-            MetricDescriptor {
-                description: String::new(),
-                ..metric.clone()
-            },
-            base.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            attributes,
-            checkout,
-        );
-        if unwanted.contains(&key) {
-            continue;
+    // Keep the equality visible to SQLite so a named query uses metrics_name.
+    let by_name = if name.is_some() {
+        "m.name = ?1 AND"
+    } else {
+        ""
+    };
+    let filter = format!("{by_name} (?2 IS NULL OR m.workspace = ?2)");
+    // When few points have arrived, discovering active series by time is
+    // cheaper than probing each historical label set. Compare recent points
+    // with matching series, stopping as soon as either cursor runs out.
+    let sparse = {
+        let mut recent = conn.prepare("SELECT 1 FROM metric_points WHERE time_unix_nanos >= ?1")?;
+        let mut points = recent.query([since as i64])?;
+        if points.next()?.is_none() {
+            return Ok(Vec::new());
         }
-        if !streams.contains_key(&key) {
-            let attributes = attribute_text(&key.2)?;
-            let mut labels = base;
-            labels.extend(attributes.iter().cloned());
-            let labels: Vec<(String, String)> = labels.into_iter().collect();
-            if !wanted.iter().all(|w| labels.contains(w)) {
-                unwanted.insert(key);
-                continue;
+        let mut stored = conn.prepare(&format!(
+            "SELECT 1 FROM metrics m JOIN metric_series s ON m.id = s.metric_id WHERE {filter}"
+        ))?;
+        let mut sets = stored.query(params![name, workspace])?;
+        loop {
+            if sets.next()?.is_none() {
+                break false;
             }
-            let stream = Stream {
-                identity: identity(&metric, &attributes),
-                metric: metric.clone(),
-                labels,
-                points: Vec::new(),
-            };
-            streams.insert(key.clone(), stream);
+            if points.next()?.is_none() {
+                break true;
+            }
         }
-        let Some(stream) = streams.get_mut(&key) else {
-            continue;
-        };
-        stream.metric.description = metric.description;
-        stream.points.push(PointRow {
-            start_unix_nanos: start,
-            time_unix_nanos: point.time,
-            value: point.value()?,
-            exemplars: exemplars.remove(&id).unwrap_or_default(),
+    };
+    let series = if sparse {
+        "(SELECT DISTINCT metric_id, attributes FROM metric_points INDEXED BY metric_points_time
+          WHERE time_unix_nanos >= ?3)"
+    } else {
+        "(SELECT s.metric_id, s.attributes FROM metric_series s
+          WHERE EXISTS (SELECT 1 FROM metric_points p WHERE p.metric_id = s.metric_id
+                        AND p.attributes = s.attributes AND p.time_unix_nanos >= ?3))"
+    };
+    let mut metrics = conn.prepare(&format!(
+        "SELECT m.service_name, m.scope_name, m.name, m.kind, m.temporality, m.monotonic,
+                m.unit, m.description, m.id, m.resource, m.scope, m.workspace, s.attributes
+         FROM metrics m JOIN {series} s ON s.metric_id = m.id WHERE {filter}"
+    ))?;
+
+    // A description change can split a stream across several stored metrics.
+    // Group by the resource and scope labels, raw point attributes
+    // and checkout, keeping descriptions out of the key.
+    type StreamKey = (MetricDescriptor, BTreeMap<String, String>, Vec<u8>, String);
+    struct Source {
+        id: i64,
+        kind: Option<MetricKind>,
+        description: String,
+    }
+    let mut streams: BTreeMap<StreamKey, Vec<Source>> = BTreeMap::new();
+    let mut rows = metrics.query(params![name, workspace, since as i64])?;
+    while let Some(row) = rows.next()? {
+        let mut metric = descriptor(row, 0)?;
+        let description = std::mem::take(&mut metric.description);
+        let kind = MetricKind::from_i64(row.get(3)?);
+        let id: i64 = row.get(8)?;
+        let base = stream_labels(&row.get::<_, Vec<u8>>(9)?, &row.get::<_, Vec<u8>>(10)?)?;
+        let checkout: String = row.get(11)?;
+        let key = (metric, base, row.get(12)?, checkout);
+        streams.entry(key).or_default().push(Source {
+            id,
+            kind,
+            description,
         });
     }
-    Ok(streams.into_values().collect())
+
+    // With both leading keys of metric_points_series fixed, SQLite can seek
+    // to the start of the lookback and read in time and insertion order.
+    let mut points = conn.prepare(
+        "SELECT p.id, p.start_unix_nanos, p.time_unix_nanos, p.value, p.count, p.sum, p.min,
+                p.max, p.point, e.time_unix_nanos, e.value, e.trace_id, e.span_id
+         FROM metric_points p LEFT JOIN metric_exemplars e ON e.point_id = p.id
+         WHERE p.metric_id = ?1 AND p.attributes = ?2 AND p.time_unix_nanos >= ?3
+         ORDER BY p.time_unix_nanos, p.id",
+    )?;
+    let mut out = Vec::new();
+    for ((mut metric, mut labels, raw, _), sources) in streams {
+        let attributes = attribute_text(&raw)?;
+        labels.extend(attributes.iter().cloned());
+        let labels: Vec<_> = labels.into_iter().collect();
+        if !wanted.iter().all(|w| labels.contains(w)) {
+            continue;
+        }
+
+        // Several exemplars of one point give several adjacent rows.
+        let mut samples: Vec<(i64, &str, PointRow)> = Vec::new();
+        for source in &sources {
+            let mut rows = points.query(params![source.id, raw, since as i64])?;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                if samples.last().is_none_or(|(prev, ..)| *prev != id) {
+                    let p = stored_point(row, 2, source.kind)?;
+                    samples.push((
+                        id,
+                        &source.description,
+                        PointRow {
+                            start_unix_nanos: row.get::<_, i64>(1)? as u64,
+                            time_unix_nanos: p.time,
+                            value: p.value()?,
+                            exemplars: Vec::new(),
+                        },
+                    ));
+                }
+                if let Some(time) = row.get::<_, Option<i64>>(9)? {
+                    let (_, _, point) = samples.last_mut().expect("point just read");
+                    point.exemplars.push(ExemplarRow {
+                        time_unix_nanos: time as u64,
+                        value: row.get(10)?,
+                        trace_id: row.get(11)?,
+                        span_id: row.get(12)?,
+                    });
+                }
+            }
+        }
+
+        // Restore the original order across sources. The last point supplies
+        // the description, even when the most recent export arrived late.
+        if sources.len() > 1 {
+            samples.sort_unstable_by_key(|(id, _, p)| (p.time_unix_nanos, *id));
+        }
+        let Some((_, description, _)) = samples.last() else {
+            continue;
+        };
+        metric.description = (*description).to_owned();
+        let points = samples
+            .into_iter()
+            .map(|(_, _, mut p)| {
+                p.exemplars.sort_by_key(|e| e.time_unix_nanos);
+                p
+            })
+            .collect();
+        out.push(Stream {
+            identity: identity(&metric, &attributes),
+            metric,
+            labels,
+            points,
+        });
+    }
+    Ok(out)
 }
 
 /// What series are folded together by: the metric and the labels kept.
@@ -1643,10 +1672,14 @@ struct StoredPoint {
 }
 
 /// A [`StoredPoint`] read from columns from `at` on: time, value, count, sum,
-/// min, max, point; the kind is the descriptor's, at `at - 5`.
-fn stored_point(row: &Row<'_>, at: usize) -> encore_migrate::rusqlite::Result<StoredPoint> {
+/// min, max, point.
+fn stored_point(
+    row: &Row<'_>,
+    at: usize,
+    kind: Option<MetricKind>,
+) -> encore_migrate::rusqlite::Result<StoredPoint> {
     Ok(StoredPoint {
-        kind: MetricKind::from_i64(row.get(at - 5)?),
+        kind,
         time: row.get::<_, i64>(at)? as u64,
         value: row.get(at + 1)?,
         count: row.get(at + 2)?,
@@ -2254,6 +2287,69 @@ mod tests {
                 vec![("billing".to_string(), 1), ("orders".to_string(), 1)]
             )]
         );
+    }
+
+    #[tokio::test]
+    async fn description_changes_keep_point_order_and_each_points_exemplars() {
+        let store = TraceStore::in_memory().await.unwrap();
+        let now = now_nanos();
+        // Two stored metric IDs describe the same series. The last export
+        // arrives late and must not supply the series' description.
+        for (description, time, value) in [
+            ("original", now, 2),
+            ("updated", now, 3),
+            ("original", now - S, 1),
+        ] {
+            let mut point = count(&[], 1, time, value);
+            if value == 2 {
+                point.exemplars = [now - 1, now - 2]
+                    .map(|time_unix_nano| Exemplar {
+                        time_unix_nano,
+                        value: Some(exemplar::Value::AsInt(2)),
+                        ..Default::default()
+                    })
+                    .into();
+            }
+            let mut metric = counter(vec![point]);
+            metric.description = description.into();
+            store
+                .insert_metrics("default", &export("shop", vec![metric]))
+                .unwrap();
+        }
+
+        // More stored series than recent points, so the time index wins.
+        let old = ["a", "b", "c"].map(|v| count(&[("old", v)], 1, now - 300 * S, 1));
+        store
+            .insert_metrics("default", &export("shop", vec![counter(old.into())]))
+            .unwrap();
+        let request = MetricQuery {
+            window: Window::last(60 * S, 0),
+            ..query("orders")
+        };
+        let series = store.get_metric(&request).unwrap();
+        assert_eq!(series.len(), 1);
+        assert_eq!(series[0].metric.description, "updated");
+        assert_eq!(numbers(&series[0]), [1.0, 2.0, 3.0]);
+        let points = &series[0].points;
+        assert!(points[0].exemplars.is_empty());
+        assert_eq!(
+            points[1]
+                .exemplars
+                .iter()
+                .map(|e| e.time_unix_nanos)
+                .collect::<Vec<_>>(),
+            [now - 2, now - 1]
+        );
+        assert!(points[2].exemplars.is_empty());
+
+        // Enough unrelated points to take the busy-window path. Both
+        // access paths must return the same series and exemplars.
+        let mut unrelated = counter((0..5).map(|i| count(&[], 1, now - i, 1)).collect());
+        unrelated.name = "other".into();
+        store
+            .insert_metrics("default", &export("shop", vec![unrelated]))
+            .unwrap();
+        assert_eq!(store.get_metric(&request).unwrap(), series);
     }
 
     #[tokio::test]
