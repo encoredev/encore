@@ -176,6 +176,7 @@ impl fmt::Display for EncodingError {
 pub struct Decoder {
     params: Vec<CompiledParam>,
     query: HashMap<String, QueryField>,
+    cookies: HashMap<String, usize>,
     schema: Option<Value>,
     patterns: PatternCache,
 }
@@ -185,8 +186,8 @@ struct CompiledParam {
     param: Param,
     kind: Kind,
     array: bool,
-    /// The slot shared by fields with the same query name.
-    query_slot: usize,
+    /// Index in the query or cookie values, shared by fields reading the same name.
+    slot: usize,
 }
 
 #[derive(Debug)]
@@ -210,6 +211,7 @@ impl Decoder {
     pub fn new(encoding: Encoding) -> Result<Self, EncodingError> {
         let mut params = Vec::with_capacity(encoding.params.len());
         let mut query = HashMap::new();
+        let mut cookies = HashMap::new();
         for param in encoding.params {
             let (kind, array) = param_kind(&param.schema).ok_or_else(|| {
                 EncodingError(format!(
@@ -228,20 +230,26 @@ impl Decoder {
                     param.name
                 )));
             }
-            let mut query_slot = 0;
-            if param.location == Location::Query {
-                let slot = query.len();
-                let field = query
-                    .entry(param.name.clone())
-                    .or_insert(QueryField { slot, array });
-                field.array |= array;
-                query_slot = field.slot;
-            }
+            let slot = match param.location {
+                Location::Query => {
+                    let slot = query.len();
+                    let field = query
+                        .entry(param.name.clone())
+                        .or_insert(QueryField { slot, array });
+                    field.array |= array;
+                    field.slot
+                }
+                Location::Cookie => {
+                    let slot = cookies.len();
+                    *cookies.entry(param.name.clone()).or_insert(slot)
+                }
+                _ => 0,
+            };
             params.push(CompiledParam {
                 param,
                 kind,
                 array,
-                query_slot,
+                slot,
             });
         }
         if let Some(schema) = &encoding.schema {
@@ -254,6 +262,7 @@ impl Decoder {
         Ok(Self {
             params,
             query,
+            cookies,
             schema: encoding.schema,
             patterns: PatternCache::default(),
         })
@@ -268,7 +277,7 @@ impl Decoder {
         };
 
         let query = self.parse_query(req.query);
-        let mut cookies: Option<Vec<(String, String)>> = None;
+        let cookies = self.parse_cookies(req.headers);
         let mut issues = Vec::new();
         for p in &self.params {
             // Whatever the body holds for a field that travels elsewhere, the
@@ -281,7 +290,7 @@ impl Decoder {
                     .map(|v| vec![v.as_str()])
                     .unwrap_or_default(),
                 Location::Query => {
-                    let Some(values) = query.get(p.query_slot) else {
+                    let Some(values) = query.get(p.slot) else {
                         continue;
                     };
                     values
@@ -292,12 +301,10 @@ impl Decoder {
                     .filter(|(k, _)| k.eq_ignore_ascii_case(&p.param.name))
                     .map(|(_, v)| v.as_str())
                     .collect::<Vec<_>>(),
-                Location::Cookie => &cookies
-                    .get_or_insert_with(|| parse_cookies(req.headers))
-                    .iter()
-                    .filter(|(k, _)| *k == p.param.name)
-                    .map(|(_, v)| v.as_str())
-                    .collect::<Vec<_>>(),
+                Location::Cookie => match cookies.get(p.slot) {
+                    Some(Some(value)) => &[value.as_ref()],
+                    _ => continue,
+                },
             };
             match p.coerce(raw) {
                 Ok(Some(v)) => {
@@ -348,6 +355,39 @@ impl Decoder {
                 remaining -= 1;
                 if remaining == 0 {
                     break;
+                }
+            }
+        }
+        values
+    }
+
+    /// Cookies are scalar. Keep the first occurrence across all headers,
+    /// including empty values, and stop once every requested name is present.
+    fn parse_cookies<'a>(&self, headers: &'a [(String, String)]) -> Vec<Option<Cow<'a, str>>> {
+        if self.cookies.is_empty() {
+            return Vec::new();
+        }
+        let mut remaining = self.cookies.len();
+        let mut values = Vec::new();
+        for (key, header) in headers {
+            if !key.eq_ignore_ascii_case("cookie") {
+                continue;
+            }
+            if values.is_empty() {
+                values.resize(remaining, None);
+            }
+            for part in header.split(';') {
+                let Some((name, value)) = part.trim().split_once('=') else {
+                    continue;
+                };
+                if let Some(&slot) = self.cookies.get(name.trim())
+                    && values[slot].is_none()
+                {
+                    values[slot] = Some(unescape_cookie(value));
+                    remaining -= 1;
+                    if remaining == 0 {
+                        return values;
+                    }
                 }
             }
         }
@@ -723,31 +763,16 @@ fn unescape_query(s: &str) -> Cow<'_, str> {
     percent_encoding::percent_decode_str(s).decode_utf8_lossy()
 }
 
-/// Parses all `Cookie` headers following Go's `http.Request.Cookies` rules:
-/// strips surrounding double quotes and percent-decodes valid UTF-8 sequences
-/// (matching how response cookie fields escape `%` and invalid cookie-octets).
-fn parse_cookies(headers: &[(String, String)]) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for (k, v) in headers {
-        if !k.eq_ignore_ascii_case("cookie") {
-            continue;
-        }
-        for part in v.split(';') {
-            let part = part.trim();
-            let Some((name, value)) = part.split_once('=') else {
-                continue;
-            };
-            let value = value
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-                .unwrap_or(value);
-            let value = percent_encoding::percent_decode_str(value)
-                .decode_utf8()
-                .map_or_else(|_| value.to_string(), |v| v.into_owned());
-            out.push((name.trim().to_string(), value));
-        }
-    }
-    out
+/// Strip surrounding quotes and decode escapes in a requested cookie.
+/// Keep invalid UTF-8 escapes verbatim. Unlike query values, `+` is literal.
+fn unescape_cookie(value: &str) -> Cow<'_, str> {
+    let value = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(value);
+    percent_encoding::percent_decode_str(value)
+        .decode_utf8()
+        .unwrap_or(Cow::Borrowed(value))
 }
 
 /// Maximum `$ref` / nesting depth before rejecting a schema or value as cyclic.
