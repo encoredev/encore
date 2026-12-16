@@ -155,7 +155,7 @@ impl Run {
     /// The ClickHouse databases the app declares.
     fn clickhouse_databases(&self) -> Vec<String> {
         self.meta
-            .as_ref()
+            .as_deref()
             .map(clickhouse::database_names)
             .unwrap_or_default()
     }
@@ -198,7 +198,10 @@ impl Run {
         let listener =
             TcpListener::from_std(listener).context("failed to adopt ClickHouse proxy listener")?;
         let users = Arc::new(std::sync::RwLock::new(
-            self.meta.as_ref().map(users_databases).unwrap_or_default(),
+            self.meta
+                .as_deref()
+                .map(users_databases)
+                .unwrap_or_default(),
         ));
         self.ch.users = users.clone();
         let resolver: Arc<dyn Resolver> = Arc::new(ChResolver {
