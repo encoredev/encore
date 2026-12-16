@@ -44,8 +44,7 @@ func (i *int64Inst) Record(ctx context.Context, v int64, opts ...metric.RecordOp
 	i.record(ctx, v, &attrs)
 }
 
-// Enabled reports whether the instrument was registered; without a metrics
-// destination the runtime drops what it records.
+// Enabled reports whether registration succeeded and the runtime exports metrics.
 func (i *int64Inst) Enabled(context.Context) bool { return i.inst != nil }
 
 func (i *int64Inst) record(ctx context.Context, v int64, attrs *attribute.Set) {
@@ -90,8 +89,7 @@ func (i *float64Inst) Record(ctx context.Context, v float64, opts ...metric.Reco
 	i.record(ctx, v, &attrs)
 }
 
-// Enabled reports whether the instrument was registered; without a metrics
-// destination the runtime drops what it records.
+// Enabled reports whether registration succeeded and the runtime exports metrics.
 func (i *float64Inst) Enabled(context.Context) bool { return i.inst != nil }
 
 func (i *float64Inst) record(ctx context.Context, v float64, attrs *attribute.Set) {

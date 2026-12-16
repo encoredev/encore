@@ -9,7 +9,7 @@
 //! Without a meter provider (metrics not exported, tests) instruments
 //! record nothing.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{c_char, c_int, c_void};
 
 use opentelemetry::InstrumentationScope;
 
@@ -85,6 +85,19 @@ const _: () = assert!(
     crate::telemetry::metrics::COLLECT_TIMEOUT.as_millis()
         == ENCORE_METRICS_COLLECT_TIMEOUT_MS as u128
 );
+
+/// 1 if the runtime exports metrics, 0 otherwise or for a NULL handle.
+/// The result is fixed for the lifetime of the runtime.
+///
+/// # Safety
+/// `rt` must be NULL or a valid runtime handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn encore_metrics_enabled(rt: *mut EncoreRuntime) -> c_int {
+    match rt.as_ref() {
+        Some(rt) if rt.rt().host_meters().enabled() => 1,
+        _ => 0,
+    }
+}
 
 /// Registers the instrument `desc` and returns its handle, writing its id
 /// (which its observations name) to `out_id`. An instrument identical to

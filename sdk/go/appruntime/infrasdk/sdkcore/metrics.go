@@ -106,6 +106,12 @@ type CoreMeters struct{}
 
 var _ Meters = CoreMeters{}
 
+// Enabled reports whether the runtime exports metrics. Its answer stays
+// the same for the lifetime of the runtime.
+func (CoreMeters) Enabled() bool {
+	return C.encore_metrics_enabled(Get().h) == 1
+}
+
 func (CoreMeters) Instrument(d InstrumentDesc) (Instrument, error) {
 	rt := Get()
 	var allocs []unsafe.Pointer

@@ -24,6 +24,7 @@ type fakeMeters struct {
 	records   []record
 	collector func(sdkcore.Observer)
 	fail      bool
+	disabled  bool
 }
 
 type record struct {
@@ -38,6 +39,8 @@ type fakeInstrument struct {
 	id   uint32
 	name string
 }
+
+func (m *fakeMeters) Enabled() bool { return !m.disabled }
 
 func (m *fakeMeters) Instrument(d sdkcore.InstrumentDesc) (sdkcore.Instrument, error) {
 	m.mu.Lock()
@@ -225,12 +228,39 @@ func TestMeasurementsCarryAttributesAndSampledSpans(t *testing.T) {
 	}
 }
 
+func TestSynchronousInstrumentsWithoutDestination(t *testing.T) {
+	backend := &fakeMeters{disabled: true}
+	p := newProvider(backend)
+	meter := p.Meter("test")
+	c, err := meter.Int64Counter("calls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := meter.Float64Histogram("latency")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Enabled(ctx) || h.Enabled(ctx) {
+		t.Fatal("instrument enabled without a destination")
+	}
+	c.Add(ctx, 1)
+	h.Record(ctx, 0.1)
+	useProvider(t, p)
+	NewCounter[uint64]("orders", CounterConfig{Scope: Global}).Increment(ctx)
+	if got := backend.take(); len(got) != 0 {
+		t.Errorf("recorded without a destination: %v", got)
+	}
+	if again, err := meter.Int64Counter("calls"); err != nil || again != c || len(backend.descs) != 3 {
+		t.Errorf("disabled instrument not cached: %v, registered %d times", err, len(backend.descs))
+	}
+}
+
 func TestAFailedRegistrationRecordsNothing(t *testing.T) {
 	var handled []error
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { handled = append(handled, err) }))
 	t.Cleanup(func() { otel.SetErrorHandler(otel.ErrorHandlerFunc(func(error) {})) })
 
-	m := &fakeMeters{fail: true}
+	m := &fakeMeters{fail: true, disabled: true}
 	c, err := newProvider(m).Meter("test").Int64Counter("c")
 	if err == nil || len(handled) != 1 {
 		t.Fatalf("err %v, handled %v", err, handled)
@@ -375,6 +405,7 @@ func BenchmarkCounterAdd(b *testing.B) {
 
 type discard struct{}
 
+func (discard) Enabled() bool                                                 { return true }
 func (discard) Instrument(sdkcore.InstrumentDesc) (sdkcore.Instrument, error) { return discard{}, nil }
 func (discard) SetCollector(func(sdkcore.Observer)) error                     { return nil }
 func (discard) ID() uint32                                                    { return 0 }
