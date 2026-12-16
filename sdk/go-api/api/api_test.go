@@ -129,7 +129,7 @@ func serviceAPI() Service[*testService] {
 		Routes: Routes[*testService]{
 			"GET /users/{id}": {Handle: Handler((*testService).Get)},
 			"/users": {
-				Methods: []string{"GET", "POST"},
+				Methods: []string{"GET", "POST", "DELETE"},
 				Handle:  Handler((*testService).Create),
 			},
 			"POST /fail": {Handle: Void((*testService).Fail)},
@@ -261,6 +261,15 @@ func TestAPostTakesUntaggedFieldsFromTheBody(t *testing.T) {
 	got := decodeJSON[map[string]any](t, do(t, s, req))
 	if got["name"] != "grace" || got["PageSize"] != float64(3) {
 		t.Errorf("got %v", got)
+	}
+}
+
+func TestADeleteTakesUntaggedFieldsFromTheQuery(t *testing.T) {
+	s := newServiceServer()
+	req := httptest.NewRequest("DELETE", "/users?page_size=10&user_id=u1", strings.NewReader(`{"PageSize":3,"UserID":"body"}`))
+	got := decodeJSON[map[string]any](t, do(t, s, req))
+	if got["PageSize"] != float64(10) || got["UserID"] != "u1" {
+		t.Errorf("got %v, want the query's page_size and user_id", got)
 	}
 }
 
