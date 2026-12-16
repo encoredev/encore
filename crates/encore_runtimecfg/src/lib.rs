@@ -291,13 +291,13 @@ pub fn check_routes(cfg: &pb::RuntimeConfig) -> Result<(), RouteError> {
 /// process handed a runtime config must never also inherit
 /// `ENCORE_INFRA_CONFIG_PATH`: it would win.
 pub fn load_from_env() -> Result<Option<pb::RuntimeConfig>, LoadError> {
-    load(std::env::var)
+    load(|name| std::env::var(name))
 }
 
 /// [`load_from_env`], reading variables through `lookup` so the precedence can
 /// be tested without touching the process environment.
 fn load(
-    lookup: impl Fn(&'static str) -> Result<String, std::env::VarError>,
+    lookup: impl Fn(&str) -> Result<String, std::env::VarError>,
 ) -> Result<Option<pb::RuntimeConfig>, LoadError> {
     let var = |name: &'static str| match lookup(name) {
         Ok(value) => Ok(Some(value)),
@@ -311,12 +311,12 @@ fn load(
             path: path.clone(),
             source,
         })?;
-        let infra = serde_json::from_str(&json).map_err(|source| LoadError::InfraConfig {
+        let infra = infracfg::parse(&json, &lookup).map_err(|source| LoadError::InfraConfig {
             path: path.clone(),
             source,
         })?;
         let cfg =
-            infracfg::map_infra_to_runtime(infra).map_err(|source| LoadError::MapInfraConfig {
+            infracfg::map_with_env(infra, &lookup).map_err(|source| LoadError::MapInfraConfig {
                 path: path.clone(),
                 source,
             })?;
@@ -361,9 +361,7 @@ mod tests {
 
     use super::*;
 
-    fn lookup_in(
-        vars: HashMap<&'static str, String>,
-    ) -> impl Fn(&'static str) -> Result<String, VarError> {
+    fn lookup_in(vars: HashMap<&'static str, String>) -> impl Fn(&str) -> Result<String, VarError> {
         move |name| vars.get(name).cloned().ok_or(VarError::NotPresent)
     }
 
@@ -440,6 +438,81 @@ mod tests {
         let expected = std::fs::read(format!("{fixtures}/runtime.pb")).unwrap();
         let expected = <pb::RuntimeConfig as prost::Message>::decode(expected.as_slice()).unwrap();
         assert_eq!(load(lookup_in(vars)).unwrap(), Some(expected));
+    }
+
+    #[test]
+    fn infra_substitutes_typed_fields_and_keeps_secret_sources() {
+        use pb::secret_data::{Source, SubPath};
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let config = serde_json::json!({
+            "sql_servers": [{
+                "host": "${host}:${PORT}",
+                "tls_config": {"disabled": "${NO_TLS}"},
+                "databases": {"orders": {
+                    "username": "${USER}", "password": "${PASSWORD}",
+                    "max_connections": "${POOL}"
+                }}
+            }],
+            "redis": {"cache": {
+                "host": "localhost", "database_index": {"$env": "INDEX"},
+                "auth": {"type": "acl", "username": {"$env": "USER"}, "password": "${PASSWORD}"}
+            }},
+            "clickhouse_servers": [{"url": "http://localhost", "databases": {"events": {
+                "admin_user": {"username": "${USER}", "password": "${PASSWORD}"}
+            }}}],
+            "secrets": "${SECRETS}"
+        });
+        let vars = HashMap::from([
+            (INFRA_CONFIG_PATH_ENV, file.path().display().to_string()),
+            ("host", "sql".into()),
+            ("PORT", "5432".into()),
+            ("USER", "001".into()),
+            ("POOL", "25".into()),
+            ("INDEX", "0".into()),
+            ("NO_TLS", "true".into()),
+            ("SECRETS", r#"{"Key":"value"}"#.into()),
+        ]);
+        let read = |config: &serde_json::Value| {
+            std::fs::write(file.path(), config.to_string()).unwrap();
+            load(lookup_in(vars.clone()))
+                .unwrap()
+                .unwrap()
+                .infra
+                .unwrap()
+        };
+        let infra = read(&config);
+        let mut legacy = config;
+        legacy["sql_servers"][0]["databases"]["orders"]["username"] =
+            serde_json::json!({"$env": "USER"});
+        legacy["secrets"] = serde_json::json!({"$env": "SECRETS"});
+        assert_eq!(infra, read(&legacy));
+        let creds = infra.credentials.unwrap();
+        let role = &creds.sql_roles[0];
+        assert_eq!(role.username, "001");
+        let password = Some(Source::Env("PASSWORD".into()));
+        assert_eq!(role.password.as_ref().unwrap().source, password);
+        let Some(pb::redis_role::Auth::Acl(acl)) = &creds.redis_roles[0].auth else {
+            panic!("expected acl")
+        };
+        assert_eq!(acl.username, "001");
+        assert_eq!(acl.password.as_ref().unwrap().source, password);
+        assert_eq!(creds.clickhouse_users[0].username, "001");
+        assert_eq!(
+            creds.clickhouse_users[0].password.as_ref().unwrap().source,
+            password
+        );
+        let resources = infra.resources.unwrap();
+        let sql = &resources.sql_clusters[0];
+        assert_eq!(sql.servers[0].host, "sql:5432");
+        assert!(sql.servers[0].tls_config.is_none());
+        assert_eq!(sql.databases[0].conn_pools[0].max_connections, 25);
+        let data = resources.app_secrets[0].data.as_ref().unwrap();
+        assert_eq!(data.source, Some(Source::Env("SECRETS".into())));
+        assert_eq!(data.sub_path, Some(SubPath::JsonKey("Key".into())));
+        assert_eq!(
+            crate::secretdata::resolve_with(data, |key| vars.get(key).cloned()).unwrap(),
+            b"value"
+        );
     }
 
     #[test]

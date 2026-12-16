@@ -154,7 +154,7 @@ for image in "${images[@]}"; do
   jq '.sql_servers = [{
     host: "postgres:5432",
     tls_config: {disabled: true},
-    databases: {users: {name: "e2e", username: "postgres", password: {"$env": "DB_PASSWORD"}}}
+    databases: {users: {name: "e2e", username: "${DB_USERNAME}", password: "${DB_PASSWORD}"}}
   }]' "$work/infra.$image.json" >"$work/infra.sql.json"
   mv "$work/infra.sql.json" "$work/infra.$image.json"
   chmod 644 "$work/infra.$image.json"
@@ -163,7 +163,7 @@ done
 # The containers' config, `@image@` standing for the image's name: its infra
 # config, until the telemetry checks add to it.
 config=(-v "$work/infra.@image@.json:/etc/encore/infra.config.json:ro"
-  -e ENCORE_INFRA_CONFIG_PATH=/etc/encore/infra.config.json)
+  -e ENCORE_INFRA_CONFIG_PATH=/etc/encore/infra.config.json -e DB_USERNAME=postgres)
 
 # start <image> [KEY=value...]: runs the image with $config, returning its
 # host port once its gateway is healthy, and failing with its logs if it never
@@ -470,7 +470,7 @@ telemetry() {
     chmod 644 "$work/infra.$image.ratio-$1.json"
   done
   config=(-v "$work/infra.@image@.ratio-$1.json:/etc/encore/infra.config.json:ro"
-    -e ENCORE_INFRA_CONFIG_PATH=/etc/encore/infra.config.json)
+    -e ENCORE_INFRA_CONFIG_PATH=/etc/encore/infra.config.json -e DB_USERNAME=postgres)
 }
 
 echo "==> restarting core and billing, sending telemetry"

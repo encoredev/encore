@@ -442,7 +442,9 @@ fn dotenv<'a>(
                 .into_iter()
                 .filter_map(
                     |(name, value)| match template_text(&value.to_runtime_template()) {
-                        Some(text) => Some((name, text)),
+                        Some(text) => {
+                            Some((name, encore_runtimecfg::infracfg::escape_literal(&text)))
+                        }
                         None => {
                             unwritable.insert(name);
                             None
@@ -879,7 +881,7 @@ fn generate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use encore_runtimecfg::infracfg::{self, InfraConfig};
+    use encore_runtimecfg::infracfg;
     use encore_runtimecfg::pb;
 
     /// A route in a test image: its gateway, path and methods.
@@ -1098,8 +1100,10 @@ mod tests {
     /// The runtime config `config` loads as, which it does: its origins are
     /// usable as written.
     fn runtime(config: &serde_json::Value) -> pb::RuntimeConfig {
-        let infra: InfraConfig =
-            serde_json::from_value(config.clone()).expect("the config parses as an infra config");
+        let infra = infracfg::parse(&config.to_string(), |name| {
+            panic!("unexpected lookup: {name}")
+        })
+        .expect("the config parses as an infra config");
         let runtime = infracfg::map_infra_to_runtime(infra).expect("maps");
         assert_eq!(encore_runtimecfg::check_origins(&runtime), Ok(()));
         runtime
@@ -1453,7 +1457,10 @@ mod tests {
                 ],
                 services: BTreeMap::from([
                     service("billing", vec![var("LOG_LEVEL", "debug"), var("PORT", "1")]),
-                    service("users", vec![var("USERS_ONLY", "1")]),
+                    service(
+                        "users",
+                        vec![var("USERS_ONLY", "1"), var("LITERAL", "user-${ID}")],
+                    ),
                     service("orders", Vec::new()),
                 ]),
                 ..Default::default()
@@ -1489,7 +1496,7 @@ mod tests {
             serde_json::json!({
                 "billing": {"routes": [], "env": {"LOG_LEVEL": "debug", "REGION": "eu"}},
                 "users": {"routes": [], "env": {
-                    "LOG_LEVEL": "info", "REGION": "eu", "USERS_ONLY": "1",
+                    "LOG_LEVEL": "info", "REGION": "eu", "USERS_ONLY": "1", "LITERAL": "user-$${ID}",
                 }},
             })
         );
@@ -1524,6 +1531,7 @@ mod tests {
             ])
         );
         assert_eq!(given("users")["USERS_ONLY"], "1");
+        assert_eq!(given("users")["LITERAL"], "user-${ID}");
     }
 
     #[test]
