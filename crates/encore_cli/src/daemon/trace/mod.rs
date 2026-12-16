@@ -1078,12 +1078,20 @@ fn line_scope(name: &str) -> Vec<u8> {
 
 /// Deletes the resource rows no span or payload event refers to.
 fn delete_unused_resources(tx: &Transaction<'_>) -> Result<(), TraceStoreError> {
-    tx.execute(
-        "DELETE FROM resources WHERE id NOT IN (
-             SELECT resource_id FROM spans UNION SELECT resource_id FROM payload_events
-         )",
-        [],
-    )?;
+    // Resources are shared across many traces. If the last few inserts
+    // account for them all, SQLite can skip building the full set of IDs.
+    // Always check the full history before deleting a resource absent from
+    // those recent rows. Both resource_id columns are NOT NULL.
+    const RECENT_ROWS: i64 = 256;
+    tx.prepare_cached(
+        "DELETE FROM resources
+         WHERE id NOT IN (SELECT resource_id FROM spans ORDER BY rowid DESC LIMIT ?1)
+           AND id NOT IN (SELECT resource_id FROM payload_events ORDER BY id DESC LIMIT ?1)
+           AND id NOT IN (
+               SELECT resource_id FROM spans UNION ALL SELECT resource_id FROM payload_events
+           )",
+    )?
+    .execute([RECENT_ROWS])?;
     Ok(())
 }
 
@@ -3175,6 +3183,47 @@ mod tests {
             .map(|sl| sl.scope.as_ref().map(|s| s.name.as_str()))
             .collect();
         assert_eq!(scopes, [Some("billing")]);
+    }
+
+    #[tokio::test]
+    async fn gc_keeps_resources_used_only_by_older_spans_or_payloads() {
+        let store = TraceStore::in_memory().await.unwrap();
+        let busy = origin("busy");
+        let mut items = vec![
+            item(&origin("span"), S::default()),
+            payload(&origin("payload"), 1, 1, 100, "old"),
+        ];
+        // Push both references beyond the recent rows checked first.
+        for trace in 2..=3 {
+            for span in 1..=150 {
+                items.push(item(
+                    &busy,
+                    S {
+                        trace,
+                        span,
+                        ..S::default()
+                    },
+                ));
+                items.push(payload(&busy, trace, span, 200, "new"));
+            }
+        }
+        store.insert(&items).unwrap();
+        // The span already exists. Its duplicate's resource is unreferenced.
+        store
+            .insert(&[item(&origin("unused"), S::default())])
+            .unwrap();
+        store.gc().unwrap();
+
+        let conn = store.conn();
+        let mut stmt = conn
+            .prepare("SELECT service_name FROM resources ORDER BY service_name")
+            .unwrap();
+        let names = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(names, ["busy", "payload", "span"]);
     }
 
     #[tokio::test]
