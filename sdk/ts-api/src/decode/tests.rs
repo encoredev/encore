@@ -179,6 +179,36 @@ fn cookie_values_are_unescaped() {
 }
 
 #[test]
+fn cookies_keep_the_first_value_across_headers_and_share_wire_names() {
+    let d = decoder(json!({
+        "params": [
+            {"field": "session", "name": "sid", "location": "cookie", "schema": {"type": "string"}},
+            {"field": "version", "name": "v", "location": "cookie", "schema": {"type": "integer"}},
+            {"field": "raw", "name": "v", "location": "cookie", "schema": {"type": "string"}},
+            {"field": "other", "name": "v", "location": "query", "schema": {"type": "string"}},
+            {"field": "last", "name": "end", "location": "cookie", "schema": {"type": "string"}}
+        ]
+    }));
+    let body = r#"{"session":"body","last":"body"}"#;
+    let req = Req::new("POST")
+        .body(body)
+        .query("v=query")
+        .header("Cookie", "bad; SID=no; sid=; v =\"%32\"")
+        .header("cOOkie", "sid=ignored; v=invalid; end=a+b%3D");
+    assert_eq!(
+        ok(&d, req),
+        json!({"session": "", "version": 2, "raw": "2", "other": "query", "last": "a+b="})
+    );
+    assert_eq!(ok(&d, Req::new("POST").body(body)), json!({}));
+    assert_eq!(
+        ok(&d, Req::new("POST").body(body).header("Cookie", "sid=ok")),
+        json!({"session": "ok"})
+    );
+    let invalid = Req::new("GET").header("Cookie", "v=bad; v=1");
+    assert!(err(&d, invalid).contains("is not an integer"));
+}
+
+#[test]
 fn an_empty_value_is_no_value_except_for_a_string() {
     let d = get_user();
     let got = ok(
