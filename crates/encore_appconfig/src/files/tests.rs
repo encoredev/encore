@@ -388,6 +388,38 @@ fn a_deleted_value_has_no_origin() {
 }
 
 #[test]
+fn replacing_a_subtree_preserves_nearby_origins() {
+    let base = json!({
+        "a": {"": 1, "b": {"c": 2}},
+        "a.": 3, "a0": 4, "a/b": 5,
+        "~": {"a/b": 6}, "list": [7], "scalar": 8
+    });
+    let overlay = json!({"a": [9], "~": null, "list": {"x": 10}, "scalar": 11});
+    let mut origins = BTreeMap::new();
+    let positions = Positions::default();
+    record_origins(&mut origins, &json!({}), &base, "", 0, &positions);
+    record_origins(&mut origins, &base, &overlay, "", 1, &positions);
+    let layers: Vec<_> = origins.iter().map(|(p, o)| (p.as_str(), o.layer)).collect();
+    assert_eq!(
+        layers,
+        [
+            ("/a", 1),
+            ("/a.", 0),
+            ("/a0", 0),
+            ("/a~1b", 0),
+            ("/list/x", 1),
+            ("/scalar", 1)
+        ]
+    );
+
+    let mut merged = base;
+    merge_patch(&mut merged, &overlay);
+    record_origins(&mut origins, &merged, &json!(false), "", 2, &positions);
+    assert_eq!(origins.len(), 1);
+    assert_eq!(origins[""].layer, 2);
+}
+
+#[test]
 fn a_check_covers_every_environment_type_and_named_environment() {
     let app = App::new();
     app.write("orders/checkout.config.toml", "max_items = 50\n")

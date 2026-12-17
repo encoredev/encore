@@ -852,10 +852,16 @@ fn record_origins(
     layer: usize,
     positions: &Positions,
 ) {
-    let forget = |origins: &mut BTreeMap<String, Origin>, at: &str| {
-        let below = format!("{at}/");
-        origins.retain(|k, _| k != at && !k.starts_with(&below));
-    };
+    // Only objects can have origins below them. Descendants form one
+    // contiguous range of JSON pointers: '/' is followed by '0' in byte
+    // order, and slashes within a key are escaped.
+    fn forget_children(origins: &mut BTreeMap<String, Origin>, at: &str, before: &Value) {
+        if before.is_object() {
+            let children = format!("{at}/")..format!("{at}0");
+            origins.extract_if(children, |_, _| true).for_each(drop);
+        }
+    }
+
     match patch {
         // An empty object merges nothing onto an object.
         Value::Object(members) if members.is_empty() && before.is_object() => {}
@@ -863,22 +869,23 @@ fn record_origins(
             let before = match before {
                 Value::Object(_) => before,
                 _ => {
-                    forget(origins, at);
+                    origins.remove(at);
                     &Value::Null
                 }
             };
             for (key, value) in members {
                 let here = pointer::push(at, key);
+                let below = before.get(key).unwrap_or(&Value::Null);
                 if value.is_null() {
-                    forget(origins, &here);
+                    origins.remove(&here);
+                    forget_children(origins, &here, below);
                 } else {
-                    let below = before.get(key).unwrap_or(&Value::Null);
                     record_origins(origins, below, value, &here, layer, positions);
                 }
             }
         }
         _ => {
-            forget(origins, at);
+            forget_children(origins, at, before);
             origins.insert(
                 at.to_string(),
                 Origin {
