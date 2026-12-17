@@ -10,7 +10,8 @@
 //! Only endpoints exposed on the gateway count: one exposed elsewhere is
 //! never called from a browser through it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -31,6 +32,10 @@ pub const GRPC_WEB_REQUEST_HEADERS: [&str; 5] = [
 pub const GRPC_WEB_RESPONSE_HEADERS: [&str; 3] =
     ["grpc-status", "grpc-message", "grpc-status-details-bin"];
 
+/// The OpenAPI operations that declare headers, keyed by operationId.
+/// Shared by the parser's snapshots, independent of gateway exposure.
+pub type OpenApiHeaders = Arc<BTreeMap<String, EndpointHeaders>>;
+
 /// The headers the endpoints exposed on a gateway take and return, in lower
 /// case.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -46,23 +51,31 @@ pub struct EndpointHeaders {
 pub fn endpoint_headers(apis: &[ServiceApi], gateway: &str) -> EndpointHeaders {
     let mut headers = EndpointHeaders::default();
     for spec in apis.iter().flat_map(|api| &api.specs) {
-        let exposed: BTreeSet<&str> = spec
+        let mut exposed = spec
             .endpoints
             .iter()
             .filter(|ep| ep.exposed_on.iter().any(|g| g == gateway))
-            .map(|ep| ep.name.as_str())
-            .collect();
-        if exposed.is_empty() {
-            continue;
-        }
+            .map(|ep| ep.name.as_str());
         match &spec.content {
-            Some(SpecContent::Encore(api)) => encore_headers(api, &exposed, &mut headers),
-            Some(SpecContent::OpenApi { json, .. }) => {
-                if let Ok(doc) = serde_json::from_str::<Value>(json) {
-                    openapi_headers(&doc, &exposed, &mut headers);
+            Some(SpecContent::Encore(api)) => {
+                let names = exposed.collect::<BTreeSet<_>>();
+                if !names.is_empty() {
+                    encore_headers(api, &names, &mut headers);
+                }
+            }
+            Some(SpecContent::OpenApi { .. }) => {
+                let Some(by_operation) = &spec.openapi_headers else {
+                    continue;
+                };
+                for op in exposed.filter_map(|name| by_operation.get(name)) {
+                    headers.request.extend(op.request.iter().cloned());
+                    headers.response.extend(op.response.iter().cloned());
                 }
             }
             Some(SpecContent::Grpc { .. }) => {
+                if exposed.next().is_none() {
+                    continue;
+                }
                 headers
                     .request
                     .extend(GRPC_WEB_REQUEST_HEADERS.map(str::to_string));
@@ -96,56 +109,38 @@ fn encore_headers(
     }
 }
 
-/// The header parameters and response headers of the operations of `doc`
-/// whose `operationId` is in `exposed`, `$ref`s into its components
-/// followed. A response is under a status code or `default`: an `x-`
-/// extension beside them is none.
-fn openapi_headers(doc: &Value, exposed: &BTreeSet<&str>, headers: &mut EndpointHeaders) {
-    const METHODS: [&str; 8] = [
-        "get", "put", "post", "delete", "options", "head", "patch", "trace",
-    ];
-    let Some(paths) = doc.get("paths").and_then(Value::as_object) else {
-        return;
-    };
-    // A path begins with `/`: an `x-` extension beside them is none.
-    for item in paths
-        .iter()
-        .filter(|(path, _)| path.starts_with('/'))
-        .map(|(_, item)| item)
-    {
-        let shared = item.get("parameters").and_then(Value::as_array);
-        for method in METHODS {
-            let Some(op) = item.get(method) else {
-                continue;
-            };
-            let id = op.get("operationId").and_then(Value::as_str);
-            if !id.is_some_and(|id| exposed.contains(id)) {
-                continue;
-            }
-            let own = op.get("parameters").and_then(Value::as_array);
-            for param in shared.into_iter().chain(own).flatten() {
-                let param = resolve(doc, param);
-                if param.get("in").and_then(Value::as_str) == Some("header")
-                    && let Some(name) = param.get("name").and_then(Value::as_str)
-                {
-                    headers.request.insert(name.to_ascii_lowercase());
-                }
-            }
-            let responses = op.get("responses").and_then(Value::as_object);
-            let responses = responses
-                .into_iter()
-                .flatten()
-                .filter(|(status, _)| !status.starts_with("x-"));
-            for (_, response) in responses {
-                let response = resolve(doc, response);
-                if let Some(names) = response.get("headers").and_then(Value::as_object) {
-                    headers
-                        .response
-                        .extend(names.keys().map(|name| name.to_ascii_lowercase()));
-                }
-            }
+/// Collect headers while the document is parsed. Gateway exposure can
+/// change independently, so it is applied only in `endpoint_headers`.
+pub(crate) fn operation_headers(
+    doc: &Value,
+    item: &serde_json::Map<String, Value>,
+    op: &serde_json::Map<String, Value>,
+) -> EndpointHeaders {
+    let mut headers = EndpointHeaders::default();
+    let shared = item.get("parameters").and_then(Value::as_array);
+    let own = op.get("parameters").and_then(Value::as_array);
+    for param in shared.into_iter().chain(own).flatten() {
+        let param = resolve(doc, param);
+        if param.get("in").and_then(Value::as_str) == Some("header")
+            && let Some(name) = param.get("name").and_then(Value::as_str)
+        {
+            headers.request.insert(name.to_ascii_lowercase());
         }
     }
+    let responses = op.get("responses").and_then(Value::as_object);
+    let responses = responses
+        .into_iter()
+        .flatten()
+        .filter(|(status, _)| !status.starts_with("x-"));
+    for (_, response) in responses {
+        let response = resolve(doc, response);
+        if let Some(names) = response.get("headers").and_then(Value::as_object) {
+            headers
+                .response
+                .extend(names.keys().map(|name| name.to_ascii_lowercase()));
+        }
+    }
+    headers
 }
 
 /// `value`, or what its `$ref` into `doc` names, followed through any
@@ -243,11 +238,14 @@ mod tests {
                 }
             }
         });
+        let (parsed, _) = crate::apispec::openapi::parse(0, "openapi.json", &doc.to_string());
+        let parsed = parsed.unwrap();
         let api = ServiceApi {
             service: "orders".into(),
             specs: vec![SpecOutput {
+                openapi_headers: Some(parsed.openapi_headers),
                 content: Some(SpecContent::OpenApi {
-                    json: doc.to_string(),
+                    json: parsed.json,
                     file: "openapi.json".into(),
                 }),
                 endpoints: vec![endpoint("list", &["api"]), endpoint("purge", &["admin"])],
@@ -281,6 +279,7 @@ mod tests {
         let api = ServiceApi {
             service: "greeter".into(),
             specs: vec![SpecOutput {
+                openapi_headers: None,
                 content: Some(SpecContent::Grpc {
                     descriptor_set: Vec::new(),
                     root_dir: String::new(),

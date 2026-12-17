@@ -30,6 +30,9 @@ pub struct SpecOutput {
     pub content: Option<SpecContent>,
     /// The endpoints extracted from this spec (empty when `content` is None).
     pub endpoints: Vec<ExtractedEndpoint>,
+    /// Request and response headers by OpenAPI operation, for gateway CORS.
+    #[serde(skip)]
+    pub openapi_headers: Option<crate::cors_headers::OpenApiHeaders>,
 }
 
 /// The lossless content of one parsed API spec, in its native form.

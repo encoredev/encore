@@ -1295,6 +1295,7 @@ pub fn service_api_unexposed(
     let root = std::path::Path::new(&svc.root_dir);
 
     let empty = || crate::ir::SpecOutput {
+        openapi_headers: None,
         content: None,
         endpoints: Vec::new(),
     };
@@ -1303,6 +1304,7 @@ pub fn service_api_unexposed(
         let spec = match entry {
             crate::ir::ApiEntry::Encore(_) => match framework_api(db, ws, file) {
                 Some(api) => crate::ir::SpecOutput {
+                    openapi_headers: None,
                     endpoints: api
                         .endpoints
                         .iter()
@@ -1319,6 +1321,7 @@ pub fn service_api_unexposed(
                     .into_owned();
                 match index.get(&path).and_then(|sf| openapi_spec(db, *sf)) {
                     Some(out) => crate::ir::SpecOutput {
+                        openapi_headers: Some(out.openapi_headers),
                         content: Some(crate::ir::SpecContent::OpenApi {
                             json: out.json,
                             file: path,
@@ -1331,6 +1334,7 @@ pub fn service_api_unexposed(
             // A passthrough has no document to parse, so it contributes its
             // single endpoint directly — the subtree it owns.
             crate::ir::ApiEntry::Http(e) => crate::ir::SpecOutput {
+                openapi_headers: None,
                 content: None,
                 endpoints: vec![crate::ir::ExtractedEndpoint {
                     name: e.name.clone(),
@@ -1358,6 +1362,7 @@ pub fn service_api_unexposed(
                     .into_owned();
                 match index.get(&path).and_then(|sf| graphql_schema(db, *sf)) {
                     Some(sdl) => crate::ir::SpecOutput {
+                        openapi_headers: None,
                         content: Some(crate::ir::SpecContent::GraphQl { sdl, file: path }),
                         // The schema carries no route; the endpoint comes from
                         // the entry's mount config.
@@ -1407,6 +1412,7 @@ pub fn service_api_unexposed(
                 }
                 match out {
                     Some(out) => crate::ir::SpecOutput {
+                        openapi_headers: None,
                         content: Some(crate::ir::SpecContent::Grpc {
                             descriptor_set: out.descriptor_set,
                             root_dir: dir.to_string_lossy().into_owned(),

@@ -24,6 +24,8 @@
 
 mod redaction;
 
+use std::collections::BTreeMap;
+
 use encore_api_annotations as annotations;
 use serde_json::Value;
 
@@ -39,6 +41,8 @@ use super::{file_error, is_identifier, sensitive_mark_error};
 pub struct Output {
     pub json: String,
     pub endpoints: Vec<ExtractedEndpoint>,
+    /// Request and response headers by OpenAPI operation, for gateway CORS.
+    pub openapi_headers: crate::cors_headers::OpenApiHeaders,
 }
 
 /// The HTTP methods an OpenAPI path item may define operations for.
@@ -105,6 +109,7 @@ pub fn parse(file_id: u32, path: &str, text: &str) -> (Option<Output>, Vec<Diagn
     let mut walker = redaction::Walker::new(&doc, file_id);
 
     let mut endpoints = Vec::new();
+    let mut headers = BTreeMap::<String, crate::cors_headers::EndpointHeaders>::new();
     if let Some(paths) = doc.get("paths").and_then(Value::as_object) {
         for (template, item) in paths {
             if !template.starts_with('/') {
@@ -171,6 +176,12 @@ pub fn parse(file_id: u32, path: &str, text: &str) -> (Option<Output>, Vec<Diagn
                 // checked, though the endpoint-level mark covers them.
                 let redaction =
                     walker.operation(item, &item_ptr, op, &format!("{item_ptr}/{method}"));
+                let mut op_headers = crate::cors_headers::operation_headers(&doc, item, op);
+                if !op_headers.request.is_empty() || !op_headers.response.is_empty() {
+                    let entry = headers.entry(name.clone()).or_default();
+                    entry.request.append(&mut op_headers.request);
+                    entry.response.append(&mut op_headers.response);
+                }
                 endpoints.push(ExtractedEndpoint {
                     name,
                     doc: doc_text,
@@ -202,6 +213,7 @@ pub fn parse(file_id: u32, path: &str, text: &str) -> (Option<Output>, Vec<Diagn
 
     let output = Output {
         json: canonical_json(&doc),
+        openapi_headers: headers.into(),
         endpoints,
     };
     (Some(output), diags)
