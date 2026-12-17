@@ -139,6 +139,24 @@ pub fn render(
     app_root: &Path,
     color: bool,
 ) -> ParseOutput {
+    let meta = Arc::new(encore_parser::app_metadata_to_proto(
+        &out.metadata,
+        &out.usage_records,
+        &out.service_refs,
+        &out.env_vars,
+        &out.definitions,
+    ));
+    render_with_meta(out, files, app_root, color, meta)
+}
+
+/// Render diagnostics using the metadata already prepared for this output.
+fn render_with_meta(
+    out: &SessionOutput,
+    files: Vec<FileInput>,
+    app_root: &Path,
+    color: bool,
+    meta: Arc<AppProto>,
+) -> ParseOutput {
     // Diagnostics display app-relative paths. Relativize a copy of the file
     // list for rendering only; the renderer indexes files by `file_id`, so the
     // slot positions must be preserved.
@@ -184,13 +202,7 @@ pub fn render(
 
     ParseOutput {
         resource_count: out.metadata.resources.len(),
-        meta: Arc::new(encore_parser::app_metadata_to_proto(
-            &out.metadata,
-            &out.usage_records,
-            &out.service_refs,
-            &out.env_vars,
-            &out.definitions,
-        )),
+        meta,
         diagnostics: rendered,
         footer: explain_footer(&out.diagnostics),
         error_count,

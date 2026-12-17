@@ -682,6 +682,12 @@ impl ParseSession {
         )
     }
 
+    /// The current metadata and source positions, shared so published
+    /// revisions can retain them across edits.
+    pub fn shared_app_proto(&self) -> Arc<crate::AppProto> {
+        crate::queries::shared::app_proto(&self.db, self.ws)
+    }
+
     /// Reads the current outputs (querying the salsa graph; unchanged queries
     /// return cached results).
     pub fn output(&self) -> SessionOutput {

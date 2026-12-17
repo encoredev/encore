@@ -511,12 +511,7 @@ impl Digest {
         previous: Option<&AppProto>,
     ) -> Self {
         let out = &revision.snapshot.output;
-        // The parse rendered it without color, which is what it is in color
-        // when there is nothing to color: no diagnostics, no findings.
-        let parse_out = match color && !revision.snapshot.files.is_empty() {
-            true => parser::render(out, revision.snapshot.files.clone(), app_root, true),
-            false => (*revision.plain).clone(),
-        };
+        let parse_out = revision.render(app_root, color);
         let routes = changed_routes(previous, &parse_out.meta);
         let (launch_envs, launch_env_errors) = prepare_launch_envs(&out.metadata);
         let needs = first.then(|| {

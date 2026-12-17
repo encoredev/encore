@@ -1563,8 +1563,37 @@ impl AppMetadata {
     }
 }
 
-#[salsa::tracked]
+/// The app metadata as an owned snapshot.
 pub fn app_metadata(db: &dyn Db, ws: Workspace) -> AppMetadata {
+    shared::app_metadata(db, ws).clone()
+}
+
+/// The native metadata and its protobuf form, shared across revisions.
+/// Borrow the native value when converting it so a cache miss doesn't
+/// copy the whole app a second time.
+pub(crate) mod shared {
+    use super::{AppMetadata, Arc, Db, Workspace};
+
+    #[salsa::tracked(returns(ref))]
+    pub(super) fn app_metadata(db: &dyn Db, ws: Workspace) -> AppMetadata {
+        super::collect_app_metadata(db, ws)
+    }
+
+    /// Positions can move independently of the declarations and usages
+    /// they describe. Track all five inputs to the conversion.
+    #[salsa::tracked]
+    pub(crate) fn app_proto(db: &dyn Db, ws: Workspace) -> Arc<crate::AppProto> {
+        Arc::new(crate::app_metadata_to_proto(
+            app_metadata(db, ws),
+            crate::usage::usage_records(db, ws),
+            crate::usage::service_ref_records(db, ws),
+            crate::env_vars::env_var_records(db, ws),
+            crate::definitions::definitions(db, ws),
+        ))
+    }
+}
+
+fn collect_app_metadata(db: &dyn Db, ws: Workspace) -> AppMetadata {
     // Every file flows through both queries; each no-ops for the roles it doesn't
     // handle (a `.ts` file yields no service, a service file yields no resources),
     // mirroring how Go files already pass through `module_items` producing nothing.
@@ -2179,6 +2208,32 @@ pub fn metric_labels(
 #[cfg(test)]
 mod tests {
     use super::ServiceRoots;
+
+    #[test]
+    fn app_proto_tracks_positions_but_skips_unrelated_edits() {
+        use super::shared::app_proto;
+        use crate::testing::{assert_query_not_run, assert_query_ran};
+        use crate::{Database, FileInput, build_workspace};
+        use salsa::Setter;
+        use std::sync::Arc;
+
+        let mut db = Database::with_event_log();
+        let source = "export const key = process.env.KEY;";
+        let ws = build_workspace(&mut db, vec![FileInput::typescript("app.ts", source)]);
+        let file = ws.files(&db)[0];
+        let first = app_proto(&db, ws);
+        db.take_events();
+
+        file.set_text(&mut db).to(format!("{source}\nconst x = 1;"));
+        let edited = app_proto(&db, ws);
+        assert_query_not_run(&db, app_proto, ws, &db.take_events());
+        assert!(Arc::ptr_eq(&first, &edited));
+
+        file.set_text(&mut db).to(format!("\n{source}"));
+        let moved = app_proto(&db, ws);
+        assert_query_ran(&db, app_proto, ws, &db.take_events());
+        assert_ne!(first, moved);
+    }
 
     #[test]
     fn a_file_is_in_the_service_whose_root_holds_it() {
