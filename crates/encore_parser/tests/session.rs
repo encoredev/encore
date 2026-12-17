@@ -132,6 +132,49 @@ fn an_encoreignore_decides_before_a_gitignore_in_its_directory() {
     }
 }
 
+#[test]
+fn nested_ignore_rules_keep_their_precedence_in_large_trees() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let users = root.join("users");
+    fs::create_dir(&users).unwrap();
+    fs::write(root.join(".gitignore"), "root.ts\nkept.ts\n").unwrap();
+    fs::write(users.join(".encoreignore"), "!kept.ts\n").unwrap();
+    fs::write(
+        users.join(".gitignore"),
+        "kept.ts\nlocal.ts\ncache/\nfile.ts/\n",
+    )
+    .unwrap();
+    fs::write(users.join("file.ts"), "").unwrap();
+    fs::write(users.join("kept.ts"), "").unwrap();
+
+    // Exercise both the small scan and the directory index with the same
+    // rules. Ignore files in sibling directories must have no say.
+    for siblings in [0, 16] {
+        for i in 0..siblings {
+            let sibling = root.join(format!("users{i}"));
+            fs::create_dir(&sibling).unwrap();
+            fs::write(sibling.join(".gitignore"), "*.ts\n").unwrap();
+        }
+        let session = ParseSession::seed(root.to_path_buf());
+        let filter = session.watch_filter();
+        let watched = session.output().watch_set;
+        for file in ["file.ts", "kept.ts"] {
+            assert!(
+                watched
+                    .files
+                    .iter()
+                    .any(|p| Path::new(p) == users.join(file))
+            );
+        }
+        assert!(filter.should_reload(&users.join("new.ts")));
+        assert!(filter.should_reload(&users.join("sub/kept.ts")));
+        assert!(!filter.should_reload(&users.join("sub/root.ts")));
+        assert!(!filter.should_reload(&users.join("local.ts")));
+        assert!(!filter.should_reload(&users.join("cache/new.ts")));
+    }
+}
+
 /// A service directory moved away as a whole is one event, for the directory,
 /// and the service it held is gone; moved back in, it is found again.
 #[test]
