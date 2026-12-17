@@ -37,7 +37,7 @@ use encore_appconfig::files::{Resolution, Target};
 use encore_parser::{ParseSession, WatchFilter, WatchSet};
 
 use super::watch::{ChangeBatch, FENCE, spawn_watcher, write_fence};
-use super::{ParseOutput, Snapshot, render};
+use super::{ParseOutput, Snapshot, render_with_meta};
 
 /// How long a parse nothing follows is kept after it was last read or
 /// followed: its session in memory, its watcher up. Overridable (in seconds)
@@ -102,6 +102,21 @@ impl Revision {
     /// does.
     pub fn error_message(&self) -> Option<String> {
         (self.plain.error_count > 0).then(|| self.plain.error_message())
+    }
+
+    /// Color only affects diagnostics and policy findings. A run can
+    /// always use the metadata published with this revision.
+    pub(crate) fn render(&self, app_root: &Path, color: bool) -> ParseOutput {
+        if !color || self.snapshot.files.is_empty() {
+            return (*self.plain).clone();
+        }
+        render_with_meta(
+            &self.snapshot.output,
+            self.snapshot.files.clone(),
+            app_root,
+            true,
+            self.plain.meta.clone(),
+        )
     }
 
     /// The app's metadata proto.
@@ -556,7 +571,13 @@ impl Parts {
         // them; a broken parse, or a client that cannot be generated (which
         // is then one of its problems), keeps the last good ones on disk.
         let generated = crate::daemon::clients::generate(&mut snapshot);
-        let plain = render(&snapshot.output, snapshot.files.clone(), app_root, false);
+        let plain = render_with_meta(
+            &snapshot.output,
+            snapshot.files.clone(),
+            app_root,
+            false,
+            session.shared_app_proto(),
+        );
         let clients_warnings = match generated {
             Some(generated) => crate::daemon::clients::sync(&snapshot.output, &generated).warnings,
             None => Vec::new(),
@@ -1133,6 +1154,34 @@ mod tests {
             .resources
             .as_ref()
             .map_or(0, |r| r.buckets.len())
+    }
+
+    #[tokio::test]
+    async fn reuse_metadata_until_a_declaration_or_its_position_changes() {
+        let (dir, file) = app();
+        let parse = start(dir.path(), Duration::from_secs(60));
+        let first = parse.sync().await.unwrap();
+        let source = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, format!("{source}const x = 1;\n")).unwrap();
+        parse.reparse(vec![file.clone()]).await;
+        let edited = parse.current().unwrap();
+        assert_eq!(edited.parse_seq, first.parse_seq + 1);
+        assert!(Arc::ptr_eq(&first.plain.meta, &edited.plain.meta));
+
+        std::fs::write(&file, format!("\n{source}")).unwrap();
+        parse.reparse(vec![file.clone()]).await;
+        let moved = parse.current().unwrap();
+        assert_eq!(
+            edited.snapshot.output.metadata,
+            moved.snapshot.output.metadata
+        );
+        assert_ne!(edited.meta(), moved.meta());
+        assert_eq!(buckets(&moved), 1);
+
+        std::fs::write(&file, "").unwrap();
+        parse.reparse(vec![file]).await;
+        assert_eq!(buckets(&parse.current().unwrap()), 0);
+        assert_eq!(buckets(&first), 1);
     }
 
     async fn closed_within(parse: &Parse, within: Duration) -> bool {
