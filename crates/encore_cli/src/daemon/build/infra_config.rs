@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use encore_appconfig::validate::PatternCache;
 use encore_lib::metapb::{Data, secret::Scope};
 use encore_runtimecfg::infracfg::{self, EnvInput, is_reference as reference};
 use serde_json::Value;
@@ -18,6 +19,7 @@ static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
 });
 
 pub(super) struct Config {
+    pub path: String,
     pub text: String,
     inputs: Vec<EnvInput>,
 }
@@ -26,15 +28,15 @@ pub(super) fn load(
     template: &Path,
     images: &[Image],
     meta: &Data,
-) -> Result<HashMap<String, Config>, String> {
+) -> Result<HashMap<String, Config>, Vec<String>> {
     let template = template.to_string_lossy();
     if images.is_empty() {
-        return Err("--config requires a container image".into());
+        return Err(vec!["--config requires a container image".into()]);
     }
     if images.len() > 1 && !template.contains("{image}") {
-        return Err(
+        return Err(vec![
             "multiple images require {image} in --config, e.g. 'infra.{image}.json'".into(),
-        );
+        ]);
     }
     let mut configs = HashMap::new();
     let mut errors = Vec::new();
@@ -42,46 +44,53 @@ pub(super) fn load(
         if template.contains("{image}")
             && (image.name.contains(['/', '\\']) || matches!(image.name.as_str(), "." | ".."))
         {
-            return Err(format!(
+            errors.push(format!(
                 "invalid image name {:?} in config path",
                 image.name
             ));
+            continue;
         }
         let path = template.replace("{image}", &image.name);
         match std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|text| validate(text, image, meta))
+            .map_err(|e| vec![e.to_string()])
+            .and_then(|text| validate(&path, text, image, meta))
         {
             Ok(config) => {
                 configs.insert(image.name.clone(), config);
             }
-            Err(err) => errors.push(format!(
-                "infra config {path} for image {:?}: {err}",
-                image.name
-            )),
+            Err(issues) => errors.extend(
+                issues
+                    .into_iter()
+                    .map(|err| format!("infra config {path} for image {:?}: {err}", image.name)),
+            ),
         }
     }
     if errors.is_empty() {
         Ok(configs)
     } else {
-        Err(errors.join("\n"))
+        Err(errors)
     }
 }
 
-fn validate(text: String, image: &Image, meta: &Data) -> Result<Config, String> {
-    let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let inputs = infracfg::inspect(&value).map_err(|e| e.to_string())?;
+fn validate(path: &str, text: String, image: &Image, meta: &Data) -> Result<Config, Vec<String>> {
+    let mut value: Value = serde_json::from_str(&text).map_err(|e| vec![e.to_string()])?;
+    let inputs = infracfg::inspect(&mut value).map_err(|e| vec![e.to_string()])?;
     let mut errors = BTreeSet::new();
     for field in value.as_object().into_iter().flatten().map(|(key, _)| key) {
         if field != "hosted_workers" && SCHEMA["properties"].get(field).is_none() {
             errors.insert(format!("unknown infra config field {field:?}"));
         }
     }
-    for err in encore_appconfig::validate(&SCHEMA, &value, encore_appconfig::Mode::Full) {
+    for err in PatternCache::default().validate_with_fallbacks(
+        &SCHEMA,
+        &value,
+        encore_appconfig::Mode::Full,
+        &["#/$defs/env", "#/$defs/interpolated", "#/$defs/env_ref"],
+    ) {
         errors.insert(err.to_string());
     }
     for (i, server) in array(&value["sql_servers"]).enumerate() {
-        if reference(server) {
+        if !server.is_object() || reference(server) {
             continue;
         }
         for key in ["host", "databases"] {
@@ -91,13 +100,10 @@ fn validate(text: String, image: &Image, meta: &Data) -> Result<Config, String> 
         }
         if let Some(databases) = server["databases"].as_object() {
             for (name, db) in databases {
-                if reference(db) || name == "$env" {
+                if !db.is_object() || reference(db) || name == "$env" {
                     continue;
                 }
                 let path = format!("sql_servers[{i}].databases.{name}");
-                if db.get("username").is_none() {
-                    errors.insert(format!("{path}.username is required"));
-                }
                 if db.get("password").is_none()
                     && !reference(&db["auth_method"])
                     && db["auth_method"] != "gcp_iam"
@@ -111,9 +117,14 @@ fn validate(text: String, image: &Image, meta: &Data) -> Result<Config, String> 
     }
     coverage(&value, image, meta, &mut errors);
     if !errors.is_empty() {
-        return Err(errors.into_iter().collect::<Vec<_>>().join("\n"));
+        return Err(errors.into_iter().collect());
     }
-    Ok(Config { text, inputs })
+    infracfg::validate_known(value, &inputs).map_err(|e| vec![e.to_string()])?;
+    Ok(Config {
+        path: path.into(),
+        text,
+        inputs,
+    })
 }
 
 fn array(v: &Value) -> impl Iterator<Item = &Value> {
@@ -258,33 +269,61 @@ fn coverage(cfg: &Value, image: &Image, meta: &Data, errors: &mut BTreeSet<Strin
     }
 }
 
+pub(super) type Variables = BTreeMap<String, &'static str>;
+
+pub(super) fn variable_lines(
+    variables: &Variables,
+    source: impl Fn(&str) -> Option<&'static str>,
+) -> Vec<String> {
+    if variables.is_empty() {
+        return Vec::new();
+    }
+    let name_width = variables.keys().map(String::len).max().unwrap_or_default();
+    let type_width = variables
+        .values()
+        .map(|kind| kind.len())
+        .max()
+        .unwrap_or_default();
+    let mut lines = vec!["Runtime environment variables".to_owned()];
+    for (name, kind) in variables {
+        lines.push(match source(name) {
+            Some(status) => format!("  {name:name_width$}  {kind:type_width$}  {status}"),
+            None => format!("  {name:name_width$}  {kind}"),
+        });
+    }
+    lines
+}
+
 impl Config {
-    pub fn variables(&self) -> BTreeMap<&str, &'static str> {
+    pub fn variables(&self) -> Variables {
         self.inputs
             .iter()
-            .map(|input| (input.name.as_str(), input.kind()))
+            .map(|input| (input.name.clone(), input.kind()))
             .collect()
     }
 
     pub async fn report(&self, image: &str, step: &PackageStep, env: &BuildEnv, tx: &BuildTx) {
-        if self.inputs.is_empty() {
-            return;
-        }
-        let defaults = image_env(step, env).await;
+        let defaults = if self.inputs.is_empty() {
+            None
+        } else {
+            image_env(step, env).await
+        };
         tx.errline(self.lines(image, defaults.as_ref()).join("\n"))
             .await;
     }
 
     fn lines(&self, image: &str, defaults: Option<&HashMap<String, String>>) -> Vec<String> {
-        let mut lines = vec![format!("Infra config for {image} — environment variables")];
-        for (name, kind) in self.variables() {
-            let source = match defaults {
+        let mut lines = vec![format!(
+            "Validated and embedded infra config {} in image {image:?}",
+            self.path
+        )];
+        lines.extend(variable_lines(&self.variables(), |name| {
+            Some(match defaults {
                 None => "supply at runtime (image defaults unavailable)",
                 Some(env) if !env.contains_key(name) => "required at runtime",
                 Some(_) => "image default",
-            };
-            lines.push(format!("  {name} ({kind})  {source}"));
-        }
+            })
+        }));
         for input in &self.inputs {
             if let Some(value) = defaults.and_then(|env| env.get(&input.name)) {
                 if input.secret {
@@ -404,16 +443,16 @@ mod tests {
 
     #[test]
     fn checks_references_and_image_defaults_without_printing_values() {
-        let cfg = validate(config().to_string(), &image(), &app()).unwrap();
+        let cfg = validate("infra.json", config().to_string(), &image(), &app()).unwrap();
         assert_eq!(
             cfg.variables(),
             BTreeMap::from([
-                ("DB_USER", "string"),
-                ("HOST", "string"),
-                ("PASSWORD", "secret"),
-                ("POOL", "integer"),
-                ("PORT", "string"),
-                ("REDIS", "object"),
+                ("DB_USER".into(), "string"),
+                ("HOST".into(), "string"),
+                ("PASSWORD".into(), "secret"),
+                ("POOL".into(), "integer"),
+                ("PORT".into(), "string"),
+                ("REDIS".into(), "object"),
             ])
         );
         let defaults = HashMap::from([
@@ -422,8 +461,12 @@ mod tests {
             ("PORT".into(), "5432".into()),
         ]);
         let report = cfg.lines("core", Some(&defaults)).join("\n");
-        assert!(report.contains("PORT (string)  image default"));
-        assert!(report.contains("DB_USER (string)  required at runtime"));
+        assert!(
+            report.starts_with("Validated and embedded infra config infra.json in image \"core\"")
+        );
+        assert!(report.contains("  PORT      string   image default"));
+        assert!(report.contains("  DB_USER   string   required at runtime"));
+        assert!(report.contains("  POOL      integer  image default"));
         assert!(report.contains("warning: secret PASSWORD"));
         assert!(report.contains("warning: override POOL"));
         for value in defaults.values() {
@@ -436,15 +479,24 @@ mod tests {
         let mut cfg = config();
         cfg["sql_servers"] = json!([]);
         cfg["redis"] = json!({});
-        let err = validate(cfg.to_string(), &image(), &app()).err().unwrap();
-        assert!(err.contains("SQL database \"users\""), "{err}");
-        assert!(err.contains("Redis database \"cache\""), "{err}");
+        let err = validate("infra.json", cfg.to_string(), &image(), &app())
+            .err()
+            .unwrap();
+        assert_eq!(
+            err,
+            [
+                "service \"users\" is missing Redis database \"cache\"",
+                "service \"users\" is missing SQL database \"users\"",
+            ]
+        );
         cfg["sql_servers"] = json!({"$env":"SERVERS"});
         cfg["redis"] = json!("${REDIS}");
-        validate(cfg.to_string(), &image(), &app()).unwrap();
+        validate("infra.json", cfg.to_string(), &image(), &app()).unwrap();
         cfg["hosted_services"] = json!(["billing"]);
-        let err = validate(cfg.to_string(), &image(), &app()).err().unwrap();
-        assert!(err.contains("not in this image"));
+        let err = validate("infra.json", cfg.to_string(), &image(), &app())
+            .err()
+            .unwrap();
+        assert_eq!(err, ["service \"billing\" is not in this image"]);
     }
 
     #[test]
@@ -462,10 +514,47 @@ mod tests {
             db["min_connections"] = json!(3);
             db["max_connections"] = bad;
             assert!(
-                validate(cfg.to_string(), &image(), &app()).is_err(),
+                validate("infra.json", cfg.to_string(), &image(), &app()).is_err(),
                 "{cfg}"
             );
         }
+    }
+
+    #[test]
+    fn type_errors_identify_each_literal_even_next_to_references() {
+        for username in ["user", "${USER}"] {
+            let cfg = json!({
+                "hosted_services":["users"],
+                "sql_servers":[{"host":"db","databases":{"users":{
+                    "username":username, "password":"password", "max_connections":"ten",
+                }}, "tls_config":{"disabled":"no"}}],
+            });
+            let errors = validate("infra.json", cfg.to_string(), &image(), &Data::default())
+                .err()
+                .unwrap();
+            assert_eq!(
+                errors,
+                [
+                    "`sql_servers[0].databases.users.max_connections`: expected an integer, found a string",
+                    "`sql_servers[0].tls_config.disabled`: expected a boolean, found a string",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn confirms_embedding_even_without_inputs() {
+        let cfg = validate(
+            "prod.json",
+            r#"{"hosted_services":["users"]}"#.into(),
+            &image(),
+            &Data::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.lines("core", None),
+            ["Validated and embedded infra config prod.json in image \"core\""]
+        );
     }
 
     #[test]

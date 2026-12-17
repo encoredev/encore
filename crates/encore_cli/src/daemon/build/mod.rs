@@ -770,8 +770,10 @@ async fn run_all(params: StartParams, tx: Tx, cancel: CancellationToken) -> i32 
     {
         match infra_config::load(path, &images, &parsed.meta) {
             Ok(validated) => configs = validated,
-            Err(err) => {
-                tx.errline(format!("error: {err}")).await;
+            Err(errors) => {
+                for err in errors {
+                    tx.errline(format!("error: {err}")).await;
+                }
                 return 1;
             }
         }

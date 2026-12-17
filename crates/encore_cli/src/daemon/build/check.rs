@@ -191,6 +191,9 @@ pub struct Report {
     pub errors: usize,
     pub warnings: usize,
     pub findings: Vec<Finding>,
+    /// Validated file for each image, after expanding the path template.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub infra_configs: BTreeMap<String, String>,
     /// Image -> variable -> expected type. No defaults or secret values.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub infra_variables: BTreeMap<String, BTreeMap<String, &'static str>>,
@@ -203,6 +206,7 @@ impl Report {
             errors: 0,
             warnings: 0,
             findings: Vec::new(),
+            infra_configs: BTreeMap::new(),
             infra_variables: BTreeMap::new(),
         }
     }
@@ -250,6 +254,7 @@ impl Report {
 
     /// Appends every finding from `other` into `self`.
     pub fn extend(&mut self, other: Report) {
+        self.infra_configs.extend(other.infra_configs);
         self.infra_variables.extend(other.infra_variables);
         for finding in other.findings {
             match finding.severity {
@@ -446,15 +451,22 @@ pub fn render_report(report: &Report, subject: &str, color: bool) -> String {
         }
     }
 
-    for (image, variables) in &report.infra_variables {
+    for (image, path) in &report.infra_configs {
+        if !out.is_empty() {
+            out.push('\n');
+        }
         out.push_str(&format!(
-            "\nInfra config for {image} — runtime environment variables\n"
+            "{} Validated infra config {path} for image {image:?}\n",
+            ok_style.apply_to("✓")
         ));
-        for (name, kind) in variables {
-            out.push_str(&format!("  {name} ({kind})\n"));
+        if let Some(variables) = report.infra_variables.get(image) {
+            for line in super::infra_config::variable_lines(variables, |_| None) {
+                out.push_str(&line);
+                out.push('\n');
+            }
         }
     }
-    if !areas.is_empty() || !report.infra_variables.is_empty() {
+    if !areas.is_empty() || !report.infra_configs.is_empty() {
         out.push('\n');
     }
     if report.valid {
@@ -846,16 +858,17 @@ pub fn evaluate(params: &CheckParams) -> CheckOutcome {
         match super::infra_config::load(path, &images, meta) {
             Ok(configs) => {
                 for (image, cfg) in configs {
-                    report.infra_variables.insert(
-                        image,
-                        cfg.variables()
-                            .into_iter()
-                            .map(|(key, ty)| (key.to_owned(), ty))
-                            .collect(),
-                    );
+                    report
+                        .infra_variables
+                        .insert(image.clone(), cfg.variables());
+                    report.infra_configs.insert(image, cfg.path);
                 }
             }
-            Err(err) => report.error("config", err, None, None),
+            Err(errors) => {
+                for err in errors {
+                    report.error("config", err, None, None);
+                }
+            }
         }
     }
 
@@ -2450,6 +2463,36 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
         );
         assert_eq!(val["findings"][1]["severity"], "error");
         assert_eq!(val["findings"][2]["severity"], "warning");
+    }
+
+    #[test]
+    fn renders_validated_paths_and_aligned_variables_only_when_present() {
+        let mut report = Report::new();
+        report
+            .infra_configs
+            .insert("core".into(), "infra.core.json".into());
+        report
+            .infra_configs
+            .insert("web".into(), "infra.web.json".into());
+        report.infra_variables.insert(
+            "core".into(),
+            BTreeMap::from([
+                ("DB_HOST".into(), "string"),
+                ("DB_PASSWORD".into(), "secret"),
+            ]),
+        );
+        report.infra_variables.insert("web".into(), BTreeMap::new());
+        assert_eq!(
+            render_report(&report, "build check", false),
+            concat!(
+                "✓ Validated infra config infra.core.json for image \"core\"\n",
+                "Runtime environment variables\n",
+                "  DB_HOST      string\n",
+                "  DB_PASSWORD  secret\n\n",
+                "✓ Validated infra config infra.web.json for image \"web\"\n\n",
+                "✓ build check passed\n",
+            )
+        );
     }
 
     #[test]

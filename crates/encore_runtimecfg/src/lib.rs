@@ -170,14 +170,19 @@ pub enum LoadError {
         source: std::io::Error,
     },
 
-    #[error("{} is not a valid infra config", path.display())]
+    #[error("{}: {source}", path.display())]
     InfraConfig {
         path: PathBuf,
         #[source]
         source: serde_json::Error,
     },
 
-    #[error("{} is not a valid infra config", path.display())]
+    // The packed secrets error only names its source variable. Other
+    // mapping errors can contain values supplied by the environment.
+    #[error("{}{}", path.display(), match source {
+        infracfg::MapError::Secrets(_) => format!(": {source}"),
+        _ => " is not a valid infra config".to_owned(),
+    })]
     MapInfraConfig {
         path: PathBuf,
         #[source]
@@ -438,6 +443,51 @@ mod tests {
         let expected = std::fs::read(format!("{fixtures}/runtime.pb")).unwrap();
         let expected = <pb::RuntimeConfig as prost::Message>::decode(expected.as_slice()).unwrap();
         assert_eq!(load(lookup_in(vars)).unwrap(), Some(expected));
+    }
+
+    #[test]
+    fn infra_load_errors_identify_bad_inputs_without_showing_values() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = file.path().display().to_string();
+        for (config, value, expected) in [
+            (
+                r#"{"sql_servers":[{"host":"${INPUT}"}]}"#,
+                None,
+                "sql_servers[0].host: environment variable INPUT is not set",
+            ),
+            (
+                r#"{"sql_servers":[{"databases":{"users":{"max_connections":"${INPUT}"}}}]}"#,
+                Some("sensitive"),
+                "sql_servers[0].databases.users.max_connections: environment variable INPUT must contain an integer",
+            ),
+            (
+                r#"{"redis":"${INPUT}"}"#,
+                Some(r#"{"sensitive":{"max_connections":-1}}"#),
+                "redis: environment variable INPUT: max_connections must be a non-negative 32-bit integer",
+            ),
+            (
+                r#"{"secrets":"${INPUT}"}"#,
+                Some("sensitive"),
+                "secrets: environment variable INPUT must contain a JSON object of strings",
+            ),
+            (
+                r#"{"sql_servers":"${INPUT}"}"#,
+                Some(r#"[{"databases":{"sensitive":{"username":[]}},"host":"db"}]"#),
+                "sql_servers: invalid value from environment variable INPUT",
+            ),
+        ] {
+            std::fs::write(file.path(), config).unwrap();
+            let mut vars = HashMap::from([(INFRA_CONFIG_PATH_ENV, path.clone())]);
+            if let Some(value) = value {
+                vars.insert("INPUT", value.to_owned());
+            }
+            let message = load(lookup_in(vars)).unwrap_err().to_string();
+            assert!(
+                message.contains(&format!("{path}: {expected}")),
+                "{message}"
+            );
+            assert!(!message.contains("sensitive"), "{message}");
+        }
     }
 
     #[test]

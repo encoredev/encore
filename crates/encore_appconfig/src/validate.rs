@@ -72,8 +72,22 @@ pub struct PatternCache {
 impl PatternCache {
     /// Like [`validate`], reusing compiled patterns across calls.
     pub fn validate(&self, schema: &Value, value: &Value, mode: Mode) -> Vec<ValidationError> {
+        self.validate_with_fallbacks(schema, value, mode, &[])
+    }
+
+    /// When an `anyOf` accepts a literal or a reference, explain a failed
+    /// match using the literal's schema. Fallback refs still participate in
+    /// validation, just like the null branch of a nullable field.
+    pub fn validate_with_fallbacks(
+        &self,
+        schema: &Value,
+        value: &Value,
+        mode: Mode,
+        fallback_refs: &[&str],
+    ) -> Vec<ValidationError> {
         let mut v = Validator {
             root: schema,
+            fallback_refs,
             errors: Vec::new(),
             patterns: self,
             enums: HashMap::new(),
@@ -102,6 +116,7 @@ const MAX_DEPTH: u32 = 128;
 
 struct Validator<'a> {
     root: &'a Value,
+    fallback_refs: &'a [&'a str],
     errors: Vec<ValidationError>,
     patterns: &'a PatternCache,
     // Key by the option list's identity, never by hashing the whole list.
@@ -267,13 +282,14 @@ impl<'a> Validator<'a> {
     }
 
     fn any_of(&mut self, branches: &'a [Value], value: &Value, at: &str, partial: bool) {
-        // A single non-null branch (e.g. T | null) explains a failure
-        // through T. For other unions, only whether a branch passes matters.
-        let mut non_null = branches
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| b.get("type").and_then(Value::as_str) != Some("null"));
-        let explain = match (non_null.next(), non_null.next()) {
+        // A single primary branch (e.g. T in T | null) explains a failure.
+        let mut primary = branches.iter().enumerate().filter(|(_, b)| {
+            b["type"] != "null"
+                && !b["$ref"]
+                    .as_str()
+                    .is_some_and(|r| self.fallback_refs.contains(&r))
+        });
+        let explain = match (primary.next(), primary.next()) {
             (Some((i, _)), None) => Some(i),
             _ => None,
         };
@@ -950,6 +966,27 @@ mod tests {
         let errors = validate(&schema, &Value::Array(values), Mode::Full);
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].pointer, "/34");
+    }
+
+    #[test]
+    fn fallback_refs_preserve_literal_diagnostics_without_changing_acceptance() {
+        let schema = json!({
+            "anyOf": [{"type":"integer"}, {"$ref":"#/$defs/ref"}],
+            "$defs": {"ref": {"type":"string", "pattern":"^@"}}
+        });
+        let patterns = PatternCache::default();
+        let check =
+            |value| patterns.validate_with_fallbacks(&schema, &value, Mode::Full, &["#/$defs/ref"]);
+        assert!(check(json!(10)).is_empty());
+        assert!(check(json!("@PORT")).is_empty());
+        assert_eq!(
+            messages(&check(json!("ten"))),
+            ["expected an integer, found a string"]
+        );
+        assert_eq!(
+            messages(&validate(&schema, &json!("ten"), Mode::Full)),
+            ["does not match any allowed type"]
+        );
     }
 
     #[test]
