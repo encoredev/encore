@@ -259,6 +259,37 @@ fn editing_one_service_only_changes_its_fingerprint() {
     );
 }
 
+#[test]
+fn frontend_membership_changes_which_edits_restart_a_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_service(root, "orders", "invoices");
+    let web = root.join("orders/web");
+    fs::create_dir(&web).unwrap();
+    let source = web.join("index.ts");
+    let config = web.join("encore.frontend.json");
+    fs::write(&source, "export const x = 1;").unwrap();
+    let mut session = ParseSession::seed(root.to_owned());
+    let initial = session.output().fingerprints;
+
+    fs::write(&config, r#"{"name":"web","lang":"typescript"}"#).unwrap();
+    assert!(session.apply_changes(std::slice::from_ref(&config)));
+    let separate = session.output().fingerprints;
+    assert_ne!(initial, separate);
+    fs::write(&source, "export const x = 2;").unwrap();
+    assert!(session.apply_changes(std::slice::from_ref(&source)));
+    assert_eq!(separate, session.output().fingerprints);
+
+    fs::remove_file(&config).unwrap();
+    assert!(session.apply_changes(&[config]));
+    let together = session.output().fingerprints;
+    assert_ne!(separate, together);
+    assert_ne!(initial, together);
+    fs::write(&source, "export const x = 1;").unwrap();
+    assert!(session.apply_changes(&[source]));
+    assert_eq!(initial, session.output().fingerprints);
+}
+
 /// `encore.app.json` is descriptive: editing it re-parses the app without changing
 /// how any service builds or runs, so no fingerprint moves.
 #[test]

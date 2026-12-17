@@ -745,6 +745,7 @@ fn a_body_edit_re_runs_no_closure_query() {
     assert!(ran.iter().any(|q| q == "file_hash"), "{ran:?}");
     assert!(ran.iter().any(|q| q == "service_fingerprints"), "{ran:?}");
     for q in [
+        "fingerprint_files",
         "service_sources",
         "service_closure",
         "go_direct_deps",

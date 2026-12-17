@@ -12,7 +12,7 @@
 //!   EmbedContents(files) ──┘
 //!
 //!   Workspace(files) ──► file_hash(file) ─┐
-//!   app_metadata(ws) ─────────────────────┤
+//!   app_metadata(ws) ─► fingerprint_files ┤
 //!   deps::service_closure(ws, config) ────┼─► service_fingerprints ─► Fingerprints
 //!   EmbedContents(files) ─────────────────┘     (restart a service iff its hash changed)
 //! ```
@@ -176,38 +176,31 @@ pub fn file_hash(db: &dyn Db, file: SourceFile) -> u64 {
     h.finish()
 }
 
-/// The per-service build fingerprints. A service's fingerprint folds in the
-/// hashes of its own files (those under its `root_dir`), the files outside it
-/// that it is compiled from, its embedded files, and its run command.
-///
-/// "Compiled from" is the service's import closure ([`service_closure`]) when
-/// its language's import graph is tracked. Otherwise every file not owned by a
-/// service (shared code) is conservatively attributed to every service.
-///
-/// This is the "build output" identity the user asked restarts to key on: with
-/// no real compiler yet it hashes inputs, and upgrades cleanly to hashing a
-/// real build artifact later.
-#[salsa::tracked]
-pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -> Fingerprints {
+/// Group the files that contribute to restart fingerprints once per layout.
+/// A body edit that preserves the metadata can reuse this grouping. Read
+/// the hashes separately so a content change still reaches its consumers.
+#[derive(Default, PartialEq, Eq, salsa::Update)]
+struct FingerprintFiles {
+    roots: crate::queries::ServiceRoots,
+    configs: Vec<SourceFile>,
+    per_service: HashMap<String, Vec<SourceFile>>,
+    shared: Vec<SourceFile>,
+    app_dotenv: Vec<SourceFile>,
+}
+
+#[salsa::tracked(returns(ref))]
+fn fingerprint_files(db: &dyn Db, ws: Workspace) -> FingerprintFiles {
     let meta = app_metadata(db, ws);
-    let roots = crate::queries::ServiceRoots::new(&meta.services);
-
-    // Attribute each source file to the most specific service whose `root_dir`
-    // contains it; files under no service are "shared".
-    let mut shared = DefaultHasher::new();
-    let mut per_service: std::collections::BTreeMap<String, Vec<u64>> = meta
-        .services
-        .iter()
-        .map(|s| (s.name.clone(), Vec::new()))
-        .collect();
-    // The app root's `.env` files, which every service's process starts with.
-    let mut app_dotenv: Vec<u64> = Vec::new();
+    let mut files = FingerprintFiles {
+        roots: crate::queries::ServiceRoots::new(&meta.services),
+        ..Default::default()
+    };
     let dotenv_scopes = crate::dotenv::scopes(db, ws);
-    // Many services can reach the same shared files. Reuse the owner and
-    // hash we already need here across all their import closures.
-    let mut inputs = HashMap::with_capacity(ws.files(db).len());
-
-    for file in ws.files(db) {
+    let mut owned: HashMap<&str, Vec<SourceFile>> = HashMap::new();
+    for &file in ws.files(db) {
+        if file.role(db) == crate::FileRole::EncoreService {
+            files.configs.push(file);
+        }
         // A process reads its environment once, as it starts: an `.env` file
         // restarts whom it sets variables for (ADR 0012), and one in a
         // directory whose files count for no one restarts nobody.
@@ -217,11 +210,8 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
                 .iter()
                 .find(|s| Some(Path::new(&s.dir)) == dir);
             match scope.map(|s| &s.service) {
-                Some(None) => app_dotenv.push(file_hash(db, *file)),
-                Some(Some(service)) => per_service
-                    .entry(service.clone())
-                    .or_default()
-                    .push(file_hash(db, *file)),
+                Some(None) => files.app_dotenv.push(file),
+                Some(Some(service)) => owned.entry(service).or_default().push(file),
                 None => {}
             }
             continue;
@@ -260,13 +250,57 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
         if owning_suite(&meta.suites, path) {
             continue;
         }
-        let h = file_hash(db, *file);
-        let owner = roots.owner(path);
-        inputs.insert(*file, (owner, h));
-        match owner {
-            Some(name) => per_service.entry(name.to_string()).or_default().push(h),
-            None => h.hash(&mut shared),
+        match files.roots.owner(path) {
+            Some(name) => owned.entry(name).or_default().push(file),
+            None => files.shared.push(file),
         }
+    }
+    files.per_service = owned
+        .into_iter()
+        .map(|(name, files)| (name.to_owned(), files))
+        .collect();
+    files
+}
+
+/// The per-service build fingerprints. A service's fingerprint folds in the
+/// hashes of its own files (those under its `root_dir`), the files outside it
+/// that it is compiled from, its embedded files, and its run command.
+///
+/// "Compiled from" is the service's import closure ([`service_closure`]) when
+/// its language's import graph is tracked. Otherwise every file not owned by a
+/// service (shared code) is conservatively attributed to every service.
+///
+/// This is the "build output" identity the user asked restarts to key on: with
+/// no real compiler yet it hashes inputs, and upgrades cleanly to hashing a
+/// real build artifact later.
+#[salsa::tracked]
+pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -> Fingerprints {
+    let files = fingerprint_files(db, ws);
+    let roots = &files.roots;
+    let app_dotenv: Vec<u64> = files
+        .app_dotenv
+        .iter()
+        .map(|&file| file_hash(db, file))
+        .collect();
+    // Many services can reach the same shared files. Reuse the owner and
+    // hash we already need here across all their import closures.
+    let mut inputs = HashMap::with_capacity(ws.files(db).len());
+    let mut shared = DefaultHasher::new();
+    for &file in &files.shared {
+        let hash = file_hash(db, file);
+        inputs.insert(file, (None, hash));
+        hash.hash(&mut shared);
+    }
+    let mut per_service = HashMap::new();
+    for (name, owned) in &files.per_service {
+        let mut hashes = Vec::with_capacity(owned.len());
+        for &file in owned {
+            let hash = file_hash(db, file);
+            inputs.insert(file, (Some(name.as_str()), hash));
+            hashes.push(hash);
+        }
+        hashes.sort_unstable();
+        per_service.insert(name.as_str(), hashes);
     }
     let shared = shared.finish();
 
@@ -278,7 +312,7 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
     let embeds = embeds.files(db);
     let mut compiled: std::collections::BTreeMap<String, BTreeSet<&str>> =
         std::collections::BTreeMap::new();
-    for &config in ws.files(db) {
+    for &config in &files.configs {
         let Some(svc) = crate::queries::service(db, config) else {
             continue;
         };
@@ -317,8 +351,7 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
     let client_map: std::collections::BTreeMap<&str, &crate::ir::ServiceClients> =
         consumers.iter().map(|c| (c.service.as_str(), c)).collect();
 
-    let mut entries: Vec<ServiceFingerprint> = meta
-        .services
+    let entries = crate::queries::app_services(db, ws)
         .iter()
         .map(|svc| {
             let mut h = DefaultHasher::new();
@@ -332,9 +365,11 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
             svc.root_dir.hash(&mut h);
             app_dotenv.hash(&mut h);
             // File hashes sorted so attribution order doesn't perturb the result.
-            let mut hashes = per_service.get(&svc.name).cloned().unwrap_or_default();
-            hashes.sort_unstable();
-            hashes.hash(&mut h);
+            per_service
+                .get(svc.name.as_str())
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .hash(&mut h);
             if let Some(sc) = client_map.get(svc.name.as_str()) {
                 sc.lang.hash(&mut h);
                 for client in &sc.clients {
@@ -359,7 +394,6 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
             }
         })
         .collect();
-    entries.sort_by(|a, b| a.service.cmp(&b.service));
     Fingerprints { entries }
 }
 
