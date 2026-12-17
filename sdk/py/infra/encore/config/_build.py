@@ -98,6 +98,22 @@ def _fields(cls: type) -> Dict[str, Tuple[Any, bool]]:
     return {name: (hint, name in required) for name, hint in hints.items()}
 
 
+@functools.lru_cache(maxsize=256)
+def _tags(cls: type) -> Tuple[Tuple[str, Any], ...]:
+    """Cache a union member's possible tags in declaration order."""
+    is_dataclass = isinstance(cls, type) and dataclasses.is_dataclass(cls)
+    if not (is_dataclass or typing_extensions.is_typeddict(cls)):
+        return ()
+    tags = []
+    for name, hint in _hints(cls).items():
+        hint = _unwrap(hint)
+        if typing.get_origin(hint) in _LITERAL:
+            values = typing.get_args(hint)
+            if len(values) == 1:
+                tags.append((name, values[0]))
+    return tuple(tags)
+
+
 class _Builder:
     def __init__(self, config: str) -> None:
         self.config = config
@@ -227,17 +243,16 @@ class _Builder:
         # their own, as the parser tells them apart for the schema.
         if isinstance(data, dict):
             for member in members:
-                cls = typing.get_origin(member) or member
-                is_dataclass = isinstance(cls, type) and dataclasses.is_dataclass(cls)
-                if not (is_dataclass or typing_extensions.is_typeddict(cls)):
-                    continue
-                hints = _hints(cls)
-                for name, hint in hints.items():
-                    hint = _unwrap(hint)
-                    if typing.get_origin(hint) in _LITERAL:
-                        tag = typing.get_args(hint)
-                        if len(tag) == 1 and name in data and data[name] == tag[0]:
-                            return self.build(member, data, path, tvars)
+                # Cache by the declaring class. Generic arguments may contain
+                # unhashable Annotated metadata and still apply when building.
+                cls = (
+                    member
+                    if type(member) is type
+                    else typing.get_origin(member) or member
+                )
+                for name, tag in _tags(cls):
+                    if name in data and data[name] == tag:
+                        return self.build(member, data, path, tvars)
         raise self.fail(path, "does not match any type in the union")
 
     def secret(self, data: Any, path: List[str], *, optional: bool = False) -> Any:

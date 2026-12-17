@@ -80,6 +80,27 @@ def test_reads_reuse_type_hints_but_build_fresh_values(monkeypatch):
     assert resolutions == 1
 
 
+def test_union_tags_select_the_member_on_each_read():
+    @dataclass
+    class Person:
+        name: str
+        kind: typing.Annotated[Literal["person"], "tag"]
+
+    @dataclass
+    class Bot:
+        kind: Literal["bot"]
+        roles: list[str]
+
+    principal = reqctx.Field[typing.Union[Person, Bot]]("test-principal")
+    bot = principal.context(Bot("bot", ["read"]))
+    person = principal.context(Person("Alice", "person"))
+    first = principal.get(bot)
+    assert isinstance(first, Bot)
+    first.roles.append("write")
+    assert principal.get(person) == Person("Alice", "person")
+    assert principal.get(bot) == Bot("bot", ["read"])
+
+
 def test_values_round_trip_as_their_type():
     cases: list[tuple[Any, Any]] = [
         (reqctx.Field[Plan]("test-plan"), Plan.PRO),
