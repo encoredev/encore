@@ -140,7 +140,7 @@ where
 }
 
 /// One of two alternative shapes for the same field, tried left to right.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Either<L, R> {
     Left(L),
     Right(R),
@@ -270,7 +270,7 @@ impl<'a> LitParser<'a> for LocalRelPath {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Nullable<T> {
     Present(T),
     Null,

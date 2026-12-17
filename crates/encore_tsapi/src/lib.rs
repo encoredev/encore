@@ -39,7 +39,7 @@ use encore_apimodel::{
     Analysis, Diagnostic, Endpoint, Expose, Handler, Location, Program, ResponseEncoding, Stream,
     TsProgram,
 };
-use encore_tstypes::{Env, TsModule, TsWorkspace, TypeExpr, resolve_type_expr};
+use encore_tstypes::{Env, SourceFile, TsModule, TsWorkspace, TypeExpr, resolve_type_expr};
 
 use crate::walk::{FoundEndpoint, StreamKind};
 
@@ -62,6 +62,15 @@ pub struct ServiceKey<'db> {
     pub name: String,
     #[returns(ref)]
     pub dir: String,
+}
+
+/// Only the declarations and their locations feed service analysis. A
+/// body-only edit can leave them unchanged, and the other modules need
+/// no new syntax walk. Type resolution still tracks the semantic queries
+/// in `analyze` independently.
+#[salsa::tracked(returns(ref))]
+fn declarations(db: &dyn salsa::Database, file: SourceFile) -> walk::Found {
+    walk::walk(file.text(db))
 }
 
 /// The endpoints the service `key` declares in its subtree.
@@ -95,7 +104,7 @@ pub fn analyze<'db>(
             continue;
         }
         let file_id = file.file_id(db);
-        let found = walk::walk(file.text(db));
+        let found = declarations(db, *file);
         let report = |out: &mut Analysis, (start, end): (u32, u32), message: String| {
             out.diagnostics.push(Diagnostic {
                 location: Location {
@@ -106,8 +115,8 @@ pub fn analyze<'db>(
                 message,
             })
         };
-        for (range, message) in found.problems {
-            report(&mut out, range, message);
+        for (range, message) in &found.problems {
+            report(&mut out, *range, message.clone());
         }
 
         if DEFINITION_FILES.contains(&rel) && program.definition.is_none() {

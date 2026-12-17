@@ -450,3 +450,72 @@ fn the_entry_describes_generic_and_recursive_types_finitely() {
     assert!(text.contains("\"$ref\""), "{text}");
     assert!(text.len() < 2_000_000, "{} bytes", text.len());
 }
+
+#[test]
+fn edits_rewalk_only_one_file_and_still_follow_imported_types() {
+    use encore_tstypes::testing::executed_queries;
+    use salsa::Setter;
+
+    let mut db = TestDatabase::new();
+    let endpoint = r#"
+import { api } from "@encore.dev/framework";
+import { User } from "./model";
+export const get = api({ path: "/users" }, async (): Promise<User> => { throw new Error(); });
+"#;
+    let model = "export interface User { name: string }";
+    let ws = workspace(
+        &db,
+        &[("users/get.ts", endpoint), ("users/model.ts", model)],
+    );
+    let read = |db: &TestDatabase| {
+        let key = ServiceKey::new(db, "users".to_string(), "/app/users".to_string());
+        analyze(db, ws, key).clone()
+    };
+    let get = ws.files(&db)[0];
+    let types = ws.files(&db)[1];
+    let before = read(&db);
+    assert!(before.diagnostics.is_empty(), "{:?}", before.diagnostics);
+    assert_eq!(before.api.endpoints.len(), 1);
+    db.take_events();
+
+    get.set_text(&mut db)
+        .to(endpoint.replace("Error()", "Error('missing')").into());
+    assert_eq!(read(&db), before);
+    let ran = executed_queries(&db, &db.take_events());
+    assert_eq!(
+        ran.iter().filter(|q| *q == "declarations").count(),
+        1,
+        "{ran:?}"
+    );
+    assert!(!ran.iter().any(|q| q == "analyze"), "{ran:?}");
+
+    // The model declares no endpoints, but its fields still shape the response.
+    types
+        .set_text(&mut db)
+        .to(model.replace("name", "email").into());
+    let after = read(&db);
+    assert!(after.diagnostics.is_empty(), "{:?}", after.diagnostics);
+    assert_ne!(before.api.types, after.api.types);
+
+    // A changed endpoint must report its current location, including on errors.
+    let moved = format!("\n{endpoint}");
+    get.set_text(&mut db).to(moved.clone().into());
+    assert_eq!(read(&db).locations[0].start, before.locations[0].start + 1);
+    get.set_text(&mut db)
+        .to(moved.replace("export const", "const").into());
+    let broken = read(&db);
+    assert!(
+        broken
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("must be exported"))
+    );
+    get.set_text(&mut db).to(endpoint.into());
+    assert_eq!(read(&db), after);
+}
+
+#[test]
+fn an_escaped_framework_import_still_declares_endpoints() {
+    let source = GET.replace("@encore.dev/framework", r"@encore.dev\u002fframework");
+    assert_eq!(ok(&[("users/get.ts", &source)]).endpoints[0].name, "get");
+}
