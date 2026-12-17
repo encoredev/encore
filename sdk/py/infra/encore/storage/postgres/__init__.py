@@ -680,7 +680,8 @@ class Database:
             what=f"database {name!r}",
         )
         self._writer = DatabaseRef(self._handle.get, access="writer")
-        # The read handles' native handles, made on first use.
+        # Role-specific native handles, made on first use.
+        self._admin = Handle(lambda: self._with_access(_native.PostgresAccess.Admin))
         self._reader = Handle(lambda: self._with_access(_native.PostgresAccess.Read))
         self._primary_reader = Handle(
             lambda: self._with_access(_native.PostgresAccess.ReadPrimary)
@@ -714,9 +715,9 @@ class Database:
         """Create a handle that records admin access for this service.
 
         Returns:
-            A read-write reference sharing this database's pool.
+            A reference using the configured admin role when available.
         """
-        return DatabaseRef(self._handle.get, access="admin")
+        return DatabaseRef(self._admin.get, access="admin")
 
     def write(self) -> DatabaseRef:
         """Return a handle that records read-write access for this service.

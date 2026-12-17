@@ -559,6 +559,19 @@ pub struct SqlConnectionPool {
         ::prost::alloc::string::String,
         ::prost::alloc::string::String,
     >,
+    /// Optional startup roles for read and admin handles, keyed by service.
+    /// They share this pool's upstream login and connection budget. Missing
+    /// entries use service_roles, which also supplies the writer role.
+    #[prost(map = "string, string", tag = "6")]
+    pub reader_service_roles: ::std::collections::HashMap<
+        ::prost::alloc::string::String,
+        ::prost::alloc::string::String,
+    >,
+    #[prost(map = "string, string", tag = "7")]
+    pub admin_service_roles: ::std::collections::HashMap<
+        ::prost::alloc::string::String,
+        ::prost::alloc::string::String,
+    >,
 }
 /// A ClickHouse deployment, reached over its HTTP interface.
 #[derive(serde::Deserialize)]

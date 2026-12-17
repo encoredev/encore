@@ -68,6 +68,8 @@ type DatabaseRef struct {
 // core is the access the runtime runs the handle's queries with.
 func (a access) core() sdkcore.PostgresAccess {
 	switch a {
+	case accessAdmin:
+		return sdkcore.PostgresAdmin
 	case accessRead:
 		return sdkcore.PostgresRead
 	case accessReadPrimary:

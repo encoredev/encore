@@ -43,7 +43,7 @@ fn pool(role_rid: &str, is_readonly: bool) -> pb::SqlConnectionPool {
         role_rid: role_rid.into(),
         min_connections: 2,
         max_connections: 20,
-        service_roles: Default::default(),
+        ..Default::default()
     }
 }
 

@@ -179,6 +179,12 @@ message SQLConnectionPool {
   // of each, and each must exist, or every connection fails. A service
   // without one, and a process hosting several, act as the pool's role.
   map<string, string> service_roles = 5;
+
+  // Optional startup roles for read and admin handles, keyed by service.
+  // They share this pool's upstream login and connection budget. Missing
+  // entries use service_roles, which also supplies the writer role.
+  map<string, string> reader_service_roles = 6;
+  map<string, string> admin_service_roles = 7;
 }
 
 // A ClickHouse deployment, reached over its HTTP interface.
