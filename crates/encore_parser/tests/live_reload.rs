@@ -283,6 +283,38 @@ fn rust_app() -> tempfile::TempDir {
 }
 
 #[test]
+fn rust_dependencies_are_expanded_once_per_package() {
+    let dir = rust_app();
+    let session = ParseSession::seed(dir.path().to_path_buf());
+    let mut db = Database::with_event_log();
+    let ws = encore_parser::build_workspace(&mut db, session.files_by_id());
+    let config = *ws
+        .files(&db)
+        .iter()
+        .find(|f| f.role(&db) == FileRole::EncoreService)
+        .unwrap();
+
+    db.take_events();
+    let closure = service_closure(&db, ws, config).as_ref().unwrap();
+    let mut paths: Vec<_> = closure.iter().map(|f| Path::new(f.path(&db))).collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        [
+            "lib/Cargo.toml",
+            "lib/src/inner.rs",
+            "lib/src/lib.rs",
+            "worker/Cargo.toml",
+            "worker/src/main.rs",
+            "worker/src/util.rs",
+        ]
+        .map(|p| at(dir.path(), p))
+    );
+    let ran = executed_queries(&db, &db.take_events());
+    assert_eq!(ran.iter().filter(|q| *q == "rs_direct_deps").count(), 2);
+}
+
+#[test]
 fn rust_services_restart_on_their_packages_and_path_dependencies() {
     let dir = rust_app();
     let root = dir.path();
