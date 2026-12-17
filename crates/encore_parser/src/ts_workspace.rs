@@ -218,15 +218,13 @@ pub struct WorkspaceResolver {
     /// The TypeScript files, by their [`ts_path`]s, which a resolution
     /// answers with.
     files: HashSet<String>,
-    /// Longest directory first, so the nearest config applies.
-    tsconfigs: Vec<TsConfig>,
-    packages: Vec<Package>,
+    tsconfigs: HashMap<PathBuf, TsConfig>,
+    packages: BTreeMap<String, Package>,
 }
 
 /// The resolution-relevant part of one `tsconfig.json`, with `extends`
 /// followed.
 struct TsConfig {
-    dir: PathBuf,
     base_url: Option<PathBuf>,
     /// `paths` patterns, longest prefix first, with their substitutions
     /// resolved to absolute paths (a `*` left in place).
@@ -242,30 +240,57 @@ pub struct Package {
     entries: Vec<String>,
 }
 
+/// Try the full name first, then successively shorter names ending at a
+/// slash. Resolution and fallback dependencies must pick the same package.
+pub(crate) fn workspace_package<'a, T>(
+    packages: &'a BTreeMap<String, T>,
+    mut specifier: &str,
+) -> Option<&'a T> {
+    // A single package is common. Check it once even for long subpaths.
+    if packages.len() <= 1 {
+        let (name, pkg) = packages.first_key_value()?;
+        let rest = specifier.strip_prefix(name)?;
+        return (rest.is_empty() || rest.starts_with('/')).then_some(pkg);
+    }
+    loop {
+        if let Some(pkg) = packages.get(specifier) {
+            return Some(pkg);
+        }
+        specifier = specifier.rsplit_once('/')?.0;
+    }
+}
+
 impl WorkspaceResolver {
     pub fn new<'a>(
         files: impl IntoIterator<Item = String>,
         configs: impl IntoIterator<Item = (&'a str, FileRole, &'a str)>,
     ) -> WorkspaceResolver {
         let mut tsconfig_texts: HashMap<PathBuf, &str> = HashMap::new();
-        let mut packages = Vec::new();
+        let mut packages = BTreeMap::new();
         for (path, role, text) in configs {
             match role {
                 FileRole::TsConfig => {
                     tsconfig_texts.insert(PathBuf::from(path), text);
                 }
-                FileRole::PackageJson => packages.extend(parse_package(Path::new(path), text)),
+                FileRole::PackageJson => {
+                    if let Some(pkg) = parse_package(Path::new(path), text) {
+                        // The last declaration wins for duplicate names.
+                        packages.insert(pkg.name.clone(), pkg);
+                    }
+                }
                 _ => {}
             }
         }
         // Only a directory's own `tsconfig.json` applies to it; the others
         // (`tsconfig.base.json`, …) matter only through `extends`.
-        let mut tsconfigs: Vec<TsConfig> = tsconfig_texts
+        let tsconfigs = tsconfig_texts
             .keys()
             .filter(|p| p.file_name().is_some_and(|n| n == "tsconfig.json"))
-            .filter_map(|p| parse_tsconfig(p, &tsconfig_texts, 0))
+            .filter_map(|p| {
+                let config = parse_tsconfig(p, &tsconfig_texts, 0)?;
+                Some((p.parent()?.to_path_buf(), config))
+            })
             .collect();
-        tsconfigs.sort_by_key(|c| std::cmp::Reverse(c.dir.components().count()));
         WorkspaceResolver {
             files: files.into_iter().collect(),
             tsconfigs,
@@ -278,19 +303,33 @@ impl WorkspaceResolver {
     /// TypeScript extension, then a JavaScript one, and its directory index.
     fn probe(&self, base: &Path) -> Option<Arc<str>> {
         let base = ts_path(&normalize(base).to_string_lossy());
-        let mut candidates = vec![base.clone()];
+        if self.files.contains(&base) {
+            return Some(Arc::from(base));
+        }
+
+        // Try candidates in order in one buffer. Most imports resolve on
+        // the first extension, without ever probing directory indexes.
+        let mut candidate = String::with_capacity(base.len() + "/index.d.ts".len());
+        let mut probe = |stem: &str, ext: &str| {
+            candidate.clear();
+            candidate.push_str(stem);
+            candidate.push_str(ext);
+            self.files
+                .get(&candidate)
+                .map(|file| Arc::from(file.as_str()))
+        };
         // TypeScript ESM: `./x.js` names the module compiled from `./x.ts`.
         for (js, ts) in [
             (".js", ".ts"),
+            (".js", ".tsx"),
             (".jsx", ".tsx"),
             (".mjs", ".mts"),
             (".cjs", ".cts"),
         ] {
-            if let Some(stem) = base.strip_suffix(js) {
-                candidates.push(format!("{stem}{ts}"));
-                if js == ".js" {
-                    candidates.push(format!("{stem}.tsx"));
-                }
+            if let Some(stem) = base.strip_suffix(js)
+                && let Some(file) = probe(stem, ts)
+            {
+                return Some(file);
             }
         }
         // TypeScript before JavaScript, as `tsc` and the runtimes that run
@@ -298,38 +337,37 @@ impl WorkspaceResolver {
         const EXTENSIONS: [&str; 9] = [
             ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".js", ".jsx", ".mjs", ".cjs",
         ];
-        for ext in EXTENSIONS {
-            candidates.push(format!("{base}{ext}"));
+        let mut stem = base;
+        if let Some(file) = EXTENSIONS.iter().find_map(|ext| probe(&stem, ext)) {
+            return Some(file);
         }
-        for ext in EXTENSIONS {
-            candidates.push(format!("{base}/index{ext}"));
-        }
-        candidates
-            .into_iter()
-            .find(|c| self.files.contains(c))
-            .map(Arc::from)
+        stem.push_str("/index");
+        EXTENSIONS.iter().find_map(|ext| probe(&stem, ext))
     }
 
     /// The `tsconfig.json` governing a directory, a [`ts_path`]: the nearest
     /// one at or above it.
     fn tsconfig_for(&self, dir: &str) -> Option<&TsConfig> {
+        if self.tsconfigs.is_empty() {
+            return None;
+        }
         let dir = native_path(dir);
-        self.tsconfigs.iter().find(|c| dir.starts_with(&c.dir))
+        // A single root config needn't be probed at every ancestor.
+        if self.tsconfigs.len() == 1 {
+            let (root, config) = self.tsconfigs.iter().next()?;
+            return dir.starts_with(root).then_some(config);
+        }
+        dir.ancestors()
+            .find_map(|dir| self.tsconfigs.get(dir))
+            // A bare tsconfig.json has the empty directory as its parent.
+            // It was a prefix even of absolute paths in mixed workspaces.
+            .or_else(|| self.tsconfigs.get(Path::new("")))
     }
 
     /// The workspace package `specifier` names (`pkg` or `pkg/sub`), and the
     /// subpath within it (`.` or `./sub`).
     pub(crate) fn package_of(&self, specifier: &str) -> Option<(&Package, String)> {
-        let pkg = self
-            .packages
-            .iter()
-            .filter(|p| {
-                specifier == p.name
-                    || specifier
-                        .strip_prefix(p.name.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-            })
-            .max_by_key(|p| p.name.len())?;
+        let pkg = workspace_package(&self.packages, specifier)?;
         let sub = &specifier[pkg.name.len()..];
         Some((
             pkg,
@@ -549,11 +587,7 @@ fn parse_tsconfig(path: &Path, texts: &HashMap<PathBuf, &str>, depth: u32) -> Op
         }
         None => parent.map(|p| p.paths).unwrap_or_default(),
     };
-    Some(TsConfig {
-        dir,
-        base_url,
-        paths,
-    })
+    Some(TsConfig { base_url, paths })
 }
 
 #[cfg(test)]
@@ -595,6 +629,117 @@ mod tests {
             None,
             "installed packages are not app source"
         );
+    }
+
+    #[test]
+    fn exact_files_precede_esm_rewrites_then_extensions_then_indexes() {
+        let r = resolver(
+            &[
+                "/app/a.js",
+                "/app/a.ts",
+                "/app/b.ts",
+                "/app/b.tsx",
+                "/app/b.js.ts",
+                "/app/c.tsx",
+                "/app/c.js.ts",
+                "/app/d.js",
+                "/app/d/index.ts",
+                "/app/e.js/index.d.ts",
+            ],
+            &[],
+        );
+        for (spec, file) in [
+            ("./a.js", "/app/a.js"),
+            ("./a", "/app/a.ts"),
+            ("./b.js", "/app/b.ts"),
+            ("./c.js", "/app/c.tsx"),
+            ("./d", "/app/d.js"),
+            ("./e.js", "/app/e.js/index.d.ts"),
+        ] {
+            assert_eq!(resolve(&r, "/app", spec).as_deref(), Some(file), "{spec}");
+        }
+    }
+
+    #[test]
+    fn the_nearest_config_governs_only_its_subtree() {
+        let r = resolver(
+            &["/app/util.ts", "/app/api/util.ts"],
+            &[
+                (
+                    "/app/tsconfig.json",
+                    FileRole::TsConfig,
+                    r#"{"compilerOptions":{"baseUrl":"."}}"#,
+                ),
+                (
+                    "/app/api/tsconfig.json",
+                    FileRole::TsConfig,
+                    r#"{"compilerOptions":{"baseUrl":"."}}"#,
+                ),
+            ],
+        );
+        assert_eq!(
+            resolve(&r, "/app/api/src", "util").as_deref(),
+            Some("/app/api/util.ts")
+        );
+        assert_eq!(
+            resolve(&r, "/app/apis", "util").as_deref(),
+            Some("/app/util.ts")
+        );
+        assert_eq!(resolve(&r, "/other", "util"), None);
+    }
+
+    #[test]
+    fn a_bare_root_config_also_applies_to_absolute_importers() {
+        let r = resolver(
+            &["src/store.ts"],
+            &[
+                (
+                    "tsconfig.json",
+                    FileRole::TsConfig,
+                    r#"{"compilerOptions":{"baseUrl":"."}}"#,
+                ),
+                ("/app/api/tsconfig.json", FileRole::TsConfig, "{}"),
+            ],
+        );
+        assert_eq!(
+            resolve(&r, "/app", "src/store").as_deref(),
+            Some("src/store.ts")
+        );
+        assert_eq!(resolve(&r, "/app/api", "src/store"), None);
+    }
+
+    #[test]
+    fn package_names_match_whole_segments_and_prefer_the_last_duplicate() {
+        let r = resolver(
+            &[
+                "/app/first/src/db.ts",
+                "/app/last/src/db.ts",
+                "/app/parent/lib/db.ts",
+            ],
+            &[
+                (
+                    "/app/parent/package.json",
+                    FileRole::PackageJson,
+                    r#"{"name":"@app"}"#,
+                ),
+                (
+                    "/app/first/package.json",
+                    FileRole::PackageJson,
+                    r#"{"name":"@app/lib"}"#,
+                ),
+                (
+                    "/app/last/package.json",
+                    FileRole::PackageJson,
+                    r#"{"name":"@app/lib"}"#,
+                ),
+            ],
+        );
+        assert_eq!(
+            resolve(&r, "/app", "@app/lib/db").as_deref(),
+            Some("/app/last/src/db.ts")
+        );
+        assert_eq!(r.package_of("@app/library").unwrap().0.name, "@app");
+        assert!(r.package_of("@apps/lib").is_none());
     }
 
     #[test]
@@ -706,5 +851,6 @@ mod tests {
             Some("/app/packages/lib/src/public.mts")
         );
         assert_eq!(resolve(&r, "/app/svc", "@acme/lib/private"), None);
+        assert!(r.package_of("@acme/library").is_none());
     }
 }
