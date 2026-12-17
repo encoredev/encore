@@ -1396,10 +1396,14 @@ pub struct EdgeSpan {
 
 /// The `CLIENT` span of one attempt to send a request upstream.
 #[derive(Debug)]
-struct UpstreamSpan {
-    span: Span,
-    /// The upstream's response status; 0 before one.
-    status: u16,
+enum UpstreamSpan {
+    /// An unsampled attempt propagates its own span ID.
+    Propagating(SpanContext),
+    Recording {
+        span: Span,
+        /// The upstream's response status; 0 before one.
+        status: u16,
+    },
 }
 
 impl EdgeSpan {
@@ -1414,6 +1418,10 @@ impl EdgeSpan {
     /// and the endpoint it matched says they may be ([`Exchange::new`]), as
     /// far as `capture` says. A Sensitive Endpoint's has neither.
     fn capturing(mut self, req: &RequestHeader, edge: &EdgeTracer, capture: Capture) -> Self {
+        // Leave capture at Nothing so response headers are skipped too.
+        if !self.span.is_recording() {
+            return self;
+        }
         self.credentials = edge.credentials;
         self.redacted_headers = edge.redacted_headers.clone();
         self.routes = edge.inner.routes.clone();
@@ -1426,13 +1434,11 @@ impl EdgeSpan {
             self.span
                 .set_attribute(KeyValue::new(attr::USER_AGENT_ORIGINAL, REDACTED));
         }
-        if self.span_context().is_sampled() {
-            // What it records of a GraphQL request's values, it records of
-            // any request's.
-            let record = self.sensitive.is_none() && capture == Capture::Exchange;
-            self.tap = Some(protocol::Tap::new(req, record));
-        }
-        if !self.span_context().is_sampled() || capture != Capture::Exchange {
+        // What it records of a GraphQL request's values, it records of
+        // any request's.
+        let record = self.sensitive.is_none() && capture == Capture::Exchange;
+        self.tap = Some(protocol::Tap::new(req, record));
+        if capture != Capture::Exchange {
             return self;
         }
         self.record_headers(REQUEST_HEADER_PREFIX, &req.headers);
@@ -1597,7 +1603,8 @@ impl EdgeSpan {
     /// the edge span's.
     fn upstream_context(&self) -> &SpanContext {
         match &self.upstream {
-            Some(upstream) => &upstream.span.start().ctx,
+            Some(UpstreamSpan::Propagating(ctx)) => ctx,
+            Some(UpstreamSpan::Recording { span, .. }) => &span.start().ctx,
             None => self.span_context(),
         }
     }
@@ -1645,6 +1652,17 @@ impl EdgeSpan {
         path_and_query: &str,
     ) {
         self.end_upstream(None);
+        if !self.span.is_recording() {
+            let parent = self.span_context();
+            self.upstream = Some(UpstreamSpan::Propagating(SpanContext::new(
+                parent.trace_id(),
+                encore_telemetry::ids::random_span_id(),
+                parent.trace_flags(),
+                false,
+                parent.trace_state().clone(),
+            )));
+            return;
+        }
         let target_route = if co_hosted {
             service.and_then(|service| self.routes.endpoint(service, method, &self.path))
         } else {
@@ -1737,14 +1755,14 @@ impl EdgeSpan {
             .with_kind(SpanKind::Client)
             .with_attributes(attrs);
         let span = tracer.build_with_context(builder, &self.context());
-        self.upstream = Some(UpstreamSpan { span, status: 0 });
+        self.upstream = Some(UpstreamSpan::Recording { span, status: 0 });
     }
 
     /// Records the upstream's response to the open attempt: its status, and
     /// its headers, which say how its body is recorded.
     pub fn upstream_response(&mut self, resp: &ResponseHeader) {
-        if let Some(upstream) = &mut self.upstream {
-            upstream.status = resp.status.as_u16();
+        if let Some(UpstreamSpan::Recording { status, .. }) = &mut self.upstream {
+            *status = resp.status.as_u16();
         }
         if let Some(e) = &mut self.exchange {
             e.response_start(&resp.headers);
@@ -1757,7 +1775,7 @@ impl EdgeSpan {
     /// Ends the open attempt's span, failed with `failure` if any. A failure
     /// on the client's side of the exchange is not the upstream's.
     pub fn end_upstream(&mut self, failure: Option<&pingora::Error>) {
-        let Some(UpstreamSpan { mut span, status }) = self.upstream.take() else {
+        let Some(UpstreamSpan::Recording { mut span, status }) = self.upstream.take() else {
             return;
         };
         if status > 0 {
@@ -1816,6 +1834,9 @@ impl EdgeSpan {
 
     /// Sets attributes supplied by middleware.
     pub fn set_attributes(&mut self, attributes: &[(String, AttributeValue)]) {
+        if !self.span.is_recording() {
+            return;
+        }
         for (key, value) in attributes {
             let value = match value {
                 AttributeValue::String(s) => Value::from(s.clone()),
@@ -1830,7 +1851,7 @@ impl EdgeSpan {
     /// Records each of `calls`, Middleware hooks called for the request, as
     /// a child span, `middleware <name> <hook>`, over the time it took.
     pub fn record_hook_calls(&self, calls: Vec<HookCall>) {
-        if calls.is_empty() {
+        if calls.is_empty() || !self.span.is_recording() {
             return;
         }
         let tracer = self
