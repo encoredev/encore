@@ -104,17 +104,17 @@ func (r *Rows) Next() bool {
 	}
 
 	rd := &reader{b: r.batch}
-	values := make([]value, len(r.cols))
-	for i := range values {
-		values[i] = decodeValue(rd, 0)
+	if r.values == nil {
+		r.values = make([]value, len(r.cols))
+	}
+	for i := range r.values {
+		r.values[i] = decodeColumn(rd)
 	}
 	if rd.bad {
 		r.fail(errMalformed)
 		return false
 	}
-	r.batch = rd.b
-	r.left--
-	r.values = values
+	r.batch, r.left = rd.b, r.left-1
 	return true
 }
 
@@ -165,7 +165,7 @@ func (r *Rows) Scan(dest ...any) error {
 		if d == nil {
 			continue
 		}
-		if err := scan(r.values[i], d); err != nil {
+		if err := scanColumn(&r.values[i], d); err != nil {
 			r.fail(fmt.Errorf("clickhouse: failed to scan column %q (%s) into dest[%d]: %w", r.cols[i], r.types[i], i, err))
 			return r.err
 		}
