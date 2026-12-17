@@ -1,14 +1,17 @@
 # Encore Cloud SDK for Python
 
-The Python SDK for [Encore](https://encore.dev) — **infrastructure resources only**.
+Use `encore-dev` with FastAPI, Django, or your existing Python framework.
+Declare Postgres databases, Pub/Sub topics and subscriptions, storage buckets,
+Redis databases, cron jobs, metrics, and secrets as module-level variables.
+The [Python SDK](https://encore.dev/docs/py) is in early access. APIs may change.
 
-Declare infrastructure (SQL databases, Pub/Sub topics and subscriptions, object
-storage buckets, Redis databases, cron jobs, metrics, and secrets) as
-module-level variables. Encore discovers these declarations, provisions the
-resources, and connects your application to them at runtime.
-
-Services are declared in language-agnostic `encore.service.json` files, not in
-Python. Use the SDK with your preferred Python web framework.
+`encore run` starts your service with local infrastructure. Use
+[`encore test`](https://encore.dev/docs/py/develop/testing) to run tests
+with isolated resources. The optional [Encore Platform](https://encore.dev/docs/platform/deploy/own-cloud)
+can provision the resources you declare and deploy your service in your own AWS account
+or Google Cloud project. Postgres can run on Amazon RDS or Cloud SQL.
+Managed deployment to your cloud requires a [paid plan](https://encore.dev/pricing)
+plus your cloud provider's charges.
 
 ## Installation
 
@@ -26,8 +29,7 @@ uv add encore-dev
 
 ## The Encore CLI
 
-The SDK runs under the Encore CLI, which provisions the infrastructure you
-declare and runs your app. Install it:
+Install the CLI to run your app locally.
 
 ```sh
 brew install encoredev/tap/encore              # macOS
@@ -35,17 +37,30 @@ curl -L https://encore.dev/install.sh | bash   # Linux
 iwr https://encore.dev/install.ps1 | iex       # Windows
 ```
 
-Then create an app, or add Encore to an existing backend, and run it:
+For a new app, the [starter](https://github.com/encoredev/examples/tree/cloud-sdk/apps/hello-world-python)
+uses uv and Python 3.14 or later and includes a service and gateway.
 
 ```sh
-encore app new myapp   # or `encore app init` in an existing repo
-encore run             # local databases, Pub/Sub, tracing and a dashboard
+encore app new myapp --template hello-world-python
+cd myapp
+encore run
 ```
+
+In a second terminal, run `curl http://api.localhost:4000/hello/World`
+with the port printed by the CLI. Expect `{"message":"Hello, World!"}`. Use the
+[quickstart](https://encore.dev/docs/quick-start) to add Postgres.
+
+For an existing backend, [start with one service](https://encore.dev/docs/platform/migration/migrate-to-encore).
+Run `encore app init` to create `encore.app.json`, add `encore.service.json`,
+and configure `encore.gateway.json` for public routes.
+
+For FastAPI, call `encore.run(app)` in your entry point.
+This binds the address in `ENCORE_LISTEN_ADDR` and starts subscriptions.
+Existing databases and queues can [stay external](https://encore.dev/docs/platform/migration/from-iac).
+Use test connections for them locally.
 
 ## For AI coding agents
 
-- This is the Encore Cloud SDK. Don't use Encore v1 patterns: `encore.app`
-  files, `encore.dev/...` imports or `//encore:api` annotations.
 - Add Encore's MCP server to call endpoints, query databases and read traces:
   `claude mcp add --transport stdio --scope user encore -- encore mcp`
   (Claude Code) or `codex mcp add encore -- encore mcp` (Codex). See

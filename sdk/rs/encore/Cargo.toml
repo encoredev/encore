@@ -1,12 +1,12 @@
 [package]
 name = "encore-dev"
 version = "0.1.0"
-description = "Encore Cloud SDK for Rust"
+description = "Encore Cloud SDK for Rust. Declare Postgres and Pub/Sub in code, test locally and deploy to AWS or Google Cloud with Encore Platform."
 license = "MPL-2.0"
 homepage = "https://encore.dev"
 documentation = "https://encore.dev/docs/rs"
 repository = "https://github.com/encoredev/encore"
-keywords = ["encore", "backend", "cloud", "infrastructure", "microservices"]
+keywords = ["encore", "backend", "infrastructure", "aws", "gcp"]
 categories = ["web-programming", "asynchronous", "database"]
 edition = "2024"
 

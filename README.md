@@ -14,29 +14,29 @@
 
 ## What is Encore?
 
-Encore lets AI agents ship to production safely, at scale, in your own cloud. Agents can run and validate locally and in sandboxes, while Encore handles provisioning, networking, security, permissions, and deployment in your own AWS or GCP account.
+Encore lets you declare infrastructure in application code, run it locally, and deploy your backend to your own AWS account or Google Cloud project. Keep the framework you use for HTTP, whether that's Express, FastAPI, Go's `net/http`, or Axum.
 
-Rather than teaching agents how to safely update Terraform, configure cloud infrastructure, manage IAM policies, or follow engineering best practices, Encore removes that complexity from the agent's scope and builds those practices into the tools they use.
+- **The open-source Cloud SDK and CLI** start local versions of the resources your services declare. For example, a developer or coding agent can start a Node.js API with Postgres and a background worker, publish a test order, and check the worker's database write locally.
+- **The optional [Encore Platform](https://encore.dev/docs/platform/deploy/own-cloud)** provisions resources and deploys services in your cloud. For that API, it can set up ECS on Fargate, RDS, and SNS/SQS on AWS, or Cloud Run, Cloud SQL, and Pub/Sub on Google Cloud. This requires a [paid plan](https://encore.dev/pricing), plus your provider's charges.
 
-Encore has two parts that work together:
+**Already running on ECS or Cloud Run?** If you just need another instance of an existing worker, use your deployment pipeline. If you're adding a new service, you can [try Encore with just that service](https://encore.dev/docs/platform/migration/migrate-to-encore). Keep shared databases and queues [under their current owner](https://encore.dev/docs/platform/migration/from-iac) and use your existing clients to reach them. You can also [self-host](https://encore.dev/docs/self-host/build) with your own CI and infrastructure.
 
-- **The Cloud SDK** *(open source, for TypeScript, Go, Python, and Rust)*: Simple, composable primitives for declaring the cloud resources your application needs (PostgreSQL, Pub/Sub, object storage, Redis, cron jobs, typed config, and secrets) directly in your application code, while keeping your own web framework.
-- **The Encore Platform** *(optional managed platform)*: Turns those declarations into working infrastructure across isolated development environments, per-PR preview environments, and production in your own AWS or GCP account. It automatically handles provisioning, networking, least-privilege IAM, observability, and deployments.
-
-You can also use just the open source Cloud SDK and CLI for local development or in self-hosted sandboxes, build container images with `encore build docker`, and provision production infrastructure yourself with Terraform or any other tool.
+**Using Encore v1?** Apps with `encore.app` and `encore.dev/...` imports use the [v1 documentation](https://encore.dev/docs/v1). The Cloud SDK examples below use `encore.app.json` and different packages. See [Migrating from v1](https://encore.dev/docs/migrate-from-v1) before changing imports.
 
 ## Why Encore?
 
-- **No separate infrastructure code to generate or maintain.** Connecting services to databases, wiring Pub/Sub, managing credentials, and configuring IAM is the same boilerplate on every service. Generating Terraform or Docker Compose files gives developers and coding agents a second implementation to debug alongside the app. With Encore, resources are declared directly in application code and parsed statically.
-- **Test against real infrastructure, not mocks.** Unit tests with mocked queues or databases miss integration failures across services (for example, a message gets published, but the subscriber fails to decode or process it). `encore run`, `encore check`, and `encore test` start local Postgres, Pub/Sub, object storage, and Redis with no Docker dependency, so developers and agents can exercise real cross-service flows on a laptop or inside a sandbox container before opening a PR.
-- **Consistent provisioning and least-privilege IAM in your cloud.** Because Encore builds an application graph from your source code, it knows which service reads or writes to which database, bucket, or topic. On deploy, the Encore Platform provisions those resources in your AWS or GCP account and derives IAM roles and network rules directly from the code paths, while keeping environment config (sizing, VPC, policies) out of application code.
+- **Declare resources where you use them.** Encore analyzes the declarations in your application code. You can add a database or a queue without maintaining a separate Terraform module for each service.
+- **Test locally.** `encore run` starts the app with local Postgres, a Pub/Sub broker, object storage, and Redis as needed. Use a system test to check that a published order reaches the worker. Service tests record published messages for assertions without delivering them automatically.
+- **Separate application code from cloud settings.** Choose compute, networking, and database sizing per environment. Encore Platform uses the application graph to provision the resources each service needs.
 - **Works with your existing stack and tools.** Keep your HTTP framework (Express, Fastify, Hono, NestJS, FastAPI, Django, Flask, `net/http`, Axum, etc.) and use any coding agent (Claude Code, Codex, Cursor, VS Code, Zed, or any MCP client).
 
 ## The Cloud SDK
 
-Keep your existing API framework and use the Cloud SDK to import cloud-agnostic backend infrastructure directly in code. You can mix TypeScript, Go, Python, and Rust services in the same application, with generated typed clients (OpenAPI, gRPC, GraphQL) and automatic distributed tracing across services.
+You can mix TypeScript, Go, Python, and Rust services in the same application. The examples below show four ways to declare the same resources for an orders service in a [starter app](#quick-start). Choose one language. Add the declarations at module scope, reusing imports the starter already has. In a `migrations` directory next to that file, add `1_create_orders.up.sql` containing `CREATE TABLE orders (id text PRIMARY KEY);`.
 
-#### TypeScript (`@encore.dev/sdk`)
+#### [TypeScript](https://encore.dev/docs/ts) (`@encore.dev/sdk`)
+
+In the TypeScript starter, edit `hello/index.ts`.
 
 ```typescript
 import { Database } from "@encore.dev/sdk/storage/postgres";
@@ -44,17 +44,27 @@ import { Topic } from "@encore.dev/sdk/pubsub";
 import { Bucket } from "@encore.dev/sdk/storage/objects";
 import { Database as RedisDatabase } from "@encore.dev/sdk/storage/redis";
 
+type OrderEvent = { id: string };
+
 const db = new Database("orders", { migrations: "./migrations" });
 const events = new Topic<OrderEvent>("order-events");
 const invoices = new Bucket("invoices", { versioned: true });
 const cache = new RedisDatabase("sessions");
 ```
 
-#### Python (`encore-dev`)
+#### [Python](https://encore.dev/docs/py) (`encore-dev`)
+
+In `hello/main.py`, use the starter's Pydantic 2 dependency for the message type.
 
 ```python
 from encore import pubsub
 from encore.storage import objects, postgres, redis
+from pydantic import BaseModel
+
+
+class OrderEvent(BaseModel):
+    id: str
+
 
 db = postgres.Database("orders", migrations="./migrations")
 events = pubsub.Topic[OrderEvent]("order-events")
@@ -62,12 +72,19 @@ invoices = objects.Bucket("invoices", versioned=True)
 cache = redis.Database("sessions")
 ```
 
-#### Rust (`encore-dev`)
+#### [Rust](https://encore.dev/docs/rs) (`encore-dev`)
+
+In the Rust starter, edit `hello/src/main.rs`. Its `serde` dependency already includes the `derive` feature.
 
 ```rust
 use encore::objects::Bucket;
 use encore::pubsub::Topic;
 use encore::storage::{postgres, redis};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OrderEvent {
+    id: String,
+}
 
 static DB: postgres::Database = postgres::Database::new("orders").migrations("./migrations");
 static EVENTS: Topic<OrderEvent> = Topic::new("order-events");
@@ -75,9 +92,13 @@ static INVOICES: Bucket = Bucket::new("invoices").versioned();
 static CACHE: redis::Database = redis::Database::new("sessions");
 ```
 
-#### Go (`sdk.encore.dev/v2`)
+#### [Go](https://encore.dev/docs/go) (`sdk.encore.dev/v2`)
+
+In the Go starter, create `hello/resources.go`. Run `go mod tidy` in `hello` after adding the imports to pick up the Postgres driver dependencies.
 
 ```go
+package main
+
 import (
 	"sdk.encore.dev/v2/pubsub"
 	"sdk.encore.dev/v2/storage/objects"
@@ -85,35 +106,47 @@ import (
 	"sdk.encore.dev/v2/storage/redis"
 )
 
+type OrderEvent struct {
+	ID string `json:"id"`
+}
+
 var db = postgres.NewDatabase("orders", postgres.DatabaseConfig{Migrations: "./migrations"})
 var events = pubsub.NewTopic[OrderEvent]("order-events", pubsub.TopicConfig{})
 var invoices = objects.NewBucket("invoices", objects.BucketConfig{Versioned: true})
 var cache = redis.NewDatabase("sessions", redis.DatabaseConfig{})
 ```
 
+### Verify the local database
+
+Start the app with `encore run`. From another terminal in the app directory, check that the migration created the table.
+
+```bash
+encore postgres query --database orders 'SELECT count(*) AS stored_orders FROM orders'
+```
+
+A fresh database returns `0`. To test a background job, add a subscription, publish a test event, and assert the resulting write separately.
+
 ### How it works: From Code to Cloud Infrastructure
 
-Each declaration becomes a node in Encore's static application graph. On `encore run` and `encore test`, Encore runs migrations and boots local infrastructure automatically. On deploy, the Encore Platform diffs the application graph against your target environment, provisions missing resources in your AWS or GCP account, wires up least-privilege IAM from actual code paths, and rolls out the new release:
+Each declaration becomes a node in Encore's static application graph. On `encore run` and `encore test`, Encore runs migrations and boots local infrastructure automatically. On deploy, the Encore Platform diffs the application graph against your target environment, provisions missing resources in your AWS or GCP account, and rolls out the new release. These are common deployment targets.
 
-| Resource | Local (`encore run` / `encore test`) | AWS | GCP | Also supported |
+| Resource | Local (`encore run` / `encore test`) | [AWS](https://encore.dev/docs/platform/infrastructure/aws) | [Google Cloud (GCP)](https://encore.dev/docs/platform/infrastructure/gcp) | Also supported |
 | --- | --- | --- | --- | --- |
 | **Compute** | Local processes | Fargate / EKS | Cloud Run / GKE | |
 | **PostgreSQL** | Bundled native Postgres | RDS / Aurora | Cloud SQL | Neon |
-| **Pub/Sub** | Built-in local broker | SNS + SQS | Cloud Pub/Sub | |
+| **Pub/Sub** | Local broker or test recorder | SNS + SQS | Cloud Pub/Sub | |
 | **Object Storage** | Local emulator | S3 | GCS | Cloudflare R2 |
 | **Redis** | Built-in local Redis | ElastiCache | Memorystore | |
-| **Cron Jobs** | Local scheduler & `encore cron trigger` | Encore Managed | Encore Managed | |
-| **Secrets** | Secrets Manager | Secrets Manager | Secret Manager | |
+| **Cron Jobs** | Opt-in scheduling or `encore cron trigger` | Encore Managed | Encore Managed | |
+| **Secrets** | Local overrides or synced values | Secrets Manager | Secret Manager | |
 
 ### Built-in Guardrails: Separating Application Code from Cloud Config
 
-Encore separates application semantics from environment-specific configuration. Application code declares *what* resources a service needs, never instance sizes, VPC topology, IAM policies, or production capacity. That gives your agents freedom to build without the freedom to misconfigure your cloud.
-
-Encore provisions every resource with production-ready defaults, and lets you manage environment configuration separately in whatever way you choose:
+Encore separates application semantics from environment-specific configuration. Application code declares *what* resources a service needs. Review changes to those declarations alongside the code, including which services can access each resource.
 
 - **Encore Platform dashboard:** Configure process allocation, instance sizes, replicas, networking, and approvals per environment. [See configuration docs](https://encore.dev/docs/platform/infrastructure/configuration).
-- **Your AWS or GCP console:** Adjust cloud resources directly in your provider console; Encore reconciles changes on the next deploy.
-- **Infrastructure as Code:** Manage configuration for Encore-provisioned resources alongside the rest of your stack via the [Terraform provider](https://encore.dev/docs/platform/integrations/terraform).
+- Check [how Encore handles drift](https://encore.dev/docs/platform/infrastructure/configuration) before changing settings directly in your cloud console.
+- Keep shared resources in Terraform and [connect to them as external dependencies](https://encore.dev/docs/platform/migration/from-iac).
 
 ## Agentic Development Workflow
 
@@ -121,11 +154,11 @@ The same infrastructure model runs locally, in per-PR preview environments, and 
 
 1. **Local & sandbox agent environments:**
    - `encore run` starts every service and its local Postgres, Pub/Sub, object storage, and Redis with zero Docker setup, so it runs just as easily inside self-hosted agent sandboxes and containers as on a laptop.
-   - `encore check` boots a fresh instance, runs requests against the running system, and exits cleanly so coding agents can validate full cross-service flows end-to-end in a single command.
+   - `encore check` starts a fresh instance and checks that it boots. Supply HTTP requests to exercise specific routes. See `encore check --help` for the request format in your CLI version.
    - `encore test` runs each service's native test suite (`vitest`/`bun test`, `go test`, `pytest`, `cargo test`) against isolated per-run infrastructure.
-   - **Automatic worktree isolation:** Each git worktree (or Jujutsu workspace) gets its own isolated local infrastructure namespace, so multiple branches or parallel coding agents never collide.
-2. **Per-PR preview environments:** Open a pull request and the Encore Platform spins up an ephemeral environment with real cloud infrastructure and optional [database branching](https://encore.dev/docs/platform/infrastructure/neon) for end-to-end validation before merge.
-3. **Production in your own cloud:** Push to deploy. Encore provisions what changed in your AWS or GCP account, generates least-privilege IAM and firewall rules from your code, and rolls out safely.
+   - Each Git worktree (or Jujutsu workspace) gets its own local infrastructure namespace. Use separate test credentials and data for external dependencies, which remain shared unless you isolate them yourself.
+2. When **preview environments** are enabled, opening a pull request creates an ephemeral environment with real cloud infrastructure and optional [database branching](https://encore.dev/docs/platform/infrastructure/neon) for end-to-end validation before merge.
+3. To deploy to **production in your own cloud**, configure a deployment branch or deploy manually. Verify the environment's cloud account or project, region, and revision before checking the running service.
 
 See the [Development Workflow](https://encore.dev/docs/platform/workflow) docs for more.
 
@@ -157,15 +190,15 @@ Install the Encore CLI:
 - **Linux:** `curl -L https://encore.dev/install.sh | bash`
 - **Windows:** `iwr https://encore.dev/install.ps1 | iex`
 
-Start a new app and add a service in TypeScript, Go, Python, or Rust:
+Start with a TypeScript service and gateway using Bun, or choose another [app template](https://github.com/encoredev/examples/tree/cloud-sdk/apps).
 
 ```bash
-encore app new myapp
+encore app new myapp --template hello-world-typescript
 cd myapp
-encore service new api    # choose a template (Fastify, FastAPI, Axum, Go, etc.)
-encore run                # run locally with provisioned infra + dev dashboard
+encore run
 ```
-Full walkthrough in the [Quickstart guide](https://encore.dev/docs/quick-start).
+
+In a second terminal, run `curl http://api.localhost:4000/hello/World` using the port printed by the CLI. Expect `{"message":"Hello, World!"}`. Follow the [quickstart](https://encore.dev/docs/quick-start) to add Postgres.
 
 Or add Encore to an existing backend without rewriting your routes:
 
@@ -173,34 +206,32 @@ Or add Encore to an existing backend without rewriting your routes:
 cd your-existing-repo
 encore app init
 ```
-See the [adoption guide](https://encore.dev/docs/platform/migration/migrate-to-encore) for more details.
 
+This creates `encore.app.json`. [Describe one service](https://encore.dev/docs/platform/migration/migrate-to-encore) in `encore.service.json`, configure a gateway for public routes, and listen on `ENCORE_LISTEN_ADDR`. Point external clients at test resources before starting the app.
 
 ## The Encore Platform
 
 [The Encore Platform](https://encore.dev/docs/platform/introduction) is the optional managed platform that automates cloud infrastructure in your own AWS or GCP account, so engineering teams can scale agentic development without scaling infrastructure bottlenecks:
 
 - **Your cloud, your VPC:** Provisions standard AWS or GCP resources in your own account, VPC, or existing Kubernetes cluster (EKS / GKE).
-- **Least-privilege security by default:** Automatically derives IAM roles, service permissions, and firewall rules from your application graph.
+- Configure permissions for each deployment. See [pricing](https://encore.dev/pricing) for plan-specific features such as least-privilege IAM management.
 - **Ephemeral & persistent environments:** Automatic per-PR preview environments plus repeatable staging and production environments.
 - **Governance and operational control:** Infrastructure approval workflows, auditable deployments, SSO, scoped/temporary deployment privileges, and custom organizational policies.
 - **Built-in observability & architecture visibility:** Distributed tracing, logs, metrics, cost analytics, and an auto-generated service catalog and architecture diagram kept in sync with code.
 
-See [pricing](https://encore.dev/pricing) for details.
-
-You can skip the platform completely: run `encore build docker` to build standalone container images and supply your own infrastructure configuration (provisioned via Terraform, Pulumi, or any other tool). See the [self-hosting guide](https://encore.dev/docs/self-host/build).
+To [self-host](https://encore.dev/docs/self-host/build), build images with `encore build docker --tag myapp-{name}:latest`, provision infrastructure with your own tools, and supply [runtime configuration](https://encore.dev/docs/self-host/configure-infra).
 
 ### Migrating Away
 
-Encore is designed to keep exit costs low. Your business logic and HTTP routing remain ordinary TypeScript, Go, Python, or Rust in your chosen framework, and your cloud resources live in your own AWS or GCP account. See the [migrate-away guide](https://encore.dev/docs/migrate-away) for details.
+If you leave the Platform, you can continue using the Cloud SDK and take over provisioning, configuration, and deployments. To remove the SDK too, replace its resource declarations and calls with your own clients and connection setup. See [Migrating away](https://encore.dev/docs/migrate-away).
 
 ## Limitations
 
 Encore has some known limitations:
 
-- **Languages:** The Cloud SDK supports TypeScript (Node.js / Bun), Go, Python, and Rust.
+- The Cloud SDK supports TypeScript (Node.js / Bun), Go, Python, and Rust. The [Python](https://encore.dev/docs/py) and [Rust](https://encore.dev/docs/rs) SDKs are in early access.
 - **Infrastructure scope:** Encore covers the core primitives most distributed backends depend on: services, gateways, PostgreSQL, Pub/Sub, object storage, Redis, cron jobs, typed config, and secrets. For specialized or domain-specific cloud services, you can use the provider's SDK or Terraform alongside Encore as normal.
-- **Cloud providers:** The Encore Platform's automated cloud provisioning supports AWS and GCP (Azure is on the roadmap). Self-hosting via `encore build docker` works on any cloud or on-prem environment.
+- Encore Platform automates provisioning on AWS and Google Cloud. For other clouds or on-premises environments, you can self-host.
 
 ## Who's Using Encore
 

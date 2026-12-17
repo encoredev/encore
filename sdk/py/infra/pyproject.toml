@@ -5,12 +5,12 @@ build-backend = "uv_build"
 [project]
 name = "encore-dev"
 version = "0.1.0"
-description = "Encore Cloud SDK for Python — infrastructure resources"
+description = "Encore Cloud SDK for Python. Declare Postgres and Pub/Sub in code, test locally and deploy to AWS or Google Cloud with Encore Platform."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MPL-2.0"
 authors = [{ name = "Encore", email = "hello@encore.dev" }]
-keywords = ["encore", "backend", "cloud", "infrastructure", "microservices", "postgres", "pubsub"]
+keywords = ["encore", "backend", "cloud", "infrastructure", "microservices", "postgres", "pubsub", "aws", "gcp"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Typing :: Typed",
