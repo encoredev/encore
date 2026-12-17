@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use encore_apimodel::{
     Endpoint, Handler, Literal, Param, Program, RequestEncoding, Rule, Schema, SchemaKind,
-    ServiceApi, StringFormat, TypeDecl, TypeRef,
+    SchemaNames, ServiceApi, StringFormat, TypeDecl, TypeRef,
 };
 use serde_json::{Map, Value, json};
 
@@ -241,16 +241,9 @@ pub struct Schemas<'a> {
 impl<'a> Schemas<'a> {
     pub fn new(types: &'a [TypeDecl]) -> Self {
         let mut keys = BTreeMap::new();
-        let mut used = BTreeSet::new();
+        let mut names = SchemaNames::default();
         for t in types {
-            let mut key = t.ty.name.clone();
-            let mut n = 2;
-            while used.contains(&key) {
-                key = format!("{}{n}", t.ty.name);
-                n += 1;
-            }
-            used.insert(key.clone());
-            keys.insert(&t.ty, key);
+            keys.insert(&t.ty, names.unique(&t.ty.name));
         }
         Schemas {
             types: types.iter().map(|t| (&t.ty, t)).collect(),

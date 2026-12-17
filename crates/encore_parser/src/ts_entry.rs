@@ -40,6 +40,27 @@ pub fn effective_service_tags(domains: &[Domain], svc: &Service) -> Tags {
     out
 }
 
+/// Whether the service has an entry to generate. The CLI needs to know
+/// before it looks for the node_modules directory to write it into.
+pub fn has_generated_entry(svc: &Service, api: &ServiceApi) -> bool {
+    framework_api(svc, api).is_some()
+}
+
+fn framework_api<'a>(
+    svc: &Service,
+    api: &'a ServiceApi,
+) -> Option<&'a encore_apimodel::ServiceApi> {
+    if svc.lang != ServiceLang::TypeScript
+        || !svc.api.iter().any(|e| matches!(e, ApiEntry::Encore(_)))
+    {
+        return None;
+    }
+    api.specs.iter().find_map(|spec| match &spec.content {
+        Some(SpecContent::Encore(framework)) => Some(framework),
+        _ => None,
+    })
+}
+
 /// The source of the entry Encore generates for `svc`, whose parsed API is
 /// `api`, to be written into `entry_dir` (absolute); `None` when it gets
 /// none. `Some(Err)` says why one cannot be generated.
@@ -49,15 +70,7 @@ pub fn generated_entry(
     domains: &[Domain],
     entry_dir: &str,
 ) -> Option<Result<String, String>> {
-    if svc.lang != ServiceLang::TypeScript
-        || !svc.api.iter().any(|e| matches!(e, ApiEntry::Encore(_)))
-    {
-        return None;
-    }
-    let framework = api.specs.iter().find_map(|spec| match &spec.content {
-        Some(SpecContent::Encore(framework)) => Some(framework),
-        _ => None,
-    })?;
+    let framework = framework_api(svc, api)?;
     let exposed = api
         .specs
         .iter()

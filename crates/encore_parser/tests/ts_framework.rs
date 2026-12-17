@@ -360,6 +360,16 @@ fn an_endpoint_is_exposed_by_its_services_rules() {
     assert_eq!(routes, ["/users/{id}"]);
 }
 
+#[test]
+fn an_entry_requires_a_parsed_framework_spec() {
+    let parsed = parse(GET);
+    let svc = &parsed.metadata.services[0];
+    let mut api = parsed.metadata.service_apis[0].clone();
+    assert!(encore_parser::ts_entry::has_generated_entry(svc, &api));
+    api.specs[0].content = None;
+    assert!(!encore_parser::ts_entry::has_generated_entry(svc, &api));
+}
+
 /// Middleware targeting `expose` matches on what the entry says, so it must
 /// say what the expose rules route, not what `api()` was given.
 #[test]
