@@ -523,6 +523,22 @@ impl WatchFilter {
         self
     }
 
+    /// If a rename under an embed root came without its old name, include
+    /// any watched files that disappeared there. The new name alone might
+    /// not match a pattern, even though the old one did.
+    pub fn missing_asset_paths(&self, destinations: &[PathBuf]) -> Vec<PathBuf> {
+        let under_assets = |path: &PathBuf| self.assets.iter().any(|dir| path.starts_with(dir));
+        if !destinations.iter().any(under_assets) {
+            return Vec::new();
+        }
+        self.index
+            .watched
+            .iter()
+            .filter(|path| under_assets(path) && !path.is_file())
+            .cloned()
+            .collect()
+    }
+
     /// The same filter, also covering `roots`: directories outside the app root
     /// that the app is compiled from (a Go module `replace`d with a local
     /// directory, say), which the watcher must watch alongside the app root.
