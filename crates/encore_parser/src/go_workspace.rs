@@ -102,19 +102,22 @@ impl GoMirror {
         let _span = trace::span!("go_mirror");
         let runtime = Arc::new(facts.packages);
         let loader = Arc::new(ListingLoader::default());
-        let toolchain = Toolchain::new(
-            &*db,
+        let toolchain = Toolchain::builder(
             runtime.clone(),
             Arc::new(ModuleGraph::default()),
             Loader(loader.clone()),
             BuildContext::default(),
             0,
-        );
+        )
+        .durability(salsa::Durability::HIGH)
+        .new(&*db);
 
         let mut mirror_files = BTreeMap::new();
         let (files, modules) = collect(db, source_files, &mut mirror_files);
         GoMirror {
-            ws: GoWorkspace::new(&*db, toolchain, files, modules, false),
+            ws: GoWorkspace::builder(toolchain, files, modules, false)
+                .durability(salsa::Durability::MEDIUM)
+                .new(&*db),
             files: mirror_files,
             runtime,
             loader,
@@ -244,12 +247,13 @@ fn collect(
             FileRole::Go => {
                 let path = sf.path(db).clone();
                 let mirror = *mirrored.entry(path.clone()).or_insert_with(|| {
-                    encore_gotypes::SourceFile::new(
-                        &*db,
+                    encore_gotypes::SourceFile::builder(
                         Arc::from(go_path(&path)),
                         Arc::from(sf.text(db).as_str()),
                         sf.file_id(db),
                     )
+                    .durability(salsa::Durability::MEDIUM)
+                    .new(&*db)
                 });
                 if sf.go_mirror(db) != Some(mirror) {
                     sf.set_go_mirror(db).to(Some(mirror));

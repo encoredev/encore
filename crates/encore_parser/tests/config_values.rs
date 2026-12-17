@@ -151,6 +151,43 @@ fn an_invalid_edit_is_reported_until_it_is_fixed() {
 }
 
 #[test]
+fn config_edits_follow_changes_to_the_source_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    write_app(&root);
+    let mut session = ParseSession::seed(root.clone());
+    let target = run_target();
+    assert!(session.config_values(&target).is_valid());
+
+    let base = write(&root, "orders/checkout.config.toml", "maxItems = 2\n");
+    session.apply_changes(std::slice::from_ref(&base));
+    assert_eq!(
+        value(&session.config_values(&target), &checkout()),
+        json!({"maxItems": 2})
+    );
+
+    let source = write(
+        &root,
+        "orders/checkout.ts",
+        &CHECKOUT_TS.replace("Min<1>", "Min<3>"),
+    );
+    session.apply_changes(&[source]);
+    let r = session.config_values(&target);
+    assert!(!r.is_valid());
+    assert!(
+        problems(&root, &r)
+            .iter()
+            .any(|m| m.contains("must be at least 3"))
+    );
+
+    fs::write(&base, "maxItems = 3\n").unwrap();
+    session.apply_changes(&[base]);
+    let r = session.config_values(&target);
+    assert!(r.is_valid(), "{:?}", r.diagnostics);
+    assert_eq!(value(&r, &checkout()), json!({"maxItems": 3}));
+}
+
+#[test]
 fn a_user_override_is_read_though_gitignored_and_an_ignored_file_is_not() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
