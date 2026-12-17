@@ -10,10 +10,19 @@ use base64::engine::general_purpose::STANDARD;
 /// the handle says nothing about whether the command succeeded.
 pub struct ProgramStatus<W = io::Stderr> {
     output: Option<W>,
-    last: (&'static str, &'static str),
+    last: Option<(&'static str, &'static str)>,
 }
 
 impl ProgramStatus {
+    /// Choose the terminal before registering for interrupts. Announce work
+    /// only once the command can handle a cancellation.
+    pub fn for_terminal() -> Self {
+        Self {
+            output: Self::interactive_output().filter(|_| foreground()),
+            last: None,
+        }
+    }
+
     pub fn start(message: &'static str) -> Self {
         Self::start_on(Self::interactive_output(), message)
     }
@@ -40,18 +49,15 @@ fn foreground_job(groups: [libc::pid_t; 3], ours: libc::pid_t) -> bool {
 }
 
 impl<W: Write> ProgramStatus<W> {
-    pub(crate) fn start_on(mut output: Option<W>, message: &'static str) -> Self {
-        // A job brought to the foreground later must not report a result
-        // without having reported its start.
-        if let Some(out) = &mut output
-            && !report(out, "working", message)
-        {
-            output = None;
-        }
-        Self {
-            output,
-            last: ("working", message),
-        }
+    pub(crate) fn start_on(output: Option<W>, message: &'static str) -> Self {
+        let mut status = Self { output, last: None };
+        status.working(message);
+        status
+    }
+
+    /// Whether the command needs to stay around to report its outcome.
+    pub fn is_active(&self) -> bool {
+        self.output.is_some()
     }
 
     pub fn working(&mut self, message: &'static str) {
@@ -64,10 +70,14 @@ impl<W: Write> ProgramStatus<W> {
 
     fn update(&mut self, state: &'static str, message: &'static str) {
         if let Some(out) = &mut self.output
-            && self.last != (state, message)
-            && report(out, state, message)
+            && self.last != Some((state, message))
         {
-            self.last = (state, message);
+            if report(out, state, message) {
+                self.last = Some((state, message));
+            } else if self.last.is_none() {
+                // A suppressed start suppresses the rest of the command too.
+                self.output = None;
+            }
         }
     }
 
@@ -84,24 +94,28 @@ impl<W: Write> ProgramStatus<W> {
     }
 
     fn finish(&mut self, state: &str, message: &'static str) {
-        if let Some(mut out) = self.output.take() {
+        if let Some(mut out) = self.output.take()
+            && self.last.is_some()
+        {
             report(&mut out, state, message);
         }
     }
 }
 
-fn report(out: &mut impl Write, state: &str, message: &'static str) -> bool {
-    if message.chars().any(char::is_control) {
-        return false;
-    }
-    // A shell can resume a stopped job in the background between reports.
-    // Its controlling terminal need not be the one receiving stderr.
+fn foreground() -> bool {
     #[cfg(unix)]
-    if !foreground_job(
+    return foreground_job(
         [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO]
             .map(|fd| unsafe { libc::tcgetpgrp(fd) }),
         unsafe { libc::getpgrp() },
-    ) {
+    );
+    #[cfg(not(unix))]
+    true
+}
+
+fn report(out: &mut impl Write, state: &str, message: &'static str) -> bool {
+    // A shell can resume a stopped job in the background between reports.
+    if message.chars().any(char::is_control) || !foreground() {
         return false;
     }
     let app = crate::cli_name(&std::env::args_os().next().unwrap_or_default());
@@ -138,7 +152,9 @@ mod tests {
     fn reports_utf8_with_standard_base64_and_only_one_result() {
         let mut bytes = Vec::new();
         let mut status = ProgramStatus::start_on(Some(&mut bytes), "Building");
+        assert!(status.is_active());
         status.done("Build ✓");
+        assert!(!status.is_active());
         status.error("Build failed");
         status.idle("Cancelled");
         assert_eq!(
@@ -180,6 +196,7 @@ mod tests {
     fn a_suppressed_start_suppresses_the_result() {
         let mut bytes = Vec::new();
         let mut status = ProgramStatus::start_on(Some(&mut bytes), "bad\nmessage");
+        assert!(!status.is_active());
         status.blocked_auth("Approve");
         status.working("Login");
         status.done("Build succeeded");
