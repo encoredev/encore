@@ -860,6 +860,54 @@ fn done(status: u16) -> CompleteFacts {
 }
 
 #[tokio::test]
+async fn hooks_read_selected_query_and_cookie_pairs_in_wire_order() {
+    let log = log();
+    let selected = Mw::pass("selected", &log);
+    let all = Mw::pass("all", &log);
+    let gw = Gw::new(vec![
+        reading(
+            spec(&selected, Hooks::REQUEST),
+            r#"{"query":["a b","id","id"],"cookies":["session","theme"]}"#,
+        ),
+        reading(
+            spec(&all, Hooks::REQUEST),
+            r#"{"query":["*"],"cookies":["*"]}"#,
+        ),
+    ]);
+    let mut req = header(
+        "GET",
+        "/users/1?%69d=x+y&other=%20&a+b=%2B&&id&id=%zz&ID=skip",
+        &[
+            ("cookie", r#"session="a"; other=skip; broken; theme=dark"#),
+            ("cookie", "Session=skip; session=b=c"),
+        ],
+    );
+    let mut run = gw.start(&req).unwrap();
+    assert!(matches!(
+        run.run_request(&mut req).await,
+        RequestOutcome::Continue { .. }
+    ));
+    let pairs = |items: &[(&str, &str)]| {
+        items
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect::<Vec<_>>()
+    };
+    let view = &selected.seen()[0];
+    assert_eq!(
+        view.query,
+        pairs(&[("id", "x y"), ("a b", "+"), ("id", ""), ("id", "%zz")])
+    );
+    assert_eq!(
+        view.cookies,
+        pairs(&[("session", "a"), ("theme", "dark"), ("session", "b=c")])
+    );
+    let view = &all.seen()[0];
+    assert_eq!(view.query.len(), 6);
+    assert_eq!(view.cookies.len(), 5);
+}
+
+#[tokio::test]
 async fn request_hooks_run_in_order_and_a_response_stops_them() {
     let log = log();
     let a = Mw::pass("a", &log);

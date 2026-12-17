@@ -999,13 +999,6 @@ impl ChainRun {
     fn view(&self, slot: &Slot, req: &RequestHeader) -> RequestView {
         let info = &self.request;
         let reads = &slot.entry.reads;
-        let pick = |pairs: Vec<(String, String)>, set: &ReadSet| match set {
-            ReadSet::All => pairs,
-            ReadSet::Names(names) => pairs
-                .into_iter()
-                .filter(|(name, _)| names.contains(name))
-                .collect(),
-        };
         RequestView {
             id: info.id,
             gateway: info.gateway.clone(),
@@ -1020,12 +1013,12 @@ impl ChainRun {
             query: if reads.query.is_empty() {
                 Vec::new()
             } else {
-                pick(parse_query(req.uri.query()), &reads.query)
+                parse_query(req.uri.query(), &reads.query)
             },
             cookies: if reads.cookies.is_empty() {
                 Vec::new()
             } else {
-                pick(parse_cookies(&req.headers), &reads.cookies)
+                parse_cookies(&req.headers, &reads.cookies)
             },
             trace: info.trace.clone(),
             context: self.context(),
