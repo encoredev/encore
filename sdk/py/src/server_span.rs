@@ -30,6 +30,19 @@ pub fn start(
     arrival: SystemTime,
     version: &'static str,
 ) -> Span {
+    let parent = parent_context(&parts.headers);
+    // A valid parent decides sampling for its children. Start the child
+    // for propagation, but skip route matching, redaction and attributes
+    // when the parent has already decided against recording.
+    let remote = parent.span();
+    if remote.span_context().is_valid() && !remote.span_context().is_sampled() {
+        return tracer
+            .span_builder("HTTP")
+            .with_kind(SpanKind::Server)
+            .with_start_time(arrival)
+            .start_with_context(tracer, &parent);
+    }
+
     let method = parts.method.as_str();
     let method_attr = method_attribute(method);
     let mut attrs = Vec::with_capacity(10);
@@ -79,7 +92,7 @@ pub fn start(
         .with_kind(SpanKind::Server)
         .with_attributes(attrs)
         .with_start_time(arrival)
-        .start_with_context(tracer, &parent_context(&parts.headers))
+        .start_with_context(tracer, &parent)
 }
 
 /// A standard request method or `_OTHER` for the semantic attribute.
@@ -148,6 +161,9 @@ pub struct Exception {
 
 /// End the span with the response status and any exception.
 pub fn finish(mut span: Span, status: Option<u16>, exception: Option<Exception>) {
+    if !span.is_recording() {
+        return;
+    }
     let mut status = status;
     if let Some(e) = exception {
         span.add_event(
@@ -244,6 +260,41 @@ pub fn attribute_value(value: &Bound<'_, PyAny>) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsampled_requests_still_propagate_their_context() {
+        let tracer = encore_sdk_core::telemetry::Pipeline::unexported(1.0).tracer();
+        let redactor =
+            encore_sdk_core::redaction::Redactor::from_runtime_config(&Default::default());
+        let (parts, _) = http::Request::builder()
+            .uri("/items/42?token=private")
+            .header(
+                "traceparent",
+                "00-0123456789abcdef0123456789abcdef-0123456789abcdef-00",
+            )
+            .header("tracestate", "vendor=abc")
+            .body(())
+            .unwrap()
+            .into_parts();
+        let ctx = parent_context(&parts.headers);
+        let parent = ctx.span();
+        let parent = parent.span_context();
+        let span = start(
+            &tracer,
+            &redactor,
+            &parts,
+            "127.0.0.1:1234".parse().unwrap(),
+            SystemTime::now(),
+            "1.1",
+        );
+        assert!(!span.is_recording());
+        assert_eq!(span.parent_span_id(), Some(parent.span_id()));
+        let child = span.span_context();
+        assert!(child.is_valid());
+        assert_ne!(child.span_id(), parent.span_id());
+        assert_eq!(child.trace_id(), parent.trace_id());
+        assert_eq!(child.trace_state().header(), "vendor=abc");
+    }
 
     #[test]
     fn hosts_split_into_address_and_port() {
