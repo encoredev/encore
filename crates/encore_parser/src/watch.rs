@@ -121,8 +121,9 @@ pub fn watched_paths(
 
     let mut add = |path: &str| {
         let p = Path::new(path);
-        // An `.env.local` sets variables however gitignored it is.
-        if matcher.is_ignored(p) && !crate::dotenv::is_dotenv_file(p) {
+        // Workspace inputs are files. Avoid a filesystem lookup for each
+        // one. An `.env.local` sets variables however gitignored it is.
+        if matcher.is_ignored_as(p, false) && !crate::dotenv::is_dotenv_file(p) {
             return;
         }
         if let Some(parent) = p.parent() {
@@ -426,28 +427,41 @@ fn owning_suite(suites: &[crate::ir::Suite], path: &str) -> bool {
 /// [`WatchFilter`].
 #[derive(Debug, Default)]
 pub struct CompiledIgnore {
-    /// `(base_dir, matcher)` sorted by base-dir depth, deepest first.
+    /// Small rule sets are cheaper to scan directly, deepest first.
     matchers: Vec<(PathBuf, Gitignore)>,
+    /// For larger trees, look up only the directories containing the path.
+    by_dir: HashMap<PathBuf, Vec<Gitignore>>,
 }
 
 impl CompiledIgnore {
     /// Builds the matcher from each ignore file's directory and contents.
     /// Unparseable patterns are skipped rather than failing the build.
-    pub fn build(app_root: &str, entries: &[IgnoreFileContent]) -> Self {
-        let _ = app_root;
-        let mut matchers = Vec::new();
+    pub fn build(_app_root: &str, entries: &[IgnoreFileContent]) -> Self {
+        let mut rules = Self::default();
+        // For a handful of ignore files, checking prefixes is cheaper than
+        // hashing every ancestor. Keep the scan for relative bases as well:
+        // an empty base is a prefix even of paths with no empty ancestor.
+        let index =
+            entries.len() > 8 && entries.iter().all(|e| Path::new(&e.base_dir).is_absolute());
         for entry in entries {
             let mut builder = GitignoreBuilder::new(&entry.base_dir);
             for line in entry.text.lines() {
                 let _ = builder.add_line(None, line);
             }
             if let Ok(gi) = builder.build() {
-                matchers.push((PathBuf::from(&entry.base_dir), gi));
+                let base = PathBuf::from(&entry.base_dir);
+                if index {
+                    // Preserve .encoreignore before .gitignore within a directory.
+                    rules.by_dir.entry(base).or_default().push(gi);
+                } else {
+                    rules.matchers.push((base, gi));
+                }
             }
         }
-        // Deepest base dir first: a more specific ignore file wins.
-        matchers.sort_by_key(|(base, _)| std::cmp::Reverse(base.components().count()));
-        Self { matchers }
+        rules
+            .matchers
+            .sort_by_key(|(base, _)| std::cmp::Reverse(base.components().count()));
+        rules
     }
 
     /// Whether `path` is excluded by the ignore rules. Consults the
@@ -457,16 +471,23 @@ impl CompiledIgnore {
     }
 
     fn is_ignored_as(&self, path: &Path, is_dir: bool) -> bool {
-        for (base, gi) in &self.matchers {
-            if path.starts_with(base) {
-                match gi.matched_path_or_any_parents(path, is_dir) {
-                    Match::Ignore(_) => return true,
-                    Match::Whitelist(_) => return false,
-                    Match::None => continue,
-                }
-            }
+        let decision = |gi: &Gitignore| match gi.matched_path_or_any_parents(path, is_dir) {
+            Match::Ignore(_) => Some(true),
+            Match::Whitelist(_) => Some(false),
+            Match::None => None,
+        };
+        if self.by_dir.is_empty() {
+            self.matchers
+                .iter()
+                .filter(|(base, _)| path.starts_with(base))
+                .find_map(|(_, gi)| decision(gi))
+        } else {
+            path.ancestors()
+                .filter_map(|dir| self.by_dir.get(dir))
+                .flatten()
+                .find_map(decision)
         }
-        false
+        .unwrap_or(false)
     }
 }
 
