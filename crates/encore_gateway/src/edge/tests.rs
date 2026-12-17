@@ -2804,7 +2804,14 @@ mod upstream {
         let (edge, recorded) = tracer(0.0);
         let mut span = start(
             &edge,
-            &request("GET", "/users/1", &[]),
+            &request(
+                "GET",
+                "/users/1",
+                &[
+                    ("traceparent", &traceparent(trace_id_with(1), "01")),
+                    ("tracestate", "vendor=abc"),
+                ],
+            ),
             peer(),
             SystemTime::now(),
             Some(users()),
@@ -2825,8 +2832,31 @@ mod upstream {
         assert_eq!(ctx.trace_id(), span.span_context().trace_id());
         assert_ne!(ctx.span_id(), edge_span);
         assert!(!ctx.is_sampled());
-        span.upstream_response(&status_header(200));
+        assert_eq!(span.tracestate().as_deref(), Some("vendor=abc"));
+        assert!(matches!(span.capture, Capture::Nothing));
+        span.upstream_response(&status_header(503));
+
+        // Starting another attempt ends the previous one.
+        span.start_upstream(
+            "GET",
+            Some("users"),
+            true,
+            false,
+            "127.0.0.1:4001",
+            "/users/1",
+        );
+        let retry = span.upstream_context();
+        assert_eq!(retry.trace_id(), ctx.trace_id());
+        assert_ne!(retry.span_id(), ctx.span_id());
+        assert_ne!(retry.span_id(), edge_span);
+        assert!(!retry.is_sampled());
+        assert_eq!(span.tracestate().as_deref(), Some("vendor=abc"));
+        let mut resp = status_header(200);
+        resp.append_header("set-cookie", "session=abc").unwrap();
+        span.upstream_response(&resp);
+        span.record_exchange(Some(&resp));
         span.end_upstream(None);
+        assert_eq!(span.upstream_context(), span.span_context());
         span.end(200, None);
         assert!(recorded.items().is_empty());
     }
