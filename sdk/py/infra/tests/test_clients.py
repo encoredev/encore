@@ -864,6 +864,27 @@ async def test_http_client_span_on_shared_origin(
     }
 
 
+def test_header_mapping_preserves_duplicates_and_original_pairs() -> None:
+    pairs = [("X-Tag", "one"), ("Empty", ""), ("x-TAG", "two"), ("X-Last", "3")]
+    headers = encore_clients.Headers(iter(pairs))
+    expected = {"x-tag": "one, two", "empty": "", "x-last": "3"}
+
+    for _ in range(2):
+        assert len(headers) == 3
+        assert headers["X-tAg"] == "one, two"
+        assert headers["EMPTY"] == ""
+        assert headers.get_list("missing") == []
+        with pytest.raises(KeyError) as err:
+            headers["Missing"]
+        assert err.value.args == ("Missing",)
+        values = headers.get_list("X-Tag")
+        values.clear()
+        assert headers.get_list("x-tag") == ["one", "two"]
+        assert dict(headers) == expected
+        assert list(headers.items()) == list(expected.items())
+        assert headers.multi_items() == pairs
+
+
 def test_response_info_and_headers() -> None:
     from encore.clients import Headers, ResponseInfo
 

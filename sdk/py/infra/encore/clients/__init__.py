@@ -125,10 +125,14 @@ class Headers(Mapping[str, str]):
     def __init__(self, items: Iterable[tuple[str, str]] = ()) -> None:
         """Initialize ``Headers`` from an iterable of ``(name, value)`` pairs."""
         self._items: list[tuple[str, str]] = [(str(k), str(v)) for k, v in items]
+        self._by_name: Optional[dict[str, list[str]]] = None
 
     def get_list(self, key: str) -> list[str]:
         """Return all values for header ``key`` (case-insensitive)."""
         target = key.lower()
+        if self._by_name is not None:
+            values = self._by_name.get(target)
+            return values.copy() if values else []
         return [v for k, v in self._items if k.lower() == target]
 
     def __getitem__(self, key: str) -> str:
@@ -140,15 +144,19 @@ class Headers(Mapping[str, str]):
 
     def __iter__(self) -> Iterator[str]:
         """Yield distinct lowercase header names in insertion order."""
-        seen: set[str] = set()
-        for k, _ in self._items:
-            low = k.lower()
-            if low not in seen:
-                seen.add(low)
-                yield low
+        # Mapping.items() and dict(headers) look up every name we yield.
+        # Index on iteration so single lookups still need only one scan.
+        if self._by_name is None:
+            by_name: dict[str, list[str]] = {}
+            for name, value in self._items:
+                by_name.setdefault(name.lower(), []).append(value)
+            self._by_name = by_name
+        return iter(self._by_name)
 
     def __len__(self) -> int:
         """Return the number of distinct case-insensitive header names."""
+        if self._by_name is not None:
+            return len(self._by_name)
         return len({k.lower() for k, _ in self._items})
 
     def multi_items(self) -> list[tuple[str, str]]:
