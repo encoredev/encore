@@ -108,6 +108,23 @@ async fn local_routes_and_cloud_calls_across_browser_consent() {
     }));
     let names: HashSet<_> = listed.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(listed.len(), names.len());
+
+    let env_list = listed
+        .iter()
+        .find(|t| t["name"] == "cloud_env_list")
+        .unwrap();
+    let schema = &env_list["inputSchema"];
+    assert_eq!(
+        schema["properties"]["include_telemetry_version"]["type"],
+        "boolean"
+    );
+    assert!(
+        !schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|name| name == "include_telemetry_version")
+    );
     let call = |name| json!({"id":2,"method":"tools/call","params":{"name":name,"arguments":{"query":"envs"},"_meta":{"private":"local client metadata"}}});
     assert!(cloud.call(&call("objects_list"), &output).await.is_none());
     assert!(
