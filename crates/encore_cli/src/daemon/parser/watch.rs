@@ -217,6 +217,8 @@ fn is_fence_file(path: &std::path::Path, name: &str) -> bool {
 #[derive(Default)]
 struct Pending {
     paths: Vec<PathBuf>,
+    /// Rename destinations whose source path the platform did not supply.
+    unpaired: Vec<PathBuf>,
     fence: Option<u64>,
     /// Whether events were missed.
     rescan: bool,
@@ -225,6 +227,23 @@ struct Pending {
 }
 
 impl Pending {
+    fn add_event(&mut self, event: notify::Event, fence: &str) {
+        use notify::event::{ModifyKind, RenameMode};
+        if let notify::EventKind::Modify(ModifyKind::Name(
+            RenameMode::To | RenameMode::Any | RenameMode::Other,
+        )) = event.kind
+        {
+            self.unpaired.extend(
+                event
+                    .paths
+                    .iter()
+                    .filter(|p| !is_fence_file(p, fence))
+                    .cloned(),
+            );
+        }
+        self.add(event.paths, fence);
+    }
+
     /// Adds the paths an event reported.
     fn add(&mut self, paths: Vec<PathBuf>, fence: &str) {
         for path in paths {
@@ -260,11 +279,15 @@ impl Pending {
     /// pending.
     fn take(&mut self, filter: &WatchFilter) -> ChangeBatch {
         let Pending {
-            paths,
+            mut paths,
+            unpaired,
             fence,
             rescan,
             ..
         } = std::mem::take(self);
+        if !rescan {
+            paths.extend(filter.missing_asset_paths(&unpaired));
+        }
         let secrets = paths.iter().any(|p| changes_secrets(p));
         // App config files among them: the session holds them, and the run
         // takes them in without a parse.
@@ -384,7 +407,7 @@ pub async fn spawn_watcher(
                             pending.add_found(tree.arrived(&app_root, path), fence);
                         }
                     }
-                    pending.add(event.paths, fence)
+                    pending.add_event(event, fence)
                 }
                 Ok(Err(err)) => tracing::debug!("file watcher: event error: {err}"),
                 // Idle, or the batch is due: see below.
@@ -670,6 +693,42 @@ mod tests {
             "/src/node_modules/app/dist/index.html",
         ] {
             assert!(!is_unwatched(root, Path::new(path)), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn a_rename_out_of_an_embed_glob_can_arrive_without_the_old_path() {
+        use notify::event::{ModifyKind, RenameMode};
+
+        for mode in [RenameMode::To, RenameMode::Any] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            std::fs::write(root.join("go.mod"), "module example.com/web\n\ngo 1.22\n").unwrap();
+            std::fs::write(
+                root.join("encore.service.json"),
+                r#"{"name":"web","lang":"go"}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                root.join("web.go"),
+                "package web\nimport \"embed\"\n//go:embed *.html\nvar pages embed.FS\n",
+            )
+            .unwrap();
+            let old = root.join("page.html");
+            let new = root.join("page.txt");
+            std::fs::write(&old, "<p>").unwrap();
+            let mut session = encore_parser::ParseSession::seed(root.to_owned());
+            let before = session.output().content_identity();
+            let filter = session.watch_filter();
+            std::fs::rename(&old, &new).unwrap();
+            let mut pending = Pending::default();
+            let event =
+                notify::Event::new(notify::EventKind::Modify(ModifyKind::Name(mode))).add_path(new);
+            pending.add_event(event, FENCE);
+            let batch = pending.take(&filter);
+            assert!(batch.paths.contains(&old));
+            assert!(session.apply_changes(&batch.paths));
+            assert_ne!(before, session.output().content_identity());
         }
     }
 
