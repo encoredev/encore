@@ -17,7 +17,7 @@ use std::cell::OnceCell;
 use http::HeaderMap;
 use regex::Regex;
 
-use super::interest::{Cond, FieldMatch, Match, PathMatch};
+use super::interest::{Cond, FieldMatch, Match, PathMatch, ReadSet};
 use crate::router::{Route, normalize};
 
 /// A compiled [`Match`], or what is left of one after partial evaluation.
@@ -568,26 +568,42 @@ impl<'r> Probe<'r> {
     }
 
     fn query(&self) -> &[(String, String)] {
-        self.query.get_or_init(|| parse_query(self.raw_query))
+        self.query
+            .get_or_init(|| parse_query(self.raw_query, &ReadSet::All))
     }
 
     fn cookies(&self) -> &[(String, String)] {
-        self.cookies.get_or_init(|| parse_cookies(self.headers))
+        self.cookies
+            .get_or_init(|| parse_cookies(self.headers, &ReadSet::All))
     }
 }
 
-/// A query string's parameters, names and values percent-decoded as a form
+impl ReadSet {
+    fn includes(&self, name: &str) -> bool {
+        match self {
+            ReadSet::All => true,
+            ReadSet::Names(names) => names.iter().any(|n| n == name),
+        }
+    }
+}
+
+/// The selected query parameters, names and values percent-decoded as a form
 /// is (`+` is a space), in order.
-pub(super) fn parse_query(query: Option<&str>) -> Vec<(String, String)> {
+pub(super) fn parse_query(query: Option<&str>, reads: &ReadSet) -> Vec<(String, String)> {
     let Some(query) = query else {
         return Vec::new();
     };
     query
         .split('&')
         .filter(|pair| !pair.is_empty())
-        .map(|pair| {
+        .filter_map(|pair| {
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-            (decode(name).into_owned(), decode(value).into_owned())
+            // Match on the decoded name so we can skip decoding and copying
+            // values the hook will never see.
+            let name = decode(name);
+            reads
+                .includes(&name)
+                .then(|| (name.into_owned(), decode(value).into_owned()))
         })
         .collect()
 }
@@ -622,18 +638,18 @@ fn decode(s: &str) -> Cow<'_, str> {
     Cow::Owned(String::from_utf8_lossy(&out).into_owned())
 }
 
-/// The cookies of a request's `Cookie` headers, in order: `name=value`
+/// The selected cookies of a request's `Cookie` headers, in order: `name=value`
 /// pairs separated by `;`, values as sent but for the quotes around one.
-pub(super) fn parse_cookies(headers: &HeaderMap) -> Vec<(String, String)> {
-    headers
-        .get_all(http::header::COOKIE)
-        .iter()
-        .flat_map(|v| {
-            cookies(&header_value(v))
-                .map(|(name, value)| (name.to_string(), value.to_string()))
-                .collect::<Vec<_>>()
-        })
-        .collect()
+pub(super) fn parse_cookies(headers: &HeaderMap, reads: &ReadSet) -> Vec<(String, String)> {
+    let mut selected = Vec::new();
+    for header in headers.get_all(http::header::COOKIE) {
+        for (name, value) in cookies(&header_value(header)) {
+            if reads.includes(name) {
+                selected.push((name.to_owned(), value.to_owned()));
+            }
+        }
+    }
+    selected
 }
 
 /// The cookies of one `Cookie` header's value, as [`parse_cookies`] takes
