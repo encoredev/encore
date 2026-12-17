@@ -871,6 +871,9 @@ impl<'a> Walk<'a> {
             Value::String(text) => self.string(s, text),
             Value::Array(items) => {
                 if let Some(item_schema) = s.get("items") {
+                    if items.len() > 1 && self.plain_items(item_schema, items.len()) {
+                        return;
+                    }
                     for (i, item) in items.iter_mut().enumerate() {
                         self.path.push(i.to_string());
                         self.depth += 1;
@@ -901,6 +904,33 @@ impl<'a> Walk<'a> {
             }
             _ => {}
         }
+    }
+
+    // Validation already checked these keywords. A plain item or a union
+    // of plain branches needs no stripping, format checks or date conversion.
+    // Check once per array instead of matching each item against the enum again.
+    fn plain_items(&self, schema: &'a Value, count: usize) -> bool {
+        // An item and its union branch each consume one level in walk.
+        if self.depth + 2 > MAX_DEPTH {
+            return false;
+        }
+        let plain = |s: &Map<String, Value>| {
+            s.keys()
+                .all(|k| matches!(k.as_str(), "type" | "const" | "enum"))
+        };
+        let Some(Value::Object(s)) = self.resolve(schema) else {
+            return false;
+        };
+        if s.len() == 1
+            && let Some(Value::Array(branches)) = s.get("anyOf")
+        {
+            // Avoid inspecting a large union for just a few items.
+            return branches.len() <= count
+                && branches.iter().all(
+                    |branch| matches!(self.resolve(branch), Some(Value::Object(b)) if plain(b)),
+                );
+        }
+        plain(s)
     }
 
     fn string(&mut self, s: &Map<String, Value>, text: &str) {

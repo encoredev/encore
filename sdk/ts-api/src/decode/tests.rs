@@ -707,3 +707,37 @@ fn a_value_nested_past_the_limit_is_refused() {
     let e = err(&d, Req::new("POST").body(body));
     assert!(e.contains("nested too deeply"), "{e}");
 }
+
+#[test]
+fn nullable_arrays_keep_validation_and_walk_nontrivial_branches() {
+    let d = decoder(json!({
+        "methods": ["POST"], "params": [],
+        "schema": {
+            "$defs": {
+                "code": {"enum": ["GBP", "USD"]},
+                "profile": {"type": "object", "properties": {"name": {"type": "string"}}},
+                "email": {"type": "string", "format": "email"}
+            },
+            "properties": {
+                "codes": {"items": {"anyOf": [{"$ref": "#/$defs/code"}, {"type": "null"}]}},
+                "profiles": {"items": {"anyOf": [{"$ref": "#/$defs/profile"}, {"type": "null"}]}},
+                "emails": {"items": {"anyOf": [{"$ref": "#/$defs/email"}, {"type": "null"}]}}
+            }
+        }
+    }));
+    let body = r#"{"codes":["USD",null],"profiles":[null,{"name":"ada","extra":1}]}"#;
+    assert_eq!(
+        ok(&d, Req::new("POST").body(body)),
+        json!({"codes": ["USD", null], "profiles": [null, {"name": "ada"}]})
+    );
+    let invalid = err(&d, Req::new("POST").body(r#"{"codes":[null,"bad"]}"#));
+    assert!(
+        invalid.contains("codes[1]") && invalid.contains("GBP"),
+        "{invalid}"
+    );
+    let invalid = err(&d, Req::new("POST").body(r#"{"emails":[null,"bad"]}"#));
+    assert!(
+        invalid.contains("emails[1]") && invalid.contains("email address"),
+        "{invalid}"
+    );
+}

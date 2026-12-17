@@ -295,6 +295,17 @@ impl<'a> Validator<'a> {
     }
 
     fn any_of(&mut self, branches: &'a [Value], value: &Value, at: &str, partial: bool) {
+        // A generated nullable field puts T before {"type": "null"}. For
+        // null, avoid building diagnostics for T (possibly a whole enum)
+        // that the null branch will discard. Extra keywords can reject null.
+        if value.is_null()
+            && let [_, Value::Object(last)] = branches
+            && last.len() == 1
+            && last.get("type").is_some_and(|t| t == "null")
+        {
+            return;
+        }
+
         // A single primary branch (e.g. T in T | null) explains a failure.
         let mut primary = branches.iter().enumerate().filter(|(_, b)| {
             b["type"] != "null"
@@ -1076,6 +1087,32 @@ mod tests {
             assert_eq!(messages(&errors), ["does not match any allowed type"]);
             // Reaching a later string would have compiled the pattern.
             assert!(patterns.compiled.get_mut().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn nullable_enum_skips_the_enum_for_null() {
+        let options: Vec<_> = (0..128).collect();
+        let schema = json!({
+            "$defs": {"code": {"enum": options}},
+            "items": {"anyOf": [{"$ref": "#/$defs/code"}, {"type": "null"}]}
+        });
+        let patterns = PatternCache::default();
+        let mut v = patterns.validator(&schema, &[]);
+        v.check(&schema, &json!([null, null]), "", false);
+        assert!(v.errors.is_empty());
+        // Visiting the large enum would have started tracking comparisons.
+        assert!(v.enums.is_empty());
+    }
+
+    #[test]
+    fn null_must_still_satisfy_other_constraints() {
+        let constrained = json!({"anyOf": [
+            {"type": "string"}, {"type": "null", "enum": [false]}
+        ]});
+        let sibling = json!({"anyOf": [{"type": "string"}, {"type": "null"}], "const": true});
+        for schema in [constrained, sibling] {
+            assert!(!validate(&schema, &Value::Null, Mode::Full).is_empty());
         }
     }
 
