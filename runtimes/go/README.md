@@ -1,11 +1,14 @@
-# Encore Runtime
+# Encore v1 Go runtime
 
-This is the Encore runtime module that provides APIs and internal runtime components
-for running Encore applications.
+This module implements the [Encore v1 Go framework](https://encore.dev/docs/v1/go)
+for apps with `encore.app`. For apps with `encore.app.json`, see the
+[Cloud SDK for Go](https://encore.dev/docs/go) (`sdk.encore.dev/v2`).
 
-Using [the Public API generator tool](../tools/publicapigen) the [encore.dev Public API](https://github.com/encoredev/encore.dev)
-is generated from this package. However, the following are not included in the public API:
-- The [runtime](./runtime) package, as that is considered to be an internal implementation detail of Encore and it's API is considered unstable.
+The [public API generator](../../tools/publicapigen) generates the
+[`encore.dev` API contract](https://github.com/encoredev/encore.dev) from this module.
+It excludes the following implementation details.
+
+- The [appruntime](./appruntime) packages, which are internal to Encore.
 - Any internal packages, such as [pubsub/internal](./pubsub/internal), as those can't be accessed outside the Encore runtime.
 - Any files with the suffix of `_internal.go` as those are implementation details and not expected to be called from outside an Encore application
 - Any files with the suffix of `_test.go` as those simply form the testsuite for the runtime's implementation

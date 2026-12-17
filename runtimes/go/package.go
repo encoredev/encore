@@ -1,25 +1,14 @@
-// Package encore provides the runtime API contract, which Encore applications are build against.
+// Package encore provides application and request metadata for the Encore v1 Go framework.
 //
-// # Encore – The Backend Development Engine
+// In a v1 app (encore.app), use [Meta] to inspect the running application
+// and [CurrentRequest] to inspect the request being handled. See the
+// [v1 metadata guide] for examples.
 //
-// https://encore.dev
+// For new projects or apps with encore.app.json, use the [Cloud SDK for Go]
+// (sdk.encore.dev/v2). It works with your existing HTTP framework. To move
+// a v1 app to the Cloud SDK, follow the [migration guide].
 //
-// Encore makes it incredibly simple to create distributed systems, backend services and APIs. While still deploying to
-// your own cloud account, Encore helps you escape the maze of cloud complexity:
-//
-// - No endless repetition of boilerplate.
-//
-// - No infrastructure to worry about.
-//
-// - No reinventing the wheel.
-//
-// Start building with a fantastic flow state experience that unlocks your creative potential.
-// All of this is freely available, based on the Open Source Encore Go Framework.
-//
-// For more information visit the website https://encore.dev or the documentation at https://encore.dev/docs.
-//
-// # Package encore
-//
-// This package provides the APIs for getting AppMetadata about the current application and the CurrentRequest.
-// For more information see https://encore.dev/docs/develop/metadata.
+// [v1 metadata guide]: https://encore.dev/docs/v1/go/develop/metadata
+// [Cloud SDK for Go]: https://encore.dev/docs/go
+// [migration guide]: https://encore.dev/docs/migrate-from-v1
 package encore
