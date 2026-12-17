@@ -214,8 +214,21 @@ fn section(page: &str, path: &str, anchor: Option<&str>) -> Option<String> {
             }
             continue;
         }
+        // Markdown renders Python's Bucket.__init__ as Bucket.<strong>init</strong>.
+        // Match the rendered slug without stripping ordinary snake_case names.
+        let heading = heading.trim();
+        let plain;
+        let heading = if level == 4
+            && path.starts_with("py/runtime/")
+            && let Some((owner, method)) = heading.split_once(".__")
+            && let Some(method) = method.strip_suffix("__")
+        {
+            plain = format!("{owner}.{method}");
+            &plain
+        } else {
+            heading
+        };
         let name: String = heading
-            .trim()
             .to_ascii_lowercase()
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' '))
@@ -281,6 +294,24 @@ mod tests {
         ] {
             assert!(!valid_section(bad));
         }
+    }
+
+    #[test]
+    fn reads_python_special_methods_by_their_rendered_anchor() {
+        let page = "#### Bucket.__init__\nConstructor\n#### Bucket.upload_stream\nUpload";
+        assert_eq!(
+            section(page, "py/runtime/storage-objects", Some("bucketinit")).as_deref(),
+            Some("#### Bucket.__init__\nConstructor")
+        );
+        assert_eq!(
+            section(
+                page,
+                "py/runtime/storage-objects",
+                Some("bucketupload_stream")
+            )
+            .as_deref(),
+            Some("#### Bucket.upload_stream\nUpload")
+        );
     }
 
     #[test]
