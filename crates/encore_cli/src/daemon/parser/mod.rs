@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use encore_parser::ir::{PolicyFindingKind, PolicyReport, Severity};
 
@@ -31,6 +32,8 @@ pub struct Snapshot {
     /// Whether the app has no source files.
     pub empty: bool,
     pub output: SessionOutput,
+    /// Client generation may append diagnostics after the parser returns.
+    parser_diagnostics: usize,
     /// The files diagnostics and policy findings point into, by `file_id`
     /// (see [`render`]): empty when there are neither, which is the common
     /// case, and what saves copying every file's text.
@@ -40,11 +43,17 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Diagnostics from parsing alone, before any client generation errors.
+    pub fn parser_diagnostics(&self) -> &[encore_parser::ir::Diagnostic] {
+        &self.output.diagnostics[..self.parser_diagnostics]
+    }
+
     pub fn of(session: &ParseSession) -> Self {
         let output = session.output();
         let files = session.diagnostic_files(&output);
         Self {
             empty: session.is_empty(),
+            parser_diagnostics: output.diagnostics.len(),
             output,
             files,
             go_modules: session.go_modules(),
@@ -56,7 +65,7 @@ impl Snapshot {
 #[derive(Debug, Clone)]
 pub struct ParseOutput {
     /// The app metadata, filled with the discovered infrastructure resources.
-    pub meta: AppProto,
+    pub meta: Arc<AppProto>,
     /// The number of resources in `meta`.
     pub resource_count: usize,
     /// Rendered (rustc-style) diagnostics, one entry per diagnostic. Colored
@@ -175,13 +184,13 @@ pub fn render(
 
     ParseOutput {
         resource_count: out.metadata.resources.len(),
-        meta: encore_parser::app_metadata_to_proto(
+        meta: Arc::new(encore_parser::app_metadata_to_proto(
             &out.metadata,
             &out.usage_records,
             &out.service_refs,
             &out.env_vars,
             &out.definitions,
-        ),
+        )),
         diagnostics: rendered,
         footer: explain_footer(&out.diagnostics),
         error_count,
@@ -285,6 +294,21 @@ mod tests {
         ))
     }
 
+    #[test]
+    fn parser_diagnostics_exclude_problems_added_during_client_generation() {
+        use encore_parser::ir::{Diagnostic, ErrorCode};
+        let dir = tempfile::tempdir().unwrap();
+        let session = ParseSession::seed(dir.path().to_path_buf());
+        let mut snapshot = super::Snapshot::of(&session);
+        let original = snapshot.output.diagnostics.clone();
+        snapshot.output.diagnostics.push(Diagnostic::error(
+            ErrorCode::DuplicateResource,
+            "client error",
+            None,
+        ));
+        assert_eq!(snapshot.parser_diagnostics(), original);
+    }
+
     /// A small app exercising discovery (nested dirs, skipped dirs), doc
     /// comments, and a couple of resource kinds end to end.
     #[tokio::test]
@@ -323,7 +347,7 @@ export const decoy = new Bucket("decoy");
         assert_eq!(out.error_count, 0, "diagnostics: {:?}", out.diagnostics);
         assert_eq!(out.resource_count, 2);
 
-        let resources = out.meta.data.resources.expect("resources");
+        let resources = out.meta.data.resources.as_ref().expect("resources");
         assert!(resources.buckets.contains_key("avatars"));
         assert!(!resources.buckets.contains_key("decoy"));
         // The database is discovered; doc comments are not yet carried into the

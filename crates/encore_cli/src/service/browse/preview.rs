@@ -288,7 +288,10 @@ fn scratch_parse(
             .to_owned();
         return Err(first);
     }
-    let mut resources = rendered.meta.data.resources.unwrap_or_default();
+    let mut resources = std::sync::Arc::unwrap_or_clone(rendered.meta)
+        .data
+        .resources
+        .unwrap_or_default();
     // The scratch gateways aren't the template's to add.
     for gateway in &scratch_gateways {
         resources.gateways.remove(gateway);
