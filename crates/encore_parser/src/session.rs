@@ -428,27 +428,20 @@ impl ParseSession {
             .collect()
     }
 
-    /// Parses the session's source files concurrently (see
-    /// [`for_each_concurrently`](Self::for_each_concurrently)), and finds
-    /// what each imports: a file's parse needs nothing but its text, and its
-    /// imports nothing but the parse and which files there are. (Not a Go
-    /// file's: that takes the dependency facts the seed lists after.)
-    ///
-    /// The parses first, all of them: what a file imports can take every
-    /// file's parse (a Rust crate's module tree does), and a thread that
-    /// asks for it before the parses are made would make them all itself,
-    /// while the others wait for it.
+    /// Parses the session's source files concurrently, then precomputes
+    /// imports for TypeScript and Python. Go needs the dependency facts
+    /// listed later. Rust dependencies are package-wide, so leave them to
+    /// the service walk, which expands each package just once.
     fn parse_files(&self) {
         let _span = trace::span!("parse_files");
-        let files = self.source_files();
+        let mut files = self.source_files();
         self.for_each_concurrently(&files, |db, &file| {
             let _ = crate::queries::parse(db, file);
         });
+        files.retain(|file| matches!(file.role(&self.db), FileRole::TypeScript | FileRole::Python));
         let ws = self.ws;
         self.for_each_concurrently(&files, |db, &file| {
-            if file.role(db) != FileRole::Go {
-                let _ = crate::deps::direct_deps(db, ws, file);
-            }
+            let _ = crate::deps::direct_deps(db, ws, file);
         });
     }
 

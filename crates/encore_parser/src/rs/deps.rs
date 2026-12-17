@@ -7,7 +7,7 @@
 //! its package, on its `Cargo.toml`, and on the library of each package it
 //! depends on by path (directly or through the workspace).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::Db;
@@ -215,13 +215,23 @@ pub fn rs_module_tree(db: &dyn Db, ws: Workspace) -> ModuleTree {
     tree
 }
 
+/// The service walk needs a package for every Rust file. Index directories
+/// once so finding an owner doesn't scan all packages for each file.
+#[salsa::tracked(returns(ref))]
+fn package_dirs(db: &dyn Db, ws: Workspace) -> HashMap<PathBuf, usize> {
+    rs_packages(db, ws)
+        .iter()
+        .enumerate()
+        .map(|(i, package)| (PathBuf::from(&package.dir), i))
+        .collect()
+}
+
 /// The workspace package holding `path`: the deepest whose directory contains
 /// it.
 pub fn package_of<'db>(db: &'db dyn Db, ws: Workspace, path: &str) -> Option<&'db Package> {
-    rs_packages(db, ws)
-        .iter()
-        .filter(|p| Path::new(path).starts_with(&p.dir))
-        .max_by_key(|p| p.dir.len())
+    let dirs = package_dirs(db, ws);
+    let &i = Path::new(path).ancestors().find_map(|dir| dirs.get(dir))?;
+    Some(&rs_packages(db, ws)[i])
 }
 
 /// The package a dependency of `package` names.
@@ -283,6 +293,32 @@ pub fn rs_direct_deps(db: &dyn Db, ws: Workspace, file: SourceFile) -> Option<Ve
 mod tests {
     use super::*;
     use crate::{Database, FileInput, build_workspace};
+
+    #[test]
+    fn package_lookup_tracks_the_deepest_manifest() {
+        use salsa::Setter;
+
+        let mut db = Database::new();
+        let manifest = |dir: &str, name: &str| {
+            FileInput::new(
+                format!("{dir}/Cargo.toml"),
+                format!("[package]\nname = \"{name}\"\n"),
+                FileRole::CargoToml,
+            )
+        };
+        let ws = build_workspace(
+            &mut db,
+            vec![manifest("app", "outer"), manifest("app/lib", "inner")],
+        );
+        let owner = |db: &Database, path| package_of(db, ws, path).map(|p| p.crate_name.clone());
+        assert_eq!(owner(&db, "app/lib/src/lib.rs").unwrap(), "inner");
+        assert_eq!(owner(&db, "app/library/src/lib.rs").unwrap(), "outer");
+        assert_eq!(owner(&db, "other/src/lib.rs"), None);
+
+        let nested = ws.files(&db)[1];
+        nested.set_text(&mut db).to("[workspace]".to_string());
+        assert_eq!(owner(&db, "app/lib/src/lib.rs").unwrap(), "outer");
+    }
 
     /// A package's default crate roots are found under the workspace's own
     /// spelling of their paths: `\`-separated on Windows.
