@@ -5,6 +5,11 @@ use std::collections::HashSet;
 use std::env::VarError;
 use std::sync::LazyLock;
 
+use encore_appconfig::validate::PatternCache;
+use regex_automata::{
+    Input,
+    dfa::{Automaton, dense},
+};
 use serde::de::Error as _;
 use serde_json::{Error, Value, json};
 
@@ -15,6 +20,74 @@ static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../resources/infra.schema.source.json"))
         .expect("valid infra config schema")
 });
+static PATTERNS: LazyLock<PatternCache> = LazyLock::new(PatternCache::default);
+
+/// During preflight the known pieces (including defaults) must admit some
+/// completion. A missing variable may supply any number of bytes, including
+/// zero. In the pattern's automaton that means all states reachable from the
+/// current ones. The same test works for host names, ports and URL schemes.
+fn can_complete(pattern: &str, known: &str, gaps: &[usize]) -> bool {
+    let dfa = dense::DFA::new(pattern).expect("valid infra schema pattern");
+    let start = dfa
+        .start_state_forward(&Input::new(b""))
+        .expect("unanchored search");
+    let alphabet: Vec<_> = dfa
+        .byte_classes()
+        .representatives(..)
+        .filter_map(|unit| unit.as_u8())
+        .collect();
+    let mut states = vec![start];
+    let mut gaps = gaps.iter().copied().peekable();
+    for pos in 0..=known.len() {
+        if gaps.next_if_eq(&pos).is_some() {
+            let mut seen: HashSet<_> = states.iter().copied().collect();
+            let mut pending = std::mem::take(&mut states);
+            while let Some(state) = pending.pop() {
+                for &byte in &alphabet {
+                    let next = dfa.next_state(state, byte);
+                    if dfa.is_match_state(next) {
+                        return true;
+                    }
+                    if !dfa.is_dead_state(next) && seen.insert(next) {
+                        pending.push(next);
+                    }
+                }
+            }
+            states.extend(seen);
+        }
+        let Some(&byte) = known.as_bytes().get(pos) else {
+            break;
+        };
+        for state in &mut states {
+            *state = dfa.next_state(*state, byte);
+            if dfa.is_match_state(*state) {
+                return true;
+            }
+        }
+        states.retain(|&s| !dfa.is_dead_state(s));
+        if states.is_empty() {
+            return false;
+        }
+    }
+    states
+        .iter()
+        .any(|&s| dfa.is_match_state(dfa.next_eoi_state(s)))
+}
+
+fn string_pattern(schema: &Value) -> Option<&str> {
+    schema["pattern"].as_str().or_else(|| {
+        schema["oneOf"]
+            .as_array()?
+            .iter()
+            .find_map(|s| s["pattern"].as_str())
+    })
+}
+
+// A discriminator's own schema describes only one of the possible tags.
+// The enclosing object chooses the variant once the tag has been resolved.
+fn matches_field(path: &str, schema: &Value, value: &Value) -> bool {
+    path.ends_with(".type") || PATTERNS.matches_field(&SCHEMA, schema, value)
+}
 
 /// Parse a self-hosted infra config with the container's environment. A
 /// reference to a credential stays a reference for the supervisor to scope.
@@ -427,6 +500,12 @@ impl Resolver<'_> {
             .map(|d| d.resolve(schema))
             .transpose()
             .map_err(|problem| Error::custom(format!("{path}: default for {name} {problem}")))?;
+        if whole
+            && let Some(value) = &default
+            && !matches_field(path, schema, value)
+        {
+            return Err(Error::custom(format!("{path}: invalid default for {name}")));
+        }
         self.inputs.push(EnvInput {
             path: path.into(),
             name: name.into(),
@@ -462,6 +541,11 @@ impl Resolver<'_> {
         if contains_reference(&resolved, schema) {
             return Err(Error::custom(format!(
                 "{path}: environment variable {name} must not contain nested $env references"
+            )));
+        }
+        if !matches_field(path, schema, &resolved) {
+            return Err(Error::custom(format!(
+                "{path}: invalid value from environment variable {name}"
             )));
         }
         Ok(Some(resolved))
@@ -521,7 +605,8 @@ impl Resolver<'_> {
             Value::String(text) if text.contains("${") => {
                 let mut out = String::new();
                 let mut start = 0;
-                let mut known = true;
+                let mut gaps = Vec::new();
+                let first = self.inputs.len();
                 for (at, _) in text.match_indices("${") {
                     let Some((reference, len)) = expression(&text[at..]) else {
                         if !text[..at].ends_with('$')
@@ -550,14 +635,32 @@ impl Resolver<'_> {
                         {
                             out.push_str(&part);
                         } else {
-                            known = false;
+                            gaps.push(out.len());
                         }
                         start = at + len;
                     }
                 }
                 out.push_str(&text[start..]);
-                if known {
+                let inputs = &self.inputs[first..];
+                if gaps.is_empty() {
                     *text = out;
+                    if !inputs.is_empty() && !matches_field(path, schema, value) {
+                        let names = inputs
+                            .iter()
+                            .map(|i| i.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        return Err(Error::custom(format!(
+                            "{path}: invalid interpolation using {names}"
+                        )));
+                    }
+                } else if let Some(pattern) = string_pattern(schema) {
+                    gaps.dedup();
+                    if !can_complete(pattern, &out, &gaps) {
+                        return Err(Error::custom(format!(
+                            "{path}: interpolation cannot match the pattern `{pattern}`"
+                        )));
+                    }
                 }
             }
             Value::Object(map) => {
@@ -655,6 +758,77 @@ fn convert(schema: &Value, text: String) -> Result<Value, &'static str> {
 mod tests {
     use super::*;
     use crate::infracfg::{EnvString, TelemetryDestination};
+
+    #[test]
+    fn partial_patterns_allow_only_possible_completions() {
+        let host = r"^[a-zA-Z0-9.-]+(:[0-9]+)?$";
+        assert!(can_complete(host, ":", &[0, 1]));
+        assert!(can_complete(host, "a.db:12", &[1, 5, 7]));
+        assert!(!can_complete(host, "a.db:12x", &[1, 5, 8]));
+        assert!(!can_complete(host, "a.db::", &[5]));
+        assert!(can_complete("^https?://", "://db", &[0]));
+        assert!(!can_complete("^https?://", "ftp://", &[6]));
+    }
+
+    #[test]
+    fn mounted_configs_check_whole_inputs_and_nested_constraints() {
+        for (cfg, input) in [
+            (
+                json!({"redis":{"cache":{"host":"${INPUT}", "database_index":0}}}),
+                "bad host",
+            ),
+            (json!({"metadata":{"env_type":"${INPUT}"}}), "invalid"),
+            (json!({"tracing":{"sampling":{"ratio":"${INPUT}"}}}), "1.5"),
+            (json!({"gateways":{"api":{"origins":"${INPUT}"}}}), "[]"),
+            (
+                json!({"redis":"${INPUT}"}),
+                r#"{"cache":{"host":"bad host","database_index":0}}"#,
+            ),
+        ] {
+            let err = parse(&cfg.to_string(), |_| Ok(input.to_owned()))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("INPUT") && !err.contains("bad host"), "{err}");
+        }
+    }
+
+    #[test]
+    fn constrained_templates_check_defaults_and_resolved_values() {
+        for mut config in [
+            json!({"redis":{"cache":{"host":"${HOST:-bad host}:${PORT}"}}}),
+            json!({"sql_servers":[{"host":"${HOST}:${PORT:-oops}"}]}),
+            json!({"redis":{"cache":{"host":"${HOST:-localhost}:${PORT:-bad}"}}}),
+        ] {
+            let err = inspect(&mut config).err().expect("invalid fallback");
+            assert!(err.to_string().contains(".host"), "{err}");
+        }
+
+        let mut config = json!({"redis":{"cache":{
+            "host":"${HOST:-localhost}:${PORT}", "database_index":0
+        }}});
+        inspect(&mut config).unwrap();
+        let config = config.to_string();
+        let redis = parse(&config, |name| match name {
+            "HOST" => Err(VarError::NotPresent),
+            "PORT" => Ok("6379".into()),
+            _ => panic!("unexpected lookup"),
+        })
+        .unwrap()
+        .redis
+        .unwrap();
+        assert_eq!(redis["cache"].host, "localhost:6379");
+        let err = parse(&config, |name| match name {
+            "HOST" => Ok("private value".into()),
+            _ => Ok("6379".into()),
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("redis.cache.host") && err.contains("HOST"),
+            "{err}"
+        );
+        assert!(!err.contains("private"), "{err}");
+    }
 
     #[test]
     fn missing_and_empty_inputs_use_typed_defaults() {
