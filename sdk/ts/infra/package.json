@@ -1,12 +1,12 @@
 {
   "name": "@encore.dev/sdk",
-  "description": "Encore Cloud SDK for TypeScript",
+  "description": "Encore Cloud SDK for TypeScript. Declare Postgres and Pub/Sub in code, test locally and deploy to AWS or Google Cloud with Encore Platform.",
   "version": "0.0.0-devel.202311141645",
   "license": "MPL-2.0",
   "bugs": {
     "url": "https://github.com/encoredev/encore/issues"
   },
-  "homepage": "https://encore.dev",
+  "homepage": "https://encore.dev/docs/ts",
   "author": {
     "name": "Encore",
     "email": "hello@encore.dev",
@@ -18,7 +18,12 @@
     "cloud",
     "infrastructure",
     "microservices",
-    "typescript"
+    "typescript",
+    "nodejs",
+    "postgres",
+    "pubsub",
+    "aws",
+    "gcp"
   ],
   "repository": {
     "type": "git",

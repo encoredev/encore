@@ -1,14 +1,18 @@
 # Encore Cloud SDK for Rust
 
-The Rust SDK for [Encore](https://encore.dev): declare the infrastructure your
-application uses in code, and Encore provisions it locally and in your own AWS
-or GCP account.
+Use `encore-dev` with Axum, tonic, or your existing Rust framework. Declare
+Postgres databases, Pub/Sub topics and subscriptions, storage buckets,
+Redis, ClickHouse, cron jobs, and secrets as module-level statics. The SDK
+also provides metrics and tracing. The [Rust SDK](https://encore.dev/docs/rs)
+is in early access. APIs may change.
 
-The SDK covers infrastructure only: SQL databases, Pub/Sub topics and
-subscriptions, object storage buckets, Redis and ClickHouse databases, cron
-jobs, secrets, metrics and tracing. Keep Axum, tonic or your existing HTTP
-framework for your endpoints. Services are declared in language-agnostic
-`encore.service.json` files, not in Rust.
+`encore run` starts your service with local infrastructure. Use
+[`encore test`](https://encore.dev/docs/rs/develop/testing) to run tests
+with isolated resources. The optional [Encore Platform](https://encore.dev/docs/platform/deploy/own-cloud)
+can provision the resources you declare and deploy your service in your own AWS account
+or Google Cloud project. Postgres can run on Amazon RDS or Cloud SQL.
+Managed deployment to your cloud requires a [paid plan](https://encore.dev/pricing)
+plus your cloud provider's charges.
 
 ## Installation
 
@@ -23,8 +27,7 @@ Keep `encore-dev` at the version of the Encore CLI you run it with
 
 ## The Encore CLI
 
-The SDK runs under the Encore CLI, which provisions the infrastructure you
-declare and runs your app. Install it:
+Install the CLI to run your app locally.
 
 ```sh
 brew install encoredev/tap/encore              # macOS
@@ -32,17 +35,30 @@ curl -L https://encore.dev/install.sh | bash   # Linux
 iwr https://encore.dev/install.ps1 | iex       # Windows
 ```
 
-Then create an app, or add Encore to an existing backend, and run it:
+For a new app, the [starter](https://github.com/encoredev/examples/tree/cloud-sdk/apps/hello-world-rust)
+uses Rust and Cargo with edition 2024 support and includes a service and gateway.
 
 ```sh
-encore app new myapp   # or `encore app init` in an existing repo
-encore run             # local databases, Pub/Sub, tracing and a dashboard
+encore app new myapp --template hello-world-rust
+cd myapp
+encore run
 ```
+
+In a second terminal, run `curl http://api.localhost:4000/hello/World`
+with the port printed by the CLI. Expect `{"message":"Hello, World!"}`. Use the
+[quickstart](https://encore.dev/docs/quick-start) to add Postgres.
+
+For an existing backend, [start with one service](https://encore.dev/docs/platform/migration/migrate-to-encore).
+Run `encore app init` to create `encore.app.json`, add `encore.service.json`,
+and configure `encore.gateway.json` for public routes.
+
+For Axum, pass your router to `encore::run(app).await`.
+This binds the address in `ENCORE_LISTEN_ADDR` and starts subscriptions.
+Existing databases and queues can [stay external](https://encore.dev/docs/platform/migration/from-iac).
+Use test connections for them locally.
 
 ## For AI coding agents
 
-- This is the Encore Cloud SDK. Don't use Encore v1 patterns: `encore.app`
-  files, `encore.dev/...` imports or `//encore:api` annotations.
 - Add Encore's MCP server to call endpoints, query databases and read traces:
   `claude mcp add --transport stdio --scope user encore -- encore mcp`
   (Claude Code) or `codex mcp add encore -- encore mcp` (Codex). See
