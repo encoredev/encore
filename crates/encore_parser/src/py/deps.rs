@@ -12,7 +12,7 @@
 //! Importing `a.b.c` also runs `a/__init__.py` and `a/b/__init__.py`, so those
 //! are dependencies too; `from a.b import c` may import the submodule `c`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::Db;
@@ -54,6 +54,34 @@ pub fn py_roots(db: &dyn Db, ws: Workspace) -> Vec<String> {
     roots
 }
 
+/// Possible final components of absolute imports. A module named `a.b`
+/// needs a `b.py` or `b/__init__.py` somewhere in the workspace. Most
+/// standard library and third-party imports can skip every root this way.
+/// A hit still needs the normal search to check the package and root order.
+#[salsa::tracked(returns(ref))]
+fn module_names(db: &dyn Db, ws: Workspace) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for path in file_index(db, ws).keys() {
+        let Some(stem) = path.strip_suffix(".py") else {
+            continue;
+        };
+        let path = Path::new(stem);
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        names.insert(name.to_owned());
+        if name == "__init__"
+            && let Some(package) = path
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|n| n.to_str())
+        {
+            names.insert(package.to_owned());
+        }
+    }
+    names
+}
+
 /// Resolves the module `module` (dotted, as written) imported from `file`,
 /// with `level` leading dots.
 pub fn resolve_import(
@@ -63,31 +91,19 @@ pub fn resolve_import(
     level: u32,
     module: &str,
 ) -> Option<ResolvedModule> {
+    if level == 0
+        && let Some(name) = module.rsplit('.').find(|s| !s.is_empty())
+        && !module_names(db, ws).contains(name)
+    {
+        return None;
+    }
     let index = file_index(db, ws);
     let segments: Vec<&str> = module.split('.').filter(|s| !s.is_empty()).collect();
     let file_dir = Path::new(file.path(db)).parent()?;
 
-    let bases: Vec<PathBuf> = if level > 0 {
-        let mut base = file_dir.to_path_buf();
-        for _ in 1..level {
-            base = base.parent()?.to_path_buf();
-        }
-        vec![base]
-    } else {
-        let mut bases = Vec::new();
-        if let Some(root) = source_root_of(db, ws, file) {
-            bases.push(PathBuf::from(root));
-        }
-        let roots = py_roots(db, ws);
-        let (above, others): (Vec<&String>, Vec<&String>) =
-            roots.iter().partition(|r| file_dir.starts_with(r));
-        bases.extend(above.into_iter().chain(others).map(PathBuf::from));
-        bases
-    };
-
-    for base in bases {
+    let resolve = |base: &Path| {
         let found = |path: PathBuf| index.get(path.to_string_lossy().as_ref()).copied();
-        let mut path = base.clone();
+        let mut path = base.to_path_buf();
         let mut inits = Vec::new();
         for (i, segment) in segments.iter().enumerate() {
             path.push(segment);
@@ -100,11 +116,28 @@ pub fn resolve_import(
         } else {
             found(path.with_extension("py")).or_else(|| found(path.join("__init__.py")))
         };
-        if let Some(module) = module_file {
-            return Some(ResolvedModule { module, inits });
+        module_file.map(|module| ResolvedModule { module, inits })
+    };
+
+    if level > 0 {
+        let mut base = file_dir;
+        for _ in 1..level {
+            base = base.parent()?;
         }
+        return resolve(base);
     }
-    None
+
+    // Try the service before looking up the workspace roots. Among those,
+    // ancestors take precedence, nearest first, then the remaining roots.
+    if let Some(root) = source_root_of(db, ws, file)
+        && let Some(found) = resolve(Path::new(&root))
+    {
+        return Some(found);
+    }
+    let roots = py_roots(db, ws);
+    let above = roots.iter().filter(|r| file_dir.starts_with(r));
+    let others = roots.iter().filter(|r| !file_dir.starts_with(r));
+    above.chain(others).find_map(|r| resolve(Path::new(r)))
 }
 
 /// Splits a written import specifier (`..db`, `app.db`) into its level (the
