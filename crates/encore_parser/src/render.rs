@@ -102,28 +102,28 @@ impl DiagnosticRenderer {
             })
             .collect();
 
-        // One snippet per file over the whole file with folding ON: annotated
-        // lines (and any `context` lines, kept via `AnnotationKind::Visible`)
-        // are shown, everything else is folded away with a `‡` marker. So the
-        // file name prints once per file and far-apart definitions fold the
-        // lines between them, while each one's context still shows in full.
+        // A single snippet per file keeps the path and folding between
+        // distant sites. Only build a source map over the lines it can show.
         let mut group = Group::with_title(title);
         for (i, &fid) in file_order.iter().enumerate() {
             let Some(text) = files.get(fid as usize).map(|f| f.text.as_str()) else {
                 continue;
             };
-            let mut snippet = Snippet::source(text)
+            let sites = sites.iter().filter(|s| s.file_id == fid);
+            let (start, end, line) = snippet_bounds(text, sites.clone());
+            let mut snippet = Snippet::source(&text[start..end])
                 .path(path_strings[i].as_str())
-                .line_start(1)
+                .line_start(line)
                 .fold(true);
-            for s in sites.iter().filter(|s| s.file_id == fid) {
+            for s in sites {
                 // Keep the enclosing context lines visible without marking them.
                 if let Some(c) = s.context {
                     let (lo, hi) = clamp_span(text, c.lo, c.hi);
-                    snippet = snippet.annotation(AnnotationKind::Visible.span(lo..hi));
+                    snippet =
+                        snippet.annotation(AnnotationKind::Visible.span(lo - start..hi - start));
                 }
                 let (lo, hi) = clamp_span(text, s.lo, s.hi);
-                snippet = snippet.annotation(annotation(s, lo, hi));
+                snippet = snippet.annotation(annotation(s, lo - start, hi - start));
             }
             group = group.element(snippet);
         }
@@ -163,6 +163,35 @@ struct Site<'a> {
     label: Option<&'a str>,
     /// An enclosing region to reveal as plain context lines around this site.
     context: Option<SourceRange>,
+}
+
+/// Keep complete lines around all annotations and visible context. The
+/// renderer resolves both endpoints, even when the end starts a new line.
+/// Keep the preceding line too so a point at EOF after a final newline
+/// still lands on the last line of the file.
+fn snippet_bounds<'a>(
+    text: &str,
+    sites: impl Iterator<Item = &'a Site<'a>>,
+) -> (usize, usize, usize) {
+    let mut lo = text.len();
+    let mut hi = 0;
+    for site in sites {
+        let (start, end) = clamp_span(text, site.lo, site.hi);
+        lo = lo.min(start);
+        hi = hi.max(end);
+        if let Some(c) = site.context {
+            let (start, end) = clamp_span(text, c.lo, c.hi);
+            lo = lo.min(start);
+            hi = hi.max(end);
+        }
+    }
+    let start = text[..lo]
+        .rmatch_indices('\n')
+        .nth(1)
+        .map_or(0, |(i, _)| i + 1);
+    let end = text[hi..].find('\n').map_or(text.len(), |i| hi + i + 1);
+    let line = 1 + memchr::memchr_iter(b'\n', &text.as_bytes()[..start]).count();
+    (start, end, line)
 }
 
 /// Build an annotation for a site, mapped into a snippet at byte range `lo..hi`.
@@ -478,6 +507,47 @@ fn parse_link(s: &str) -> Option<(&str, &str, &str)> {
     let after = &s[close + 2..];
     let paren = after.find(')')?;
     Some((label, &after[..paren], &after[paren + 1..]))
+}
+
+#[cfg(test)]
+mod snippet_tests {
+    use super::*;
+
+    #[test]
+    fn clipped_snippets_keep_line_numbers_context_and_related_locations() {
+        let text = format!(
+            "{}// context\r\nconst café = 1;\r\n{}old\r\n{}",
+            "// skip\r\n".repeat(98),
+            "// gap\r\n".repeat(12),
+            "// tail\r\n".repeat(50)
+        );
+        let at = |s: &str| {
+            let lo = text.find(s).unwrap() as u32;
+            SourceRange::new(0, lo, lo + s.len() as u32)
+        };
+        let d = Diagnostic::error(ErrorCode::DuplicateResource, "duplicate", Some(at("café")))
+            .with_context(SourceRange::new(0, at("// context").lo, at("1;").hi))
+            .with_note("previous", Some(at("old")), None);
+        let files = [FileInput::typescript("app.ts", text)];
+        let rendered = DiagnosticRenderer::plain().render(&d, &files);
+        assert!(rendered.contains("app.ts:100:7"), "{rendered}");
+        assert!(rendered.contains("99 | // context"), "{rendered}");
+        assert!(rendered.contains("113 | old"), "{rendered}");
+        assert!(!rendered.contains("// tail"));
+    }
+
+    #[test]
+    fn a_stale_point_after_a_final_newline_stays_on_the_last_line() {
+        let files = [FileInput::typescript("app.ts", "one\ntwo\nthree\n")];
+        let d = Diagnostic::error(
+            ErrorCode::DuplicateResource,
+            "duplicate",
+            Some(SourceRange::new(0, 100, 100)),
+        );
+        let rendered = DiagnosticRenderer::plain().render(&d, &files);
+        assert!(rendered.contains("app.ts:3:"), "{rendered}");
+        assert!(rendered.contains("3 | three"), "{rendered}");
+    }
 }
 
 #[cfg(test)]

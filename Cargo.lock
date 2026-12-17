@@ -3898,6 +3898,7 @@ dependencies = [
  "ignore",
  "insta",
  "matchit 0.9.2",
+ "memchr",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
