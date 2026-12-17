@@ -285,24 +285,28 @@ pub struct SecretRead {
 #[salsa::tracked(returns(ref))]
 pub fn secret_reads(db: &dyn Db, ws: Workspace) -> BTreeMap<String, Vec<SecretRead>> {
     let scopes = scopes(db, ws);
-    let root = scopes
+    // Only inherited templates need a shadow check. A service's literal
+    // values still count as overrides, so keep its full sorted slice.
+    let root: Vec<_> = scopes
         .iter()
         .find(|scope| scope.service.is_none())
-        .map(|scope| &scope_vars(db, ws, scope.clone()).vars);
+        .into_iter()
+        .flat_map(|scope| &scope_vars(db, ws, scope.clone()).vars)
+        .filter(|var| var.value.as_text().is_none() && given(&var.name))
+        .collect();
     let mut out = BTreeMap::new();
     for service in app_services(db, ws) {
         let own = scopes
             .iter()
             .find(|scope| scope.service.as_deref() == Some(service.name.as_str()))
-            .map(|scope| &scope_vars(db, ws, scope.clone()).vars);
-        let sets = |name: &str| own.is_some_and(|vars| vars.iter().any(|v| v.name == name));
-        let given = root
-            .into_iter()
-            .flatten()
-            .filter(|var| !sets(&var.name))
-            .chain(own.into_iter().flatten())
-            .filter(|var| self::given(&var.name));
-        let reads: Vec<SecretRead> = given
+            .map(|scope| scope_vars(db, ws, scope.clone()).vars.as_slice())
+            .unwrap_or_default();
+        let inherited = root
+            .iter()
+            .copied()
+            .filter(|var| own.binary_search_by(|v| v.name.cmp(&var.name)).is_err());
+        let reads: Vec<SecretRead> = inherited
+            .chain(own.iter().filter(|var| given(&var.name)))
             .flat_map(|var| {
                 var.value.secrets().map(|secret| SecretRead {
                     secret: secret.to_string(),
@@ -329,16 +333,13 @@ pub fn validate_dotenv(db: &dyn Db, ws: Workspace) {
         }
     }
 
-    let declared = crate::secrets::declarations(db, ws);
-    let has = |service: &str, secret: &str| {
-        declared.iter().any(|d| {
-            d.name == secret
-                && match d.scope {
-                    SecretScope::Service => d.service.as_deref() == Some(service),
-                    SecretScope::Shared | SecretScope::Global => true,
-                }
-        })
-    };
+    let reads = secret_reads(db, ws);
+    if reads.is_empty() {
+        return;
+    }
+    let declared = crate::secrets::declared_secrets(db, ws);
+    let shared = declared.get(&(SecretScope::Shared, None));
+    let global = declared.get(&(SecretScope::Global, None));
     // Each line and secret once, naming every service that lacks it.
     #[derive(PartialEq, Eq, PartialOrd, Ord)]
     struct Line {
@@ -348,8 +349,17 @@ pub fn validate_dotenv(db: &dyn Db, ws: Workspace) {
         secret: String,
     }
     let mut lacking: BTreeMap<Line, (SourceRange, Vec<String>)> = BTreeMap::new();
-    for (service, reads) in secret_reads(db, ws) {
-        for read in reads.iter().filter(|read| !has(service, &read.secret)) {
+    for (service, reads) in reads {
+        let own = declared.get(&(SecretScope::Service, Some(service.clone())));
+        let available = [own, shared, global];
+        for read in reads {
+            if available
+                .iter()
+                .flatten()
+                .any(|names| names.contains_key(&read.secret))
+            {
+                continue;
+            }
             let key = Line {
                 path: read.location.path.clone(),
                 line: read.location.line_start,

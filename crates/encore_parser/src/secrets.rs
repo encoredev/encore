@@ -6,6 +6,8 @@
 //! that, at users/src/keys.rs:12", so [`declarations`] reads the positions the
 //! metadata deliberately leaves out.
 
+use std::collections::HashMap;
+
 use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
 
 use crate::db::Db;
@@ -27,6 +29,35 @@ pub fn is_secret_name(name: &str) -> bool {
     let letter = |c: char| c == '_' || c.general_category_group() == GeneralCategoryGroup::Letter;
     letter(first)
         && chars.all(|c| letter(c) || c.general_category() == GeneralCategory::DecimalNumber)
+}
+
+/// Names by scope and owning service, mapped to whether all declarations
+/// of the name are optional. Config and dotenv validation don't need the
+/// positions or documentation collected by [`declarations`].
+type DeclaredSecrets = HashMap<(SecretScope, Option<String>), HashMap<String, bool>>;
+
+#[salsa::tracked(returns(ref))]
+pub(crate) fn declared_secrets(db: &dyn Db, ws: Workspace) -> DeclaredSecrets {
+    let roots = service_roots(db, ws);
+    let mut declared = DeclaredSecrets::new();
+    for &file in ws.files(db) {
+        for &item in module_items(db, ws, file) {
+            let Resource::Secret(secret) = item.data(db) else {
+                continue;
+            };
+            let owner = match secret.scope {
+                SecretScope::Service => roots.owner(file.path(db)).map(str::to_string),
+                _ => None,
+            };
+            declared
+                .entry((secret.scope, owner))
+                .or_default()
+                .entry(item.name(db).clone())
+                .and_modify(|opt| *opt = *opt && secret.optional)
+                .or_insert(secret.optional);
+        }
+    }
+    declared
 }
 
 /// One place an app declares a secret.

@@ -675,25 +675,7 @@ pub fn validate_gateways(db: &dyn Db, ws: Workspace) {
 /// secret — which the app must declare in code, as any secret it reads.
 pub fn validate_config_secrets(db: &dyn Db, ws: Workspace) {
     let roots = crate::queries::service_roots(db, ws);
-    // Every secret the app declares: its scope, name, and owning service,
-    // mapped to whether all declarations of it are optional (`OptionalSecret`).
-    let mut declared: HashMap<(crate::ir::SecretScope, String, Option<String>), bool> =
-        HashMap::new();
-    for &file in ws.files(db) {
-        for &item in module_items(db, ws, file) {
-            let Resource::Secret(secret) = item.data(db) else {
-                continue;
-            };
-            let owner = match secret.scope {
-                crate::ir::SecretScope::Service => roots.owner(file.path(db)).map(str::to_string),
-                _ => None,
-            };
-            declared
-                .entry((secret.scope, item.name(db).clone(), owner))
-                .and_modify(|opt| *opt = *opt && secret.optional)
-                .or_insert(secret.optional);
-        }
-    }
+    let declared = std::cell::LazyCell::new(|| crate::secrets::declared_secrets(db, ws));
     for &file in ws.files(db) {
         for &item in module_items(db, ws, file) {
             let Resource::Config(config) = item.data(db) else {
@@ -710,8 +692,9 @@ pub fn validate_config_secrets(db: &dyn Db, ws: Workspace) {
                     }
                     _ => None,
                 };
-                if let Some(&decl_optional) =
-                    declared.get(&(site.scope, site.name.clone(), wanted.clone()))
+                if let Some(&decl_optional) = declared
+                    .get(&(site.scope, wanted.clone()))
+                    .and_then(|names| names.get(&site.name))
                 {
                     if decl_optional && !site.optional {
                         let role = file.role(db);

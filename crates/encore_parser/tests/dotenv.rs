@@ -637,3 +637,81 @@ fn a_secret_where_nothing_is_substituted_is_text() {
         ]
     );
 }
+
+#[test]
+fn literal_overrides_hide_templates_but_leave_other_reads_in_order() {
+    use encore_parser::{Database, build_workspace, dotenv::secret_reads};
+
+    let mut db = Database::new();
+    let ws = build_workspace(
+        &mut db,
+        vec![
+            FileInput::app_manifest("/app/encore.app.json", r#"{"id":"app"}"#),
+            FileInput::encore_service(
+                "/app/users/encore.service.json",
+                r#"{"name":"users","lang":"typescript"}"#,
+            ),
+            FileInput::dotenv(
+                "/app/.env",
+                "A=${secret:A}\nB=${secret:B}/${secret:B}\nC=$A\nPORT=${secret:Ignored}\nZ=${secret:Z}\n",
+            ),
+            FileInput::dotenv(
+                "/app/users/.env",
+                "A=${secret:Old}\nLOCAL=${secret:Local}\nZ=literal\n",
+            ),
+            FileInput::dotenv("/app/users/.env.local", "A=literal\n"),
+        ],
+    );
+    let reads: Vec<_> = secret_reads(&db, ws)["users"]
+        .iter()
+        .map(|r| {
+            (
+                r.variable.as_str(),
+                r.secret.as_str(),
+                r.location.line_start,
+            )
+        })
+        .collect();
+    assert_eq!(
+        reads,
+        [
+            ("B", "B", 2),
+            ("B", "B", 2),
+            ("C", "A", 3),
+            ("LOCAL", "Local", 2)
+        ]
+    );
+}
+
+#[test]
+fn changing_a_secrets_scope_rechecks_unchanged_dotenv_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_app(root);
+    fs::write(root.join(".env"), "TOKEN=${secret:Token}\n").unwrap();
+    let path = root.join("billing/keys.ts");
+    let declare = |options: &str| {
+        fs::write(
+            &path,
+            format!(
+                "import {{ secret }} from \"@encore.dev/sdk/config\";\n\
+             export const token = secret(\"Token\"{options});\n"
+            ),
+        )
+        .unwrap();
+    };
+    declare(r#", { scope: "shared" }"#);
+    let mut session = ParseSession::seed(root.to_path_buf());
+    assert_eq!(session.output().diagnostics, Vec::new());
+
+    declare("");
+    session.apply_changes(std::slice::from_ref(&path));
+    let out = session.output();
+    assert_eq!(out.diagnostics.len(), 1, "{:?}", out.diagnostics);
+    assert_eq!(out.diagnostics[0].code, ErrorCode::UnknownDotEnvSecret);
+    assert!(out.diagnostics[0].message.contains("for service \"users\""));
+
+    declare(r#", { scope: "global" }"#);
+    session.apply_changes(std::slice::from_ref(&path));
+    assert_eq!(session.output().diagnostics, Vec::new());
+}
