@@ -121,6 +121,18 @@ impl GoMirror {
         }
     }
 
+    /// Install the runtime packages on a session's first Go import,
+    /// before it has resolved any dependencies through a build list.
+    pub(crate) fn load_runtime(&mut self, db: &mut dyn salsa::Database) {
+        self.runtime = Arc::new(golist_facts::runtime_modules().packages);
+        if !self.runtime.is_empty() {
+            self.ws
+                .toolchain(db)
+                .set_packages(db)
+                .to(self.runtime.clone());
+        }
+    }
+
     /// The directories listed for dependency packages since the last call:
     /// where the packages found through the build list are (see
     /// [`golist_facts::import_path_of`]).
@@ -948,6 +960,7 @@ pub mod golist_facts {
     /// framework, walked from the installation's paths. Empty when the SDK is
     /// not resolvable (unit tests), which degrades to app-only analysis.
     pub fn runtime_modules() -> Facts {
+        let _span = trace::span!("runtime_modules");
         let mut facts = Facts::default();
         if let Ok(root) = encore_lib::toolchain::infra_sdk_path() {
             walk_module(&mut facts, encore_lib::gomod::INFRA_SDK_MODULE, &root);
