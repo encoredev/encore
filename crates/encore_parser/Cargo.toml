@@ -130,6 +130,8 @@ encore-appconfig = { path = "../encore_appconfig", features = ["files"] }
 regex = "1"
 # Rustc-style diagnostic rendering in the `encore-parse` CLI.
 annotate-snippets = "0.12.16"
+# Count line breaks before a diagnostic without indexing the whole file.
+memchr = "2"
 # Terminal styling for the `explain` output, shared with the CLI so plain-text
 # output is styled the same way everywhere. (The diagnostic snippets above are
 # styled by annotate-snippets itself.)
