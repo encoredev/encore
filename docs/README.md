@@ -1,12 +1,14 @@
-# docs
+# Encore documentation
 
-The Encore documentation is no longer authored in this repo. It's published at
-https://encore.dev/docs.
+The [Cloud SDK guides](https://encore.dev/docs) cover local development,
+testing, and [deployment to AWS or Google Cloud](https://encore.dev/docs/guides/aws-gcp).
+The [Markdown index](https://encore.dev/docs/llms.txt) links to individual
+pages. Apps with an `encore.app` file and `encore.dev/...` imports use the
+[Encore v1 docs](https://encore.dev/docs/v1).
 
-The one exception is `<lang>/runtime/` (`go`, `py`, `rs` and `ts`), which is
-left here: these are the Cloud SDKs' API references, generated from each SDK's
-source so that generation stays next to it. The docs site fetches them from
-this repo when it builds.
+This directory contains the generated Cloud SDK API references under
+`<lang>/runtime/` (`go`, `py`, `rs`, and `ts`). The docs site fetches them
+from this repo when it builds.
 
 ## Regenerating `<lang>/runtime/`
 
