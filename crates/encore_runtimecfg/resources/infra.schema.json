@@ -167,10 +167,10 @@
     "env": {
       "anyOf": [
         {
-          "$ref": "#/$defs/env_ref"
+          "$ref": "#/$defs/env_with_default"
         },
         {
-          "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_.]*\\}$",
+          "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_.]*(:-[^{}]*)?\\}$",
           "type": "string"
         }
       ]
@@ -192,14 +192,34 @@
     "env_string": {
       "anyOf": [
         {
+          "not": {
+            "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_.]*:-"
+          },
           "type": "string"
         },
         {
           "$ref": "#/$defs/env_ref"
         }
       ],
-      "description": "A literal or a whole environment reference such as ${NAME}. Secret values are resolved only by their consumers.",
+      "description": "A literal or a whole environment reference such as ${NAME}. Secret values are resolved only by their consumers and cannot have defaults.",
       "x-encore-deferred": true
+    },
+    "env_with_default": {
+      "additionalProperties": false,
+      "properties": {
+        "$env": {
+          "description": "Environment variable name.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "default": {
+          "description": "A literal of the field's type, used when the variable is missing or empty."
+        }
+      },
+      "required": [
+        "$env"
+      ],
+      "type": "object"
     },
     "field_path_element": {
       "description": "One field of a path to a Sensitive Value in a protobuf message.",
@@ -483,10 +503,10 @@
     "interpolated": {
       "anyOf": [
         {
-          "$ref": "#/$defs/env_ref"
+          "$ref": "#/$defs/env_with_default"
         },
         {
-          "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_.]*\\}",
+          "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_.]*(:-[^{}]*)?\\}",
           "type": "string"
         }
       ]
@@ -1460,7 +1480,7 @@
   },
   "$id": "https://encore.dev/schemas/v2/infra.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Encore infrastructure configuration. Use ${NAME} or {\"$env\":\"NAME\"} for a whole value, ${HOST}:${PORT} in ordinary strings, and $${NAME} for literal text. Non-string fields read JSON.",
+  "description": "Encore infrastructure configuration. Use ${NAME} or {\"$env\":\"NAME\"} for a whole value, ${HOST}:${PORT} in ordinary strings, and $${NAME} for literal text. Non-string fields read JSON. For missing or empty variables, use a literal default such as ${PORT:-5432} or {\"$env\":\"POOL\",\"default\":20}. Secret fields cannot have defaults.",
   "properties": {
     "$schema": {
       "description": "The schema this file follows.",
@@ -2454,26 +2474,28 @@
     "secrets": {
       "anyOf": [
         {
-          "anyOf": [
-            {
-              "additionalProperties": {
-                "$ref": "#/$defs/env_string",
-                "description": "Secret value, either as a string or an environment reference."
-              },
-              "description": "Secrets for the environment.",
-              "type": "object"
-            },
-            {
-              "$ref": "#/$defs/env_ref"
-            }
-          ],
-          "x-encore-deferred": true
+          "additionalProperties": {
+            "$ref": "#/$defs/env_string",
+            "description": "Secret value, either as a string or an environment reference."
+          },
+          "description": "Secrets for the environment.",
+          "not": {
+            "required": [
+              "$env"
+            ]
+          },
+          "type": "object"
         },
         {
-          "$ref": "#/$defs/env"
+          "$ref": "#/$defs/env_ref"
+        },
+        {
+          "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_.]*\\}$",
+          "type": "string"
         }
       ],
-      "description": "Secrets for the environment. Either a map of strings or an environment reference to a json object containing secrets."
+      "description": "Secrets for the environment. Either a map of strings or an environment reference to a json object containing secrets.",
+      "x-encore-deferred": true
     },
     "service_discovery": {
       "anyOf": [

@@ -197,6 +197,9 @@ pub struct Report {
     /// Image -> variable -> expected type. No defaults or secret values.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub infra_variables: BTreeMap<String, BTreeMap<String, &'static str>>,
+    /// File defaults for variables that are optional at every use, by image.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub infra_defaults: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Report {
@@ -208,6 +211,7 @@ impl Report {
             findings: Vec::new(),
             infra_configs: BTreeMap::new(),
             infra_variables: BTreeMap::new(),
+            infra_defaults: BTreeMap::new(),
         }
     }
 
@@ -256,6 +260,7 @@ impl Report {
     pub fn extend(&mut self, other: Report) {
         self.infra_configs.extend(other.infra_configs);
         self.infra_variables.extend(other.infra_variables);
+        self.infra_defaults.extend(other.infra_defaults);
         for finding in other.findings {
             match finding.severity {
                 Severity::Error => {
@@ -460,7 +465,10 @@ pub fn render_report(report: &Report, subject: &str, color: bool) -> String {
             ok_style.apply_to("✓")
         ));
         if let Some(variables) = report.infra_variables.get(image) {
-            for line in super::infra_config::variable_lines(variables, |_| None) {
+            let defaults = report.infra_defaults.get(image);
+            for line in super::infra_config::variable_lines(variables, |name| {
+                defaults?.get(name).map(|value| format!("default: {value}"))
+            }) {
                 out.push_str(&line);
                 out.push('\n');
             }
@@ -858,6 +866,10 @@ pub fn evaluate(params: &CheckParams) -> CheckOutcome {
         match super::infra_config::load(path, &images, meta) {
             Ok(configs) => {
                 for (image, cfg) in configs {
+                    let defaults = cfg.defaults();
+                    if !defaults.is_empty() {
+                        report.infra_defaults.insert(image.clone(), defaults);
+                    }
                     report
                         .infra_variables
                         .insert(image.clone(), cfg.variables());

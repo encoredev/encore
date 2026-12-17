@@ -357,9 +357,25 @@ gives that path precedence over `ENCORE_RUNTIME_CONFIG`. The builder never
 substitutes its environment. References resolve in the supervisor, where
 container environment overrides take precedence over image defaults.
 
+For an unset or empty variable, `${NAME:-value}` supplies a literal fallback.
+For example, `"host": "${DB_HOST:-localhost}:${DB_PORT:-5432}"` interpolates
+two strings. In an integer field, `"${DB_POOL:-20}"` and
+`{"$env":"DB_POOL","default":20}` both supply the integer 20. The object
+form takes the field's JSON type and can also supply arrays and objects.
+An explicit empty container variable overrides the image and selects the
+file default. A nonempty invalid value fails startup. Without a fallback,
+an empty string stays empty and an unset variable is an error.
+
+The CLI validates file defaults before building. Defaults cannot contain
+other references or supply secret fields. They are visible in the image
+and scalar defaults appear in the CLI output. Use `$${NAME:-value}` for
+literal text.
+
 `build check --json` reports each infra config problem as a separate finding.
 On success, `infra_configs` maps each image to its validated file and
-`infra_variables` lists the variable names and types for each image. After
+`infra_variables` lists the variable names and types for each image.
+`infra_defaults` gives display strings for variables with a file default
+at every use. After
 delivery, `build docker` confirms which file it embedded and checks the
 image's environment for defaults. If a required input is missing or fails
 conversion at startup, the supervisor reports its field and variable name
