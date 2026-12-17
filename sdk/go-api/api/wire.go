@@ -22,11 +22,11 @@ func queryMethod(method string) bool {
 
 // request is how a request struct travels.
 type request struct {
-	typ    reflect.Type
-	fields []field
-	// bodyless holds the JSON keys encoding/json/v2 gives the fields that
-	// travel elsewhere, which the body's members of are left out of its
-	// decoding: the field's location decides it, whatever the body holds.
+	typ      reflect.Type
+	fields   []field
+	bodyType reflect.Type // optional wrapper built by requestBodyType
+	// Only the fallback decoder filters the body before unmarshaling.
+	// These are the JSON names of fields that travel elsewhere.
 	bodyless    map[string]bool
 	quotedNames [][]byte
 }
@@ -58,14 +58,58 @@ func newRequest(t reflect.Type, params map[string]bool) (*request, error) {
 			}
 		}
 	}
-	q := &request{typ: t, fields: fs, bodyless: map[string]bool{}}
+	q := &request{typ: t, fields: fs}
+	var outside []field
 	for _, f := range fs {
 		if f.loc != locUntagged && !f.jsonSkipped {
-			q.bodyless[f.jsonName] = true
-			q.quotedNames = append(q.quotedNames, []byte(`"`+f.jsonName+`"`))
+			outside = append(outside, f)
+		}
+	}
+	if len(outside) > 0 {
+		q.bodyType = requestBodyType(t, outside)
+		if q.bodyType == nil {
+			q.bodyless = make(map[string]bool, len(outside))
+			for _, f := range outside {
+				q.bodyless[f.jsonName] = true
+				q.quotedNames = append(q.quotedNames, []byte(`"`+f.jsonName+`"`))
+			}
 		}
 	}
 	return q, nil
+}
+
+// A discarded member still has to be valid JSON, regardless of its type.
+type discarded struct{}
+
+func (*discarded) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	return dec.SkipValue()
+}
+
+// requestBodyType embeds the request beneath a field for each name taken
+// from outside the body. The shallower fields win, even over an embedded
+// map that would otherwise capture those names as unknown members.
+func requestBodyType(t reflect.Type, outside []field) reflect.Type {
+	// json/v2 cannot embed a type with its own marshaling methods.
+	// Nested fields can still decode their original JSON directly.
+	if encodesItself(t) {
+		return nil
+	}
+	fields := make([]reflect.StructField, 0, len(outside)+1)
+	for _, f := range outside {
+		// Keep the original decoder for quoted names and custom matching.
+		if strings.HasPrefix(f.jsonName, "'") || strings.Contains(f.tag.Get("json"), "case:ignore") {
+			return nil
+		}
+		fields = append(fields, reflect.StructField{
+			Name: fmt.Sprintf("Discard%d", len(fields)),
+			Type: reflect.TypeFor[discarded](),
+			Tag:  reflect.StructTag(fmt.Sprintf("json:%q", f.jsonName)),
+		})
+	}
+	// Keep the zero-sized fields first so they add no trailing padding.
+	return reflect.StructOf(append(fields, reflect.StructField{
+		Name: "Request", Type: t, Tag: `json:",embed"`,
+	}))
 }
 
 // checkMethods checks that the untagged fields of the request can travel
@@ -94,8 +138,16 @@ func (q *request) checkMethods(methods []string) error {
 // then every other field from its location, whatever the body held. An
 // empty body is no fields. The decoded request is then validated.
 func (q *request) decode(r *http.Request) (reflect.Value, error) {
-	ptr := reflect.New(q.typ)
 	inQuery := queryMethod(r.Method)
+	typ := q.typ
+	if !inQuery && q.bodyType != nil {
+		typ = q.bodyType
+	}
+	dst := reflect.New(typ)
+	ptr := dst
+	if typ != q.typ {
+		ptr = dst.Elem().Field(typ.NumField() - 1).Addr()
+	}
 	if !inQuery && r.Body != nil {
 		// The server limits the body as it routes the request.
 		body, err := io.ReadAll(r.Body)
@@ -105,13 +157,16 @@ func (q *request) decode(r *http.Request) (reflect.Value, error) {
 		if err != nil {
 			return reflect.Value{}, invalid("reading the request body: %v", err)
 		}
-		if len(bytes.TrimSpace(body)) > 0 {
-			if len(q.bodyless) > 0 && q.needsBodyFilter(body) {
+		if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 {
+			if trimmed[0] != '{' {
+				// Report type errors against the real request type.
+				dst = ptr
+			} else if len(q.bodyless) > 0 && q.needsBodyFilter(body) {
 				if body, err = withoutKeys(body, q.bodyless); err != nil {
 					return reflect.Value{}, invalid("the request body is not the JSON of the request: %v", err)
 				}
 			}
-			if err := json.Unmarshal(body, ptr.Interface()); err != nil {
+			if err := json.Unmarshal(body, dst.Interface()); err != nil {
 				return reflect.Value{}, invalid("the request body is not the JSON of the request: %v", err)
 			}
 		}
