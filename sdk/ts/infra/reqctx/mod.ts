@@ -151,14 +151,13 @@ export class Field<T> {
    * Returns this field's value from `ctx` (or the active context if omitted),
    * or `undefined` if unset.
    *
-   * Each call returns a freshly decoded value that the caller may safely
+   * Each call returns fresh objects and arrays that the caller may safely
    * mutate. Invalid JSON values are treated as unset and logged once.
    */
   get(ctx?: Context): T | undefined {
-    const value = reqfields.current(ctx ?? activeContext())[this.name];
-    if (value === undefined) return undefined;
+    const fields = reqfields.current(ctx ?? activeContext());
     try {
-      return reqfields.decode(value) as T;
+      return reqfields.read(fields, this.name) as T | undefined;
     } catch (err) {
       logUndecodable(this.name, err);
       return undefined;

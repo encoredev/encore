@@ -122,27 +122,53 @@ function typeOf(value: unknown): string {
   return value === null ? 'null' : typeof value;
 }
 
+// A request can read the same field in many layers. Reuse primitives,
+// but keep only the JSON text for objects and arrays so every caller
+// gets its own mutable copy. Gateway hooks can change a live field.
+type Decoded = {wire: string; value: unknown} | {wire: string; json: string};
+const decoded = new WeakMap<Fields, Map<string, Decoded>>();
+const utf8 = new TextDecoder('utf-8', {fatal: true});
+
+/** Read a field without keeping its value alive beyond its context. */
+export function read(fields: Fields, name: string): unknown {
+  const wire = fields[name];
+  if (wire === undefined) return undefined;
+  let cache = decoded.get(fields);
+  const entry = cache?.get(name);
+  if (entry?.wire === wire) {
+    return 'value' in entry ? entry.value : JSON.parse(entry.json);
+  }
+  const json = decodeText(wire);
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    throw new Error('it is not valid JSON');
+  }
+  if (!cache) {
+    cache = new Map();
+    decoded.set(fields, cache);
+  }
+  cache.set(
+    name,
+    value !== null && typeof value === 'object' ? {wire, json} : {wire, value},
+  );
+  return value;
+}
+
 /**
- * The JSON value of a field's wire form. Throws when it is not base64url
- * without padding, or what that holds is not JSON. Says where it is wrong,
+ * The JSON text of a field's wire form. Throws when it is not base64url
+ * without padding, or what that holds is not UTF-8. Says where it is wrong,
  * never what it holds: a field may hold who a request is made for.
  */
-export function decode(value: string): unknown {
+function decodeText(value: string): string {
   if (!BASE64URL.test(value) || value.length % 4 === 1) {
     throw new Error('it is not base64url without padding');
   }
-  let text: string;
   try {
-    text = new TextDecoder('utf-8', {fatal: true}).decode(
-      Buffer.from(value, 'base64url'),
-    );
+    return utf8.decode(Buffer.from(value, 'base64url'));
   } catch {
     throw new Error('it is not UTF-8');
-  }
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error('it is not valid JSON');
   }
 }
 

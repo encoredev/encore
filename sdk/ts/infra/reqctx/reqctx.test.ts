@@ -44,6 +44,55 @@ describe('Field', () => {
     });
   });
 
+  test('reads alternating fields and gives each caller fresh nested values', () => {
+    const roles = new Field<{names: string[]}[]>('roles');
+    const ctx = roles.context(
+      [{names: ['admin']}],
+      tenant.context('acme', ROOT_CONTEXT),
+    );
+    const named = Field.named<string>('tenant-id');
+    for (let i = 0; i < 3; i++) {
+      expect(named.get(ctx)).toBe('acme');
+      const value = roles.get(ctx)!;
+      expect(value).toEqual([{names: ['admin']}]);
+      value[0]!.names.push('changed');
+      expect(tenant.get(ctx)).toBe('acme');
+    }
+    const other = tenant.context('other', ctx);
+    expect(tenant.get(other)).toBe('other');
+    expect(tenant.get(ctx)).toBe('acme');
+    expect(reqfields.current(ctx)).toEqual({
+      'tenant-id': wire('acme'),
+      roles: wire([{names: ['admin']}]),
+    });
+  });
+
+  test('reads replacements and removals in a live gateway context', () => {
+    const field = Field.named<unknown>('live');
+    const fields: Record<string, string> = {};
+    const ctx = reqfields.withLiveFields(fields, ROOT_CONTEXT);
+    for (const value of ['one', 0, false, null, {k: 'v'}, 'two']) {
+      fields.live = wire(value);
+      expect(field.get(ctx)).toEqual(value);
+      expect(field.get(ctx)).toEqual(value);
+    }
+    delete fields.live;
+    expect(field.get(ctx)).toBeUndefined();
+    fields.live = wire('three');
+    expect(field.get(ctx)).toBe('three');
+  });
+
+  test('recovers after invalid UTF-8 replaces a live field', () => {
+    const field = Field.named<string>('encoding');
+    const fields = {encoding: wire('before')};
+    const ctx = reqfields.withLiveFields(fields, ROOT_CONTEXT);
+    expect(field.get(ctx)).toBe('before');
+    fields.encoding = Buffer.from([0x22, 0xff, 0x22]).toString('base64url');
+    expect(field.get(ctx)).toBeUndefined();
+    fields.encoding = wire('東京');
+    expect(field.get(ctx)).toBe('東京');
+  });
+
   test('a named reference is the same field', () => {
     const byName = Field.named<User>('user');
     const ctx = user.context({id: 'u2', admin: true}, ROOT_CONTEXT);
