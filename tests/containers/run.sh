@@ -151,19 +151,52 @@ if [[ -z $ready ]]; then
 fi
 # The generator has no databases to describe; a deployer adds its own.
 for image in "${images[@]}"; do
-  jq '.sql_servers = [{
+  # Exercise a base-image default in a field that maps an unrecognized
+  # value to "unspecified". Keep the signing identity the same across images.
+  jq '.metadata.cloud = "${PATH}" | .sql_servers = [{
     host: "postgres:5432",
     tls_config: {disabled: true},
-    databases: {users: {name: "e2e", username: "${DB_USERNAME}", password: "${DB_PASSWORD}"}}
+    databases: {users: {name: "e2e", username: "${DB_USERNAME}", max_connections: "${DB_POOL}", password: "${DB_PASSWORD}"}}
   }]' "$work/infra.$image.json" >"$work/infra.sql.json"
   mv "$work/infra.sql.json" "$work/infra.$image.json"
   chmod 644 "$work/infra.$image.json"
 done
 
-# The containers' config, `@image@` standing for the image's name: its infra
-# config, until the telemetry checks add to it.
-config=(-v "$work/infra.@image@.json:/etc/encore/infra.config.json:ro"
-  -e ENCORE_INFRA_CONFIG_PATH=/etc/encore/infra.config.json -e DB_USERNAME=postgres)
+# Validate both files before building, with no deploy-time credentials. A
+# bad config for one image must stop even a build of several images.
+echo "==> checking and embedding the infra configs"
+(cd "$here/app" && "$encore" build check --config "$work/infra.{image}.json" --json) >"$work/check.json" || {
+  cat "$work/check.json" >&2
+  exit 1
+}
+check_eq "build check reports the password reference" \
+  "$(jq -r '.infra_variables.core.DB_PASSWORD' "$work/check.json")" secret
+# One invalid file prevents delivery of *either* image.
+cp "$work/infra.core.json" "$work/bad.core.json"
+jq '.sql_servers[0].databases.users.max_connections = -1' \
+  "$work/infra.billing.json" >"$work/bad.billing.json"
+if (cd "$here/app" && "$encore" build docker --tag "localhost/$run_id-{name}:e2e" \
+    --config "$work/bad.{image}.json" --ui plain) >"$work/bad.log" 2>&1; then
+  echo "run.sh: image build accepted a negative pool size" >&2
+  exit 1
+fi
+check "invalid config identifies the database field before delivery" \
+  "$(cat "$work/bad.log")" "sql_servers[0].databases.users.max_connections"
+# Values accidentally present in the build environment must never be expanded.
+(cd "$here/app" && DB_USERNAME=build_only DB_PASSWORD=build_only DB_POOL=invalid \
+  "$encore" build docker --tag "localhost/$run_id-{name}:e2e" \
+  --config "$work/infra.{image}.json" --ui plain) >"$work/build.log" 2>&1 || {
+  cat "$work/build.log" >&2
+  exit 1
+}
+check "the image needs the pool size at runtime" "$(grep DB_POOL "$work/build.log" | head -1)" \
+  "DB_POOL (integer)  required at runtime"
+
+check "the image supplies PATH" "$(grep -F 'PATH (string)' "$work/build.log")" \
+  "PATH (string)  image default"
+
+# Start from the embedded config. Later the telemetry checks mount an override.
+config=(-e DB_USERNAME=postgres -e DB_POOL=17)
 
 # start <image> [KEY=value...]: runs the image with $config, returning its
 # host port once its gateway is healthy, and failing with its logs if it never
@@ -279,6 +312,11 @@ ready() {
 encore_headers() { grep -o 'x-encore-[a-z-]*=[^ ]*' | tr "\n" " "; }
 
 echo "==> checks"
+for image in "${images[@]}"; do
+  "$engine" cp "$run_id-$image:/encore/infra.config.json" "$work/embedded.$image.json"
+  check_eq "$image contains the config verbatim" \
+    "$(cmp -s "$work/infra.$image.json" "$work/embedded.$image.json" && echo identical)" identical
+done
 check "the build assembles core, of two services, without a daemon" \
   "$(grep -o 'holds several services.*' "$work/build.log" | head -1)" "using daemonless assembly"
 check "and builds billing, a Go service on the defaults, in a container by buildx" \
@@ -470,7 +508,7 @@ telemetry() {
     chmod 644 "$work/infra.$image.ratio-$1.json"
   done
   config=(-v "$work/infra.@image@.ratio-$1.json:/etc/encore/infra.config.json:ro"
-    -e ENCORE_INFRA_CONFIG_PATH=/etc/encore/infra.config.json -e DB_USERNAME=postgres)
+    -e ENCORE_INFRA_CONFIG_PATH=/etc/encore/infra.config.json -e DB_USERNAME=postgres -e DB_POOL=17)
 }
 
 echo "==> restarting core and billing, sending telemetry"

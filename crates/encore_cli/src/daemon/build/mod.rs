@@ -46,6 +46,7 @@ mod frontends;
 pub(crate) mod hooks;
 mod image_bins;
 mod images;
+mod infra_config;
 mod metadata;
 mod packaging;
 mod runtime_image;
@@ -406,6 +407,7 @@ pub enum OutputTarget {
     },
     /// A Docker image loaded into the local daemon, or pushed when `push` is set.
     Docker {
+        infra_config: Option<PathBuf>,
         tag: String,
         push: bool,
         native: bool,
@@ -758,6 +760,23 @@ async fn run_all(params: StartParams, tx: Tx, cancel: CancellationToken) -> i32 
         images
     };
 
+    // Check every config before starting any build or push. Package these
+    // exact bytes, even if a hook changes the file while the build runs.
+    let mut configs = HashMap::new();
+    if let OutputTarget::Docker {
+        infra_config: Some(path),
+        ..
+    } = &target
+    {
+        match infra_config::load(path, &images, &parsed.meta) {
+            Ok(validated) => configs = validated,
+            Err(err) => {
+                tx.errline(format!("error: {err}")).await;
+                return 1;
+            }
+        }
+    }
+
     // Resolve each service's build spec; one with no `build` command is a
     // hard error (nothing partial gets shipped silently).
     let mut specs: Vec<(String, ServiceBuild)> = Vec::new();
@@ -995,6 +1014,7 @@ async fn run_all(params: StartParams, tx: Tx, cancel: CancellationToken) -> i32 
         let bins = bins.expect("resolved for image outputs");
         for image in images {
             let job = ImageJob {
+                config: configs.remove(&image.name),
                 members: image
                     .members
                     .iter()
@@ -1299,6 +1319,7 @@ struct TaskCx {
 
 /// One image to build: its services and how to deliver it.
 struct ImageJob {
+    config: Option<infra_config::Config>,
     image: images::Image,
     members: Vec<(String, ServiceBuild)>,
     step: PackageStep,
@@ -1582,6 +1603,7 @@ async fn build_dist(name: &str, spec: &ServiceBuild, cx: &TaskCx, tx: &BuildTx) 
 /// Builds one image: every member service, then the image they share.
 async fn build_image(job: ImageJob, cx: &TaskCx, root: &BuildTx) -> Outcome {
     let ImageJob {
+        config,
         image,
         members,
         step,
@@ -1618,6 +1640,7 @@ async fn build_image(job: ImageJob, cx: &TaskCx, root: &BuildTx) -> Outcome {
             name,
             spec,
             image: &image,
+            infra_config: config.as_ref().map(|cfg| cfg.text.as_str()),
             step: &step,
             platform: cx.platform.as_str(),
             integrations: &cx.integrations,
@@ -1641,6 +1664,9 @@ async fn build_image(job: ImageJob, cx: &TaskCx, root: &BuildTx) -> Outcome {
         .await;
         return match built {
             Ok(()) => {
+                if let Some(config) = &config {
+                    config.report(&image.name, &step, &cx.env, root).await;
+                }
                 root.image(image.name.clone()).await;
                 tx.status("image ready").await;
                 tx.state(BuildStatus::Done, None).await;
@@ -1747,6 +1773,7 @@ async fn build_image(job: ImageJob, cx: &TaskCx, root: &BuildTx) -> Outcome {
         .collect();
     let packaged = packaging::image_spec(
         packaging::ImageInputs {
+            infra_config: config.as_ref().map(|cfg| cfg.text.as_str()),
             image: &image,
             platform: cx.platform.as_str(),
             bins: &bins,
@@ -1786,6 +1813,9 @@ async fn build_image(job: ImageJob, cx: &TaskCx, root: &BuildTx) -> Outcome {
     };
     match delivered {
         Ok(delivered) => {
+            if let Some(config) = &config {
+                config.report(&image.name, &step, &cx.env, root).await;
+            }
             root.image(image.name.clone()).await;
             tx.status(format!("image {:?} ready", image.name)).await;
             for (name, _) in &members {
@@ -1989,7 +2019,9 @@ fn resolve_package_steps(
                 );
             }
         }
-        OutputTarget::Docker { tag, push, native } => {
+        OutputTarget::Docker {
+            tag, push, native, ..
+        } => {
             let mut seen: HashMap<String, String> = HashMap::new();
             for image in images {
                 let name = &image.name;
@@ -2418,6 +2450,7 @@ mod tests {
     async fn frontend_only_app_explains_how_to_enable_output_for_each_target() {
         let dir = frontend_only_app();
         let docker = OutputTarget::Docker {
+            infra_config: None,
             tag: "example".into(),
             push: false,
             native: true,
@@ -3433,6 +3466,7 @@ mod tests {
             cancel: CancellationToken::new(),
         };
         let job = ImageJob {
+            config: None,
             image: images::Image {
                 name: "web".into(),
                 members: vec!["web".into()],

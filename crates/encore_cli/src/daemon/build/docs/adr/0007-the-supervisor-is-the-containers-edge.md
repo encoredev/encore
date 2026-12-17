@@ -1,6 +1,8 @@
 # Infra-agnostic images: the supervisor is every container's entrypoint and edge
 
-Images bake **no infra config**. A container receives its runtime and
+By default images contain no infra config. Self-hosters can opt into a
+validated file with `encore build docker --config` (see the build design).
+Otherwise a container receives its runtime and
 infrastructure configuration at start via the `ENCORE_RUNTIME_CONFIG`
 environment variable, injected by the deploy platform, keeping every image
 portable across environments.

@@ -101,6 +101,8 @@ pub(super) fn infra_proxy_licenses() -> [(String, Vec<u8>); 2] {
 
 /// The file the supervisor reads its process list from.
 pub(super) const CONTAINER_SPEC_FILE: &str = "container.pb";
+pub(super) const INFRA_FILE: &str = "infra.config.json";
+pub(super) const INFRA_PATH: &str = "/encore/infra.config.json";
 
 /// The port a container is reached on, unless `$PORT` says otherwise.
 pub(super) const EXTERNAL_PORT: u16 = 8080;
@@ -199,6 +201,7 @@ pub(super) fn infra_proxy_bin<'b>(
 
 /// What an image is made from besides its services.
 pub(super) struct ImageInputs<'a> {
+    pub infra_config: Option<&'a str>,
     pub image: &'a Image,
     pub platform: &'a str,
     pub bins: &'a EncoreBins,
@@ -243,6 +246,7 @@ pub(super) fn image_spec(
     members: &[Member<'_>],
 ) -> Result<PackagedImage, PackagingError> {
     let ImageInputs {
+        infra_config,
         image,
         platform,
         bins,
@@ -288,19 +292,22 @@ pub(super) fn image_spec(
         owners.extend(member_layers.iter().map(|_| Some(member.name.to_string())));
         layers.extend(member_layers);
     }
-    layers.push(config_layer(&container_spec(
-        services,
-        infra_proxy.is_some(),
-        metrics,
-        reqctx_fields,
-        app_configs,
-        gateways_with_code,
-        gateway_cors,
-        gateway_paths,
-        gateway_csrf,
-        worker_subscriptions,
-        topics,
-    )));
+    layers.push(config_layer(
+        &container_spec(
+            services,
+            infra_proxy.is_some(),
+            metrics,
+            reqctx_fields,
+            app_configs,
+            gateways_with_code,
+            gateway_cors,
+            gateway_paths,
+            gateway_csrf,
+            worker_subscriptions,
+            topics,
+        ),
+        infra_config,
+    ));
     owners.push(None);
 
     Ok(PackagedImage {
@@ -308,7 +315,7 @@ pub(super) fn image_spec(
             base,
             platform,
             layers,
-            config: image_config(labels),
+            config: image_config(labels, infra_config.is_some()),
         },
         owners,
     })
@@ -355,10 +362,17 @@ pub(super) fn shared_base_image<'a>(
 
 /// The runtime config of every image: the supervisor is the entrypoint, and
 /// the processes' environments are in the container spec, not the image's.
-pub(super) fn image_config(labels: BTreeMap<String, String>) -> ImageConfig {
+fn image_config(labels: BTreeMap<String, String>, embedded: bool) -> ImageConfig {
     ImageConfig {
         entrypoint: vec![SUPERVISOR_PATH.to_string()],
-        env: Vec::new(),
+        env: if embedded {
+            vec![(
+                encore_runtimecfg::INFRA_CONFIG_PATH_ENV.into(),
+                INFRA_PATH.into(),
+            )]
+        } else {
+            Vec::new()
+        },
         working_dir: CONTAINER_ROOT.to_string(),
         labels,
         exposed_ports: vec![EXTERNAL_PORT],
@@ -815,16 +829,20 @@ fn runtime_layer(
 }
 
 /// The layer holding the container spec.
-fn config_layer(spec: &pb::ContainerSpec) -> LayerInput {
-    LayerInput::files(
-        OciLayerKind::Config,
-        ENCORE_ROOT,
-        vec![LayerFile {
-            path: CONTAINER_SPEC_FILE.into(),
-            contents: FileContents::Bytes(spec.encode_to_vec()),
+fn config_layer(spec: &pb::ContainerSpec, infra: Option<&str>) -> LayerInput {
+    let mut files = vec![LayerFile {
+        path: CONTAINER_SPEC_FILE.into(),
+        contents: FileContents::Bytes(spec.encode_to_vec()),
+        executable: false,
+    }];
+    if let Some(text) = infra {
+        files.push(LayerFile {
+            path: INFRA_FILE.into(),
+            contents: FileContents::Bytes(text.as_bytes().to_vec()),
             executable: false,
-        }],
-    )
+        });
+    }
+    LayerInput::files(OciLayerKind::Config, ENCORE_ROOT, files)
 }
 
 /// `value` with the strategies' `/app` root replaced by `root`.
@@ -1399,6 +1417,7 @@ mod tests {
     ) -> Result<ImageSpec, PackagingError> {
         image_spec(
             ImageInputs {
+                infra_config: None,
                 image,
                 platform: "linux/amd64",
                 bins: &bins(),
@@ -1798,6 +1817,7 @@ mod tests {
         let gateways_with_code = ["edge".to_string(), "partner".to_string()];
         let spec = image_spec(
             ImageInputs {
+                infra_config: None,
                 image: &image("edge", &["edge"]),
                 platform: "linux/amd64",
                 bins: &bins(),
@@ -1861,6 +1881,7 @@ mod tests {
         };
         let spec = image_spec(
             ImageInputs {
+                infra_config: None,
                 image: &image("svc", &["svc"]),
                 platform: "linux/amd64",
                 bins: &bins(),
@@ -2449,6 +2470,7 @@ mod tests {
         let out = BuildOutput::default();
         let err = image_spec(
             ImageInputs {
+                infra_config: None,
                 image: &image("svc", &["svc"]),
                 platform: "linux",
                 bins: &bins(),

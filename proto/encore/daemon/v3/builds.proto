@@ -123,6 +123,9 @@ message DockerOutput {
   // push pushes to the registry named by `tag` instead of loading into the
   // local Docker daemon.
   bool push = 2;
+  // Absolute path to a self-hosted infra config to validate and embed verbatim.
+  // {image} expands to each image's name. Empty leaves configuration to deployment.
+  string infra_config = 3;
 }
 
 // BuildEvent is a single structured message in a build's event stream (the

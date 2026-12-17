@@ -50,6 +50,11 @@ pub struct CheckArgs {
     #[arg(long)]
     pub platform: Option<String>,
 
+    /// Validate a self-hosted infra config without building or looking up
+    /// environment values. Use {image} for multiple images.
+    #[arg(long = "config", value_name = "FILE")]
+    pub infra_config: Option<PathBuf>,
+
     /// Path to the image-groups config file. Defaults to `encore.build.toml`
     /// if present.
     #[arg(long)]
@@ -186,6 +191,9 @@ pub struct Report {
     pub errors: usize,
     pub warnings: usize,
     pub findings: Vec<Finding>,
+    /// Image -> variable -> expected type. No defaults or secret values.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub infra_variables: BTreeMap<String, BTreeMap<String, &'static str>>,
 }
 
 impl Report {
@@ -195,6 +203,7 @@ impl Report {
             errors: 0,
             warnings: 0,
             findings: Vec::new(),
+            infra_variables: BTreeMap::new(),
         }
     }
 
@@ -241,6 +250,7 @@ impl Report {
 
     /// Appends every finding from `other` into `self`.
     pub fn extend(&mut self, other: Report) {
+        self.infra_variables.extend(other.infra_variables);
         for finding in other.findings {
             match finding.severity {
                 Severity::Error => {
@@ -295,6 +305,7 @@ pub struct CheckParams {
     pub services: Option<String>,
     pub platform: Option<String>,
     pub build_config: Option<PathBuf>,
+    pub infra_config: Option<PathBuf>,
     pub group_by_base_image: bool,
     pub build_env: Option<PathBuf>,
     pub gateway_urls: GatewayUrls,
@@ -315,6 +326,7 @@ impl CheckParams {
             services: args.services.clone(),
             platform: args.platform.clone(),
             build_config: args.build_config.clone(),
+            infra_config: args.infra_config.clone(),
             group_by_base_image: args.group_by_base_image,
             build_env: args.build_env.clone(),
             gateway_urls: GatewayUrls {
@@ -434,7 +446,15 @@ pub fn render_report(report: &Report, subject: &str, color: bool) -> String {
         }
     }
 
-    if !areas.is_empty() {
+    for (image, variables) in &report.infra_variables {
+        out.push_str(&format!(
+            "\nInfra config for {image} — runtime environment variables\n"
+        ));
+        for (name, kind) in variables {
+            out.push_str(&format!("  {name} ({kind})\n"));
+        }
+    }
+    if !areas.is_empty() || !report.infra_variables.is_empty() {
         out.push('\n');
     }
     if report.valid {
@@ -812,7 +832,7 @@ pub fn evaluate(params: &CheckParams) -> CheckOutcome {
         );
     }
 
-    check_packaging(
+    let images = check_packaging(
         &app_root,
         &selected_services,
         &service_builds,
@@ -821,6 +841,23 @@ pub fn evaluate(params: &CheckParams) -> CheckOutcome {
         params.group_by_base_image,
         &mut report,
     );
+
+    if let Some(path) = &params.infra_config {
+        match super::infra_config::load(path, &images, meta) {
+            Ok(configs) => {
+                for (image, cfg) in configs {
+                    report.infra_variables.insert(
+                        image,
+                        cfg.variables()
+                            .into_iter()
+                            .map(|(key, ty)| (key.to_owned(), ty))
+                            .collect(),
+                    );
+                }
+            }
+            Err(err) => report.error("config", err, None, None),
+        }
+    }
 
     // 7. Dependency & install planning (plan only, no install).
     check_dependencies(
@@ -1187,9 +1224,9 @@ fn check_packaging(
     build_config: Option<&Path>,
     group_by_base_image: bool,
     report: &mut Report,
-) {
+) -> Vec<images::Image> {
     if selected.is_empty() {
-        return;
+        return Vec::new();
     }
 
     // Resolve images (groups or by base image).
@@ -1348,6 +1385,7 @@ fn check_packaging(
             );
         }
     }
+    resolved_images
 }
 
 /// Checks dependency manifests and install plans without running any package manager.
@@ -2072,6 +2110,7 @@ mod tests {
             services: None,
             platform: Some("linux/amd64".to_string()),
             build_config: None,
+            infra_config: None,
             group_by_base_image: true,
             build_env: None,
             gateway_urls: GatewayUrls::default(),
@@ -2109,6 +2148,7 @@ mod tests {
             services: None,
             platform: Some("not-a-platform".to_string()),
             build_config: None,
+            infra_config: None,
             group_by_base_image: false,
             build_env: None,
             gateway_urls: GatewayUrls::default(),
@@ -2199,6 +2239,7 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
             services: None,
             platform: None,
             build_config: None,
+            infra_config: None,
             group_by_base_image: false,
             build_env: None,
             gateway_urls: GatewayUrls::default(),
@@ -2261,6 +2302,7 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
             services: None,
             platform: None,
             build_config: None,
+            infra_config: None,
             group_by_base_image: false,
             build_env: None,
             gateway_urls: GatewayUrls::default(),
@@ -2313,6 +2355,7 @@ var db = postgres.NewDatabase("svc", postgres.DatabaseConfig{
                 services: None,
                 platform: None,
                 build_config: None,
+                infra_config: None,
                 group_by_base_image: false,
                 build_env: None,
                 gateway_urls: GatewayUrls::default(),

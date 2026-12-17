@@ -1,0 +1,493 @@
+//! Preflight for committed self-hosting configs. Neither the CLI environment
+//! nor the daemon's is the container environment. Inspect references without
+//! resolving them, and keep only the original file for packaging.
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use encore_lib::metapb::{Data, secret::Scope};
+use encore_runtimecfg::infracfg::{self, EnvInput, is_reference as reference};
+use serde_json::Value;
+use tokio::process::Command;
+
+use super::{BuildEnv, BuildTx, PackageStep, images::Image};
+
+static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(infracfg::EDITOR_SCHEMA).expect("generated infra config schema")
+});
+
+pub(super) struct Config {
+    pub text: String,
+    inputs: Vec<EnvInput>,
+}
+
+pub(super) fn load(
+    template: &Path,
+    images: &[Image],
+    meta: &Data,
+) -> Result<HashMap<String, Config>, String> {
+    let template = template.to_string_lossy();
+    if images.is_empty() {
+        return Err("--config requires a container image".into());
+    }
+    if images.len() > 1 && !template.contains("{image}") {
+        return Err(
+            "multiple images require {image} in --config, e.g. 'infra.{image}.json'".into(),
+        );
+    }
+    let mut configs = HashMap::new();
+    let mut errors = Vec::new();
+    for image in images {
+        if template.contains("{image}")
+            && (image.name.contains(['/', '\\']) || matches!(image.name.as_str(), "." | ".."))
+        {
+            return Err(format!(
+                "invalid image name {:?} in config path",
+                image.name
+            ));
+        }
+        let path = template.replace("{image}", &image.name);
+        match std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| validate(text, image, meta))
+        {
+            Ok(config) => {
+                configs.insert(image.name.clone(), config);
+            }
+            Err(err) => errors.push(format!(
+                "infra config {path} for image {:?}: {err}",
+                image.name
+            )),
+        }
+    }
+    if errors.is_empty() {
+        Ok(configs)
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+
+fn validate(text: String, image: &Image, meta: &Data) -> Result<Config, String> {
+    let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let inputs = infracfg::inspect(&value).map_err(|e| e.to_string())?;
+    let mut errors = BTreeSet::new();
+    for field in value.as_object().into_iter().flatten().map(|(key, _)| key) {
+        if field != "hosted_workers" && SCHEMA["properties"].get(field).is_none() {
+            errors.insert(format!("unknown infra config field {field:?}"));
+        }
+    }
+    for err in encore_appconfig::validate(&SCHEMA, &value, encore_appconfig::Mode::Full) {
+        errors.insert(err.to_string());
+    }
+    for (i, server) in array(&value["sql_servers"]).enumerate() {
+        if reference(server) {
+            continue;
+        }
+        for key in ["host", "databases"] {
+            if server.get(key).is_none() {
+                errors.insert(format!("sql_servers[{i}].{key} is required"));
+            }
+        }
+        if let Some(databases) = server["databases"].as_object() {
+            for (name, db) in databases {
+                if reference(db) || name == "$env" {
+                    continue;
+                }
+                let path = format!("sql_servers[{i}].databases.{name}");
+                if db.get("username").is_none() {
+                    errors.insert(format!("{path}.username is required"));
+                }
+                if db.get("password").is_none()
+                    && !reference(&db["auth_method"])
+                    && db["auth_method"] != "gcp_iam"
+                {
+                    errors.insert(format!(
+                        "{path}.password is required for password authentication"
+                    ));
+                }
+            }
+        }
+    }
+    coverage(&value, image, meta, &mut errors);
+    if !errors.is_empty() {
+        return Err(errors.into_iter().collect::<Vec<_>>().join("\n"));
+    }
+    Ok(Config { text, inputs })
+}
+
+fn array(v: &Value) -> impl Iterator<Item = &Value> {
+    v.as_array().into_iter().flatten()
+}
+
+// A whole collection supplied at startup may contain any of its members.
+fn has(map: &Value, key: &str) -> bool {
+    reference(map) || map.get(key).is_some()
+}
+
+fn cluster_has(clusters: &Value, field: &str, key: &str) -> bool {
+    reference(clusters) || array(clusters).any(|c| reference(c) || has(&c[field], key))
+}
+
+fn coverage(cfg: &Value, image: &Image, meta: &Data, errors: &mut BTreeSet<String>) {
+    let hosted = &cfg["hosted_services"];
+    let workers = &cfg["hosted_workers"];
+    if !reference(hosted)
+        && !reference(workers)
+        && array(hosted).next().is_none()
+        && array(workers).next().is_none()
+    {
+        errors.insert("no hosted_services or hosted_workers configured".into());
+    }
+    let mut services = BTreeSet::new();
+    for worker in array(workers).filter_map(Value::as_str) {
+        let owner = worker.split_once('.').and_then(|(name, id)| {
+            let def = meta.resources.as_ref()?.services.get(name)?.def.as_ref()?;
+            (image.members.iter().any(|m| m == name) && def.workers.iter().any(|w| w.name == id))
+                .then_some(name)
+        });
+        if let Some(name) = owner {
+            services.insert(name);
+        } else {
+            errors.insert(format!("worker {worker:?} is not in this image"));
+        }
+    }
+    for name in array(hosted)
+        .filter(|v| !reference(v))
+        .filter_map(Value::as_str)
+    {
+        if !image.members.iter().any(|m| m == name) {
+            errors.insert(format!("service {name:?} is not in this image"));
+        } else {
+            services.insert(name);
+        }
+    }
+
+    let Some(resources) = &meta.resources else {
+        return;
+    };
+    for name in &services {
+        let Some(usage) = resources
+            .services
+            .get(*name)
+            .and_then(|s| s.def.as_ref())
+            .and_then(|d| d.resource_usage.as_ref())
+        else {
+            continue;
+        };
+        let mut require = |present: bool, kind: &str, key: &str| {
+            if !present {
+                errors.insert(format!("service {name:?} is missing {kind} {key:?}"));
+            }
+        };
+        for u in &usage.sql_databases {
+            require(
+                cluster_has(&cfg["sql_servers"], "databases", &u.database),
+                "SQL database",
+                &u.database,
+            );
+        }
+        for u in &usage.clickhouse_databases {
+            require(
+                cluster_has(&cfg["clickhouse_servers"], "databases", &u.database),
+                "ClickHouse database",
+                &u.database,
+            );
+        }
+        for u in &usage.redis_databases {
+            require(
+                has(&cfg["redis"], &u.database),
+                "Redis database",
+                &u.database,
+            );
+        }
+        for u in &usage.buckets {
+            require(
+                cluster_has(&cfg["object_storage"], "buckets", &u.bucket),
+                "bucket",
+                &u.bucket,
+            );
+        }
+        for u in &usage.pubsub_topics {
+            require(
+                cluster_has(&cfg["pubsub"], "topics", &u.topic),
+                "Pub/Sub topic",
+                &u.topic,
+            );
+        }
+        for u in &usage.pubsub_subscriptions {
+            let present = reference(&cfg["pubsub"])
+                || array(&cfg["pubsub"]).any(|c| {
+                    let topics = &c["topics"];
+                    let topic = &topics[&u.topic];
+                    reference(c)
+                        || reference(topics)
+                        || reference(topic)
+                        || has(&topic["subscriptions"], &u.subscription)
+                });
+            require(
+                present,
+                "Pub/Sub subscription",
+                &format!("{}.{}", u.topic, u.subscription),
+            );
+        }
+        for u in &usage.services {
+            require(
+                services.contains(u.service.as_str()) || has(&cfg["service_discovery"], &u.service),
+                "service discovery for",
+                &u.service,
+            );
+        }
+    }
+    for secret in resources.secrets.values().filter(|s| !s.optional) {
+        let used = match &secret.scope {
+            Some(Scope::Global(_)) => true,
+            Some(Scope::Local(owner)) => services.contains(owner.service.as_str()),
+            _ => services.iter().any(|name| {
+                resources
+                    .services
+                    .get(*name)
+                    .and_then(|s| s.def.as_ref())
+                    .and_then(|d| d.resource_usage.as_ref())
+                    .is_some_and(|u| u.secrets.iter().any(|s| s.secret == secret.name))
+            }),
+        };
+        if used && !has(&cfg["secrets"], &secret.name) {
+            errors.insert(format!("missing secret {:?}", secret.name));
+        }
+    }
+}
+
+impl Config {
+    pub fn variables(&self) -> BTreeMap<&str, &'static str> {
+        self.inputs
+            .iter()
+            .map(|input| (input.name.as_str(), input.kind()))
+            .collect()
+    }
+
+    pub async fn report(&self, image: &str, step: &PackageStep, env: &BuildEnv, tx: &BuildTx) {
+        if self.inputs.is_empty() {
+            return;
+        }
+        let defaults = image_env(step, env).await;
+        tx.errline(self.lines(image, defaults.as_ref()).join("\n"))
+            .await;
+    }
+
+    fn lines(&self, image: &str, defaults: Option<&HashMap<String, String>>) -> Vec<String> {
+        let mut lines = vec![format!("Infra config for {image} — environment variables")];
+        for (name, kind) in self.variables() {
+            let source = match defaults {
+                None => "supply at runtime (image defaults unavailable)",
+                Some(env) if !env.contains_key(name) => "required at runtime",
+                Some(_) => "image default",
+            };
+            lines.push(format!("  {name} ({kind})  {source}"));
+        }
+        for input in &self.inputs {
+            if let Some(value) = defaults.and_then(|env| env.get(&input.name)) {
+                if input.secret {
+                    lines.push(format!(
+                        "warning: secret {} already has a value in the image",
+                        input.name
+                    ));
+                } else if !input.accepts(value) {
+                    lines.push(format!(
+                        "warning: override {} at runtime, its image default is invalid for {}",
+                        input.name, input.path
+                    ));
+                }
+            }
+        }
+        lines
+    }
+}
+
+// Inspect the delivered image, including inherited ENV. Never pass through
+// inspect's output or stderr, both of which may contain secrets.
+async fn image_env(step: &PackageStep, env: &BuildEnv) -> Option<HashMap<String, String>> {
+    let PackageStep::Docker { tag, push, .. } = step else {
+        return None;
+    };
+    let engine = encore_docker_build::engine_in(env.var("PATH").as_deref())?;
+    let mut cmd = Command::new(engine.binary());
+    env.apply(&mut cmd);
+    if *push {
+        cmd.args([
+            "buildx",
+            "imagetools",
+            "inspect",
+            "--format",
+            "{{json .Image}}",
+        ]);
+    } else {
+        cmd.args(["image", "inspect", "--format", "{{json .Config.Env}}"]);
+    }
+    let output = tokio::time::timeout(
+        Duration::from_secs(15),
+        cmd.arg(tag).kill_on_drop(true).output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut config: Value = serde_json::from_slice(&output.stdout).ok()?;
+    if *push {
+        config = config.pointer_mut("/config/Env")?.take();
+    }
+    let vars: Vec<String> = serde_json::from_value(config).ok()?;
+    Some(
+        vars.into_iter()
+            .filter_map(|entry| {
+                let (key, value) = entry.split_once('=')?;
+                Some((key.into(), value.into()))
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use encore_lib::metapb::{
+        RedisDatabaseUsage, ResourceUsage, Resources, Service, ServiceDef, SqlDatabaseUsage,
+    };
+    use serde_json::json;
+
+    fn image() -> Image {
+        Image {
+            name: "core".into(),
+            members: vec!["users".into()],
+        }
+    }
+
+    fn app() -> Data {
+        let usage = ResourceUsage {
+            sql_databases: vec![SqlDatabaseUsage {
+                database: "users".into(),
+                ..Default::default()
+            }],
+            redis_databases: vec![RedisDatabaseUsage {
+                database: "cache".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let users = Service {
+            def: Some(ServiceDef {
+                resource_usage: Some(usage),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut resources = Resources::default();
+        resources.services.insert("users".into(), users);
+        Data {
+            resources: Some(resources),
+            ..Default::default()
+        }
+    }
+
+    fn config() -> Value {
+        json!({
+            "hosted_services":["users"],
+            "sql_servers":[{"host":"${HOST}:${PORT}", "databases":{"users":{
+                "username":{"$env":"DB_USER"}, "password":"${PASSWORD}", "max_connections":"${POOL}"
+            }}}],
+            "redis": "${REDIS}",
+            "log_config":"$${ESCAPED}"
+        })
+    }
+
+    #[test]
+    fn checks_references_and_image_defaults_without_printing_values() {
+        let cfg = validate(config().to_string(), &image(), &app()).unwrap();
+        assert_eq!(
+            cfg.variables(),
+            BTreeMap::from([
+                ("DB_USER", "string"),
+                ("HOST", "string"),
+                ("PASSWORD", "secret"),
+                ("POOL", "integer"),
+                ("PORT", "string"),
+                ("REDIS", "object"),
+            ])
+        );
+        let defaults = HashMap::from([
+            ("PASSWORD".into(), "sensitive".into()),
+            ("POOL".into(), "not-a-number".into()),
+            ("PORT".into(), "5432".into()),
+        ]);
+        let report = cfg.lines("core", Some(&defaults)).join("\n");
+        assert!(report.contains("PORT (string)  image default"));
+        assert!(report.contains("DB_USER (string)  required at runtime"));
+        assert!(report.contains("warning: secret PASSWORD"));
+        assert!(report.contains("warning: override POOL"));
+        for value in defaults.values() {
+            assert!(!report.contains(value));
+        }
+    }
+
+    #[test]
+    fn checks_missing_resources_only_when_statically_known() {
+        let mut cfg = config();
+        cfg["sql_servers"] = json!([]);
+        cfg["redis"] = json!({});
+        let err = validate(cfg.to_string(), &image(), &app()).err().unwrap();
+        assert!(err.contains("SQL database \"users\""), "{err}");
+        assert!(err.contains("Redis database \"cache\""), "{err}");
+        cfg["sql_servers"] = json!({"$env":"SERVERS"});
+        cfg["redis"] = json!("${REDIS}");
+        validate(cfg.to_string(), &image(), &app()).unwrap();
+        cfg["hosted_services"] = json!(["billing"]);
+        let err = validate(cfg.to_string(), &image(), &app()).err().unwrap();
+        assert!(err.contains("not in this image"));
+    }
+
+    #[test]
+    fn invalid_literals_do_not_hide_behind_other_references() {
+        for bad in [
+            json!(-1),
+            json!("ten"),
+            json!("2${POOL}"),
+            json!({"$env":"POOL","extra":3}),
+            json!(false),
+            json!(2),
+        ] {
+            let mut cfg = config();
+            let db = &mut cfg["sql_servers"][0]["databases"]["users"];
+            db["min_connections"] = json!(3);
+            db["max_connections"] = bad;
+            assert!(
+                validate(cfg.to_string(), &image(), &app()).is_err(),
+                "{cfg}"
+            );
+        }
+    }
+
+    #[test]
+    fn all_images_are_checked_before_packaging_and_keep_the_validated_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = Image {
+            name: "other".into(),
+            ..image()
+        };
+        let images = [image(), other];
+        let path = dir.path().join("infra.{image}.json");
+        let core = dir.path().join("infra.core.json");
+        let second = dir.path().join("infra.other.json");
+        let text = serde_json::to_string_pretty(&config()).unwrap();
+        std::fs::write(&core, &text).unwrap();
+        assert!(load(&core, &images, &app()).is_err());
+        assert!(load(&path, &images, &app()).is_err());
+        std::fs::write(&second, "{}").unwrap();
+        assert!(load(&path, &images, &app()).is_err());
+        std::fs::write(&second, &text).unwrap();
+        let configs = load(&path, &images, &app()).unwrap();
+        std::fs::write(&core, "{}").unwrap();
+        assert_eq!(configs["core"].text, text);
+    }
+}

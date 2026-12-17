@@ -90,6 +90,7 @@ impl v3::Builds for Api {
             Some(Output::Docker(docker)) => build::OutputTarget::Docker {
                 tag: docker.tag.clone(),
                 push: docker.push,
+                infra_config: dir(&docker.infra_config),
                 native,
             },
             None => build::OutputTarget::Dist { output_dir: None },

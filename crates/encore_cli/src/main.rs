@@ -912,6 +912,11 @@ enum BuildCommands {
         /// expanded tags must be unique when building multiple images.
         #[arg(long)]
         tag: String,
+        /// Validate and embed a self-hosted infra config. Use {image} for
+        /// multiple images. Environment references resolve at startup.
+        /// Literal values, including secrets, will be visible in the image.
+        #[arg(long = "config", value_name = "FILE")]
+        infra_config: Option<PathBuf>,
         /// Push images to the registry named by `--tag` instead of loading into
         /// the local Docker daemon.
         #[arg(long)]
@@ -5068,6 +5073,7 @@ fn build_output(cmd: BuildCommands) -> anyhow::Result<BuildArgs> {
             ui,
         },
         BuildCommands::Docker {
+            infra_config,
             services,
             tag,
             push,
@@ -5095,6 +5101,7 @@ fn build_output(cmd: BuildCommands) -> anyhow::Result<BuildArgs> {
             gateway_urls,
             native,
             output: Output::Docker(Box::new(DockerOutput {
+                infra_config: abs(infra_config)?,
                 tag,
                 push,
                 ..Default::default()
