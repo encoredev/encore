@@ -3,10 +3,10 @@ package tracing
 import (
 	"context"
 	"fmt"
-	"go.opentelemetry.io/otel/attribute"
 	"sync"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/embedded"
@@ -30,7 +30,7 @@ func TracerProvider() *Provider {
 }
 
 var tracerProvider = sync.OnceValue(func() *Provider {
-	return newProvider(sdkcore.CoreTelemetry{})
+	return &Provider{backend: sdkcore.CoreTelemetry{}}
 })
 
 // Propagator returns Encore's composite TextMapPropagator, combining W3C Trace
@@ -58,17 +58,17 @@ type Provider struct {
 
 	backend sdkcore.Telemetry
 	tracers sync.Map // scope -> *tracer
+
+	recordUnsampled bool
 }
 
 var _ trace.TracerProvider = (*Provider)(nil)
 
-// newProvider creates a Provider backed by backend.
-func newProvider(backend sdkcore.Telemetry) *Provider {
-	return &Provider{backend: backend}
-}
-
 func init() {
-	testhook.NewProvider = func(backend sdkcore.Telemetry) any { return newProvider(backend) }
+	// tracingtest captures every completed span, including unsampled ones.
+	testhook.NewProvider = func(backend sdkcore.Telemetry) any {
+		return &Provider{backend: backend, recordUnsampled: true}
+	}
 }
 
 // Tracer returns a [trace.Tracer] for the given instrumentation scope name and
@@ -118,9 +118,6 @@ func (t *tracer) Start(ctx context.Context, name string, opts ...trace.SpanStart
 	}
 	kind := packedKind(cfg.SpanKind())
 	attrs, links := cfg.Attributes(), cfg.Links()
-	if recorded := reqfields.SpanAttributes(ctx); len(recorded) > 0 {
-		attrs = append(recorded, attrs...)
-	}
 
 	start, err := t.provider.backend.SpanStart(name, kind, parentBytes, tracestate, startUnix, encodeStart(t.scope, startAttrs(attrs, parent.IsValid()), nil))
 	if err != nil {
@@ -128,7 +125,7 @@ func (t *tracer) Start(ctx context.Context, name string, opts ...trace.SpanStart
 		// Keep propagating the parent span context via a non-recording span.
 		return ctx, trace.SpanFromContext(trace.ContextWithSpanContext(ctx, parent))
 	}
-	s := newSpan(t.provider, t.scope, start, name, kind, parentSpanID, attrs, links)
+	s := newSpan(ctx, t.provider, t.scope, start, name, kind, parentSpanID, attrs, links)
 	return trace.ContextWithSpan(ctx, s), s
 }
 

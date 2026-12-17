@@ -1,6 +1,7 @@
 package tracing
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"sync"
@@ -11,9 +12,22 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/embedded"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"sdk.encore.dev/v2/appruntime/infrasdk/sdkcore"
+	"sdk.encore.dev/v2/internal/reqfields"
 )
+
+// A nonRecordingSpan propagates the identity the runtime assigned. The
+// runtime keeps no state between start and end and discards unsampled ends.
+type nonRecordingSpan struct {
+	noop.Span
+	sc       trace.SpanContext
+	provider *Provider
+}
+
+func (s *nonRecordingSpan) SpanContext() trace.SpanContext       { return s.sc }
+func (s *nonRecordingSpan) TracerProvider() trace.TracerProvider { return s.provider }
 
 // span is a recording span: identity plus accumulated data. End crosses to
 // the runtime once.
@@ -43,23 +57,32 @@ type span struct {
 
 var _ trace.Span = (*span)(nil)
 
-func newSpan(p *Provider, sc scope, start sdkcore.SpanStart, name string, kind uint8, parentSpanID trace.SpanID, attrs []attribute.KeyValue, links []trace.Link) *span {
+func newSpan(ctx context.Context, p *Provider, sc scope, start sdkcore.SpanStart, name string, kind uint8, parentSpanID trace.SpanID, attrs []attribute.KeyValue, links []trace.Link) trace.Span {
 	var tid trace.TraceID
 	var sid trace.SpanID
 	copy(tid[:], start.Ctx[:16])
 	copy(sid[:], start.Ctx[16:24])
 	// An invalid tracestate from the runtime is dropped, as the spec requires.
 	ts, _ := trace.ParseTraceState(start.Tracestate)
+	identity := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    tid,
+		SpanID:     sid,
+		TraceFlags: trace.TraceFlags(start.Ctx[24]),
+		TraceState: ts,
+	})
+	if !identity.IsSampled() && !p.recordUnsampled {
+		return &nonRecordingSpan{sc: identity, provider: p}
+	}
+	// Request Context attributes cannot affect sampling. The span's own
+	// attributes still take precedence over them.
+	if recorded := reqfields.SpanAttributes(ctx); len(recorded) > 0 {
+		attrs = append(recorded, attrs...)
+	}
 	s := &span{
-		provider: p,
-		scope:    sc,
-		ctx:      start.Ctx,
-		sc: trace.NewSpanContext(trace.SpanContextConfig{
-			TraceID:    tid,
-			SpanID:     sid,
-			TraceFlags: trace.TraceFlags(start.Ctx[24]),
-			TraceState: ts,
-		}),
+		provider:       p,
+		scope:          sc,
+		ctx:            start.Ctx,
+		sc:             identity,
 		kind:           kind,
 		parentSpanID:   parentSpanID,
 		startUnixNanos: start.StartUnixNanos,
