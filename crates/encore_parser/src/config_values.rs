@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use encore_appconfig::files::{
     self, Check, ConfigKey, ConfigResolution, Decl, Diagnostic, FoundFile, Listing, Resolution,
@@ -214,8 +215,14 @@ fn stray_files_in(db: &dyn Db, ws: Workspace, dir: String) -> Vec<Diagnostic> {
 
 /// Every declared config's value for `target`, and what is wrong with the
 /// config files: what [`files::resolve`] makes of the same files.
+pub fn config_values(db: &dyn Db, ws: Workspace, target: Target) -> &Resolution {
+    shared_config_values(db, ws, target)
+}
+
+/// Keep one immutable resolution per target so published revisions can
+/// retain it without copying all the values, layers and source positions.
 #[salsa::tracked(returns(ref))]
-pub fn config_values(db: &dyn Db, ws: Workspace, target: Target) -> Resolution {
+pub(crate) fn shared_config_values(db: &dyn Db, ws: Workspace, target: Target) -> Arc<Resolution> {
     let mut diagnostics = Vec::new();
     for dir in config_dirs(db, ws) {
         diagnostics.extend(stray_files_in(db, ws, dir.clone()).iter().cloned());
@@ -227,7 +234,7 @@ pub fn config_values(db: &dyn Db, ws: Workspace, target: Target) -> Resolution {
             configs.push(resolved.config.clone());
         }
     }
-    Resolution::new(configs, diagnostics)
+    Arc::new(Resolution::new(configs, diagnostics))
 }
 
 /// What is wrong with the config files in every environment they could be

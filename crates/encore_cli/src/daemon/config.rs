@@ -30,7 +30,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 
 use encore_appconfig::files::{
     self, Check, ConfigKey, Decl, Diagnostic, EnvType, Listing, Resolution, ServiceDir, Severity,
@@ -511,6 +511,9 @@ pub struct ConfigsForRun {
 
 #[derive(Default)]
 struct RunState {
+    /// The last resolution successfully applied to this run. Don't keep
+    /// its source layers alive after the parser and revisions drop it.
+    applied: Weak<Resolution>,
     /// The last valid value of each config.
     good: BTreeMap<ConfigKey, Value>,
     /// The latest value of each config, valid or not.
@@ -563,8 +566,12 @@ impl ConfigsForRun {
 
     /// Takes `resolution`, the configs' values as resolved for [`run_target`]
     /// now, and rewrites the live file if what it would hold changed.
-    pub fn refresh(&self, resolution: &Resolution) -> Refresh {
+    pub fn refresh(&self, resolution: &Arc<Resolution>) -> Refresh {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let current = Arc::downgrade(resolution);
+        if state.applied.ptr_eq(&current) {
+            return Refresh::default();
+        }
         let mut out = Refresh::default();
         if state.diagnostics != resolution.diagnostics {
             state.diagnostics = resolution.diagnostics.clone();
@@ -614,6 +621,13 @@ impl ConfigsForRun {
                 }
             }
         }
+        // A failed write must be retried even if the next parse shares
+        // this resolution. The in-memory state has already changed.
+        state.applied = if out.write_error.is_none() {
+            current
+        } else {
+            Weak::new()
+        };
         // Only what a running service will notice is an update: a value it
         // had no earlier one of is its first.
         if state.revision <= 1 {
@@ -784,7 +798,7 @@ pub(crate) mod tests {
         let meta = meta(dir.path());
         let live = dir.path().join("live/configs.json");
         let configs = ConfigsForRun::with_live_path(live.clone());
-        let refresh = || configs.refresh(&resolve(dir.path(), &meta, &run_target()));
+        let refresh = || configs.refresh(&Arc::new(resolve(dir.path(), &meta, &run_target())));
         write(dir.path(), "orders/checkout.config.toml", "max_items = 5\n");
         write(dir.path(), "flags.config.json", "{}");
 
@@ -820,6 +834,23 @@ pub(crate) mod tests {
         assert_eq!(again.diagnostics, None);
         assert!(again.updated.is_empty());
         assert_eq!(live::read(&live).unwrap().revision, "2");
+    }
+
+    #[test]
+    fn a_failed_live_write_retries_the_same_resolution() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = meta(dir.path());
+        write(dir.path(), "orders/checkout.config.toml", "max_items = 5\n");
+        write(dir.path(), "flags.config.json", "{}");
+        let resolution = Arc::new(resolve(dir.path(), &meta, &run_target()));
+        let live = dir.path().join("live.json");
+        let configs = ConfigsForRun::with_live_path(live.clone());
+
+        std::fs::create_dir(&live).unwrap();
+        assert!(configs.refresh(&resolution).write_error.is_some());
+        std::fs::remove_dir(&live).unwrap();
+        assert!(configs.refresh(&resolution).write_error.is_none());
+        assert_eq!(live::read(&live).unwrap().configs.len(), 2);
     }
 
     #[test]
@@ -1164,7 +1195,11 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let live = dir.path().join("live.json");
         let configs = ConfigsForRun::with_live_path(live.clone());
-        configs.refresh(&resolve(dir.path(), &AppProto::default(), &run_target()));
+        configs.refresh(&Arc::new(resolve(
+            dir.path(),
+            &AppProto::default(),
+            &run_target(),
+        )));
         assert!(!live.exists());
         assert!(configs.app_configs(&AppProto::default()).is_empty());
     }
@@ -1175,7 +1210,7 @@ pub(crate) mod tests {
         let meta = meta(dir.path());
         let configs = ConfigsForRun::with_live_path(dir.path().join("l.json"));
         write(dir.path(), "orders/checkout.config.toml", "max_items = 0\n");
-        configs.refresh(&resolve(dir.path(), &meta, &run_target()));
+        configs.refresh(&Arc::new(resolve(dir.path(), &meta, &run_target())));
         let entries = configs.app_configs(&meta);
         let checkout = entries
             .iter()
