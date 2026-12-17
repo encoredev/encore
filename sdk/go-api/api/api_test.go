@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -274,6 +275,54 @@ func TestABodyCannotSetAFieldThatTravelsElsewhere(t *testing.T) {
 	req = httptest.NewRequest("POST", "/users", strings.NewReader(`{"name":"a","Token":"spoofed"}`))
 	if got := do(t, s, req).Header().Get("X-Token"); got != "" {
 		t.Errorf("Token = %q, want none without the header", got)
+	}
+}
+
+func TestMixedRequestBody(t *testing.T) {
+	type input struct {
+		ID    int            `path:"id" json:"user_id"`
+		Token string         `header:"X-Token"`
+		Data  jsontext.Value `json:"data"`
+	}
+	q, err := newRequest(reflect.TypeFor[input](), map[string]bool{"id": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(body string) (*input, error) {
+		r := httptest.NewRequest("POST", "/users/42", strings.NewReader(body))
+		r.SetPathValue("id", "42")
+		r.Header.Set("X-Token", "real")
+		v, err := q.decode(r)
+		if err != nil {
+			return nil, err
+		}
+		return v.Interface().(*input), nil
+	}
+	for _, tc := range []struct{ body, want string }{
+		{`{"data":{"name":"Ada"}}`, `{"name":"Ada"}`},
+		{`{"user_id":false,"Token":123,"data":{"Token":true}}`, `{"Token":true}`},
+		{`{"To\u006ben":123,"data":true}`, `true`},
+		{`{"data":"Token"}`, `"Token"`},
+		{` { "data": [ 1, 2 ] } `, `[1,2]`},
+	} {
+		got, err := decode(tc.body)
+		if err != nil || got.ID != 42 || got.Token != "real" || string(got.Data) != tc.want {
+			t.Errorf("%s: got %+v, %v, want the path, header and %s", tc.body, got, err, tc.want)
+		}
+	}
+	for _, body := range []string{
+		`{"data":1,"data":2}`,
+		`{"Token":1,"To\u006ben":2}`,
+		`{"Token":[1,]}`,
+		`{"Token":{"x":1,"x":2}}`,
+		`{"Token":0,"data":{"x":1,"x":2}}`,
+		`{"data":1}{}`,
+		`{"Token":1} {}`,
+		"{\"data\":\"\xff\"}",
+	} {
+		if _, err := decode(body); err == nil {
+			t.Errorf("accepted invalid JSON %q", body)
+		}
 	}
 }
 
