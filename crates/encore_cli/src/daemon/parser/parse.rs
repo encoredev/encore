@@ -962,8 +962,18 @@ impl Task {
 
     /// Takes in changed config files: the session reads them again, and a
     /// revision with what they now resolve to is published, if they changed.
-    /// Nothing is parsed.
+    /// A file used only for config values needs no new parse.
     async fn apply_config_changes(&mut self, paths: Vec<PathBuf>) {
+        // A config file can double as an embedded asset or API spec.
+        // Keep the published fingerprint and metadata current in that case.
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|session| paths.iter().any(|p| session.config_affects_parse(p)))
+        {
+            self.reparse(paths, false).await;
+            return;
+        }
         let Some(mut session) = self.session.take() else {
             return;
         };
@@ -1217,6 +1227,39 @@ mod tests {
             .await;
         let revision = follower.try_next().unwrap().revision.unwrap();
         assert_eq!((revision.parse_seq, buckets(&revision)), (3, 1));
+    }
+
+    #[tokio::test]
+    async fn an_embedded_config_updates_the_published_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("go.mod"), "module example.com/shop\n\ngo 1.22\n").unwrap();
+        std::fs::write(
+            root.join("encore.service.json"),
+            r#"{"name":"shop","lang":"go"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("app.go"),
+            "package shop\nimport _ \"embed\"\n//go:embed site.config.json\nvar config string\n",
+        )
+        .unwrap();
+        let config = root.join("site.config.json");
+        std::fs::write(&config, "{}").unwrap();
+        let parse = start(root, Duration::from_secs(60));
+        let before = parse.sync().await.unwrap();
+        std::fs::write(&config, r#"{"region":"eu"}"#).unwrap();
+        parse
+            .changed(ChangeBatch {
+                paths: vec![config],
+                ..Default::default()
+            })
+            .await;
+        let after = parse.sync().await.unwrap();
+        assert_ne!(
+            before.snapshot.output.content_identity(),
+            after.snapshot.output.content_identity()
+        );
     }
 
     /// A change the daemon wrote, and told the parse of, is parsed once: the

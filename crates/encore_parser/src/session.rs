@@ -1275,6 +1275,12 @@ impl ParseSession {
         crate::migrations::refresh(&mut self.db, self.ws);
     }
 
+    /// A config value can also be a source input. In that case a daemon
+    /// publishing config updates must refresh the parsed snapshot too.
+    pub fn config_affects_parse(&self, path: &Path) -> bool {
+        self.files.contains_key(path) || self.is_spec_relevant(path) || self.is_embed_relevant(path)
+    }
+
     /// Whether a changed path can change the embedded-file set: a known
     /// embedded file, or anything under a directory an embed pattern reaches.
     fn is_embed_relevant(&self, path: &Path) -> bool {

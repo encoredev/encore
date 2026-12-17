@@ -75,8 +75,8 @@ use std::time::Duration;
 
 use encore_lib::runtimepb::RuntimeConfig;
 use encore_lib::settings::ResolvedSettings;
+use encore_parser::AppProto;
 use encore_parser::ir::Severity;
-use encore_parser::{AppProto, app_metadata_to_proto};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, OnceCell};
@@ -2505,7 +2505,7 @@ pub(crate) fn subscription_filters(meta: &AppProto) -> Vec<crate::daemon::pb::Su
 
 /// An app as a test or exec stream reads it from its checkout's parse.
 pub(crate) struct ParsedApp {
-    pub meta: AppProto,
+    pub meta: Arc<AppProto>,
     /// The content fingerprint of its source.
     pub fingerprint: u64,
     /// Its system test suites, which are not in the proto.
@@ -2515,55 +2515,43 @@ pub(crate) struct ParsedApp {
 }
 
 /// The app's metadata proto and content fingerprint, and its suites, from
-/// its checkout's parse (see [`Registry::read`]): every test and exec stream
+/// its checkout's parse (see [`Registry::revision`]): every test and exec stream
 /// of an app reads the one parse.
 // See `resolve_app_root` for why the large `tonic::Status` is fine here.
 pub(crate) async fn parse_app(
     workspaces: &Arc<Registry>,
     app_root: &Path,
 ) -> Result<ParsedApp, tonic::Status> {
-    // Only the output is taken on the run's task; the rest is done here.
-    let out = workspaces
-        .read(app_root, |session| {
-            (!session.is_empty()).then(|| session.output())
-        })
-        .await?
-        .ok_or_else(|| {
-            tonic::Status::failed_precondition(format!(
-                "no source files found in {}",
-                app_root.display()
-            ))
-        })?;
-    tokio::task::spawn_blocking(move || {
-        let errors: Vec<&str> = out
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == Severity::Error)
-            .map(|d| d.message.as_str())
-            .collect();
-        if !errors.is_empty() {
-            return Err(tonic::Status::failed_precondition(format!(
-                "the application has {} error(s):\n{}",
-                errors.len(),
-                errors.join("\n")
-            )));
-        }
-        let fingerprint = out.content_identity();
-        Ok(ParsedApp {
-            meta: app_metadata_to_proto(
-                &out.metadata,
-                &out.usage_records,
-                &out.service_refs,
-                &out.env_vars,
-                &out.definitions,
-            ),
-            fingerprint,
-            suites: out.metadata.suites,
-            suite_usage: out.metadata.suite_usage,
-        })
+    // Wait for pending edits, then use one published revision for both
+    // the metadata and the fingerprint that selects shared test resources.
+    let revision = workspaces.revision(app_root).await?;
+    if revision.is_empty() {
+        return Err(tonic::Status::failed_precondition(format!(
+            "no source files found in {}",
+            app_root.display()
+        )));
+    }
+    let errors: Vec<&str> = revision
+        .snapshot
+        .parser_diagnostics()
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| d.message.as_str())
+        .collect();
+    if !errors.is_empty() {
+        return Err(tonic::Status::failed_precondition(format!(
+            "the application has {} error(s):\n{}",
+            errors.len(),
+            errors.join("\n")
+        )));
+    }
+    let out = &revision.snapshot.output;
+    Ok(ParsedApp {
+        meta: revision.plain.meta.clone(),
+        fingerprint: out.content_identity(),
+        suites: out.metadata.suites.clone(),
+        suite_usage: out.metadata.suite_usage.clone(),
     })
-    .await
-    .map_err(|e| tonic::Status::internal(format!("parser task panicked: {e}")))?
 }
 
 /// Builds the `TestRun` for a freshly-resolved test run.
@@ -2859,6 +2847,68 @@ pub(crate) async fn drive_stream(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn streams_share_metadata_until_the_source_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = encore_lib::paths::canonicalize(dir.path()).unwrap();
+        let registry = Registry::for_tests();
+        std::fs::write(
+            root.join("encore.service.json"),
+            r#"{"name":"web","lang":"typescript"}"#,
+        )
+        .unwrap();
+        let file = root.join("web.ts");
+        let source = r#"import { Bucket } from "@encore.dev/sdk/storage/objects";
+export const a = new Bucket("uploads");
+"#;
+        std::fs::write(&file, source).unwrap();
+        let first = parse_app(&registry, &root).await.unwrap();
+        let again = parse_app(&registry, &root).await.unwrap();
+        assert!(Arc::ptr_eq(&first.meta, &again.meta));
+        assert_eq!(first.fingerprint, again.fingerprint);
+
+        // A stream started immediately after a save sees the new revision.
+        std::fs::write(&file, source.replace("uploads", "images")).unwrap();
+        let next = parse_app(&registry, &root).await.unwrap();
+        assert_ne!(first.fingerprint, next.fingerprint);
+        assert!(
+            next.meta
+                .data
+                .resources
+                .as_ref()
+                .unwrap()
+                .buckets
+                .contains_key("images")
+        );
+        assert!(
+            first
+                .meta
+                .data
+                .resources
+                .as_ref()
+                .unwrap()
+                .buckets
+                .contains_key("uploads")
+        );
+
+        std::fs::write(
+            &file,
+            format!("{source}export const b = new Bucket(\"uploads\");\n"),
+        )
+        .unwrap();
+        let err = parse_app(&registry, &root)
+            .await
+            .err()
+            .expect("duplicate bucket");
+        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+        assert!(
+            err.message()
+                .starts_with("the application has 1 error(s):\n"),
+            "{err}"
+        );
+        assert!(err.message().contains("uploads"));
+    }
 
     #[tokio::test]
     async fn sql_releases_detach_before_drop_and_reuse_maintenance_sessions() {

@@ -557,7 +557,7 @@ impl Daemon for DaemonService {
             tokio::spawn(test::system::drive_stream(
                 test::system::StreamParams {
                     session,
-                    meta: Arc::new(meta),
+                    meta,
                     env: EnvDesc::test(app_id.clone(), app_id),
                     deploy_id: format!("clitest-{}", self.test_runs.next_stream_id(init.pid)),
                 },
@@ -680,7 +680,7 @@ impl Daemon for DaemonService {
             tokio::spawn(test::system::drive_stream(
                 test::system::StreamParams {
                     session,
-                    meta: Arc::new(meta),
+                    meta,
                     env,
                     deploy_id,
                 },
@@ -710,7 +710,6 @@ impl Daemon for DaemonService {
         let key = (canonical, fingerprint);
         let run = self.test_runs.acquire(key.clone(), || prebuilt).await;
 
-        let meta = Arc::new(meta);
         let initialized = pb::TestOrchestrationResponse {
             msg: Some(pb::test_orchestration_response::Msg::Initialized(
                 pb::Initialized {
@@ -859,7 +858,7 @@ impl Daemon for DaemonService {
         let _ = tx.send(Ok(initialized)).await;
         tokio::spawn(exec::drive_stream(
             client,
-            Arc::new(meta),
+            meta,
             env,
             deploy_id,
             inbound,

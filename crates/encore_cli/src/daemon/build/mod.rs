@@ -1538,9 +1538,10 @@ fn parsed_app(snapshot: Snapshot, app_root: &Path, color: bool) -> anyhow::Resul
         .filter(|svc| svc.frontend.is_some())
         .map(|svc| svc.name.clone())
         .collect();
+    let meta = Arc::unwrap_or_clone(rendered.meta);
     Ok(ParsedApp {
-        meta: rendered.meta.data,
-        repo: rendered.meta.repo,
+        meta: meta.data,
+        repo: meta.repo,
         diagnostics: rendered.diagnostics,
         footer: rendered.footer,
         error_count: rendered.error_count,

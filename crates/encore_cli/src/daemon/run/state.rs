@@ -5080,7 +5080,7 @@ impl Run {
                 "parsed application: {svc_count} service(s), {resource_count} resource(s){fe_suffix}"
             ))
             .await;
-        self.meta = Some(Arc::new(parse_out.meta));
+        self.meta = Some(parse_out.meta);
         // Before any service starts, so the first is given the values.
         if let Some(configs) = revision.configs(&self.mode.config_target()) {
             self.refresh_configs(configs).await;
@@ -5522,7 +5522,7 @@ impl Run {
             .unwrap_or_default()
             .into_iter()
             .collect();
-        self.meta = Some(Arc::new(parse_out.meta));
+        self.meta = Some(parse_out.meta);
         // The change may declare a config, or change one's schema.
         if let Some(configs) = revision.configs(&self.mode.config_target()) {
             self.refresh_configs(configs).await;
