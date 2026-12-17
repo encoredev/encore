@@ -118,6 +118,32 @@ fn each_consumer_gets_its_clients_in_its_language() {
     );
 }
 
+#[test]
+fn shared_clients_still_compare_the_full_spec() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fixture(dir.path());
+    let (out, _) = clean(dir.path());
+    let surface = &out.service_clients[0].clients[0].surface;
+    let input = RunTarget {
+        lang: ServiceLang::Go,
+        go_gen: Some("example/a"),
+        surface,
+    };
+    let clients = HashMap::from([(input, 1)]);
+    let lookup = |surface: &ir::ClientSurface, go_gen: &str| {
+        clients.contains_key(&RunTarget {
+            lang: ServiceLang::Go,
+            go_gen: Some(go_gen),
+            surface,
+        })
+    };
+    assert!(lookup(&surface.clone(), "example/a"));
+    assert!(!lookup(surface, "example/b"));
+    let mut changed = surface.clone();
+    changed.specs[0].name.push_str("_v2");
+    assert!(!lookup(&changed, "example/a"));
+}
+
 /// A spec the parser takes but no client can be generated from is a
 /// problem of the target's, rendered at its config as the parser's own
 /// are, and the parse is then not clean.

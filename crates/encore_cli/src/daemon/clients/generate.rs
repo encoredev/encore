@@ -175,6 +175,27 @@ pub fn generate(out: &SessionOutput, plugins: &dyn PluginsFor) -> (Generated, Pr
     (generated, run.problems)
 }
 
+/// Within one parse, consumers of the same service share its specs but
+/// can supply different GraphQL operations. Hash just the distinguishing
+/// inputs for this lookup. Equality still checks the entire surface.
+#[derive(PartialEq, Eq)]
+struct RunTarget<'a> {
+    lang: ServiceLang,
+    go_gen: Option<&'a str>,
+    surface: &'a ir::ClientSurface,
+}
+
+impl Hash for RunTarget<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.lang.hash(state);
+        self.go_gen.hash(state);
+        self.surface.service.hash(state);
+        for spec in &self.surface.specs {
+            spec.graphql_documents.hash(state);
+        }
+    }
+}
+
 /// One generation of a parse's clients.
 struct Run<'a> {
     plugins: &'a dyn PluginsFor,
@@ -182,12 +203,12 @@ struct Run<'a> {
     /// Each target's client in each language, for a Go consumer by where its
     /// `encore_gen` is imported from, as this run generated it: `None` when
     /// it has none, or failed, which was reported once.
-    targets: HashMap<[u8; 32], Option<Arc<Client>>>,
+    targets: HashMap<RunTarget<'a>, Option<Arc<Client>>>,
     /// Each gateway's client, and a suite's of it (keyed by full surface hash).
     gateways: HashMap<[u8; 32], Option<Arc<Vec<GeneratedFile>>>>,
 }
 
-impl Run<'_> {
+impl<'a> Run<'a> {
     /// The `lang` clients of `consumer` (a service or a suite, as a message
     /// names it, configured at `anchor`, in `root`, its `encore_gen`
     /// imported from `go_gen` in Go) of `targets`.
@@ -197,8 +218,8 @@ impl Run<'_> {
         anchor: &ir::Anchor,
         root: &Path,
         lang: ServiceLang,
-        go_gen: Option<&str>,
-        targets: &[ClientTarget],
+        go_gen: Option<&'a str>,
+        targets: &'a [ClientTarget],
     ) -> Vec<Arc<Client>> {
         let mut clients: Vec<Arc<Client>> = Vec::new();
         let mut landed = Landed::new();
@@ -228,15 +249,21 @@ impl Run<'_> {
     /// (whose `encore_gen` is imported from `go_gen`, in Go).
     fn target(
         &mut self,
-        target: &ClientTarget,
+        target: &'a ClientTarget,
         root: &Path,
         lang: ServiceLang,
-        go_gen: Option<&str>,
+        go_gen: Option<&'a str>,
     ) -> Option<Arc<Client>> {
-        let key = client_key(lang, go_gen, &target.surface);
-        if let Some(done) = self.targets.get(&key) {
+        let input = RunTarget {
+            lang,
+            go_gen,
+            surface: &target.surface,
+        };
+        if let Some(done) = self.targets.get(&input) {
             return done.clone();
         }
+        // Only the cross-parse cache needs the full SHA-256 key.
+        let key = client_key(lang, go_gen, &target.surface);
         let cached = cache().lock().unwrap().clients.get(&key);
         let client = match cached {
             Some(client) => client,
@@ -253,7 +280,7 @@ impl Run<'_> {
                 client
             }
         };
-        self.targets.insert(key, client.clone());
+        self.targets.insert(input, client.clone());
         client
     }
 

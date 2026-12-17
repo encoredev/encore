@@ -14,7 +14,8 @@
 //!   Workspace(files) ──► file_hash(file) ─┐
 //!   app_metadata(ws) ─► fingerprint_files ┤
 //!   deps::service_closure(ws, config) ────┼─► service_fingerprints ─► Fingerprints
-//!   EmbedContents(files) ─────────────────┘     (restart a service iff its hash changed)
+//!   service_clients ─► client_fingerprints ┤     (restart a service iff its hash changed)
+//!   EmbedContents(files) ─────────────────┘
 //! ```
 //!
 //! The standalone gitignore matcher ([`CompiledIgnore`] / [`WatchFilter`]) is the
@@ -262,6 +263,25 @@ fn fingerprint_files(db: &dyn Db, ws: Workspace) -> FingerprintFiles {
     files
 }
 
+/// A spec edit changes the build inputs of services that compile its client.
+/// The generators are fixed for the life of the daemon, so their inputs
+/// stand for the generated files (ADR 0019). Hash these separately so an
+/// unrelated source edit needn't copy and hash every consumer's specs.
+#[salsa::tracked(returns(ref))]
+fn client_fingerprints(db: &dyn Db, ws: Workspace) -> HashMap<String, u64> {
+    crate::clients::service_clients(db, ws)
+        .into_iter()
+        .map(|consumer| {
+            let mut h = DefaultHasher::new();
+            consumer.lang.hash(&mut h);
+            for client in &consumer.clients {
+                client.surface.hash(&mut h);
+            }
+            (consumer.service, h.finish())
+        })
+        .collect()
+}
+
 /// The per-service build fingerprints. A service's fingerprint folds in the
 /// hashes of its own files (those under its `root_dir`), the files outside it
 /// that it is compiled from, its embedded files, and its run command.
@@ -339,18 +359,7 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
         reached.insert(svc.name, hashes);
     }
 
-    // A consumer's generated clients are build inputs it compiles against:
-    // when a dependency's surface changes, the *consumer* must rebuild — even
-    // though the spec files themselves stay out of the target's fingerprint
-    // above (they are descriptive for the target). The clients are the
-    // daemon's to generate (ADR 0019), from these surfaces and the
-    // generators the daemon has, which are fixed for its life, as the
-    // fingerprints compared with these are; so the surfaces, which say what
-    // is generated, stand for the files.
-    let consumers = crate::clients::service_clients(db, ws);
-    let client_map: std::collections::BTreeMap<&str, &crate::ir::ServiceClients> =
-        consumers.iter().map(|c| (c.service.as_str(), c)).collect();
-
+    let clients = client_fingerprints(db, ws);
     let entries = crate::queries::app_services(db, ws)
         .iter()
         .map(|svc| {
@@ -370,11 +379,8 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
                 .map(Vec::as_slice)
                 .unwrap_or_default()
                 .hash(&mut h);
-            if let Some(sc) = client_map.get(svc.name.as_str()) {
-                sc.lang.hash(&mut h);
-                for client in &sc.clients {
-                    client.surface.hash(&mut h);
-                }
+            if let Some(hash) = clients.get(&svc.name) {
+                hash.hash(&mut h);
             }
             // A service's embedded files are those its closure's sources embed
             // — or, untracked, those its own sources do.
