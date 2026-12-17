@@ -231,6 +231,44 @@ The credential file is shared with the Go CLI, so the Go helper in
 `cli/cmd/git-remote-encore` works against v2 credentials too — useful for
 telling a helper problem apart from a server one.
 
+### Self-hosted Docker images
+
+For an app that builds one image, generate a starting config once.
+
+```sh
+encore build docker --tag my-app:local --metadata-out ./metadata
+encore build infracfg ./metadata -o infra.config.json
+```
+
+Add the resources the app uses, review the file and commit it. Anyone with
+the image can read every literal in the file. Keep credentials out of Git and
+the image by referencing runtime variables, for example
+`"username": "${DB_USERNAME}"`, `"password": "${DB_PASSWORD}"` and
+`"max_connections": "${DB_POOL}"`. Review generated service settings too,
+since they may include literal values from the app's `.env` files.
+
+Check the maintained file in CI and include it in subsequent builds.
+
+```sh
+encore build check --config infra.config.json
+encore build docker --tag my-app:local --config infra.config.json
+docker run --rm -p 8080:8080 -e ENCORE_SERVICE_AUTH_KEY \
+  -e DB_USERNAME -e DB_PASSWORD -e DB_POOL my-app:local
+```
+
+Export the variables before running the container. Use the same signing key
+for services that call each other. For multiple images, use
+`--tag 'my-app-{name}:local'`, generate with `-o 'infra.{image}.json'` and
+pass `--config 'infra.{image}.json'` to both commands.
+
+`build check` works offline and lists the variables the file references.
+`build docker` checks all selected configs before building and reports which
+variables already have defaults when it can inspect the resulting image.
+The supervisor resolves references when the container starts. Override the
+embedded file by mounting another file and setting `ENCORE_INFRA_CONFIG_PATH`
+to its path inside the container. Omit `--config` to supply all configuration
+at deployment time.
+
 ### Image binaries
 
 Every image `encore build docker`/`oci` makes runs Encore's own binaries:

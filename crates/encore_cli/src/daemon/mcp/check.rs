@@ -48,6 +48,7 @@ impl Tools {
             services: input.services,
             platform: input.platform,
             build_config: None,
+            infra_config: None,
             group_by_base_image: input.group_by_base_image,
             build_env: None,
             gateway_urls: GatewayUrls::default(),

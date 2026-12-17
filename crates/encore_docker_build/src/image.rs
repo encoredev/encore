@@ -626,6 +626,8 @@ fn build_config_json(
             })
             .unwrap_or_default();
         for (k, v) in &spec.config.env {
+            // Like Dockerfile ENV, override any inherited value for this key.
+            env.retain(|entry| !entry.split_once('=').is_some_and(|(key, _)| key == k));
             env.push(format!("{k}={v}"));
         }
         container.insert("Env".into(), serde_json::json!(env));
@@ -911,7 +913,7 @@ mod tests {
     #[test]
     fn the_runtime_config_is_set_over_the_base() {
         let base = serde_json::json!({
-            "config": { "Env": ["PATH=/usr/bin"], "Cmd": ["sh"], "WorkingDir": "/" },
+            "config": { "Env": ["PATH=/usr/bin", "ENCORE_X=old"], "Cmd": ["sh"], "WorkingDir": "/" },
             "rootfs": { "type": "layers", "diff_ids": ["sha256:base"] },
         });
 

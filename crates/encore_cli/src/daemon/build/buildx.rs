@@ -128,6 +128,7 @@ pub(super) fn supports(build: &BuildConfig, step: &PackageStep) -> bool {
 
 /// Inputs to a container build and its output destination.
 pub(super) struct BuildParams<'a> {
+    pub infra_config: Option<&'a str>,
     pub app_root: &'a Path,
     pub name: &'a str,
     pub spec: &'a ServiceBuild,
@@ -181,6 +182,7 @@ const PYTHON_SOURCE_CONTEXT: &str = "python-source";
 /// `step`.
 pub(super) async fn build(params: BuildParams<'_>) -> Result<(), BuildxError> {
     let BuildParams {
+        infra_config,
         app_root,
         name,
         spec,
@@ -259,6 +261,7 @@ pub(super) async fn build(params: BuildParams<'_>) -> Result<(), BuildxError> {
             )?,
             epilogue(
                 labels,
+                infra_config.is_some(),
                 infra_proxy.is_some(),
                 python_runtime.as_ref().map(|(_, var)| var),
             )
@@ -338,6 +341,9 @@ pub(super) async fn build(params: BuildParams<'_>) -> Result<(), BuildxError> {
             std::fs::create_dir_all(dir).map_err(BuildxError::Io)?;
         }
         std::fs::copy(&runtime.source, dest).map_err(BuildxError::Io)?;
+    }
+    if let Some(config) = infra_config {
+        std::fs::write(encore.join(packaging::INFRA_FILE), config).map_err(BuildxError::Io)?;
     }
     std::fs::write(
         encore.join(packaging::CONTAINER_SPEC_FILE),
@@ -593,6 +599,7 @@ fn installs_as_root(dockerfile: &str, base: &str) -> String {
 
 fn epilogue(
     labels: &BTreeMap<String, String>,
+    embedded: bool,
     infra_proxy: bool,
     python_runtime: Option<&(String, String)>,
 ) -> String {
@@ -625,6 +632,14 @@ fn epilogue(
         spec_file = packaging::CONTAINER_SPEC_FILE,
         port = packaging::EXTERNAL_PORT,
     ));
+    if embedded {
+        out.push_str(&format!(
+            "COPY --from={ENCORE_CONTEXT} --chmod=0644 {file} {path}\nENV {var}={path}\n",
+            file = packaging::INFRA_FILE,
+            path = packaging::INFRA_PATH,
+            var = encore_runtimecfg::INFRA_CONFIG_PATH_ENV,
+        ));
+    }
     for (key, value) in labels {
         out.push_str(&format!("LABEL {}={}\n", quote(key), quote(value)));
     }
@@ -1741,7 +1756,7 @@ mod tests {
             ("dev.encore.services".to_string(), "users".to_string()),
             ("odd".to_string(), "a \"quoted\" \\ value".to_string()),
         ]);
-        let epilogue = epilogue(&labels, false, None);
+        let epilogue = epilogue(&labels, false, false, None);
         assert_eq!(
             epilogue,
             "COPY --from=encore --chmod=0755 supervisor /encore/bin/supervisor\n\
@@ -1756,7 +1771,7 @@ mod tests {
 
     #[test]
     fn an_image_that_runs_the_infra_proxy_carries_it() {
-        let epilogue = epilogue(&BTreeMap::new(), true, None);
+        let epilogue = epilogue(&BTreeMap::new(), false, true, None);
         assert!(
             epilogue.contains(
                 "COPY --from=encore --chmod=0755 supervisor /encore/bin/supervisor\n\
@@ -1773,7 +1788,7 @@ mod tests {
             "ENCORE_PYTHON_RUNTIME_DIR".to_string(),
             "/encore/runtimes/python".to_string(),
         );
-        let epilogue = epilogue(&BTreeMap::new(), false, Some(&var));
+        let epilogue = epilogue(&BTreeMap::new(), false, false, Some(&var));
         assert!(
             epilogue.contains(
                 "COPY --from=encore runtimes/python /encore/runtimes/python\n\

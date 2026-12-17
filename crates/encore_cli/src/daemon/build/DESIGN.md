@@ -348,8 +348,16 @@ replace the `GOFLAGS` of the app's `.env` files.
 
 ## Entrypoint & runtime config
 
-Images are **infra-agnostic**: no DB/pubsub config is baked in; the deploy
-platform injects `ENCORE_RUNTIME_CONFIG` at container start. Every image's
+By default the deployer injects `ENCORE_RUNTIME_CONFIG` or mounts an infra
+config at container start. For self-hosting, `build docker --config FILE`
+validates the same file as `build check --config FILE`. It reads each image's
+file once before any image builds, and both backends package those bytes at
+`/encore/infra.config.json` and set `ENCORE_INFRA_CONFIG_PATH`. The loader
+gives that path precedence over `ENCORE_RUNTIME_CONFIG`. The builder never
+substitutes its environment. References resolve in the supervisor, where
+container environment overrides take precedence over image defaults.
+
+Every image's
 entrypoint is the **supervisor**, `/encore/bin/supervisor`, which also serves
 the container's edge (ADR 0007). It runs the processes listed in
 `/encore/container.pb`, baked by the build, and hands each service its address

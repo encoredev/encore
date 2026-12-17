@@ -23,18 +23,15 @@ pub fn parse(
     lookup: impl Fn(&str) -> Result<String, VarError>,
 ) -> Result<InfraConfig, Error> {
     let mut config: Value = serde_json::from_str(json)?;
-    let mut resolver = Resolver {
-        lookup,
-        inputs: Vec::new(),
-        deferred: HashSet::new(),
-    };
-    collect_deferred(&config, &SCHEMA, &mut resolver.deferred);
-    resolver.expand(&mut config, &SCHEMA, "")?;
+    let inputs = resolve(&mut config, Some(&lookup))?;
     serde_path_to_error::deserialize(config).map_err(|err| {
         // Serde errors (unknown variants, out-of-range numbers, etc.) may
         // include the offending value. Never repeat an environment value.
         let path = err.path().to_string();
-        for (field, name) in &resolver.inputs {
+        for EnvInput {
+            path: field, name, ..
+        } in &inputs
+        {
             if path.starts_with(field) || field.starts_with(&path) || path == "." {
                 return Error::custom(format!(
                     "{field}: invalid value from environment variable {name}"
@@ -89,7 +86,9 @@ fn property<'a>(schema: &'a Value, key: &str, tag: Option<&str>) -> Option<&'a V
         for branch in schema[keyword].as_array().into_iter().flatten() {
             let kind = &branch["properties"]["type"];
             let expected = kind["const"].as_str().or_else(|| kind["enum"][0].as_str());
-            if key != "type" && expected.is_some() && tag != expected {
+            // During inspection a discriminator can itself be a reference.
+            // Look for its sibling fields across all possible variants.
+            if key != "type" && tag.is_some() && expected.is_some() && tag != expected {
                 continue;
             }
             if let Some(field) = property(branch, key, tag) {
@@ -178,21 +177,171 @@ fn collect_deferred(value: &Value, schema: &Value, names: &mut HashSet<String>) 
     }
 }
 
-struct Resolver<F> {
-    lookup: F,
-    inputs: Vec<(String, String)>,
+/// One use of an environment variable in an infra config. A build may
+/// inspect the image's defaults but never needs the builder's environment.
+pub struct EnvInput {
+    pub name: String,
+    pub path: String,
+    pub secret: bool,
+    schema: &'static Value,
+}
+
+impl EnvInput {
+    pub fn kind(&self) -> &'static str {
+        if self.secret {
+            "secret"
+        } else if is_string(self.schema) {
+            "string"
+        } else {
+            self.schema["type"].as_str().unwrap_or("object")
+        }
+    }
+
+    /// Check a supplied image default with the same conversion as startup.
+    /// Never return the value, even in a diagnostic.
+    pub fn accepts(&self, text: &str) -> bool {
+        // The schema for a discriminator describes one variant only.
+        // Which variants are permitted is checked when the tag is resolved.
+        if self.secret || self.path.ends_with(".type") {
+            return true;
+        }
+        convert(self.schema, text.to_owned()).is_ok_and(|v| {
+            (!(self.path.ends_with(".max_connections") || self.path.ends_with(".min_connections"))
+                || v.as_u64().is_some_and(|n| n <= i32::MAX as u64))
+                && !contains_reference(&v, self.schema)
+                && self.schema["enum"]
+                    .as_array()
+                    .is_none_or(|options| options.contains(&v))
+                && self
+                    .schema
+                    .get("const")
+                    .is_none_or(|expected| expected == &v)
+                && v.as_f64().is_none_or(|n| {
+                    self.schema["minimum"].as_f64().is_none_or(|min| n >= min)
+                        && self.schema["maximum"].as_f64().is_none_or(|max| n <= max)
+                })
+        })
+    }
+}
+
+/// Whether a whole value is supplied by the deployment environment.
+pub fn is_reference(value: &Value) -> bool {
+    matches!(reference(value, ""), Ok(Some(_)))
+}
+
+/// Check reference syntax, position and credential isolation without
+/// resolving any references. Literal app payloads and escapes are respected.
+pub fn inspect(config: &Value) -> Result<Vec<EnvInput>, Error> {
+    let mut known = config.clone();
+    let inputs = resolve(&mut known, None)?;
+    // The editor schema also checks sections with unknowns. Run the actual
+    // decoder and mapping checks on the sections we can fully determine.
+    // In particular, never ask map_with_env to open a packed secret map.
+    if let Some(fields) = known.as_object_mut() {
+        for input in &inputs {
+            if !input.secret || input.path == "secrets" {
+                fields.remove(input.path.split(['.', '[']).next().unwrap_or_default());
+            }
+        }
+        if !fields.contains_key("gateways") && config.get("gateways").is_some() {
+            fields.remove("hosted_gateways");
+        }
+    }
+    let infra = serde_path_to_error::deserialize(known)
+        .map_err(|err| Error::custom(format!("{}: invalid infra config value", err.path())))?;
+    let runtime =
+        super::map_with_env(infra, &|_| Err(VarError::NotPresent)).map_err(Error::custom)?;
+    crate::check_routes(&runtime).map_err(Error::custom)?;
+    crate::check_origins(&runtime).map_err(Error::custom)?;
+    Ok(inputs)
+}
+
+type Lookup<'a> = &'a dyn Fn(&str) -> Result<String, VarError>;
+
+fn resolve(config: &mut Value, lookup: Option<Lookup<'_>>) -> Result<Vec<EnvInput>, Error> {
+    let mut resolver = Resolver {
+        lookup,
+        inputs: Vec::new(),
+        deferred: HashSet::new(),
+    };
+    collect_deferred(config, &SCHEMA, &mut resolver.deferred);
+    resolver.expand(config, &SCHEMA, "")?;
+    // Unknown pool sizes are references during inspection. Check them again
+    // after conversion at startup, including pools supplied as whole objects.
+    for (i, server) in config["sql_servers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        for (name, db) in server["databases"].as_object().into_iter().flatten() {
+            check_pool(
+                db,
+                &format!("sql_servers[{i}].databases.{name}"),
+                &resolver.inputs,
+            )?;
+        }
+    }
+    for (name, db) in config["redis"].as_object().into_iter().flatten() {
+        check_pool(db, &format!("redis.{name}"), &resolver.inputs)?;
+    }
+    Ok(resolver.inputs)
+}
+
+fn check_pool(db: &Value, path: &str, inputs: &[EnvInput]) -> Result<(), Error> {
+    for key in ["min_connections", "max_connections"] {
+        if db[key].is_number() && db[key].as_u64().is_none_or(|n| n > i32::MAX as u64) {
+            let field = format!("{path}.{key}");
+            let source = inputs
+                .iter()
+                .find(|i| i.path == field)
+                .map(|i| format!(" from environment variable {}", i.name))
+                .unwrap_or_default();
+            return Err(Error::custom(format!(
+                "{field}{source} must be a non-negative 32-bit integer"
+            )));
+        }
+    }
+    if let (Some(min), Some(max)) = (
+        db["min_connections"].as_i64(),
+        db["max_connections"].as_i64(),
+    ) && min > max
+    {
+        return Err(Error::custom(format!(
+            "{path}.max_connections must be at least min_connections"
+        )));
+    }
+    Ok(())
+}
+
+struct Resolver<'a> {
+    lookup: Option<Lookup<'a>>,
+    inputs: Vec<EnvInput>,
     deferred: HashSet<String>,
 }
 
-impl<F: Fn(&str) -> Result<String, VarError>> Resolver<F> {
-    fn read(&mut self, path: &str, name: &str) -> Result<String, Error> {
+impl Resolver<'_> {
+    fn read(
+        &mut self,
+        path: &str,
+        name: &str,
+        schema: &'static Value,
+    ) -> Result<Option<String>, Error> {
         if name.starts_with(RESERVED_PREFIX) || self.deferred.contains(name) {
             return Err(Error::custom(format!(
                 "{path}: environment variable {name} is reserved or used as a secret and cannot be copied into an ordinary field"
             )));
         }
-        self.inputs.push((path.to_owned(), name.to_owned()));
-        (self.lookup)(name).map_err(|err| {
+        self.inputs.push(EnvInput {
+            path: path.into(),
+            name: name.into(),
+            secret: false,
+            schema,
+        });
+        let Some(lookup) = self.lookup else {
+            return Ok(None);
+        };
+        lookup(name).map(Some).map_err(|err| {
             let reason = match err {
                 VarError::NotPresent => "is not set",
                 VarError::NotUnicode(_) => "is not valid Unicode",
@@ -201,7 +350,12 @@ impl<F: Fn(&str) -> Result<String, VarError>> Resolver<F> {
         })
     }
 
-    fn expand(&mut self, value: &mut Value, field: &Value, path: &str) -> Result<(), Error> {
+    fn expand(
+        &mut self,
+        value: &mut Value,
+        field: &'static Value,
+        path: &str,
+    ) -> Result<(), Error> {
         if field["x-encore-literal"] == true {
             return Ok(());
         }
@@ -218,10 +372,22 @@ impl<F: Fn(&str) -> Result<String, VarError>> Resolver<F> {
                     "{path}: environment variable {name} is reserved for loading the runtime config"
                 )));
             }
+            if self.lookup.is_none() && !is_valid_name(name) {
+                return Err(Error::custom(format!(
+                    "{path}: invalid environment variable name"
+                )));
+            }
             if deferred {
+                if self.lookup.is_none() {
+                    self.inputs.push(EnvInput {
+                        path: path.into(),
+                        name: name.into(),
+                        secret: true,
+                        schema,
+                    });
+                }
                 *value = json!({"$env": name});
-            } else {
-                let text = self.read(path, name)?;
+            } else if let Some(text) = self.read(path, name, schema)? {
                 let resolved = convert(schema, text).map_err(|expected| {
                     Error::custom(format!(
                         "{path}: environment variable {name} must contain {expected}"
@@ -239,6 +405,20 @@ impl<F: Fn(&str) -> Result<String, VarError>> Resolver<F> {
 
         match value {
             Value::String(text) if text.contains("${") => {
+                if self.lookup.is_none() {
+                    for (at, _) in text.match_indices("${") {
+                        if !text[..at].ends_with('$')
+                            && !text[at..].starts_with(crate::env_vars::SECRET_REF_OPEN)
+                            && text[at + 2..]
+                                .split_once('}')
+                                .is_none_or(|(name, _)| !is_valid_name(name))
+                        {
+                            return Err(Error::custom(format!(
+                                "{path}: invalid environment reference"
+                            )));
+                        }
+                    }
+                }
                 let mut out = String::new();
                 let mut start = 0;
                 for (at, name) in references(text) {
@@ -252,12 +432,16 @@ impl<F: Fn(&str) -> Result<String, VarError>> Resolver<F> {
                             )));
                         }
                         out.push_str(&text[start..at]);
-                        out.push_str(&self.read(path, name)?);
+                        if let Some(part) = self.read(path, name, schema)? {
+                            out.push_str(&part);
+                        }
                         start = at + name.len() + 3;
                     }
                 }
                 out.push_str(&text[start..]);
-                *text = out;
+                if self.lookup.is_some() {
+                    *text = out;
+                }
             }
             Value::Object(map) => {
                 // A map entry named "type" is just another entry.
@@ -268,7 +452,11 @@ impl<F: Fn(&str) -> Result<String, VarError>> Resolver<F> {
                 {
                     self.expand(tag, kind, &format!("{path}.type"))?;
                 }
-                let tag = map.get("type").and_then(Value::as_str).map(str::to_owned);
+                let tag = map
+                    .get("type")
+                    .filter(|value| self.lookup.is_some() || !is_reference(value))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 for (key, item) in map {
                     if tagged && key == "type" {
                         continue;
@@ -569,5 +757,57 @@ mod tests {
             )
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod inspect_tests {
+    use super::*;
+
+    #[test]
+    fn preflight_checks_syntax_without_reading_credentials() {
+        let config = json!({
+            "services":{"users":{"env":{"URL":"db:${secret:Db}", "ID":"$${LITERAL}"}}},
+            "app_configs":[{"name":"cfg","value":{"$env":"APP_PAYLOAD"}}],
+            "secrets":"${SECRETS}", "auth":[{"type":"key","id":1,"key":"${ENCORE_SERVICE_AUTH_KEY}"}],
+            "metadata":{"app_id":"${ID}"}
+        });
+        let inputs = inspect(&config).unwrap();
+        assert_eq!(inputs.len(), 3);
+        assert!(inputs.iter().any(|i| i.name == "ID" && !i.secret));
+        assert!(inputs.iter().any(|i| i.name == "SECRETS" && i.secret));
+        for value in [
+            json!("${}"),
+            json!("bad-${UNFINISHED"),
+            json!({"$env":"bad name"}),
+            json!("${ENCORE_RUNTIME_CONFIG}"),
+        ] {
+            assert!(inspect(&json!({"log_config":value})).is_err());
+        }
+        assert!(inspect(&json!({"secrets":{"db":"${KEY}"},"log_config":"${KEY}"})).is_err());
+    }
+
+    #[test]
+    fn unresolved_provider_still_reports_its_credentials() {
+        let config = json!({"object_storage":[{
+            "type":"${PROVIDER}", "region":"us-east-1", "secret_access_key":"${S3_KEY}", "buckets":{}
+        }]});
+        let inputs = inspect(&config).unwrap();
+        assert!(
+            inputs
+                .iter()
+                .any(|i| i.name == "PROVIDER" && i.accepts("s3"))
+        );
+        assert!(inputs.iter().any(|i| i.name == "S3_KEY" && i.secret));
+    }
+
+    #[test]
+    fn pool_limits_are_checked_again_after_resolution() {
+        let cfg = json!({"sql_servers":[{"host":"db","databases":{"users":{
+            "username":"user","password":"${PASS}","min_connections":4,"max_connections":"${POOL}"
+        }}}]});
+        inspect(&cfg).unwrap();
+        assert!(parse(&cfg.to_string(), |_| Ok("5".into())).is_ok());
+        assert!(parse(&cfg.to_string(), |_| Ok("3".into())).is_err());
     }
 }

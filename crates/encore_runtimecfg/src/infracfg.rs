@@ -1,5 +1,7 @@
 mod expand;
-pub use expand::{escape_literal, parse};
+/// The generated schema for literal values and unresolved environment references.
+pub const EDITOR_SCHEMA: &str = include_str!("../resources/infra.schema.json");
+pub use expand::{EnvInput, escape_literal, inspect, is_reference, parse};
 
 use crate::pb::infrastructure::{Credentials, Resources};
 use crate::pb::{
