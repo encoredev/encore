@@ -60,6 +60,7 @@ mod python_runtime_env;
 mod report;
 mod run_client;
 mod run_log;
+mod run_status;
 mod run_ui;
 mod sdk_deps;
 mod secret;
@@ -4190,6 +4191,53 @@ enum Attaching {
     },
 }
 
+fn run_app_root(
+    target: Option<&str>,
+    services: &str,
+    listen: &[String],
+    port: &[String],
+) -> anyhow::Result<Option<PathBuf>> {
+    // Locate the app root by its `encore.app.json` marker, walking up from the
+    // current directory, so the command works from any subdirectory. The daemon
+    // walks it for source files when it parses the application. A session
+    // named by its ref or id is wherever its checkout is.
+    let app_root = match &target {
+        None => Some(find_app_root()?),
+        Some(_) => None,
+    };
+
+    if let Some(app_root) = &app_root {
+        // Validate the service-set expression locally so syntax errors fail
+        // fast, before involving the daemon. Resolve the app's config so
+        // aliases are honored exactly as the daemon will; the daemon
+        // re-parses and evaluates it against the parsed application. An
+        // empty string means "use the default".
+        if !services.is_empty() {
+            encore_lib::settings::ResolvedSettings::for_app(app_root)
+                .context("load app settings")?
+                .parse_service_set(services)
+                .with_context(|| format!("invalid --services expression {services:?}"))?;
+        }
+        // Likewise check `--listen`/`--port` locally so a typo, or a port for
+        // a gateway, fails before we involve the daemon. The daemon folds
+        // them together with the app's `run.listen` config again, which is
+        // where the precedence lives.
+        encore_lib::settings::listen::parse_entries(listen, false)
+            .context("invalid --listen value")?;
+        encore_lib::settings::listen::parse_entries(port, true).context("invalid --port value")?;
+        let configured = encore_lib::settings::ResolvedSettings::for_app(app_root)
+            .ok()
+            .and_then(|settings| settings.run_listen().ok())
+            .unwrap_or_else(|| "127.0.0.1:4000".to_string());
+        if let Err(err @ encore_lib::settings::listen::ListenAddrError::GatewayPort { .. }) =
+            encore_lib::settings::listen::plan(&configured, listen, port)
+        {
+            anyhow::bail!("{err}");
+        }
+    }
+    Ok(app_root)
+}
+
 /// Runs the application via the daemon, attaching to its session as
 /// `attaching` says, streaming its output to the terminal, and returns the
 /// command's exit code.
@@ -4220,46 +4268,8 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
         json,
     } = client;
     let (listen, port, redact, background) = opening.unwrap_or_default();
-    let socket_path = crate::daemon::default_socket_path()?;
-    // Locate the app root by its `encore.app.json` marker, walking up from the
-    // current directory, so the command works from any subdirectory. The daemon
-    // walks it for source files when it parses the application. A session
-    // named by its ref or id is wherever its checkout is.
-    let app_root = match &target {
-        None => Some(find_app_root()?),
-        Some(_) => None,
-    };
-
     let services = services.unwrap_or_default();
-    if let Some(app_root) = &app_root {
-        // Validate the service-set expression locally so syntax errors fail
-        // fast, before involving the daemon. Resolve the app's config so
-        // aliases are honored exactly as the daemon will; the daemon
-        // re-parses and evaluates it against the parsed application. An
-        // empty string means "use the default".
-        if !services.is_empty() {
-            encore_lib::settings::ResolvedSettings::for_app(app_root)
-                .context("load app settings")?
-                .parse_service_set(&services)
-                .with_context(|| format!("invalid --services expression {services:?}"))?;
-        }
-        // Likewise check `--listen`/`--port` locally so a typo, or a port for
-        // a gateway, fails before we involve the daemon. The daemon folds
-        // them together with the app's `run.listen` config again, which is
-        // where the precedence lives.
-        encore_lib::settings::listen::parse_entries(&listen, false)
-            .context("invalid --listen value")?;
-        encore_lib::settings::listen::parse_entries(&port, true).context("invalid --port value")?;
-        let configured = encore_lib::settings::ResolvedSettings::for_app(app_root)
-            .ok()
-            .and_then(|settings| settings.run_listen().ok())
-            .unwrap_or_else(|| "127.0.0.1:4000".to_string());
-        if let Err(err @ encore_lib::settings::listen::ListenAddrError::GatewayPort { .. }) =
-            encore_lib::settings::listen::plan(&configured, &listen, &port)
-        {
-            anyhow::bail!("{err}");
-        }
-    }
+    let mut status = run_status::RunStatus::new(json, background);
 
     // The TUI both draws and reads keys, so it needs a terminal on each half.
     // `--ui=plain` is the way out for anyone who wants the line-by-line log on
@@ -4277,27 +4287,35 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
         }
     };
 
-    runtime()?.block_on(async {
+    let result = runtime()?.block_on(async {
         let show_progress = interactive && std::io::stderr().is_terminal();
         // Keep listening while rendering a frame or printing a batch of logs.
         // Re-registering on every select can lose Ctrl+C between iterations.
         let interrupt = encore_os::signal::interrupt();
         tokio::pin!(interrupt);
-        let connecting = show_progress.then(|| term::Spinner::start("Connecting to Encore"));
-        let api = tokio::select! {
-            result = daemon_api(&socket_path) => result?,
+        let (api, app_root, workspace) = tokio::select! {
+            biased;
             Ok(()) = &mut interrupt, if interactive => {
-                drop(connecting);
                 eprintln!("Cancelled");
                 return Ok(0);
             }
+            result = async {
+                status.start();
+                let socket_path = crate::daemon::default_socket_path()?;
+                let app_root = run_app_root(target.as_deref(), &services, &listen, &port)?;
+                let _connecting = show_progress.then(|| term::Spinner::start("Connecting to Encore"));
+                let api = daemon_api(&socket_path).await;
+                // Let an interrupt queued during synchronous daemon startup win.
+                tokio::task::yield_now().await;
+                let api = api?;
+                let workspace = match (&target, &app_root) {
+                    (Some(target), _) => session_workspace(&api, target).await?,
+                    (None, Some(app_root)) => api::workspace_at(app_root),
+                    (None, None) => unreachable!("a run names a session or is in a checkout"),
+                };
+                anyhow::Ok((api, app_root, workspace))
+            } => result?,
         };
-        let workspace = match (&target, &app_root) {
-            (Some(target), _) => session_workspace(&api, target).await?,
-            (None, Some(app_root)) => api::workspace_at(app_root),
-            (None, None) => unreachable!("a run names a session or is in a checkout"),
-        };
-        drop(connecting);
         // Keep the handshake alive on the first interrupt. Only the daemon
         // knows whether this invocation opened the app, and the reply gives
         // us the exact session to stop, even during startup.
@@ -4357,7 +4375,8 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
         if background {
             return run.finish(Exit::Background).await;
         }
-        let (req_tx, mut stream) = (attachment.commands, attachment.messages);
+        let req_tx = attachment.commands;
+        let mut stream = status.follow(attachment.messages);
         // The checkout the session is of, as the daemon says.
         let app_root = match attachment.app_root.as_os_str().is_empty() {
             true => app_root.unwrap_or_default(),
@@ -4489,6 +4508,9 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
                 .context("run TUI")?;
             commander.abort();
             let code = run.finish(outcome.exit).await?;
+            if let Exit::Ended(code) = outcome.exit {
+                status.ended(Some(code));
+            }
             reader.abort();
             if code != 0 {
                 for line in diagnostics.lock().unwrap().iter() {
@@ -4534,7 +4556,7 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
             }
             stdout.flush()
         };
-        let mut code = 0;
+        let mut code = None;
 
         loop {
             tokio::select! {
@@ -4565,7 +4587,7 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
                         None => break,
                     };
                     if let Some(run_message::Msg::Exit(exit)) = &msg.msg {
-                        code = exit.code;
+                        code = Some(exit.code);
                     }
                     started |= matches!(msg.msg, Some(run_message::Msg::Started(_)));
                     // The source changed and left something stale: ask for the
@@ -4584,8 +4606,11 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
         }
         print(renderer.finish())?;
 
-        anyhow::Ok(code)
-    })
+        status.ended(code);
+        anyhow::Ok(code.unwrap_or_default())
+    });
+    status.finish(&result);
+    result
 }
 
 /// Runs `encore status`: prints what the app is doing right now.
