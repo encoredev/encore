@@ -131,11 +131,15 @@ impl TsMirror {
     pub fn new(db: &dyn salsa::Database, source_files: &[SourceFile]) -> TsMirror {
         let snapshot = Snapshot::of(db, source_files);
         let toolchain =
-            Toolchain::new(db, snapshot.resolver(), Loader(Arc::new(NoDependencies)), 0);
+            Toolchain::builder(snapshot.resolver(), Loader(Arc::new(NoDependencies)), 0)
+                .durability(salsa::Durability::HIGH)
+                .new(db);
         let mut files = BTreeMap::new();
         let mirrored = collect(db, source_files, &mut files);
         TsMirror {
-            ws: TsWorkspace::new(db, toolchain, mirrored, Vec::new()),
+            ws: TsWorkspace::builder(toolchain, mirrored, Vec::new())
+                .durability(salsa::Durability::MEDIUM)
+                .new(db),
             files,
             snapshot,
         }
@@ -188,12 +192,13 @@ fn collect(
         .map(|&sf| {
             let path = sf.path(db).clone();
             *mirrored.entry(path.clone()).or_insert_with(|| {
-                encore_tstypes::SourceFile::new(
-                    db,
+                encore_tstypes::SourceFile::builder(
                     Arc::from(ts_path(&path)),
                     Arc::from(sf.text(db).as_str()),
                     sf.file_id(db),
                 )
+                .durability(salsa::Durability::MEDIUM)
+                .new(db)
             })
         })
         .collect();

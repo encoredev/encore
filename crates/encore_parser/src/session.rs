@@ -22,7 +22,7 @@ use std::ops::Bound::{Excluded, Unbounded};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use salsa::Setter;
+use salsa::{Durability, Setter};
 
 use crate::db::Database;
 use crate::discover::{
@@ -308,6 +308,17 @@ fn may_import_go_package(role: FileRole, text: &str) -> bool {
     role == FileRole::Go && text.contains("import")
 }
 
+/// A config value edit can reuse the app's declarations without checking
+/// their dependencies in every source file. Keep the workspace, source
+/// files and their Go and TypeScript mirrors at MEDIUM, their toolchains
+/// at HIGH, and both config file contents and membership at LOW. Salsa
+/// uses the lowest durability a query reads.
+fn session_file(db: &Database, path: &Path, text: String, role: FileRole, id: u32) -> SourceFile {
+    SourceFile::builder(path.to_string_lossy().into_owned(), text, role, id)
+        .durability(Durability::MEDIUM)
+        .new(db)
+}
+
 impl ParseSession {
     /// Seeds a session by walking `app_root` and building the salsa inputs.
     pub fn seed(app_root: PathBuf) -> Self {
@@ -324,13 +335,7 @@ impl ParseSession {
             .files
             .iter()
             .map(|(path, (role, text))| {
-                let sf = SourceFile::new(
-                    &db,
-                    path.to_string_lossy().into_owned(),
-                    text.clone(),
-                    *role,
-                    next_file_id,
-                );
+                let sf = session_file(&db, path, text.clone(), *role, next_file_id);
                 next_file_id += 1;
                 files.insert(path.clone(), sf);
                 sf
@@ -355,6 +360,8 @@ impl ParseSession {
         };
         let ws = Workspace::builder(source_files, Some(go.ws))
             .ts(Some(ts.ws))
+            .durability(Durability::MEDIUM)
+            .config_files_durability(Durability::LOW)
             .new(&db);
         let rules = IgnoreRules::new(&db, app_root.to_string_lossy().into_owned(), walk.ignores);
         // Filled from the parse's `//go:embed` directives once the session
@@ -1644,13 +1651,7 @@ impl ParseSession {
                 }
             }
             None => {
-                let sf = SourceFile::new(
-                    &self.db,
-                    path.to_string_lossy().into_owned(),
-                    text,
-                    role,
-                    self.next_file_id,
-                );
+                let sf = session_file(&self.db, path, text, role, self.next_file_id);
                 self.next_file_id += 1;
                 self.files.insert(path.to_path_buf(), sf);
                 *set_changed = true;
