@@ -9,12 +9,13 @@ import (
 	"encore.build/platform/cmd/encored/deps"
 	"encore.build/platform/pkg/eid"
 	"encore.build/platform/server/api/tool"
+	"encore.build/platform/server/api/tool/infradeps"
 	"encore.build/platform/server/api/tool/registry"
 	"encore.build/platform/server/authz/principal"
 )
 
 func TestExportUnifiedCatalog(t *testing.T) {
-	reg := registry.NewRegistryFromDeps(&tool.ToolDeps{})
+	reg := registry.NewRegistryFromDeps(&infradeps.Deps{ToolDeps: &tool.ToolDeps{}})
 	m := &MCPAPI{common: &common{Deps: &deps.Deps{Svcs: &deps.Services{ToolRegistry: reg}}}}
 	ctx := principal.WithContext(t.Context(), principal.NewUser(eid.Gen[eid.User](), principal.CLIUserAgentType))
 	resp := m.handleToolsList(ctx, &jsonRPCRequest{ID: json.RawMessage("1")})

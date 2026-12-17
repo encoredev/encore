@@ -29,7 +29,7 @@ async fn local_routes_and_cloud_calls_across_browser_consent() {
         }
         assert!(msg["params"].get("_meta").is_none());
         let result = match msg["method"].as_str().unwrap() {
-            "tools/list" => json!({"tools":[{"name":"objects_list","inputSchema":{"type":"object"},"description":"Scoped description"}]}),
+            "tools/list" => json!({"tools":[{"name":"objects_list","inputSchema":{"type":"object"},"description":"See app_list and cloud_objects_list."}]}),
             "tools/call" if msg["params"]["name"] == "objects_list" => json!({"structuredContent":{"query":msg["params"]["arguments"]["query"]},"content":[]}),
             "tools/call" if msg["params"]["name"] == "rollout_abort" => return Ok((
                 StatusCode::FORBIDDEN,
@@ -37,7 +37,7 @@ async fn local_routes_and_cloud_calls_across_browser_consent() {
             ).into_response()),
             "tools/call" => return Err(StatusCode::FORBIDDEN),
             "resources/list" => json!({"resources":[{"uri":"ui://encore/rollout-watch"},{"uri":"encore://apps/private"}]}),
-            "resources/read" => json!({"contents":[{"uri":"ui://encore/rollout-watch","text":"Cloud UI"}]}),
+            "resources/read" => json!({"contents":[{"uri":"ui://encore/rollout-watch","mimeType":"text/html;profile=mcp-app","text":r#"app.callTool("cron_trigger", args)"#}]}),
             other => panic!("unexpected Cloud request: {other}")
         };
         Ok(Json(json!({"jsonrpc":"2.0","id":msg["id"],"result":result})).into_response())
@@ -170,9 +170,10 @@ async fn local_routes_and_cloud_calls_across_browser_consent() {
     cloud.extend(&list, &mut reply).await;
     let tools = reply["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 2);
+    assert_eq!(tools[1]["name"], "cloud_objects_list");
     assert_eq!(
         tools[1]["description"],
-        "Encore Platform. Scoped description"
+        "Encore Platform. See cloud_app_list and cloud_objects_list."
     );
     assert_eq!(
         cloud
@@ -182,10 +183,16 @@ async fn local_routes_and_cloud_calls_across_browser_consent() {
         "envs"
     );
     assert_eq!(
-        cloud.call(&call("env_create"), &output).await.unwrap()["result"]["structuredContent"]["code"],
+        cloud
+            .call(&call("cloud_env_create"), &output)
+            .await
+            .unwrap()["result"]["structuredContent"]["code"],
         "permission_denied"
     );
-    let step_up = cloud.call(&call("rollout_abort"), &output).await.unwrap();
+    let step_up = cloud
+        .call(&call("cloud_rollout_abort"), &output)
+        .await
+        .unwrap();
     let error = &step_up["result"]["structuredContent"];
     assert_eq!(error["code"], "login_required");
     let url = Url::parse(
@@ -224,7 +231,7 @@ async fn local_routes_and_cloud_calls_across_browser_consent() {
         StatusCode::BAD_GATEWAY
     );
     // A successful token exchange with narrower scopes also preserves the usable grant.
-    let mut watch = call("rollout_watch");
+    let mut watch = call("cloud_rollout_watch");
     watch["params"]["_meta"]["progressToken"] = json!("watch");
     let reply = tokio::time::timeout(Duration::from_secs(3), cloud.call(&watch, &output))
         .await
@@ -256,28 +263,53 @@ async fn local_routes_and_cloud_calls_across_browser_consent() {
             .call(&read("ui://encore/rollout-watch"), &output)
             .await
             .unwrap()["result"]["contents"][0]["text"],
-        "Cloud UI"
+        r#"app.callTool("cloud_cron_trigger", args)"#
     );
 
     server.abort();
     let _ = server.await;
     assert_eq!(
-        cloud.call(&call("env_create"), &output).await.unwrap()["result"]["structuredContent"]["code"],
+        cloud
+            .call(&call("cloud_env_create"), &output)
+            .await
+            .unwrap()["result"]["structuredContent"]["code"],
         "cloud_unavailable"
     );
 }
 
 #[test]
-fn cloud_aliases_skip_reserved_slots_in_order() {
-    let mut cloud = Cloud::new().unwrap();
-    cloud.local_names = ["foo", "cloud_cloud_foo"].map(str::to_owned).into();
-    assert_eq!(cloud.exposed("foo"), "cloud_foo");
-    assert_eq!(cloud.exposed("cloud_foo"), "cloud_cloud_cloud_foo");
-    assert_eq!(
-        cloud.exposed("cloud_cloud_foo"),
-        "cloud_cloud_cloud_cloud_foo"
+fn cloud_names_are_reserved_and_round_trip() {
+    let cloud = Cloud::new().unwrap();
+    let local = crate::daemon::mcp::tools();
+    assert!(local.iter().any(|t| t["name"] == "app_link"));
+    assert!(
+        local
+            .iter()
+            .all(|t| !t["name"].as_str().unwrap().starts_with("cloud_"))
     );
-    assert_eq!(cloud.exposed("cloud_other"), "cloud_other");
+    let routes = cloud.routes.read().unwrap();
+    assert_eq!(routes.tools.len(), cloud.bundled.len());
+    for (alias, name) in &routes.tools {
+        assert!(alias.starts_with("cloud_"));
+        assert!(!alias.starts_with("cloud_cloud_"));
+        assert_eq!(&routes.aliases[name], alias);
+    }
+    assert_eq!(
+        routes.tools["cloud_integrations_list"],
+        "cloud_integrations_list"
+    );
+    assert_eq!(routes.tools["cloud_app_list"], "app_list");
+    assert_eq!(routes.tools["cloud_config_set"], "config_set");
+}
+
+#[test]
+fn discovery_never_reassigns_an_existing_cloud_name() {
+    let mut routes = Routes::default();
+    for name in ["cloud_foo", "foo", "foo", "cloud_foo"] {
+        routes.register_tool(name);
+    }
+    assert_eq!(routes.tools["cloud_foo"], "cloud_foo");
+    assert_eq!(routes.tools["cloud_cloud_foo"], "foo");
 }
 
 // The daemon is told of a Platform tool called about an app, as the Platform
@@ -285,9 +317,6 @@ fn cloud_aliases_skip_reserved_slots_in_order() {
 #[tokio::test]
 async fn platform_calls_about_an_app_are_recorded() {
     let mut cloud = Cloud::new().unwrap();
-    cloud.local_names = ["rollout_list"].map(str::to_owned).into();
-    cloud.routes = RwLock::default();
-    cloud.register(&cloud.bundled);
     cloud.connection = Err("offline".into());
     let (recorder, mut recorded) = tokio::sync::mpsc::channel(8);
     cloud.recorder = Some(recorder);
@@ -324,18 +353,18 @@ async fn platform_calls_about_an_app_are_recorded() {
     assert!(first.started_unix_ms > 0);
 
     // A request of the current revision says who sends it.
-    let mut modern = call("rollout_status", about_shop.clone());
+    let mut modern = call("cloud_rollout_status", about_shop.clone());
     modern["params"]["_meta"] = json!({"io.modelcontextprotocol/clientInfo":{"name":"cursor"}});
     cloud.call(&modern, &output).await.unwrap();
     assert_eq!(recorded.try_recv().unwrap().client, "cursor");
 
     // About no app; a local tool; a resource: not recorded.
     cloud
-        .call(&call("app_list", json!({})), &output)
+        .call(&call("cloud_app_list", json!({})), &output)
         .await
         .unwrap();
     cloud
-        .call(&call("app_list", json!({"app_slug":""})), &output)
+        .call(&call("cloud_app_list", json!({"app_slug":""})), &output)
         .await
         .unwrap();
     assert!(
@@ -605,7 +634,7 @@ async fn settled(cloud: &Cloud) {
 
 fn platform_call(meta: Value) -> Value {
     json!({"id":9,"method":"tools/call","params":{
-        "name":"app_list",
+        "name":"cloud_app_list",
         "arguments":{"conversation_id":"0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b.00ff"},
         "_meta":meta,
     }})

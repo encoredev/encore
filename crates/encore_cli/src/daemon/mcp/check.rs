@@ -79,7 +79,7 @@ impl Tools {
             .map_err(|err| err.to_string())?
             .map_err(|err| match err {
                 DeployError::NotLinked => {
-                    "this app is not linked to the Encore Platform; run `build_check` for offline checks or link it with `cloud_app_link`".to_string()
+                    "this app is not linked to the Encore Platform; run `build_check` for offline checks or link it with `app_link`".to_string()
                 }
                 other => other.to_string(),
             })

@@ -178,7 +178,7 @@ Encore integrates with any AI coding agent through skills, language-aware instru
   encore llm-rules init
   ```
 
-- **Encore MCP:** Configure your client once to launch `encore mcp` over stdio. Local tools work offline. On the first Cloud tool call, the proxy opens Encore’s consent page and returns the link in the tool response. Choose the apps and permissions to grant, then retry the call. The proxy saves this grant separately from your CLI login; run `encore mcp login` to sign in ahead of time or change the granted apps and permissions. For Codex, run `codex mcp add encore -- encore mcp`. For Claude Code, run `claude mcp add --transport stdio --scope user encore -- encore mcp`. Hosted agents can connect directly to the [Cloud MCP server](https://encore.dev/docs/platform/cloud-mcp).
+- **Encore MCP:** Configure your client once to launch `encore mcp` over stdio. Local tools work offline. The proxy prefixes Platform tools with `cloud_`, so `cron_trigger` runs locally and `cloud_cron_trigger` runs in a deployed environment. On the first Cloud tool call, the proxy opens Encore’s consent page and returns the link in the tool response. Choose the apps and permissions to grant, then retry the call. The proxy saves this grant separately from your CLI login; run `encore mcp login` to sign in ahead of time or change the granted apps and permissions. For Codex, run `codex mcp add encore -- encore mcp`. For Claude Code, run `claude mcp add --transport stdio --scope user encore -- encore mcp`. Hosted agents can connect directly to the [Cloud MCP server](https://encore.dev/docs/platform/cloud-mcp).
 
 See the [AI integration docs](https://encore.dev/docs/ai-integration) for details.
 
