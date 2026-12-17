@@ -83,6 +83,9 @@ pub(super) struct Hit {
     pub(super) topics: Vec<String>,
     #[serde(default)]
     pub(super) symbols: Vec<String>,
+    // Only a member's own reference record has a qualified symbol. The
+    // plural field also includes incidental mentions in guides and examples.
+    pub(super) symbol: Option<String>,
     #[serde(default)]
     pub(super) frameworks: Vec<String>,
     #[serde(default)]
@@ -91,6 +94,20 @@ pub(super) struct Hit {
     pub(super) example: Option<String>,
     #[serde(default)]
     pub(super) kind: String,
+}
+
+fn member_name(query: &str) -> Option<&str> {
+    let name = query.trim_matches('`');
+    let name = name.strip_suffix("()").unwrap_or(name);
+    let (owner, member) = name.split_once("::").or_else(|| name.split_once('.'))?;
+    [owner, member]
+        .iter()
+        .all(|s| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$'))
+        })
+        .then_some(name)
 }
 
 // Algolia matches optional words throughout the document. Common English
@@ -166,24 +183,38 @@ async fn search(
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())?;
-    let text = search_text(query);
+    let member = member_name(query);
+    let text = member
+        .map(str::to_owned)
+        .unwrap_or_else(|| search_text(query));
     let mut general = json!({
         "query": text,
         "facetFilters": filters,
+        // The parent already contains the full text. Don't let thousands
+        // of member records crowd out guides before local ranking.
+        "tagFilters": ["-sdk_member"],
         // Keep separate sections of the same page until after local ranking.
         "distinct": false,
         "hitsPerPage": 60,
         "optionalWords": text.split_whitespace().collect::<Vec<_>>(),
-        "attributesToRetrieve": ["versions","lang","path","sectionHeadingID","pageTitle","sectionTitle","plaintextContent","pageSubtitle","kind","resource","topics","symbols","frameworks","hasCodeExample","example"],
+        "attributesToRetrieve": ["versions","lang","path","sectionHeadingID","pageTitle","sectionTitle","plaintextContent","pageSubtitle","kind","resource","topics","symbol","symbols","frameworks","hasCodeExample","example"],
         "attributesToHighlight": []
     });
     if let Some(lang) = lang {
         general["optionalFilters"] = json!([format!("lang:{lang}")]);
     }
-    let mut guides = general.clone();
-    guides["hitsPerPage"] = json!(20);
-    guides["restrictSearchableAttributes"] = json!(["resource", "frameworks", "topics"]);
-    let batch = json!({"requests":[encoded_query(index, &general), encoded_query(index, &guides)]});
+    let mut focused = general.clone();
+    focused["hitsPerPage"] = json!(20);
+    if member.is_some() {
+        // Reuse the second pass for declarations instead of guide metadata.
+        focused["restrictSearchableAttributes"] = json!(["sectionTitle"]);
+        focused["tagFilters"] = json!(["sdk_member"]);
+        focused["optionalWords"] = json!([]);
+    } else {
+        focused["restrictSearchableAttributes"] = json!(["resource", "frameworks", "topics"]);
+    }
+    let batch =
+        json!({"requests":[encoded_query(index, &general), encoded_query(index, &focused)]});
     let post = |path: &str, request: &Value| {
         client
             .post(format!("{endpoint}/{path}"))
@@ -259,9 +290,23 @@ fn ranked(
     // SDK example are stronger signals than incidental mentions in prose.
     let lower = query.to_lowercase();
     let terms = rank::terms(&lower);
+    let member = member_name(query);
     let mut hits = hits
         .into_iter()
-        .filter_map(|h| h.score(&terms, lang, packages).map(|score| (score, h)))
+        .filter_map(|h| {
+            // Topic queries already see the complete parent section. Keep
+            // member records for direct lookups, ahead of any text match.
+            let priority = if let Some(symbol) = h.symbol.as_deref() {
+                let name = member?;
+                if !name.eq_ignore_ascii_case(symbol) {
+                    return None;
+                }
+                (true, name == symbol, 0)
+            } else {
+                (false, false, h.score(&terms, lang, packages)?)
+            };
+            Some((priority, h))
+        })
         .collect::<Vec<_>>();
     hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     let mut results = Vec::new();
@@ -465,6 +510,98 @@ mod tests {
         assert!(passage_score(&terms, "Configuration", "See the manifest.").is_none());
     }
 
+    fn parse(q: &Value) -> Value {
+        assert_eq!(q["indexName"], INDEX);
+        let mut out = json!({});
+        for (key, val) in url::form_urlencoded::parse(q["params"].as_str().unwrap().as_bytes()) {
+            out[key.as_ref()] = serde_json::from_str(&val).unwrap_or_else(|_| json!(val));
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn looks_up_qualified_members_without_crowding_out_guides() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        async fn respond(Json(request): Json<Value>) -> Json<Value> {
+            let general = parse(&request["requests"][0]);
+            let members = parse(&request["requests"][1]);
+            assert_eq!(general["tagFilters"], json!(["-sdk_member"]));
+            assert_eq!(members["tagFilters"], json!(["sdk_member"]));
+            assert_eq!(members["query"], "Bucket.upload");
+            assert_eq!(
+                members["restrictSearchableAttributes"],
+                json!(["sectionTitle"])
+            );
+            assert_eq!(members["optionalWords"], json!([]));
+            assert_eq!(
+                members["facetFilters"],
+                json!([["versions:v2"], ["lang:ts", "lang:all"]])
+            );
+            assert!(
+                members["attributesToRetrieve"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("symbol"))
+            );
+            let guide = json!({
+                "lang":"ts", "versions":["v2"], "path":"/docs/ts/primitives/object-storage",
+                "pageTitle":"Bucket upload", "sectionTitle":"Bucket upload", "plaintextContent":"Bucket.upload"
+            });
+            let member = |name: &str, id: &str| {
+                json!({
+                    "lang":"ts", "versions":["v2"], "path":"/docs/ts/runtime/storage-objects",
+                    "pageTitle":"storage/objects", "sectionTitle":name, "sectionHeadingID":id,
+                    "symbol":name, "plaintextContent":"upload(name, data): Promise<ObjectAttrs>;\n\nUploads an object to the bucket."
+                })
+            };
+            Json(json!({"results":[{"hits":[guide]},{"hits":[
+                member("Bucket.uploadIfMatch","uploadifmatch"), member("Bucket.upload","upload-1")
+            ]}]}))
+        }
+        let routes = Router::new().fallback(post(respond));
+        let server = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        let result = search(
+            &format!("http://{addr}/1/indexes"),
+            INDEX,
+            "`Bucket.upload()`",
+            Some("ts"),
+            &[],
+        )
+        .await
+        .unwrap();
+        server.abort();
+        let rows = result["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[0]["docs_get"]["section"],
+            "ts/runtime/storage-objects#upload-1"
+        );
+        assert!(rows[0]["excerpt"].as_str().unwrap().starts_with("upload("));
+        assert_eq!(rows[1]["section"], "Bucket upload");
+    }
+
+    #[test]
+    fn recognizes_only_direct_member_lookups() {
+        for name in [
+            "ListEntry.name",
+            "Topic::publish",
+            "Bucket.Upload",
+            "Bucket.signed_upload_url",
+        ] {
+            assert_eq!(member_name(name), Some(name));
+        }
+        for query in [
+            "upload",
+            "encore.service.json",
+            "how to use Bucket.upload",
+            "Bucket.",
+            "::name",
+        ] {
+            assert_eq!(member_name(query), None);
+        }
+    }
+
     #[tokio::test]
     async fn filters_the_public_index_and_returns_only_versioned_sections() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -472,19 +609,10 @@ mod tests {
         async fn respond(Json(request): Json<Value>) -> Json<Value> {
             let requests = request["requests"].as_array().unwrap();
             assert_eq!(requests.len(), 2);
-            let parse = |q: &Value| {
-                assert_eq!(q["indexName"], INDEX);
-                let mut out = json!({});
-                for (key, val) in
-                    url::form_urlencoded::parse(q["params"].as_str().unwrap().as_bytes())
-                {
-                    out[key.as_ref()] = serde_json::from_str(&val).unwrap_or_else(|_| json!(val));
-                }
-                out
-            };
             let request = parse(&requests[0]);
             let mut guides = parse(&requests[1]);
             assert_eq!(request["query"], "SQL pools");
+            assert_eq!(request["tagFilters"], json!(["-sdk_member"]));
             assert_eq!(request["hitsPerPage"], 60);
             assert_eq!(guides["hitsPerPage"], 20);
             assert_eq!(

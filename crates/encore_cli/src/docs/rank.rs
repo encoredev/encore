@@ -227,6 +227,11 @@ impl Hit {
     }
 
     pub(super) fn excerpt(&self, terms: &[&str]) -> String {
+        // Member records open with the declaration. Keep the signature
+        // even if the description repeats more of the query terms.
+        if self.symbol.is_some() {
+            return self.plaintext_content.chars().take(360).collect();
+        }
         let sample = self.example.as_deref().unwrap_or_default();
         let mut best = "";
         let mut highest = 0;
