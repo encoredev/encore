@@ -17,6 +17,7 @@ use encore_parser::db::Database;
 use encore_parser::ir::ErrorCode;
 use encore_parser::queries;
 use encore_parser::testing::{executed_queries, native_path};
+use encore_parser::watch::{EmbedContents, service_fingerprints};
 use encore_parser::{FileInput, ParseSession, SessionOutput};
 use salsa::Setter;
 
@@ -337,7 +338,9 @@ fn incremental_surfaces_are_shared_and_scoped() {
         .unwrap();
 
     // Prime: the surface is computed once, whatever its consumers' languages.
+    let embeds = EmbedContents::new(&db, Vec::new());
     let before = service_clients(&db, ws);
+    let initial = service_fingerprints(&db, ws, embeds);
     let events = db.take_events();
     assert_eq!(
         executed_queries(&db, &events)
@@ -352,7 +355,10 @@ fn incremental_surfaces_are_shared_and_scoped() {
         .set_text(&mut db)
         .to("package worker // edited\n".to_string());
     let after = service_clients(&db, ws);
+    assert_ne!(initial, service_fingerprints(&db, ws, embeds));
     let events = db.take_events();
+    assert!(ran(&db, &events, "service_fingerprints"));
+    assert!(!ran(&db, &events, "client_fingerprints"));
     assert!(
         !ran(&db, &events, "service_clients"),
         "unrelated edit must not recompute the clients: {:?}",
@@ -362,13 +368,23 @@ fn incremental_surfaces_are_shared_and_scoped() {
 
     // An edit to the target's spec changes them.
     go_file.set_text(&mut db).to("package worker\n".to_string());
-    let _ = service_clients(&db, ws);
+    assert_eq!(initial, service_fingerprints(&db, ws, embeds));
     let _ = db.take_events();
     spec_file
         .set_text(&mut db)
         .to(USERS_OPENAPI.replace("getUser", "fetchUser"));
     let after = service_clients(&db, ws);
+    let changed = service_fingerprints(&db, ws, embeds);
     let events = db.take_events();
+    assert!(ran(&db, &events, "client_fingerprints"));
+    for (old, new) in initial.entries.iter().zip(&changed.entries) {
+        assert_eq!(
+            old.hash != new.hash,
+            old.service != "users",
+            "{}",
+            old.service
+        );
+    }
     assert!(ran(&db, &events, "client_surface"));
     assert_ne!(before, after);
 
@@ -379,8 +395,9 @@ fn incremental_surfaces_are_shared_and_scoped() {
         "# cosmetic comment\n{}",
         USERS_OPENAPI.replace("getUser", "fetchUser")
     ));
-    let _ = service_clients(&db, ws);
+    assert_eq!(changed, service_fingerprints(&db, ws, embeds));
     let events = db.take_events();
+    assert!(!ran(&db, &events, "client_fingerprints"));
     assert!(
         !ran(&db, &events, "service_clients"),
         "cosmetic spec edit must backdate at the surface: {:?}",
