@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from encore.errs import ErrCode
+from encore.internal import graphql_ws
 from encore.internal.clients import graphql_subscribe
 from encore.clients import CallError, GraphQLRequestError, ResponseInfo
 
@@ -46,6 +47,23 @@ async def _read_client_frame(reader: asyncio.StreamReader) -> tuple[int, bytes]:
     if masked:
         payload = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
     return opcode, payload
+
+
+@pytest.mark.parametrize(
+    "size", [0, 1, 2, 3, 4, 125, 126, 1023, 1024, 1025, 1026, 1027, 65535, 65536]
+)
+async def test_masked_frame(size: int) -> None:
+    payload = (bytes(range(256)) * ((size + 255) // 256))[:size]
+    frame = graphql_ws._encode_frame(2, payload)
+    assert frame[1] & 0x80
+
+    # Decode once with the independent test server and once with the client.
+    reader = asyncio.StreamReader()
+    reader.feed_data(frame + frame)
+    reader.feed_eof()
+    assert await _read_client_frame(reader) == (2, payload)
+    assert await graphql_ws._read_frame(reader) == (True, 2, payload)
+    assert reader.at_eof()
 
 
 async def _handle_ws(

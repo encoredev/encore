@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import hashlib
 import json
 import os
@@ -144,6 +145,28 @@ def _build_ssl_context() -> ssl.SSLContext:
     return ctx
 
 
+@functools.cache
+def _xor_table(key: int) -> bytes:
+    # At most 256 tables, shared across frames regardless of the random mask.
+    return bytes(i ^ key for i in range(256))
+
+
+def _apply_mask(payload: bytes, mask: bytes) -> bytes:
+    size = len(payload)
+    if size < 1024:
+        # XOR short frames in one operation without building translation tables.
+        key = (mask * ((size + 3) // 4))[:size]
+        value = int.from_bytes(payload, "little") ^ int.from_bytes(key, "little")
+        return value.to_bytes(size, "little")
+
+    # For larger frames, avoid large integers and a payload-sized key.
+    # Each byte of the four-byte mask applies to every fourth byte.
+    data = bytearray(payload)
+    for i, key in enumerate(mask):
+        data[i::4] = data[i::4].translate(_xor_table(key))
+    return bytes(data)
+
+
 def _encode_frame(opcode: int, payload: bytes) -> bytes:
     mask = os.urandom(4)
     length = len(payload)
@@ -158,7 +181,7 @@ def _encode_frame(opcode: int, payload: bytes) -> bytes:
         header.append(0x80 | 127)
         header.extend(struct.pack("!Q", length))
     header.extend(mask)
-    masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+    masked = _apply_mask(payload, mask)
     return bytes(header) + masked
 
 
@@ -198,7 +221,7 @@ async def _read_frame(
     mask = await reader.readexactly(4) if masked else None
     payload = await reader.readexactly(length) if length else b""
     if mask is not None:
-        payload = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+        payload = _apply_mask(payload, mask)
     return fin, opcode, payload
 
 
