@@ -1,6 +1,7 @@
 {
   "name": "encore.dev",
-  "description": "Encore's JavaScript/TypeScript SDK",
+  "description": "Encore v1 framework for JavaScript and TypeScript apps with encore.app. For the Cloud SDK, use @encore.dev/sdk.",
+  "homepage": "https://encore.dev/docs/v1/ts",
   "version": "0.0.0-devel.202311141645",
   "license": "MPL-2.0",
   "bugs": {
