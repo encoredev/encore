@@ -150,3 +150,30 @@ func BenchmarkDecodeBatch(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkDecodeQuery(b *testing.B) {
+	type input struct {
+		Page int
+		Tags []string `query:"tag"`
+	}
+	q, err := newRequest(reflect.TypeFor[input](), nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, tc := range []struct{ name, extra string }{
+		{"plain", ""},
+		{"declared", strings.Repeat("&tag=abc", 100)},
+		{"unused", strings.Repeat("&unused=some+value%3F", 100)},
+		{"escaped", "&state=" + strings.Repeat("%2F%3D%20", 512)},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			r := httptest.NewRequest("GET", "/search?page=42"+tc.extra, nil)
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := q.decode(r); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

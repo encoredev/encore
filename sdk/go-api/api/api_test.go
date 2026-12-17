@@ -227,6 +227,59 @@ func TestUntaggedFieldsAreSnakeCasedInTheQueryOfAGet(t *testing.T) {
 	}
 }
 
+func TestQueryFiltering(t *testing.T) {
+	type input struct {
+		PageSize []string
+		Tags     []string `query:"tag"`
+		Label    []string `query:"a b"`
+	}
+	q, err := newRequest(reflect.TypeFor[input](), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := "unused=" + strings.Repeat("%20", 50)
+	for _, raw := range []string{
+		extra + "&page_size=42&tag=a&tag=b",
+		"tag=first&" + extra + "&tag&tag=%26%3B&",
+		"page_size=bad%&page_size=7&" + extra + "&page_size=8",
+		"&" + extra + "&&%74ag=hello+there&a+b=%2B&tag=bad;pair&tag=%zz",
+		"tag=one&tag=two&tag=three&tag=four&" + extra,
+		"tag=one&" + extra,
+		"tag=one&" + extra + "&" + extra + "&tag=two&tag=three&tag=four",
+		"tag=one&" + extra + "&tag=" + strings.Repeat("x", 512),
+		extra,
+	} {
+		r := httptest.NewRequest("GET", "/search?"+raw, nil)
+		values := r.URL.Query()
+		want := &input{values["page_size"], values["tag"], values["a b"]}
+		got, err := q.decode(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got.Interface(), want) {
+			t.Errorf("%q: got %#v, want %#v", raw, got.Interface(), want)
+		}
+	}
+}
+
+func TestIgnoredQueryParametersCountTowardLimit(t *testing.T) {
+	type input struct{ Page int }
+	q, err := newRequest(reflect.TypeFor[input](), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GODEBUG", "urlmaxqueryparams=5")
+	raw := "page=7" + strings.Repeat("&unused="+strings.Repeat("x", 48), 5)
+	r := httptest.NewRequest("GET", "/search?"+raw, nil)
+	v, err := q.decode(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.Interface().(*input).Page; got != 0 {
+		t.Errorf("over-limit query set Page to %d", got)
+	}
+}
+
 func TestFieldsAreFoundAsEncodingJSONV2FindsThem(t *testing.T) {
 	type Inner struct {
 		Shadowed string
