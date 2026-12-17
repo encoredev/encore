@@ -521,7 +521,9 @@ class DatabaseRef(Queryable):
 
     Obtain a reference from Database.read(), Database.write(), or
     Database.admin() so Encore can infer the service's required permissions.
-    References share the database's pool. A read reference runs on read-only
+    When Encore configures separate PostgreSQL roles, each role uses its own
+    client pool. References with the same role and target share a pool.
+    A read reference runs on read-only
     connections: a statement that writes fails with read_only_sql_transaction
     (SQLSTATE 25006), and the transactions it begins, and those of the
     connections it acquires, are read-only. A write or admin reference runs
@@ -723,7 +725,7 @@ class Database:
         """Return a handle that records read-write access for this service.
 
         Returns:
-            A read-write reference sharing this database's pool.
+            A read-write reference using the default service role.
         """
         return self._writer
 
@@ -738,7 +740,7 @@ class Database:
                 read-only pool on a replica if its runtime config has one.
 
         Returns:
-            A read-only reference sharing this database's pool.
+            A read-only reference using the configured reader role when available.
         """
         handle = self._primary_reader if primary else self._reader
         return DatabaseRef(handle.get, access="reader", primary=primary)
