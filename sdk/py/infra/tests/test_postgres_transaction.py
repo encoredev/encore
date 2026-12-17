@@ -290,7 +290,9 @@ async def test_read_handles_run_with_read_access(monkeypatch):
     assert db.write().connection_string == "postgres://None"
     assert native.handles == []
     for _ in range(2):
-        assert db.admin().connection_string == f"postgres://{_native.PostgresAccess.Admin}"
+        assert (
+            db.admin().connection_string == f"postgres://{_native.PostgresAccess.Admin}"
+        )
         assert (
             db.read().connection_string == f"postgres://{_native.PostgresAccess.Read}"
         )
