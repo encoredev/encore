@@ -1304,7 +1304,7 @@ impl Tools {
                 }
                 Err("the document ended without an exit status".into())
             }
-            "cloud_app_link" => {
+            "app_link" => {
                 let root = self.app_root()?;
                 let id = text(args, "app_id")
                     .filter(|s| !s.is_empty())
@@ -2521,7 +2521,7 @@ pub(crate) fn tools() -> Vec<Value> {
             "annotations": read_only,
         }),
         json!({
-            "name":"cloud_app_link",
+            "name":"app_link",
             "description":"Link this Git checkout to an existing Encore Platform app using the local signed-in identity. Verifies the configured source and build directory, records the app's slug in the app manifest, and adds a missing deployment remote. A conflicting binding returns an error.",
             "inputSchema":{"type":"object","properties":{"app_id":{"type":"string","description":"The existing Cloud app's slug or ID."}},"required":["app_id"]},
             "annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true}
@@ -2741,7 +2741,7 @@ fn with_confirmation_guidance(mut tool: Value) -> Value {
         "clickhouse_reset" | "postgres_reset" => {
             "Before resetting, confirm which local databases will lose data"
         }
-        "cloud_app_link" => "Before linking, confirm the checkout and Cloud app",
+        "app_link" => "Before linking, confirm the checkout and Cloud app",
         "config_set" => {
             "Before overwriting a value, confirm the target and field without displaying sensitive values"
         }
@@ -5213,11 +5213,9 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler)
     }
 
     #[tokio::test]
-    async fn cloud_app_link_requires_an_explicit_cloud_app() {
+    async fn app_link_requires_an_explicit_cloud_app() {
         let server = Server::new().await;
-        let reply = server
-            .call("cloud_app_link", json!({"app":server.root}))
-            .await;
+        let reply = server.call("app_link", json!({"app":server.root})).await;
         assert_eq!(reply["isError"], true, "{reply}");
         assert!(
             reply["content"][0]["text"]
@@ -5240,7 +5238,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler)
         let out = reply["content"][0]["text"].as_str().unwrap();
         assert!(out.contains("build check"), "{out}");
 
-        // Unlinked app returns an actionable error pointing to `build_check` / `cloud_app_link`.
+        // Unlinked app returns an actionable error pointing to `build_check` / `app_link`.
         let reply = server
             .call("deploy_check", json!({ "app": server.root }))
             .await;

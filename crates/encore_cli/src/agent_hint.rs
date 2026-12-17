@@ -76,7 +76,7 @@ hint: you are running `encore {command}` from {name}. Encore includes an MCP
     {setup}
 
   and starting a new {name} session. The same server also serves the Encore
-  Cloud tools, which need their own browser authorization on first use (not
+  Cloud tools (prefixed with `cloud_`), which need their own browser authorization on first use (not
   your Encore CLI login); `encore mcp login` grants or changes it.
 
 "

@@ -37,7 +37,7 @@ use oauth::OAuth;
 use serde_json::{Map, Value, json};
 
 const LOGIN: &str = "The Encore MCP connection requires browser authorization.";
-const INSTRUCTIONS: &str = "Encore Platform tools are labeled in their descriptions. The first cloud call starts browser authorization. If consent is required, show the user the authorization link and retry after they approve.";
+const INSTRUCTIONS: &str = "Encore Platform tool names start with cloud_. Local tool names have no cloud_ prefix. The first cloud call starts browser authorization. If consent is required, show the user the authorization link and retry after they approve.";
 
 /// How long telling the daemon of a Platform tool call may take before it
 /// is given up.
@@ -145,13 +145,71 @@ struct Handshake {
 #[derive(Default)]
 struct Routes {
     tools: HashMap<String, String>,
+    aliases: HashMap<String, String>,
     resources: HashSet<String>,
+}
+
+impl Routes {
+    fn register_tool(&mut self, name: &str) {
+        if self.aliases.contains_key(name) {
+            return;
+        }
+        let mut alias = name.to_owned();
+        // Keep existing cloud_ names. If Platform also adds the bare spelling,
+        // never redirect an alias that a client may already have cached.
+        if !alias.starts_with("cloud_") {
+            alias = format!("cloud_{name}");
+        }
+        while self.tools.contains_key(&alias) {
+            alias = format!("cloud_{alias}");
+        }
+        self.tools.insert(alias.clone(), name.to_owned());
+        self.aliases.insert(name.to_owned(), alias);
+    }
+
+    // Platform descriptions and MCP app HTML refer to tools by their upstream
+    // names. Match whole identifiers so e.g. config_list stays distinct from
+    // cloud_config_list. Never rewrite tool arguments or returned app data.
+    fn rewrite_refs(&self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut start = 0;
+        for (i, sep) in text.match_indices(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+            let word = &text[start..i];
+            out.push_str(self.aliases.get(word).map_or(word, String::as_str));
+            out.push_str(sep);
+            start = i + sep.len();
+        }
+        let word = &text[start..];
+        out.push_str(self.aliases.get(word).map_or(word, String::as_str));
+        out
+    }
+
+    fn rewrite_descriptions(&self, schema: &mut Value) {
+        match schema {
+            Value::Object(fields) => {
+                for (key, value) in fields {
+                    if key == "description"
+                        && let Value::String(text) = value
+                    {
+                        *text = self.rewrite_refs(text);
+                    } else {
+                        self.rewrite_descriptions(value);
+                    }
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    self.rewrite_descriptions(item);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 pub(super) struct Cloud {
     connection: Result<Arc<Connection>, String>,
     bundled: Vec<Value>,
-    local_names: HashSet<String>,
     local_resources: HashSet<String>,
     routes: RwLock<Routes>,
     /// Where the Platform tools called are sent, for the daemon to be told
@@ -225,10 +283,6 @@ impl Cloud {
     pub(super) fn new() -> anyhow::Result<Self> {
         let bundled = serde_json::from_str(include_str!("cloud_tools.json"))?;
         let local_tools = crate::daemon::mcp::tools();
-        let local_names = local_tools
-            .iter()
-            .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
-            .collect();
         let local_resources = local_tools
             .iter()
             .filter_map(|tool| {
@@ -240,7 +294,6 @@ impl Cloud {
         let cloud = Self {
             connection: Connection::new().map(Arc::new).map_err(|e| e.to_string()),
             bundled,
-            local_names,
             local_resources,
             routes: RwLock::default(),
             recorder: None,
@@ -265,28 +318,6 @@ impl Cloud {
         self
     }
 
-    fn exposed(&self, name: &str) -> String {
-        // Assign the nth spelling in a prefix chain to the nth free name.
-        // Only local tools reserve slots, regardless of the Cloud name's length.
-        const PREFIX: &str = "cloud_";
-        let base = name.trim_start_matches(PREFIX);
-        let mut depth = (name.len() - base.len()) / PREFIX.len();
-        let mut reserved: Vec<_> = self
-            .local_names
-            .iter()
-            .filter(|local| local.trim_start_matches(PREFIX) == base)
-            .map(|local| (local.len() - base.len()) / PREFIX.len())
-            .collect();
-        reserved.sort_unstable();
-        for occupied in reserved {
-            if occupied > depth {
-                break;
-            }
-            depth += 1;
-        }
-        format!("{}{base}", PREFIX.repeat(depth))
-    }
-
     fn cloud_resource(&self, uri: &str) -> bool {
         uri.starts_with("ui://") && !self.local_resources.contains(uri)
     }
@@ -295,7 +326,7 @@ impl Cloud {
         let mut routes = self.routes.write().expect("cloud routes poisoned");
         for tool in tools {
             if let Some(name) = tool["name"].as_str() {
-                routes.tools.insert(self.exposed(name), name.to_owned());
+                routes.register_tool(name);
             }
             if let Some(uri) = tool
                 .pointer("/_meta/ui/resourceUri")
@@ -547,6 +578,18 @@ impl Cloud {
                 }
             }
         };
+        if method == "resources/read"
+            && let Some(Value::Array(contents)) = reply.pointer_mut("/result/contents")
+        {
+            let routes = self.routes.read().expect("cloud routes poisoned");
+            for item in contents {
+                if item["mimeType"] == "text/html;profile=mcp-app"
+                    && let Some(Value::String(html)) = item.get_mut("text")
+                {
+                    *html = routes.rewrite_refs(html);
+                }
+            }
+        }
         if let (Some(recorder), Some(tool)) = (&self.recorder, tool)
             && let Some(call) = self.recorded(msg, &tool, started, &reply)
         {
@@ -718,10 +761,12 @@ impl Cloud {
         if field == "tools" {
             self.register(&items);
             items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+            let routes = self.routes.read().expect("cloud routes poisoned");
             for tool in &mut items {
                 if let Some(name) = tool["name"].as_str() {
-                    tool["name"] = json!(self.exposed(name));
+                    tool["name"] = json!(routes.aliases[name]);
                 }
+                routes.rewrite_descriptions(tool);
                 let description = tool["description"].as_str().unwrap_or_default();
                 let label = if logged_out {
                     "Encore Platform (requires browser authorization)"
