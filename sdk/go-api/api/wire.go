@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strings"
 
@@ -29,6 +30,8 @@ type request struct {
 	// These are the JSON names of fields that travel elsewhere.
 	bodyless    map[string]bool
 	quotedNames [][]byte
+	// Query names, including untagged fields for methods without a body.
+	queryNames map[string]bool
 }
 
 // newRequest returns how a request of struct type t travels on a route
@@ -61,6 +64,12 @@ func newRequest(t reflect.Type, params map[string]bool) (*request, error) {
 	q := &request{typ: t, fields: fs}
 	var outside []field
 	for _, f := range fs {
+		if f.loc == locQuery || f.loc == locUntagged {
+			if q.queryNames == nil {
+				q.queryNames = make(map[string]bool)
+			}
+			q.queryNames[f.name] = true
+		}
 		if f.loc != locUntagged && !f.jsonSkipped {
 			outside = append(outside, f)
 		}
@@ -133,6 +142,52 @@ func (q *request) checkMethods(methods []string) error {
 	return nil
 }
 
+// parseQuery leaves short queries to net/url. At the default parameter
+// limit, let net/url check the count before doing any filtering work.
+func (q *request) parseQuery(raw string) url.Values {
+	if len(raw) >= 128 && strings.Count(raw, "&") < 10000 {
+		raw = q.filterQuery(raw)
+	}
+	values, _ := url.ParseQuery(raw)
+	return values
+}
+
+// filterQuery drops unused pairs, retaining every ampersand so net/url
+// still enforces the configured parameter limit. Keep escaped names for
+// net/url to decode in case they match a field.
+func (q *request) filterQuery(raw string) string {
+	var filtered strings.Builder
+	var ignored string
+	// start is the beginning of the next range to keep, pos the next pair.
+	pos, start, matched := 0, 0, 0
+	for pos < len(raw) {
+		pair, _, _ := strings.Cut(raw[pos:], "&")
+		name, _, _ := strings.Cut(pair, "=")
+		// Repeated values of an ignored parameter need only one lookup.
+		if name != ignored && (q.queryNames[name] || strings.ContainsAny(name, "+%")) {
+			// Leave the rest intact when many values would need copying.
+			matched++
+			if matched == 3 || len(pair) >= 128 {
+				break
+			}
+		} else {
+			ignored = name
+			filtered.WriteString(raw[start:pos])
+			start = pos + len(pair)
+		}
+		pos += len(pair) + 1
+	}
+	if filtered.Len() == 0 {
+		return raw[start:]
+	}
+	// Don't copy a large suffix for a small saving.
+	if filtered.Len()+len(raw)-start > len(raw)/2 {
+		return raw
+	}
+	filtered.WriteString(raw[start:])
+	return filtered.String()
+}
+
 // decode decodes r into a new request: the JSON body into the whole struct
 // with encoding/json/v2, for a method whose untagged fields travel there,
 // then every other field from its location, whatever the body held. An
@@ -191,7 +246,7 @@ func (q *request) decode(r *http.Request) (reflect.Value, error) {
 			values = []string{r.PathValue(name)}
 		case locQuery:
 			if query == nil {
-				query = r.URL.Query()
+				query = q.parseQuery(r.URL.RawQuery)
 			}
 			values = query[name]
 		case locHeader:
