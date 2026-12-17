@@ -22,7 +22,7 @@ use oxc_span::{GetSpan, SourceType};
 pub const API_PACKAGE: &str = "@encore.dev/framework";
 
 /// What one module declares.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Found {
     pub endpoints: Vec<FoundEndpoint>,
     /// `export default new Service(…)`, if the module has one.
@@ -31,7 +31,7 @@ pub struct Found {
     pub problems: Vec<((u32, u32), String)>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct FoundEndpoint {
     /// The binding's name: the endpoint's.
     pub name: String,
@@ -76,7 +76,7 @@ impl StreamKind {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct FoundService {
     /// `new Service("name", …)`'s name, v1's form.
     pub name: Option<String>,
@@ -85,7 +85,7 @@ pub struct FoundService {
 
 /// An `api()` options object. A stream's are the same, but for what
 /// `lower_endpoint` refuses it.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 #[allow(non_snake_case)]
 pub struct EndpointOptions {
     pub method: Option<Either<String, Vec<String>>>,
@@ -153,6 +153,11 @@ fn parse_tags_expr(tags: Option<&ast::Expression<'_>>) -> Result<BTreeMap<String
 
 /// Walks one module's text.
 pub fn walk(text: &str) -> Found {
+    // Every declaration requires a named import from API_PACKAGE. Import
+    // strings can spell it with escapes, so let oxc decode those.
+    if !text.contains(API_PACKAGE) && !text.contains('\\') {
+        return Found::default();
+    }
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, text, SourceType::ts()).parse();
     let program = &parsed.program;
