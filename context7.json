@@ -1,0 +1,11 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Encore Cloud SDK",
+  "description": "Encore lets you declare infrastructure in TypeScript, Go, Python or Rust without replacing your web framework. Its CLI runs databases, queues and object storage locally for development and testing. The optional paid Encore Platform provisions resources and deploys services to your AWS account or Google Cloud project.",
+  "folders": [
+    "docs",
+    "sdk",
+    "crates/encore_cli/src/app",
+    "crates/encore_parser/src/ir/errors"
+  ]
+}
