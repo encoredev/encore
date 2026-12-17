@@ -153,10 +153,13 @@ fi
 for image in "${images[@]}"; do
   # Exercise a base-image default in a field that maps an unrecognized
   # value to "unspecified". Keep the signing identity the same across images.
-  jq '.metadata.cloud = "${PATH}" | .sql_servers = [{
-    host: "postgres:5432",
+  jq '.metadata.cloud = "${PATH:-unknown}" | .sql_servers = [{
+    host: "${DB_HOST:-postgres}:${DB_PORT:-5432}",
     tls_config: {disabled: true},
-    databases: {users: {name: "e2e", username: "${DB_USERNAME}", max_connections: "${DB_POOL}", password: "${DB_PASSWORD}"}}
+    databases: {users: {
+      name: "${DB_NAME:-other}", username: "${DB_USERNAME}",
+      max_connections: {"$env":"DB_POOL","default":17}, password: "${DB_PASSWORD}"
+    }}
   }]' "$work/infra.$image.json" >"$work/infra.sql.json"
   mv "$work/infra.sql.json" "$work/infra.$image.json"
   chmod 644 "$work/infra.$image.json"
@@ -171,6 +174,8 @@ echo "==> checking and embedding the infra configs"
 }
 check_eq "build check reports the password reference" \
   "$(jq -r '.infra_variables.core.DB_PASSWORD' "$work/check.json")" secret
+check_eq "build check reports file defaults without consulting the build environment" \
+  "$(jq -r '.infra_defaults.core | [.DB_HOST, .DB_PORT, .DB_POOL] | join(":")' "$work/check.json")" postgres:5432:17
 check_eq "build check names the validated config for each image" \
   "$(jq -r '.infra_configs.core' "$work/check.json")" "$work/infra.core.json"
 # Each finding must identify the file, including across images.
@@ -214,8 +219,10 @@ for image in "${images[@]}"; do
   check "the build confirms embedding the $image config" "$(cat "$work/build.log")" \
     "Validated and embedded infra config $work/infra.$image.json in image \"$image\""
 done
-check "the image needs the pool size at runtime" "$(tr -s ' ' <"$work/build.log")" \
-  "DB_POOL integer required at runtime"
+check "the image still needs the username at runtime" "$(tr -s ' ' <"$work/build.log")" \
+  "DB_USERNAME string required at runtime"
+check "the build reports the configured pool size" "$(tr -s ' ' <"$work/build.log")" \
+  "DB_POOL integer default: 17"
 check "the image supplies PATH" "$(tr -s ' ' <"$work/build.log")" \
   "PATH string image default"
 
@@ -235,8 +242,9 @@ check "startup identifies the invalid integer" "$log" \
   "sql_servers[0].databases.users.max_connections: environment variable DB_POOL must contain an integer"
 check_eq "startup keeps the supplied value out of logs" "$(grep -c private-value <<<"$log" || true)" 0
 
-# Start from the embedded config. Later the telemetry checks mount an override.
-config=(-e DB_USERNAME=postgres -e DB_POOL=17)
+# The query below needs the host fallback (empty), port fallback (absent)
+# and database name override. Later the telemetry checks mount a config.
+config=(-e DB_USERNAME=postgres -e DB_HOST= -e DB_NAME=e2e)
 
 # start <image> [KEY=value...]: runs the image with $config, returning its
 # host port once its gateway is healthy, and failing with its logs if it never
@@ -405,6 +413,8 @@ users_cfg=$(curl -s "$C/users/config")
 check_eq "users shows the runtime config the supervisor started it with" \
   "$users_cfg" "$(env_of /app/users/users ENCORE_RUNTIME_CONFIG)"
 users_slice=$(decoded <<<"$users_cfg" | as_text)
+check "the missing pool variable uses its typed config default" "$users_slice" \
+  'infra.resources.sql_clusters.databases.conn_pools.max_connections: 17'
 check_eq "its databases are on the infra proxy, at the address the supervisor gave it" \
   "$(grep '^infra.resources.sql_clusters.servers.host: ' <<<"$users_slice")" \
   "infra.resources.sql_clusters.servers.host: \"$sql\""
@@ -548,7 +558,7 @@ telemetry() {
     chmod 644 "$work/infra.$image.ratio-$1.json"
   done
   config=(-v "$work/infra.@image@.ratio-$1.json:/etc/encore/infra.config.json:ro"
-    -e ENCORE_INFRA_CONFIG_PATH=/etc/encore/infra.config.json -e DB_USERNAME=postgres -e DB_POOL=17)
+    -e ENCORE_INFRA_CONFIG_PATH=/etc/encore/infra.config.json -e DB_USERNAME=postgres -e DB_POOL=17 -e DB_NAME=e2e)
 }
 
 echo "==> restarting core and billing, sending telemetry"

@@ -273,7 +273,7 @@ pub(super) type Variables = BTreeMap<String, &'static str>;
 
 pub(super) fn variable_lines(
     variables: &Variables,
-    source: impl Fn(&str) -> Option<&'static str>,
+    source: impl Fn(&str) -> Option<String>,
 ) -> Vec<String> {
     if variables.is_empty() {
         return Vec::new();
@@ -302,6 +302,37 @@ impl Config {
             .collect()
     }
 
+    /// A variable is optional only when every use has a fallback. Avoid
+    /// dumping entire objects or arrays into build logs.
+    pub fn defaults(&self) -> BTreeMap<String, String> {
+        let mut defaults = BTreeMap::new();
+        for input in &self.inputs {
+            let Some(value) = &input.default else {
+                continue;
+            };
+            let label = match value {
+                Value::String(s) if !s.is_empty() && !s.chars().any(char::is_control) => s.clone(),
+                Value::Array(_) => "<array>".into(),
+                Value::Object(_) => "<object>".into(),
+                _ => value.to_string(),
+            };
+            defaults
+                .entry(input.name.clone())
+                .and_modify(|previous| {
+                    if *previous != label {
+                        *previous = "<varies by field>".into();
+                    }
+                })
+                .or_insert(label);
+        }
+        for input in &self.inputs {
+            if input.default.is_none() {
+                defaults.remove(&input.name);
+            }
+        }
+        defaults
+    }
+
     pub async fn report(&self, image: &str, step: &PackageStep, env: &BuildEnv, tx: &BuildTx) {
         let defaults = if self.inputs.is_empty() {
             None
@@ -317,11 +348,20 @@ impl Config {
             "Validated and embedded infra config {} in image {image:?}",
             self.path
         )];
+        let fallbacks = self.defaults();
         lines.extend(variable_lines(&self.variables(), |name| {
-            Some(match defaults {
-                None => "supply at runtime (image defaults unavailable)",
-                Some(env) if !env.contains_key(name) => "required at runtime",
-                Some(_) => "image default",
+            Some(match (defaults, fallbacks.get(name)) {
+                (Some(env), fallback)
+                    if env
+                        .get(name)
+                        .is_some_and(|s| !s.is_empty() || fallback.is_none()) =>
+                {
+                    "image default".into()
+                }
+                (Some(_), Some(value)) => format!("default: {value}"),
+                (None, Some(value)) => format!("default: {value} (image defaults unavailable)"),
+                (Some(_), None) => "required at runtime".into(),
+                (None, None) => "supply at runtime (image defaults unavailable)".into(),
             })
         }));
         for input in &self.inputs {
@@ -471,6 +511,66 @@ mod tests {
         assert!(report.contains("warning: override POOL"));
         for value in defaults.values() {
             assert!(!report.contains(value));
+        }
+    }
+
+    #[test]
+    fn reports_file_defaults_only_when_needed_and_available_at_every_use() {
+        let mut cfg = config();
+        cfg["sql_servers"][0]["host"] = json!("${HOST:-db}:${PORT:-5432}");
+        cfg["sql_servers"][0]["databases"]["users"]["max_connections"] =
+            json!({"$env":"POOL", "default":20});
+        cfg["metadata"] = json!({"app_id":"${HOST}"});
+        let cfg = validate("infra.json", cfg.to_string(), &image(), &app()).unwrap();
+        let defaults = cfg.defaults();
+        assert_eq!(defaults["POOL"], "20");
+        assert_eq!(defaults["PORT"], "5432");
+        assert!(!defaults.contains_key("HOST"));
+        let env = HashMap::from([
+            ("POOL".into(), String::new()),
+            ("PORT".into(), "9999".into()),
+        ]);
+        let report = cfg.lines("core", Some(&env)).join("\n");
+        assert!(
+            report.contains("POOL      integer  default: 20"),
+            "{report}"
+        );
+        assert!(
+            report.contains("PORT      string   image default"),
+            "{report}"
+        );
+        assert!(
+            report.contains("HOST      string   required at runtime"),
+            "{report}"
+        );
+        assert!(!report.contains("9999") && !report.contains("warning:"));
+        let unavailable = cfg.lines("core", None).join("\n");
+        assert!(unavailable.contains("default: 20 (image defaults unavailable)"));
+    }
+
+    #[test]
+    fn validates_defaults_without_reading_the_environment() {
+        let mut cfg = config();
+        for (invalid, problem) in [
+            (
+                json!("${POOL:-many}"),
+                "default for POOL must be an integer",
+            ),
+            (
+                json!({"$env":"POOL","default":-1}),
+                "must be a non-negative 32-bit integer",
+            ),
+            (
+                json!({"$env":"POOL","default":"20"}),
+                "must have the field's JSON type",
+            ),
+        ] {
+            cfg["sql_servers"][0]["databases"]["users"]["max_connections"] = invalid;
+            let errors = validate("infra.json", cfg.to_string(), &image(), &app())
+                .err()
+                .unwrap();
+            assert!(errors[0].contains("sql_servers[0].databases.users.max_connections"));
+            assert!(errors[0].contains(problem), "{errors:?}");
         }
     }
 

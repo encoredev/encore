@@ -16,14 +16,23 @@ fn editor_schema_is_current() {
             fields(def);
         }
     }
+    // Keep the original, stricter env_ref for credentials.
+    let mut ordinary = schema["$defs"]["env_ref"].clone();
+    ordinary["properties"]["default"] = json!({
+        "description":"A literal of the field's type, used when the variable is missing or empty."
+    });
+    schema["$defs"]["env_with_default"] = ordinary;
+    let expression = r"\$\{[A-Za-z_][A-Za-z0-9_.]*(:-[^{}]*)?\}";
     schema["$defs"]["env"] = json!({"anyOf": [
-        {"$ref": "#/$defs/env_ref"},
-        {"type": "string", "pattern": r"^\$\{[A-Za-z_][A-Za-z0-9_.]*\}$"}
+        {"$ref": "#/$defs/env_with_default"},
+        {"type": "string", "pattern": format!("^{expression}$")}
     ]});
     schema["$defs"]["interpolated"] = json!({"anyOf": [
-        {"$ref": "#/$defs/env_ref"},
-        {"type": "string", "pattern": r"\$\{[A-Za-z_][A-Za-z0-9_.]*\}"}
+        {"$ref": "#/$defs/env_with_default"},
+        {"type": "string", "pattern": expression}
     ]});
+    schema["$defs"]["env_string"]["anyOf"][0]["not"] =
+        json!({"pattern": r"^\$\{[A-Za-z_][A-Za-z0-9_.]*:-"});
 
     for kind in ["string", "integer", "boolean"] {
         schema["$defs"][format!("input_{kind}")] = json!({"anyOf": [
@@ -45,6 +54,14 @@ fn editor_schema_is_current() {
 
 // Wrap value positions, leaving constraints on literal values in place.
 fn field(schema: &mut Value) {
+    if schema["x-encore-deferred"] == true {
+        // The packed secrets map also accepts a single secret reference.
+        schema["anyOf"][0]["not"] = json!({"required":["$env"]});
+        schema["anyOf"].as_array_mut().unwrap().push(json!({
+            "type":"string", "pattern":r"^\$\{[A-Za-z_][A-Za-z0-9_.]*\}$"
+        }));
+        return;
+    }
     if !schema.is_object()
         || schema["x-encore-literal"] == true
         || schema["$ref"] == "#/$defs/env_string"

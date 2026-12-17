@@ -44,22 +44,36 @@ pub fn parse(
     })
 }
 
-/// The references in text, including escaped ones. Only names are special:
-/// in particular, leave service variables' ${secret:...} templates alone.
-fn references(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    text.match_indices("${").filter_map(|(at, _)| {
-        let after = &text[at + 2..];
-        let end = after.find(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.')?;
-        let name = &after[..end];
-        (after.as_bytes()[end] == b'}' && is_valid_name(name)).then_some((at, name))
-    })
+struct Reference<'a> {
+    name: &'a str,
+    default: Option<DefaultValue<'a>>,
+}
+
+enum DefaultValue<'a> {
+    Text(&'a str),
+    Json(&'a Value),
+}
+
+/// Read one expression at the start of the string. The first closing brace
+/// ends it. Structured defaults can use the object form instead.
+fn expression(text: &str) -> Option<(Reference<'_>, usize)> {
+    let (body, _) = text.strip_prefix("${")?.split_once('}')?;
+    let (name, default) = match body.split_once(":-") {
+        Some((_, value)) if value.contains("${") => return None,
+        Some((name, value)) => (name, Some(DefaultValue::Text(value))),
+        None => (body, None),
+    };
+    is_valid_name(name).then_some((Reference { name, default }, body.len() + 3))
 }
 
 /// Quote text from an app's .env files when writing it into an infra config.
 pub fn escape_literal(text: &str) -> String {
     let mut out = String::new();
     let mut start = 0;
-    for (at, _) in references(text) {
+    for (at, _) in text.match_indices("${") {
+        if expression(&text[at..]).is_none() {
+            continue;
+        }
         out.push_str(&text[start..at]);
         out.push('$');
         start = at;
@@ -101,19 +115,22 @@ fn property<'a>(schema: &'a Value, key: &str, tag: Option<&str>) -> Option<&'a V
     schema.get("additionalProperties").filter(|p| p.is_object())
 }
 
-fn reference<'a>(value: &'a Value, path: &str) -> Result<Option<&'a str>, Error> {
+fn reference<'a>(value: &'a Value, path: &str) -> Result<Option<Reference<'a>>, Error> {
     if let Some(env) = value.get("$env") {
-        if value.as_object().unwrap().len() != 1 || env.as_str().is_none_or(str::is_empty) {
+        let default = value.get("default").map(DefaultValue::Json);
+        if value.as_object().unwrap().len() != 1 + usize::from(default.is_some())
+            || env.as_str().is_none_or(str::is_empty)
+        {
             return Err(Error::custom(format!(
-                "{path}: expected only $env with a non-empty variable name"
+                "{path}: expected $env with a non-empty variable name and an optional default"
             )));
         }
-        Ok(env.as_str())
+        Ok(env.as_str().map(|name| Reference { name, default }))
     } else {
-        Ok(value
-            .as_str()
-            .and_then(|s| s.strip_prefix("${")?.strip_suffix('}'))
-            .filter(|name| is_valid_name(name)))
+        Ok(value.as_str().and_then(|s| {
+            let (reference, len) = expression(s)?;
+            (s.len() == len).then_some(reference)
+        }))
     }
 }
 
@@ -149,9 +166,9 @@ fn collect_deferred(value: &Value, schema: &Value, names: &mut HashSet<String>) 
     }
     let schema = schema_for(schema);
     if schema["x-encore-deferred"] == true
-        && let Ok(Some(name)) = reference(value, "")
+        && let Ok(Some(reference)) = reference(value, "")
     {
-        names.insert(name.to_owned());
+        names.insert(reference.name.to_owned());
         return;
     }
     for keyword in ["allOf", "oneOf", "anyOf"] {
@@ -185,6 +202,8 @@ pub struct EnvInput {
     pub name: String,
     pub path: String,
     pub secret: bool,
+    /// The literal fallback from the file, never a value read from the environment.
+    pub default: Option<Value>,
     schema: &'static Value,
 }
 
@@ -204,7 +223,10 @@ impl EnvInput {
     pub fn accepts(&self, text: &str) -> bool {
         // The schema for a discriminator describes one variant only.
         // Which variants are permitted is checked when the tag is resolved.
-        if self.secret || self.path.ends_with(".type") {
+        if self.secret
+            || self.path.ends_with(".type")
+            || (text.is_empty() && self.default.is_some())
+        {
             return true;
         }
         convert(self.schema, text.to_owned()).is_ok_and(|v| {
@@ -246,7 +268,7 @@ pub fn validate_known(mut known: Value, inputs: &[EnvInput]) -> Result<(), Error
     if let Some(fields) = known.as_object_mut() {
         let has_gateways = fields.contains_key("gateways");
         for input in inputs {
-            if !input.secret || input.path == "secrets" {
+            if (!input.secret && input.default.is_none()) || input.path == "secrets" {
                 fields.remove(input.path.split(['.', '[']).next().unwrap_or_default());
             }
         }
@@ -341,34 +363,108 @@ struct Resolver<'a> {
     deferred: HashSet<String>,
 }
 
+// Defaults are literals. A default for a containing object must not sneak
+// in a credential or a second reference through one of its members.
+fn check_default(value: &Value, schema: &Value) -> Result<(), &'static str> {
+    let schema = schema_for(schema);
+    if schema["x-encore-deferred"] == true {
+        return Err("cannot supply a secret field");
+    }
+    match value {
+        Value::String(s) if s.contains("${") => return Err("cannot contain nested references"),
+        Value::Object(map) => {
+            if map.contains_key("$env") {
+                return Err("cannot contain nested references");
+            }
+            for (key, item) in map {
+                let child = property(schema, key, value["type"].as_str()).unwrap_or(&Value::Null);
+                check_default(item, child)?;
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                check_default(item, &schema["items"])?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+impl DefaultValue<'_> {
+    fn resolve(self, schema: &Value) -> Result<Value, String> {
+        let text = match self {
+            Self::Text(text) => text.to_owned(),
+            Self::Json(Value::String(text)) => text.clone(),
+            Self::Json(value) => value.to_string(),
+        };
+        let value = convert(schema, text).map_err(|expected| format!("must be {expected}"))?;
+        if let Self::Json(literal) = self
+            && literal != &value
+        {
+            return Err("must have the field's JSON type".into());
+        }
+        check_default(&value, schema)?;
+        Ok(value)
+    }
+}
+
 impl Resolver<'_> {
     fn read(
         &mut self,
         path: &str,
-        name: &str,
+        reference: Reference<'_>,
         schema: &'static Value,
-    ) -> Result<Option<String>, Error> {
+        whole: bool,
+    ) -> Result<Option<Value>, Error> {
+        let Reference { name, default } = reference;
         if name.starts_with(RESERVED_PREFIX) || self.deferred.contains(name) {
             return Err(Error::custom(format!(
                 "{path}: environment variable {name} is reserved or used as a secret and cannot be copied into an ordinary field"
             )));
         }
+        let default = default
+            .map(|d| d.resolve(schema))
+            .transpose()
+            .map_err(|problem| Error::custom(format!("{path}: default for {name} {problem}")))?;
         self.inputs.push(EnvInput {
             path: path.into(),
             name: name.into(),
             secret: false,
+            default: default.clone(),
             schema,
         });
         let Some(lookup) = self.lookup else {
-            return Ok(None);
+            return Ok(default);
         };
-        lookup(name).map(Some).map_err(|err| {
-            let reason = match err {
-                VarError::NotPresent => "is not set",
-                VarError::NotUnicode(_) => "is not valid Unicode",
-            };
-            Error::custom(format!("{path}: environment variable {name} {reason}"))
-        })
+        let text = match lookup(name) {
+            Ok(text) if text.is_empty() && default.is_some() => return Ok(default),
+            Err(VarError::NotPresent) if default.is_some() => return Ok(default),
+            Ok(text) => text,
+            Err(err) => {
+                let reason = match err {
+                    VarError::NotPresent => "is not set",
+                    VarError::NotUnicode(_) => "is not valid Unicode",
+                };
+                return Err(Error::custom(format!(
+                    "{path}: environment variable {name} {reason}"
+                )));
+            }
+        };
+        if !whole {
+            return Ok(Some(Value::String(text)));
+        }
+        let resolved = convert(schema, text).map_err(|expected| {
+            Error::custom(format!(
+                "{path}: environment variable {name} must contain {expected}"
+            ))
+        })?;
+        if contains_reference(&resolved, schema) {
+            return Err(Error::custom(format!(
+                "{path}: environment variable {name} must not contain nested $env references"
+            )));
+        }
+        Ok(Some(resolved))
     }
 
     fn expand(
@@ -382,7 +478,8 @@ impl Resolver<'_> {
         }
         let schema = schema_for(field);
         let deferred = schema["x-encore-deferred"] == true;
-        if let Some(name) = reference(value, path)? {
+        if let Some(reference) = reference(value, path)? {
+            let name = reference.name;
             if matches!(
                 name,
                 crate::RUNTIME_CONFIG_ENV
@@ -399,26 +496,22 @@ impl Resolver<'_> {
                 )));
             }
             if deferred {
+                if reference.default.is_some() {
+                    return Err(Error::custom(format!(
+                        "{path}: default for {name} is not allowed in a secret field"
+                    )));
+                }
                 if self.lookup.is_none() {
                     self.inputs.push(EnvInput {
                         path: path.into(),
                         name: name.into(),
                         secret: true,
+                        default: None,
                         schema,
                     });
                 }
                 *value = json!({"$env": name});
-            } else if let Some(text) = self.read(path, name, schema)? {
-                let resolved = convert(schema, text).map_err(|expected| {
-                    Error::custom(format!(
-                        "{path}: environment variable {name} must contain {expected}"
-                    ))
-                })?;
-                if contains_reference(&resolved, schema) {
-                    return Err(Error::custom(format!(
-                        "{path}: environment variable {name} must not contain nested $env references"
-                    )));
-                }
+            } else if let Some(resolved) = self.read(path, reference, schema, true)? {
                 *value = resolved;
             }
             return Ok(());
@@ -426,23 +519,22 @@ impl Resolver<'_> {
 
         match value {
             Value::String(text) if text.contains("${") => {
-                if self.lookup.is_none() {
-                    for (at, _) in text.match_indices("${") {
+                let mut out = String::new();
+                let mut start = 0;
+                let mut known = true;
+                for (at, _) in text.match_indices("${") {
+                    let Some((reference, len)) = expression(&text[at..]) else {
                         if !text[..at].ends_with('$')
                             && !text[at..].starts_with(crate::env_vars::SECRET_REF_OPEN)
-                            && text[at + 2..]
-                                .split_once('}')
-                                .is_none_or(|(name, _)| !is_valid_name(name))
+                            && (self.lookup.is_none() || text[at..].contains(":-"))
                         {
                             return Err(Error::custom(format!(
                                 "{path}: invalid environment reference"
                             )));
                         }
-                    }
-                }
-                let mut out = String::new();
-                let mut start = 0;
-                for (at, name) in references(text) {
+                        continue;
+                    };
+                    let name = reference.name;
                     if text[..at].ends_with('$') {
                         out.push_str(&text[start..at - 1]);
                         start = at;
@@ -453,14 +545,18 @@ impl Resolver<'_> {
                             )));
                         }
                         out.push_str(&text[start..at]);
-                        if let Some(part) = self.read(path, name, schema)? {
+                        if let Some(Value::String(part)) =
+                            self.read(path, reference, schema, false)?
+                        {
                             out.push_str(&part);
+                        } else {
+                            known = false;
                         }
-                        start = at + name.len() + 3;
+                        start = at + len;
                     }
                 }
                 out.push_str(&text[start..]);
-                if self.lookup.is_some() {
+                if known {
                     *text = out;
                 }
             }
@@ -559,6 +655,80 @@ fn convert(schema: &Value, text: String) -> Result<Value, &'static str> {
 mod tests {
     use super::*;
     use crate::infracfg::{EnvString, TelemetryDestination};
+
+    #[test]
+    fn missing_and_empty_inputs_use_typed_defaults() {
+        let config = json!({
+            "metadata": {"app_id":"${ID:-001}", "env_name":"$${LITERAL:-abc}"},
+            "hosted_services":{"$env":"SERVICES","default":["orders"]},
+            "tracing":{"sampling":{"ratio":"${RATIO:-0.5}"}},
+            "sql_servers":[{
+                "host":"${HOST:-localhost}:${PORT:-5432}",
+                "tls_config":{"disabled":"${NO_TLS:-true}"},
+                "databases":{"orders":{
+                    "username":{"$env":"USER","default":"app"},
+                    "max_connections":{"$env":"POOL","default":20}
+                }}
+            }]
+        })
+        .to_string();
+        for empty in [true, false] {
+            let cfg = parse(&config, |name| match name {
+                "PORT" => Ok("5433".into()),
+                _ if empty => Ok(String::new()),
+                _ => Err(VarError::NotPresent),
+            })
+            .unwrap();
+            let meta = cfg.metadata.unwrap();
+            assert_eq!(meta.app_id.unwrap(), "001");
+            assert_eq!(meta.env_name.unwrap(), "${LITERAL:-abc}");
+            assert_eq!(cfg.hosted_services.unwrap(), ["orders"]);
+            assert_eq!(
+                f64::from(cfg.tracing.unwrap().sampling.unwrap().ratio.unwrap()),
+                0.5
+            );
+            let sql = &cfg.sql_servers.unwrap()[0];
+            assert_eq!(sql.host, "localhost:5433");
+            assert!(sql.tls_config.as_ref().unwrap().disabled);
+            let db = &sql.databases["orders"];
+            assert_eq!(db.username, "app");
+            assert_eq!(db.max_connections, Some(20));
+        }
+        assert_eq!(escape_literal("db-${USER:-name}"), "db-$${USER:-name}");
+    }
+
+    #[test]
+    fn supplied_values_override_defaults_and_invalid_values_fail() {
+        let config = r#"{"graceful_shutdown":{"total":"${TIMEOUT:-45}"}}"#;
+        let cfg = parse(config, |_| Ok("0".into())).unwrap();
+        assert_eq!(cfg.graceful_shutdown.unwrap().total, Some(0));
+        let err = parse(config, |_| Ok("sensitive".into()))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("TIMEOUT must contain an integer"), "{err}");
+        assert!(!err.contains("sensitive"));
+    }
+
+    #[test]
+    fn defaults_cannot_inject_secrets_or_nested_references() {
+        for mut cfg in [
+            json!({"secrets":{"TOKEN":"${TOKEN:-sensitive}"}}),
+            json!({"secrets":{"$env":"SECRETS","default":{}}}),
+            json!({"sql_servers":[{"databases":{"users":{"password":{"$env":"PASS","default":"sensitive"}}}}]}),
+            json!({"sql_servers":{"$env":"SERVERS","default":[{"databases":{"users":{"password":"sensitive"}}}]}}),
+            json!({"metadata":{"app_id":"${ID:-${OTHER}}"}}),
+            json!({"metadata":{"$env":"META","default":{"app_id":"${OTHER}"}}}),
+            json!({"metadata":{"$env":"META","default":{"app_id":{"$env":"OTHER"}}}}),
+            json!({"metadata":{"app_id":"${ENCORE_RUNTIME_CONFIG:-fallback}"}}),
+            json!({"metadata":{"app_id":"${PASS:-fallback}"},"secrets":{"db":"${PASS}"}}),
+        ] {
+            let err = parse(&cfg.to_string(), |_| panic!("unexpected lookup"))
+                .unwrap_err()
+                .to_string();
+            assert!(!err.contains("sensitive"), "{err}");
+            assert!(inspect(&mut cfg).is_err(), "{cfg}");
+        }
+    }
 
     #[test]
     fn substitutes_once_and_only_in_infra_values() {

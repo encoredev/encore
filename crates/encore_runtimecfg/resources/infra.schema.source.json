@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://encore.dev/schemas/v2/infra.schema.json",
   "title": "InfraConfig",
-  "description": "Encore infrastructure configuration. Use ${NAME} or {\"$env\":\"NAME\"} for a whole value, ${HOST}:${PORT} in ordinary strings, and $${NAME} for literal text. Non-string fields read JSON.",
+  "description": "Encore infrastructure configuration. Use ${NAME} or {\"$env\":\"NAME\"} for a whole value, ${HOST}:${PORT} in ordinary strings, and $${NAME} for literal text. Non-string fields read JSON. For missing or empty variables, use a literal default such as ${PORT:-5432} or {\"$env\":\"POOL\",\"default\":20}. Secret fields cannot have defaults.",
   "type": "object",
   "properties": {
     "metadata": {
@@ -817,7 +817,7 @@
     },
     "env_string": {
       "x-encore-deferred": true,
-      "description": "A literal or a whole environment reference such as ${NAME}. Secret values are resolved only by their consumers.",
+      "description": "A literal or a whole environment reference such as ${NAME}. Secret values are resolved only by their consumers and cannot have defaults.",
       "anyOf": [
         {
           "type": "string"
