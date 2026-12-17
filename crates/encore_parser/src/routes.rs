@@ -634,6 +634,7 @@ mod tests {
         ServiceApi {
             service: name.to_string(),
             specs: vec![SpecOutput {
+                openapi_headers: None,
                 content: None,
                 endpoints,
             }],

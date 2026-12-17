@@ -733,17 +733,40 @@ paths:
         "204": { description: done }
 "#,
     );
-    let out = ParseSession::seed(dir.path().to_path_buf()).output();
-    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
-    let proto = app_metadata_to_proto(&out.metadata, &[], &[], &[], &out.definitions);
-    let gateways = &proto.data.resources.as_ref().unwrap().gateways;
-    let cors = gateways["api"].cors.as_ref().expect("the default policy");
+    let policy = |session: &ParseSession| {
+        let out = session.output();
+        assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+        let proto = app_metadata_to_proto(&out.metadata, &[], &[], &[], &out.definitions);
+        proto.data.resources.as_ref().unwrap().gateways["api"]
+            .cors
+            .clone()
+            .expect("the default policy")
+    };
+    let mut session = ParseSession::seed(dir.path().to_path_buf());
+    let cors = policy(&session);
     assert_eq!(cors.static_allowed_headers, ["x-api-key"]);
     assert_eq!(cors.static_exposed_headers, ["x-rate-limit"]);
     assert!(
         cors.allow_origins_without_credentials.is_empty(),
         "any origin"
     );
+
+    // Changing exposure alone selects a different operation's headers.
+    let config = dir.path().join("users/encore.service.json");
+    let original = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, original.replace("/users/{id}", "/internal")).unwrap();
+    assert!(session.apply_changes(std::slice::from_ref(&config)));
+    let cors = policy(&session);
+    assert_eq!(cors.static_allowed_headers, ["x-internal"]);
+    assert!(cors.static_exposed_headers.is_empty());
+
+    // A spec edit must replace the headers for the same operationId.
+    let spec = dir.path().join("users/openapi.yaml");
+    let yaml = std::fs::read_to_string(&spec).unwrap();
+    std::fs::write(&spec, yaml.replace("X-Internal", "X-Updated")).unwrap();
+    assert!(session.apply_changes(&[spec]));
+    assert_eq!(policy(&session).static_allowed_headers, ["x-updated"]);
+    std::fs::write(config, original).unwrap();
 
     // Turned off, they are not added.
     write(
