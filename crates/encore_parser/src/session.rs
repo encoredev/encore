@@ -915,9 +915,8 @@ impl ParseSession {
     }
 
     /// Applies a batch of changed paths, updating only the affected salsa
-    /// inputs. A changed ignore file or config file triggers a re-walk (an
-    /// ignore edit can (un)ignore existing files; a config edit can change the
-    /// *referenced* spec-file set); ordinary edits update a single file's
+    /// inputs. Re-walk when ignore rules or config references may change
+    /// which files belong to the app. Ordinary edits update a single file's
     /// input in place, so an unchanged file never re-parses. An app config
     /// file's change lists its directory again, and nothing else.
     ///
@@ -1042,6 +1041,41 @@ impl ParseSession {
                     }
                 },
             };
+            // A file the walk would no longer find (made a symlink, or moved
+            // behind one) is gone, as it would be from a fresh seed.
+            let text = match self.walk_finds(path) {
+                true => read_text(path),
+                false => None,
+            };
+            // For an existing service only the inputs to referenced_spec_files
+            // and dotenv_files can change what a walk finds. Reuse the parsed
+            // service on each side of the edit, including whether it parsed at
+            // all: an invalid service contributes no specs or dotenv directory.
+            if !rewalk
+                && role == FileRole::EncoreService
+                // walk_finds permits symlinks for referenced specs. A service
+                // config that doubles as a spec still needs the regular walk.
+                && !self.spec_files.contains(path)
+                && let Some(file) = tracked
+                && let Some(text) = text
+            {
+                if file.text(&self.db) != &text {
+                    let references = |db: &Database| {
+                        crate::queries::service(db, file).map(|svc| {
+                            (
+                                svc.api,
+                                svc.client_graphql,
+                                svc.frontend.map(|fe| fe.gateway_graphql),
+                            )
+                        })
+                    };
+                    let before = references(&self.db);
+                    self.upsert_file(path, role, text, &mut set_changed, &mut gomod_changed);
+                    rewalk = before != references(&self.db);
+                }
+                continue;
+            }
+
             // A config edit can change which spec files are referenced, and a
             // go.mod or package.json edit which local modules it names.
             if matches!(
@@ -1057,12 +1091,6 @@ impl ParseSession {
             ) {
                 rewalk = true;
             }
-            // A file the walk would no longer find (made a symlink, or moved
-            // behind one) is gone, as it would be from a fresh seed.
-            let text = match self.walk_finds(path) {
-                true => read_text(path),
-                false => None,
-            };
             match text {
                 Some(text) => {
                     self.upsert_file(path, role, text, &mut set_changed, &mut gomod_changed)
@@ -1955,6 +1983,75 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn service_edits_only_rewalk_when_discovery_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("encore.service.json");
+        let dotenv = root.path().join(".env");
+        let query = root.path().join("user.graphql");
+        let original = r#"{"name":"web","lang":"typescript","dev":{"cmd":["node"]}}"#;
+        std::fs::write(&config, original).unwrap();
+        std::fs::write(root.path().join(".gitignore"), ".env\n").unwrap();
+        std::fs::write(&dotenv, "MODE=test\n").unwrap();
+        std::fs::write(&query, "query User { name }").unwrap();
+
+        let mut session = ParseSession::seed(root.path().to_owned());
+        let before = session.output().content_identity();
+        let _ = session.watch_filter();
+        let paths = std::slice::from_ref(&config);
+        std::fs::write(&config, original.replace("node", "bun")).unwrap();
+        assert!(session.apply_changes(paths));
+        assert_ne!(session.output().content_identity(), before);
+        assert!(!session.apply_changes(paths));
+        // A re-walk drops the watch index, even if it finds the same files.
+        assert!(session.watch_base.get().is_some());
+        assert!(session.files.contains_key(&dotenv));
+
+        // A client and a hosted frontend can each introduce query files.
+        for section in [
+            r#""clients":[{"service":"users","graphql":"user.graphql"}]"#,
+            r#""frontend":{"gateways":[{"gateway":"api","graphql":"user.graphql"}]}"#,
+        ] {
+            let text = format!(r#"{{"name":"web","lang":"typescript",{section}}}"#);
+            std::fs::write(&config, text).unwrap();
+            assert!(session.apply_changes(paths));
+            assert!(session.files.contains_key(&query), "{section}");
+            std::fs::write(&config, original).unwrap();
+            assert!(session.apply_changes(paths));
+            assert!(!session.files.contains_key(&query));
+        }
+
+        // Even a service with no specs stops contributing its dotenv files
+        // while its config cannot be parsed.
+        std::fs::write(&config, "{").unwrap();
+        assert!(session.apply_changes(paths));
+        assert!(!session.files.contains_key(&dotenv));
+        std::fs::write(&config, original).unwrap();
+        assert!(session.apply_changes(paths));
+        assert!(session.files.contains_key(&dotenv));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_service_referenced_as_a_query_still_drops_out_when_symlinked() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        std::fs::create_dir(&app).unwrap();
+        let config = app.join("encore.service.json");
+        let outside = root.path().join("outside");
+        std::fs::write(
+            &config,
+            r#"{"name":"web","lang":"typescript","clients":[{"service":"api","graphql":"encore.service.json"}]}"#,
+        )
+        .unwrap();
+        let mut session = ParseSession::seed(app);
+        assert!(session.spec_files.contains(&config));
+        std::fs::rename(&config, &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &config).unwrap();
+        assert!(session.apply_changes(&[config]));
+        assert!(session.output().metadata.services.is_empty());
+    }
 
     #[test]
     fn one_failed_go_listing_does_not_hide_other_modules() {
