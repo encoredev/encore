@@ -357,6 +357,14 @@ gives that path precedence over `ENCORE_RUNTIME_CONFIG`. The builder never
 substitutes its environment. References resolve in the supervisor, where
 container environment overrides take precedence over image defaults.
 
+`build check --json` reports each infra config problem as a separate finding.
+On success, `infra_configs` maps each image to its validated file and
+`infra_variables` lists the variable names and types for each image. After
+delivery, `build docker` confirms which file it embedded and checks the
+image's environment for defaults. If a required input is missing or fails
+conversion at startup, the supervisor reports its field and variable name
+without printing the supplied value.
+
 Every image's
 entrypoint is the **supervisor**, `/encore/bin/supervisor`, which also serves
 the container's edge (ADR 0007). It runs the processes listed in

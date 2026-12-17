@@ -171,6 +171,27 @@ echo "==> checking and embedding the infra configs"
 }
 check_eq "build check reports the password reference" \
   "$(jq -r '.infra_variables.core.DB_PASSWORD' "$work/check.json")" secret
+check_eq "build check names the validated config for each image" \
+  "$(jq -r '.infra_configs.core' "$work/check.json")" "$work/infra.core.json"
+# Each finding must identify the file, including across images.
+for image in "${images[@]}"; do
+  jq '.sql_servers[0].databases.users.max_connections = "ten" | .typo = true' \
+    "$work/infra.$image.json" >"$work/bad.$image.json"
+done
+if (cd "$here/app" && "$encore" build check --config "$work/bad.{image}.json" --json) >"$work/errors.json"; then
+  echo "run.sh: build check accepted invalid configs" >&2
+  exit 1
+fi
+check_eq "two independent problems per image count as four findings" \
+  "$(jq -r '[.errors, (.findings | length)] | @csv' "$work/errors.json")" "4,4"
+for image in "${images[@]}"; do
+  check_eq "each $image finding names the file and image" \
+    "$(jq --arg prefix "infra config $work/bad.$image.json for image \"$image\"" \
+      '[.findings[].message | select(startswith($prefix))] | length' "$work/errors.json")" 2
+done
+check "the wrong type identifies the nested field beside references" \
+  "$(jq -r '.findings[].message' "$work/errors.json")" \
+  '`sql_servers[0].databases.users.max_connections`: expected an integer, found a string'
 # One invalid file prevents delivery of *either* image.
 cp "$work/infra.core.json" "$work/bad.core.json"
 jq '.sql_servers[0].databases.users.max_connections = -1' \
@@ -189,11 +210,30 @@ check "invalid config identifies the database field before delivery" \
   cat "$work/build.log" >&2
   exit 1
 }
-check "the image needs the pool size at runtime" "$(grep DB_POOL "$work/build.log" | head -1)" \
-  "DB_POOL (integer)  required at runtime"
+for image in "${images[@]}"; do
+  check "the build confirms embedding the $image config" "$(cat "$work/build.log")" \
+    "Validated and embedded infra config $work/infra.$image.json in image \"$image\""
+done
+check "the image needs the pool size at runtime" "$(tr -s ' ' <"$work/build.log")" \
+  "DB_POOL integer required at runtime"
+check "the image supplies PATH" "$(tr -s ' ' <"$work/build.log")" \
+  "PATH string image default"
 
-check "the image supplies PATH" "$(grep -F 'PATH (string)' "$work/build.log")" \
-  "PATH (string)  image default"
+# These fail before the supervisor starts any service. Its own log message
+# must identify the missing or invalid input without echoing its value.
+if log=$("$engine" run --rm -e DB_POOL=17 "localhost/$run_id-core:e2e" 2>&1); then
+  echo "run.sh: container accepted a missing username" >&2
+  exit 1
+fi
+check "startup names the missing username" "$log" \
+  "sql_servers[0].databases.users.username: environment variable DB_USERNAME is not set"
+if log=$("$engine" run --rm -e DB_USERNAME=postgres -e DB_POOL=private-value "localhost/$run_id-core:e2e" 2>&1); then
+  echo "run.sh: container accepted an invalid pool size" >&2
+  exit 1
+fi
+check "startup identifies the invalid integer" "$log" \
+  "sql_servers[0].databases.users.max_connections: environment variable DB_POOL must contain an integer"
+check_eq "startup keeps the supplied value out of logs" "$(grep -c private-value <<<"$log" || true)" 0
 
 # Start from the embedded config. Later the telemetry checks mount an override.
 config=(-e DB_USERNAME=postgres -e DB_POOL=17)

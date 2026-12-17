@@ -38,7 +38,9 @@ pub fn parse(
                 ));
             }
         }
-        Error::custom(err)
+        // A decoder error can also echo a literal credential. Only the
+        // field path is suitable for the supervisor's startup log.
+        Error::custom(format!("{path}: invalid infra config value"))
     })
 }
 
@@ -230,20 +232,25 @@ pub fn is_reference(value: &Value) -> bool {
 }
 
 /// Check reference syntax, position and credential isolation without
-/// resolving any references. Literal app payloads and escapes are respected.
-pub fn inspect(config: &Value) -> Result<Vec<EnvInput>, Error> {
-    let mut known = config.clone();
-    let inputs = resolve(&mut known, None)?;
+/// resolving any references. Normalize credential references for the decoder.
+pub fn inspect(config: &mut Value) -> Result<Vec<EnvInput>, Error> {
+    resolve(config, None)
+}
+
+/// Run after schema validation so type errors have the schema's detailed
+/// diagnostics before Serde tries to decode the known sections.
+pub fn validate_known(mut known: Value, inputs: &[EnvInput]) -> Result<(), Error> {
     // The editor schema also checks sections with unknowns. Run the actual
     // decoder and mapping checks on the sections we can fully determine.
     // In particular, never ask map_with_env to open a packed secret map.
     if let Some(fields) = known.as_object_mut() {
-        for input in &inputs {
+        let has_gateways = fields.contains_key("gateways");
+        for input in inputs {
             if !input.secret || input.path == "secrets" {
                 fields.remove(input.path.split(['.', '[']).next().unwrap_or_default());
             }
         }
-        if !fields.contains_key("gateways") && config.get("gateways").is_some() {
+        if !fields.contains_key("gateways") && has_gateways {
             fields.remove("hosted_gateways");
         }
     }
@@ -253,7 +260,7 @@ pub fn inspect(config: &Value) -> Result<Vec<EnvInput>, Error> {
         super::map_with_env(infra, &|_| Err(VarError::NotPresent)).map_err(Error::custom)?;
     crate::check_routes(&runtime).map_err(Error::custom)?;
     crate::check_origins(&runtime).map_err(Error::custom)?;
-    Ok(inputs)
+    Ok(())
 }
 
 type Lookup<'a> = &'a dyn Fn(&str) -> Result<String, VarError>;
@@ -289,16 +296,29 @@ fn resolve(config: &mut Value, lookup: Option<Lookup<'_>>) -> Result<Vec<EnvInpu
 }
 
 fn check_pool(db: &Value, path: &str, inputs: &[EnvInput]) -> Result<(), Error> {
+    // A whole server or map may come from the environment. Its database
+    // names are part of the injected value and must stay out of logs.
+    let location = |field: &str| {
+        let full = format!("{path}.{field}");
+        match inputs.iter().find(|i| {
+            full.strip_prefix(&i.path)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
+        }) {
+            Some(input) if input.path == full => {
+                format!("{full} from environment variable {}", input.name)
+            }
+            Some(input) => format!(
+                "{}: environment variable {}: {field}",
+                input.path, input.name
+            ),
+            None => full,
+        }
+    };
     for key in ["min_connections", "max_connections"] {
         if db[key].is_number() && db[key].as_u64().is_none_or(|n| n > i32::MAX as u64) {
-            let field = format!("{path}.{key}");
-            let source = inputs
-                .iter()
-                .find(|i| i.path == field)
-                .map(|i| format!(" from environment variable {}", i.name))
-                .unwrap_or_default();
             return Err(Error::custom(format!(
-                "{field}{source} must be a non-negative 32-bit integer"
+                "{} must be a non-negative 32-bit integer",
+                location(key)
             )));
         }
     }
@@ -308,7 +328,8 @@ fn check_pool(db: &Value, path: &str, inputs: &[EnvInput]) -> Result<(), Error> 
     ) && min > max
     {
         return Err(Error::custom(format!(
-            "{path}.max_connections must be at least min_connections"
+            "{} must be at least min_connections",
+            location("max_connections")
         )));
     }
     Ok(())
@@ -766,13 +787,13 @@ mod inspect_tests {
 
     #[test]
     fn preflight_checks_syntax_without_reading_credentials() {
-        let config = json!({
+        let mut config = json!({
             "services":{"users":{"env":{"URL":"db:${secret:Db}", "ID":"$${LITERAL}"}}},
             "app_configs":[{"name":"cfg","value":{"$env":"APP_PAYLOAD"}}],
             "secrets":"${SECRETS}", "auth":[{"type":"key","id":1,"key":"${ENCORE_SERVICE_AUTH_KEY}"}],
             "metadata":{"app_id":"${ID}"}
         });
-        let inputs = inspect(&config).unwrap();
+        let inputs = inspect(&mut config).unwrap();
         assert_eq!(inputs.len(), 3);
         assert!(inputs.iter().any(|i| i.name == "ID" && !i.secret));
         assert!(inputs.iter().any(|i| i.name == "SECRETS" && i.secret));
@@ -782,17 +803,17 @@ mod inspect_tests {
             json!({"$env":"bad name"}),
             json!("${ENCORE_RUNTIME_CONFIG}"),
         ] {
-            assert!(inspect(&json!({"log_config":value})).is_err());
+            assert!(inspect(&mut json!({"log_config":value})).is_err());
         }
-        assert!(inspect(&json!({"secrets":{"db":"${KEY}"},"log_config":"${KEY}"})).is_err());
+        assert!(inspect(&mut json!({"secrets":{"db":"${KEY}"},"log_config":"${KEY}"})).is_err());
     }
 
     #[test]
     fn unresolved_provider_still_reports_its_credentials() {
-        let config = json!({"object_storage":[{
+        let mut config = json!({"object_storage":[{
             "type":"${PROVIDER}", "region":"us-east-1", "secret_access_key":"${S3_KEY}", "buckets":{}
         }]});
-        let inputs = inspect(&config).unwrap();
+        let inputs = inspect(&mut config).unwrap();
         assert!(
             inputs
                 .iter()
@@ -806,7 +827,7 @@ mod inspect_tests {
         let cfg = json!({"sql_servers":[{"host":"db","databases":{"users":{
             "username":"user","password":"${PASS}","min_connections":4,"max_connections":"${POOL}"
         }}}]});
-        inspect(&cfg).unwrap();
+        inspect(&mut cfg.clone()).unwrap();
         assert!(parse(&cfg.to_string(), |_| Ok("5".into())).is_ok());
         assert!(parse(&cfg.to_string(), |_| Ok("3".into())).is_err());
     }
