@@ -12,7 +12,7 @@ use encore_parser::go_workspace::GoMirror;
 use encore_parser::queries::{FileRole, SourceFile, Workspace};
 use encore_parser::session::ParseSession;
 use encore_parser::testing::executed_queries;
-use encore_parser::watch::{EmbedContents, Fingerprints, service_fingerprints};
+use encore_parser::watch::{EmbedContents, EmbeddedFile, Fingerprints, service_fingerprints};
 use salsa::Setter;
 
 /// `root/rel`, `rel` written with `/`, spelled as the platform spells the
@@ -1488,6 +1488,39 @@ fn embedded_files_restart_the_services_compiled_from_their_embedder() {
         let (before, after) = edit(&mut session, root, file, "changed");
         assert_eq!(before, after, "{file} is not embedded into any service");
     }
+}
+
+#[test]
+fn embedded_files_keep_their_order_across_runs_of_the_same_embedder() {
+    let dir = embed_app();
+    let root = dir.path();
+    let mut session = ParseSession::seed(root.to_path_buf());
+    let asset = |source: &str, path: &str| EmbeddedFile {
+        embedder: at(root, source).to_string_lossy().into_owned(),
+        path: at(root, path).to_string_lossy().into_owned(),
+        hash: 0,
+    };
+    let mut files = vec![
+        asset("web/web.go", "web/static/a.js"),
+        asset("web/web.go", "web/static/b.js"),
+        asset("lib/tmpl/tmpl.go", "lib/tmpl/base.html"),
+        asset("web/web.go", "web/static/c.js"),
+    ];
+    let mut fingerprints = |files: &[EmbeddedFile]| {
+        session.set_embeds(files.to_vec());
+        fp_map(&session.output().fingerprints)
+    };
+    let initial = fingerprints(&files);
+    files[1].hash += 1;
+    let changed = fingerprints(&files);
+    assert_ne!(initial["web"], changed["web"]);
+    assert_eq!(initial["api"], changed["api"]);
+
+    // Combining non-adjacent runs would give the same order in both cases.
+    files.swap(2, 3);
+    let reordered = fingerprints(&files);
+    assert_ne!(changed["web"], reordered["web"]);
+    assert_eq!(changed["api"], reordered["api"]);
 }
 
 #[test]
