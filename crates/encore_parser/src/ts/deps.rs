@@ -91,16 +91,8 @@ pub fn workspace_packages(db: &dyn Db, ws: Workspace) -> BTreeMap<String, String
 
 /// The directory of the workspace package a bare specifier names.
 fn workspace_package_dir<'db>(db: &'db dyn Db, ws: Workspace, specifier: &str) -> Option<&'db str> {
-    workspace_packages(db, ws)
-        .iter()
-        .filter(|(name, _)| {
-            specifier == name.as_str()
-                || specifier
-                    .strip_prefix(name.as_str())
-                    .is_some_and(|rest| rest.starts_with('/'))
-        })
-        .max_by_key(|(name, _)| name.len())
-        .map(|(_, dir)| dir.as_str())
+    crate::ts_workspace::workspace_package(workspace_packages(db, ws), specifier)
+        .map(String::as_str)
 }
 
 /// Files to watch when an entry point doesn't resolve. Share the scan across
