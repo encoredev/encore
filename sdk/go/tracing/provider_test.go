@@ -186,8 +186,8 @@ func unsampled(t *testing.T) trace.SpanContext {
 	return remoteParent(t).WithTraceFlags(0)
 }
 
-// The runtime records nothing of a span whose flags are 00; the host
-// crosses as usual.
+// The test recorder keeps completed spans for inspection even when their
+// sampling flags make IsRecording report false.
 func TestUnsampledParentIsNotRecording(t *testing.T) {
 	rec := tracingtest.Install(t)
 	parent := unsampled(t)
