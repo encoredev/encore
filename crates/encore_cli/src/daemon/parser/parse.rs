@@ -638,7 +638,14 @@ impl Task {
         // wait the next time it does.
         let mut rewatch: Option<tokio::time::Instant> = None;
         let mut rewatch_after = REWATCH_MIN;
+        let mut deferred = None;
+        let mut fence_failed = false;
         loop {
+            // On macOS, coalescing even small bursts can delay watcher
+            // delivery. Share a fence only under load, with several reads
+            // both in flight and queued. A scan is worth sharing at once.
+            let batch_reads =
+                (self.fenced.len() >= 3 && ctrl.len() >= 3) || fence_failed || changes.is_none();
             tokio::select! {
                 _ = shutdown.cancelled() => break,
                 batch = recv_changes(&mut changes) => match batch {
@@ -679,14 +686,14 @@ impl Task {
                     .await;
                 }
                 _ = fence_deadline(&self.fenced) => self.release_fenced(false).await,
-                request = ctrl.recv() => match request {
+                request = recv_request(&mut ctrl, &mut deferred, batch_reads) => match request {
                     Some(Request::Read(read)) => {
                         // A watcher that stopped reports nothing: what changed
                         // since is found by scanning.
                         if watching && changes.is_none() {
                             self.note_pending(Vec::new(), true);
                         }
-                        self.read(read, changes.is_some()).await
+                        fence_failed = !self.read(read, changes.is_some()).await;
                     }
                     Some(Request::CatchUp(reply)) => {
                         self.catch_up().await;
@@ -1016,8 +1023,8 @@ impl Task {
     /// — a file saved the moment before `encore test` — so a parse that is
     /// `watching` writes a fence and answers once the watcher reports it (or
     /// [`FENCE_WAIT`] has passed). One that is not has no later word on the
-    /// source than what it has.
-    async fn read(&mut self, read: SessionRead, watching: bool) {
+    /// source than what it has. Returns whether a fence was written.
+    async fn read(&mut self, read: SessionRead, watching: bool) -> bool {
         let token = self.fence_written + 1;
         let app_root = self.parse.app_root.clone();
         let written = watching
@@ -1032,7 +1039,7 @@ impl Task {
             if let Some(session) = &self.session {
                 read(session);
             }
-            return;
+            return false;
         }
         self.fence_written = token;
         self.fenced.push(FencedRead {
@@ -1040,6 +1047,7 @@ impl Task {
             deadline: tokio::time::Instant::now() + FENCE_WAIT,
             read,
         });
+        true
     }
 
     /// Answers the reads whose fence the watcher has reported, or that have
@@ -1066,6 +1074,49 @@ impl Task {
             (fenced.read)(session);
         }
     }
+}
+
+/// Consecutive reads already waiting on the channel can share the next
+/// fence (or the scan if the fence fails). Never join a read to a fence
+/// already written: it could miss an edit made between the two.
+async fn recv_request(
+    ctrl: &mut mpsc::Receiver<Request>,
+    deferred: &mut Option<Request>,
+    batch_reads: bool,
+) -> Option<Request> {
+    if let Some(request) = deferred.take() {
+        return Some(request);
+    }
+    let request = ctrl.recv().await?;
+    if !batch_reads {
+        return Some(request);
+    }
+    let Request::Read(first) = request else {
+        return Some(request);
+    };
+
+    // Bound the batch to the current queue. Stop at the first non-read
+    // and handle it next, before any reads on its far side.
+    let mut more = Vec::new();
+    for _ in 0..ctrl.len() {
+        match ctrl.try_recv() {
+            Ok(Request::Read(read)) => more.push(read),
+            Ok(other) => {
+                *deferred = Some(other);
+                break;
+            }
+            Err(_) => break,
+        }
+    }
+    if more.is_empty() {
+        return Some(Request::Read(first));
+    }
+    Some(Request::Read(Box::new(move |session| {
+        first(session);
+        for read in more {
+            read(session);
+        }
+    })))
 }
 
 /// When the earliest of `fenced` stops waiting for its fence; never when
@@ -1312,6 +1363,67 @@ mod tests {
             before.snapshot.output.content_identity(),
             after.snapshot.output.content_identity()
         );
+    }
+
+    #[tokio::test]
+    async fn queued_reads_stop_at_the_next_control_request() {
+        let (tx, mut ctrl) = mpsc::channel(8);
+        let mut deferred = None;
+        let (out, mut values) = mpsc::unbounded_channel();
+        let send = |n| {
+            let out = out.clone();
+            tx.try_send(Request::Read(Box::new(move |_| out.send(n).unwrap())))
+                .unwrap();
+        };
+        send(1);
+        send(2);
+        tx.try_send(Request::CatchUp(oneshot::channel().0)).unwrap();
+        send(3);
+
+        let (dir, _) = app();
+        let session = ParseSession::seed(dir.path().to_path_buf());
+        let Some(Request::Read(read)) = recv_request(&mut ctrl, &mut deferred, true).await else {
+            panic!("expected the first two reads");
+        };
+        read(&session);
+        assert_eq!(values.try_recv().unwrap(), 1);
+        assert_eq!(values.try_recv().unwrap(), 2);
+        assert!(values.try_recv().is_err());
+        assert!(matches!(
+            recv_request(&mut ctrl, &mut deferred, false).await,
+            Some(Request::CatchUp(_))
+        ));
+        let Some(Request::Read(read)) = recv_request(&mut ctrl, &mut deferred, true).await else {
+            panic!("expected the last read");
+        };
+        read(&session);
+        assert_eq!(values.try_recv().unwrap(), 3);
+    }
+
+    #[tokio::test]
+    async fn concurrent_reads_see_the_edit_before_their_fence() {
+        let (dir, file) = app();
+        let parse = Parse::start(
+            encore_lib::paths::canonicalize(dir.path()).unwrap(),
+            Options {
+                watch: true,
+                idle: Duration::from_secs(60),
+                shutdown: CancellationToken::new(),
+            },
+        );
+        assert_eq!(buckets(&parse.sync().await.unwrap()), 1);
+        std::fs::write(file, "export const x = 1;\n").unwrap();
+        let (a, b, c, d, e, f) = tokio::join!(
+            parse.sync(),
+            parse.sync(),
+            parse.sync(),
+            parse.sync(),
+            parse.sync(),
+            parse.sync()
+        );
+        for revision in [a, b, c, d, e, f] {
+            assert_eq!(buckets(&revision.unwrap()), 0);
+        }
     }
 
     /// A change the daemon wrote, and told the parse of, is parsed once: the
