@@ -6,6 +6,7 @@
 //! versions of everything outside the app).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use crate::Db;
 use crate::go::queries::go_file_context;
@@ -83,6 +84,21 @@ pub fn go_file_embeds(db: &dyn Db, file: SourceFile) -> Vec<String> {
 pub struct EmbedDirective {
     pub embedder: String,
     pub patterns: Vec<String>,
+}
+
+impl EmbedDirective {
+    pub(crate) fn dir(&self) -> &Path {
+        Path::new(&self.embedder).parent().unwrap_or(Path::new(""))
+    }
+
+    pub(crate) fn may_match(&self, path: &Path) -> bool {
+        let Ok(relative) = path.strip_prefix(self.dir()) else {
+            return false;
+        };
+        self.patterns
+            .iter()
+            .any(|pattern| crate::go::embed::may_match(pattern, relative))
+    }
 }
 
 /// Every Go file's `//go:embed` patterns, in file order.

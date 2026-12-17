@@ -1295,15 +1295,23 @@ impl ParseSession {
         self.files.contains_key(path) || self.is_spec_relevant(path) || self.is_embed_relevant(path)
     }
 
-    /// Whether a changed path can change the embedded-file set: a known
-    /// embedded file, or anything under a directory an embed pattern reaches.
+    /// The watcher covers whole directories to catch new assets. A source
+    /// edit beside `//go:embed *.html` needn't re-read every embedded file.
+    /// Changes to the directives themselves are checked in `refresh_embeds`.
     fn is_embed_relevant(&self, path: &Path) -> bool {
-        self.embed_dirs.iter().any(|dir| path.starts_with(dir))
-            || self
-                .embeds
-                .files(&self.db)
+        if self.embed_dirs.iter().any(|dir| path.starts_with(dir))
+            && self
+                .embed_directives
                 .iter()
-                .any(|e| Path::new(&e.path) == path)
+                .any(|directive| directive.may_match(path))
+        {
+            return true;
+        }
+        // Files supplied through set_embeds may have no directive.
+        self.embeds
+            .files(&self.db)
+            .iter()
+            .any(|e| Path::new(&e.path) == path)
     }
 
     /// Re-expands the `//go:embed` directives into the embedded-file set:
@@ -1320,9 +1328,7 @@ impl ParseSession {
         let mut files = Vec::new();
         let mut dirs = BTreeSet::new();
         for directive in &directives {
-            let dir = Path::new(&directive.embedder)
-                .parent()
-                .unwrap_or(Path::new(""));
+            let dir = directive.dir();
             for pattern in &directive.patterns {
                 dirs.insert(crate::go::embed::pattern_base(dir, pattern));
             }

@@ -1492,6 +1492,30 @@ fn an_empty_embed_directory_only_changes_the_watch_set_when_new() {
 }
 
 #[test]
+fn a_package_glob_tracks_new_matches_and_changes_to_the_directive() {
+    let dir = embed_app();
+    let root = dir.path();
+    let mut session = ParseSession::seed(root.to_path_buf());
+    let source = |pattern: &str| {
+        format!("package web\nimport \"embed\"\n//go:embed {pattern}\nvar pages embed.FS\n")
+    };
+    edit(&mut session, root, "web/web.go", &source("*.html"));
+    let (before, after) = edit(&mut session, root, "web/new.html", "<p>");
+    assert_ne!(before["web"], after["web"]);
+    assert_eq!(before["api"], after["api"]);
+
+    edit(&mut session, root, "web/web.go", &source("all:*.txt"));
+    let (before, after) = edit(&mut session, root, "web/new.html", "<div>");
+    assert_eq!(before, after);
+    let (before, after) = edit(&mut session, root, "web/new.txt", "hello");
+    assert_ne!(before["web"], after["web"]);
+    let path = root.join("web/new.txt");
+    fs::remove_file(&path).unwrap();
+    assert!(session.apply_changes(&[path]));
+    assert_eq!(before, fp_map(&session.output().fingerprints));
+}
+
+#[test]
 fn dropping_a_directive_stops_tracking_its_files() {
     let dir = embed_app();
     let root = dir.path();
