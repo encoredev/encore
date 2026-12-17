@@ -4132,6 +4132,7 @@ name = "encore-runtimecfg"
 version = "0.1.0"
 dependencies = [
  "base64 0.21.7",
+ "encore-appconfig",
  "flate2",
  "gjson",
  "matchit 0.9.2",
@@ -4139,6 +4140,7 @@ dependencies = [
  "prost-reflect",
  "prost-types",
  "protox",
+ "regex-automata",
  "serde",
  "serde_json",
  "serde_path_to_error",

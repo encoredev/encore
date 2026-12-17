@@ -22,6 +22,10 @@ push = ["dep:tonic", "dep:tonic-prost"]
 signing = ["dep:tonic", "dep:tonic-prost"]
 
 [dependencies]
+# Validate resolved fields with the same schema rules as build check.
+encore-appconfig = { path = "../encore_appconfig", version = "0.1.0" }
+# Check whether a pattern can match a partially known template.
+regex-automata = { version = "0.4", default-features = false, features = ["dfa-build", "syntax", "std"] }
 matchit = { workspace = true }
 # The generated `encore.runtime.v1` types, and the well-known types
 # (`Duration`, `Timestamp`) their fields use.

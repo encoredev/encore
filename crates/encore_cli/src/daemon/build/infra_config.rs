@@ -549,6 +549,18 @@ mod tests {
     }
 
     #[test]
+    fn unresolved_port_does_not_hide_an_invalid_host_default() {
+        let mut cfg = config();
+        cfg["redis"] = json!({"cache":{"host":"${HOST:-bad host}:${PORT}", "database_index":0}});
+        let errors = validate("infra.json", cfg.to_string(), &image(), &app())
+            .err()
+            .unwrap();
+        assert!(errors[0].contains("redis.cache.host"), "{errors:?}");
+        cfg["redis"]["cache"]["host"] = json!("${HOST:-localhost}:${PORT}");
+        validate("infra.json", cfg.to_string(), &image(), &app()).unwrap();
+    }
+
+    #[test]
     fn validates_defaults_without_reading_the_environment() {
         let mut cfg = config();
         for (invalid, problem) in [

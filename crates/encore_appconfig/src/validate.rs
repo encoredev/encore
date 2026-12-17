@@ -85,17 +85,30 @@ impl PatternCache {
         mode: Mode,
         fallback_refs: &[&str],
     ) -> Vec<ValidationError> {
-        let mut v = Validator {
-            root: schema,
+        let mut v = self.validator(schema, fallback_refs);
+        v.check(schema, value, "", mode == Mode::Layer);
+        v.errors
+    }
+
+    /// Validate one resolved field. Its schema can refer to definitions
+    /// anywhere in the original document. Never return the input in an error.
+    pub fn matches_field(&self, root: &Value, schema: &Value, value: &Value) -> bool {
+        let mut v = self.validator(root, &[]);
+        v.match_only = true;
+        v.check(schema, value, "", false);
+        v.errors.is_empty()
+    }
+
+    fn validator<'a>(&'a self, root: &'a Value, fallback_refs: &'a [&'a str]) -> Validator<'a> {
+        Validator {
+            root,
             fallback_refs,
             errors: Vec::new(),
             patterns: self,
             enums: HashMap::new(),
             depth: 0,
             match_only: false,
-        };
-        v.check(schema, value, "", mode == Mode::Layer);
-        v.errors
+        }
     }
 
     fn matches(&self, pattern: &str, value: &str) -> Option<bool> {
