@@ -175,6 +175,23 @@ pub fn pattern_base(dir: &Path, pattern: &str) -> PathBuf {
     base
 }
 
+/// Could a change at `relative`, under the package directory, affect this
+/// pattern? Either path can end first: a directory can arrive with all its
+/// contents in one event, and a matched directory embeds its descendants.
+pub fn may_match(pattern: &str, relative: &Path) -> bool {
+    let pattern = pattern.strip_prefix("all:").unwrap_or(pattern);
+    pattern.split('/').zip(relative).all(|(segment, name)| {
+        let name = name.to_string_lossy();
+        if is_literal(segment) {
+            // Expansion looks literals up on disk, which may fold case or
+            // normalize Unicode. Be conservative about alternate spellings.
+            !segment.is_ascii() || !name.is_ascii() || segment.eq_ignore_ascii_case(&name)
+        } else {
+            glob_segment(segment, &name)
+        }
+    })
+}
+
 fn is_literal(segment: &str) -> bool {
     !segment.contains(['*', '?', '[', '\\'])
 }
@@ -332,6 +349,20 @@ mod tests {
         assert_eq!(got(&["all:hidden"]), want(&["hidden/.config"]));
         assert_eq!(got(&["*.json"]), want(&["schema.json"]));
         assert_eq!(got(&["../escape", "missing/*"]), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn changes_must_match_the_shared_prefix_of_an_embed_pattern() {
+        assert!(!may_match("*.html", Path::new("web.go")));
+        assert!(!may_match("base.html", Path::new("web.go")));
+        assert!(!may_match(
+            "templates/*.html",
+            Path::new("templates/notes.txt")
+        ));
+        assert!(may_match("templates/*.html", Path::new("templates")));
+        assert!(may_match("all:*/[a-z].html", Path::new("templates/a.html")));
+        assert!(may_match("static*", Path::new("static/img/logo.png")));
+        assert!(may_match("base.html", Path::new("BASE.html")));
     }
 
     #[test]
