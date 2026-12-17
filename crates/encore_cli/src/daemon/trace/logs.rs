@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use encore_migrate::rusqlite::{Row, params_from_iter, types::Value};
+use encore_telemetry::otlp::common::v1::KeyValue;
 
 use super::{TraceStore, TraceStoreError};
 
@@ -118,8 +119,10 @@ pub struct LogScan {
 /// in tests, to reach it).
 pub const MAX_SCANNED: usize = if cfg!(test) { 50 } else { 100_000 };
 
-/// How many records a query with an attribute filter reads at a time.
-const SCAN_PAGE: u32 = 1_000;
+/// Batch sizes for attribute searches. Even a single-result query gets
+/// room for a few misses before another trip to SQLite.
+const MIN_SCAN_PAGE: u32 = 16;
+const SCAN_PAGE: u32 = 500;
 
 /// The event name of raw output, which a query for lines includes although it
 /// is stored as an event.
@@ -197,7 +200,11 @@ impl TraceStore {
         }
         let mut page = LogQuery {
             attributes: Vec::new(),
-            limit: SCAN_PAGE,
+            // Avoid copying a full page when the first few rows match.
+            limit: match query.limit {
+                0 => SCAN_PAGE,
+                limit => limit.clamp(MIN_SCAN_PAGE, SCAN_PAGE),
+            },
             ..query.clone()
         };
         let mut scan = LogScan::default();
@@ -223,9 +230,14 @@ impl TraceStore {
                     false => page.after = Some(seq),
                 }
             }
-            if read < SCAN_PAGE as usize {
+            if read < page.limit as usize {
                 return Ok(scan);
             }
+            // Double the batch for sparse matches, up to the usual page
+            // size. Release the reader before decoding each batch.
+            page.limit = (page.limit * 2)
+                .min(SCAN_PAGE)
+                .min((MAX_SCANNED - scanned) as u32);
         }
     }
 
@@ -451,22 +463,28 @@ fn has_attributes(row: &LogRow, wanted: &[(String, String)]) -> bool {
 pub(super) fn line_has(
     service: &str,
     scope: &str,
-    own: &[(String, String)],
+    own: &[KeyValue],
     key: &str,
     value: &str,
 ) -> bool {
     let is = |field: &str| !field.is_empty() && field == value;
     (key == super::SERVICE_NAME && is(service))
         || (key == super::metrics::SCOPE_NAME && is(scope))
-        || own.iter().any(|(k, v)| k == key && v == value)
+        || own.iter().filter(|kv| kv.key == key).any(|kv| {
+            kv.value
+                .as_ref()
+                .map(super::metrics::text)
+                .unwrap_or_default()
+                == value
+        })
 }
 
-/// The encoded log record `record`'s attributes, valued as text; none for
-/// a record that does not decode.
-pub(super) fn record_attributes(record: &[u8]) -> Vec<(String, String)> {
+/// Decode the record once, leaving the values in their native form until
+/// a key matches. An undecodable record has no attributes of its own.
+pub(super) fn record_attributes(record: &[u8]) -> Vec<KeyValue> {
     use prost::Message as _;
     encore_telemetry::otlp::logs::v1::LogRecord::decode(record)
-        .map(|record| super::attribute_text(&record.attributes))
+        .map(|record| record.attributes)
         .unwrap_or_default()
 }
 
@@ -810,6 +828,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn attribute_matches_cross_pages_in_both_directions() {
+        let store = TraceStore::in_memory().await.unwrap();
+        let step = MIN_SCAN_PAGE as usize + 1;
+        let mut rows = vec![line("users", "other"); 2 * step + 1];
+        for (i, body) in ["first", "middle", "last"].into_iter().enumerate() {
+            rows[i * step] = attributed(
+                "users",
+                body,
+                vec![("k", string("other")), ("k", string("wanted"))],
+            );
+        }
+        store.append_logs(&rows).unwrap();
+
+        for (newest_first, expected) in [(false, ["first", "middle"]), (true, ["last", "middle"])] {
+            let query = LogQuery {
+                newest_first,
+                limit: 2,
+                attributes: vec![
+                    ("k".into(), "wanted".into()),
+                    ("service.name".into(), "users".into()),
+                ],
+                ..Default::default()
+            };
+            let scan = store.scan_logs(&query).unwrap();
+            assert_eq!(bodies(&scan.rows), expected);
+            assert_eq!(scan.cut, None);
+        }
+    }
+
+    #[tokio::test]
     async fn a_lines_logger_is_its_scopes_name() {
         let store = TraceStore::in_memory().await.unwrap();
         store
@@ -841,6 +889,7 @@ mod tests {
         store.append_logs(&rows).unwrap();
         let query = LogQuery {
             attributes: vec![("k".into(), "v".into())],
+            limit: 1,
             ..Default::default()
         };
         let scan = store.scan_logs(&query).unwrap();

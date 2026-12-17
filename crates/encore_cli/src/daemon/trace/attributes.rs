@@ -409,7 +409,7 @@ fn log_attributes(
         }
         tally.add(
             AttributeScope::Log,
-            &super::logs::record_attributes(&record),
+            &super::attribute_text(&super::logs::record_attributes(&record)),
         );
     }
     Ok(())
