@@ -23,28 +23,21 @@ export async function* sseEvents(resp: Response): AsyncGenerator<SSEEvent, void,
   if (resp.body === null) return;
 
   const decoder = new TextDecoder();
-  let buffer = "";
+  const lineEnd = /\r\n?|\n/g;
+  const fragments: string[] = [];
   // Whether the last line ended in a CR at the end of what was read: an LF
   // read next is that CRLF's second half, not a line end of its own.
   let afterCR = false;
-  let data: string[] = [];
+  const data: string[] = [];
   let event: string | undefined;
   let id: string | undefined;
 
-  const dispatch = function* (): Generator<SSEEvent> {
-    if (data.length === 0) {
-      event = undefined;
-      return;
-    }
-    yield { event, data: data.join("\n"), id };
-    data = [];
-    event = undefined;
-  };
-
-  const handleLine = function* (line: string): Generator<SSEEvent> {
+  const handleLine = (line: string): SSEEvent | undefined => {
     if (line === "") {
-      yield* dispatch();
-      return;
+      const result = data.length ? { event, data: data.join("\n"), id } : undefined;
+      data.length = 0;
+      event = undefined;
+      return result;
     }
     if (line.startsWith(":")) return; // comment
     const colon = line.indexOf(":");
@@ -70,25 +63,32 @@ export async function* sseEvents(resp: Response): AsyncGenerator<SSEEvent, void,
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      if (afterCR && buffer !== "") {
-        if (buffer.startsWith("\n")) buffer = buffer.slice(1);
-        afterCR = false;
+      const chunk = decoder.decode(value, { stream: true });
+      if (chunk === "") continue;
+      let start = afterCR && chunk.startsWith("\n") ? 1 : 0;
+      afterCR = chunk.endsWith("\r");
+
+      // Scan only new text. Join a fragmented line once, when it ends.
+      lineEnd.lastIndex = start;
+      let match: RegExpExecArray | null;
+      while ((match = lineEnd.exec(chunk)) !== null) {
+        let line = chunk.slice(start, match.index);
+        start = lineEnd.lastIndex;
+        if (fragments.length > 0) {
+          fragments.push(line);
+          line = fragments.join("");
+          fragments.length = 0;
+        }
+        const result = handleLine(line);
+        if (result) yield result;
       }
-      // Line endings per the spec: CRLF, CR, or LF.
-      for (;;) {
-        const match = /\r\n|\r|\n/.exec(buffer);
-        if (match === null) break;
-        const line = buffer.slice(0, match.index);
-        buffer = buffer.slice(match.index + match[0].length);
-        afterCR = match[0] === "\r" && buffer === "";
-        yield* handleLine(line);
-      }
+      if (start < chunk.length) fragments.push(chunk.slice(start));
     }
-    buffer += decoder.decode();
-    if (buffer !== "") yield* handleLine(buffer);
+    const tail = fragments.join("") + decoder.decode();
+    if (tail !== "") handleLine(tail);
     // A final event without a trailing blank line still dispatches.
-    yield* dispatch();
+    const last = handleLine("");
+    if (last) yield last;
   } finally {
     reader.releaseLock();
     // Stop the transfer if the consumer broke out early.

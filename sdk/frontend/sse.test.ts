@@ -3,11 +3,13 @@ import { describe, expect, test } from "bun:test";
 import { sseEvents, sseStream, type SSEEvent } from "./sse";
 
 /** A text/event-stream Response delivering `chunks` one read at a time. */
-function sseResponse(chunks: string[]): Response {
+function sseResponse(chunks: (string | Uint8Array)[]): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      for (const chunk of chunks) {
+        controller.enqueue(typeof chunk === "string" ? encoder.encode(chunk) : chunk);
+      }
       controller.close();
     },
   });
@@ -26,7 +28,7 @@ async function collect<T>(iter: AsyncIterable<T>): Promise<T[]> {
 describe("sseEvents", () => {
   test("parses events split across chunks", async () => {
     const events = await collect(
-      sseEvents(sseResponse(["data: {\"a\"", ": 1}\n\ndata: {\"a\": 2}\n\n"])),
+      sseEvents(sseResponse(['data: {"a"', ': 1}\n\ndata: {"a": 2}\n\n'])),
     );
     expect(events.map((e) => e.data)).toEqual(['{"a": 1}', '{"a": 2}']);
   });
@@ -50,6 +52,17 @@ describe("sseEvents", () => {
     expect(events.map((e) => e.data)).toEqual(["a\nb"]);
   });
 
+  test("handles split UTF-8, empty chunks, mixed line endings and an unterminated field", async () => {
+    const bytes = new TextEncoder().encode(
+      "id: 7\revent: msg\r\ndata: 🌍\r\ndata: café\n\ndata: end",
+    );
+    const chunks = Array.from(bytes, (byte) => [Uint8Array.of(byte), ""]).flat();
+    expect(await collect(sseEvents(sseResponse(chunks)))).toEqual([
+      { id: "7", event: "msg", data: "🌍\ncafé" },
+      { id: "7", event: undefined, data: "end" },
+    ]);
+  });
+
   test("events without data are not dispatched", async () => {
     const events = await collect(sseEvents(sseResponse(["event: noop\n\n"])));
     expect(events).toEqual([]);
@@ -62,6 +75,12 @@ describe("sseStream", () => {
       sseStream<{ n: number }>(sseResponse(['data: {"n": 1}\n\ndata: {"n": 2}\n\n'])),
     );
     expect(items).toEqual([{ n: 1 }, { n: 2 }]);
+  });
+
+  test("joins a long fragmented JSON line and resumes in the same chunk", async () => {
+    const parts = Array(256).fill("x".repeat(1024));
+    const resp = sseResponse(['data: "', ...parts, '!"\r\n\r\ndata: 42\n\n']);
+    expect(await collect(sseStream(resp))).toEqual([parts.join("") + "!", 42]);
   });
 
   test("breaking out early cancels the body", async () => {
