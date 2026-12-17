@@ -373,6 +373,54 @@ fn python_services_restart_on_exactly_what_they_import() {
     assert_eq!(before, after, "no service imports shared/unused.py");
 }
 
+#[test]
+fn python_imports_follow_modules_and_packages_added_after_seed() {
+    let dir = py_app();
+    let root = dir.path();
+    write(root, "worker/main.py", "import shared.widgets\n");
+    let mut session = ParseSession::seed(root.to_path_buf());
+    let initial = fp_map(&session.output().fingerprints);
+
+    for path in ["shared/widgets.py", "shared/widgets/__init__.py"] {
+        let (_, added) = edit(&mut session, root, path, "x = 1\n");
+        assert_ne!(initial["worker"], added["worker"], "{path}");
+        assert_eq!(initial["other"], added["other"]);
+
+        fs::remove_file(at(root, path)).unwrap();
+        assert!(session.apply_changes(&[at(root, path)]));
+        assert_eq!(initial, fp_map(&session.output().fingerprints));
+    }
+}
+
+#[test]
+fn python_imports_prefer_the_service_then_ancestor_projects() {
+    let dir = py_app();
+    let root = dir.path();
+    write(
+        root,
+        "worker/main.py",
+        "import helpers\nimport util\nimport extra\n",
+    );
+    // worker/helpers.py wins over helpers.py. The app root wins over a
+    // sibling's deeper src/ root for util, but only that root has extra.
+    write(root, "helpers.py", "x = 1\n");
+    write(root, "util.py", "x = 1\n");
+    write(root, "lib/pyproject.toml", "[project]\nname = \"lib\"\n");
+    write(root, "lib/src/util.py", "x = 1\n");
+    write(root, "lib/src/extra.py", "x = 1\n");
+    let mut session = ParseSession::seed(root.to_path_buf());
+
+    for path in ["helpers.py", "lib/src/util.py"] {
+        let (before, after) = edit(&mut session, root, path, "x = 2\n");
+        assert_eq!(before, after, "{path} is shadowed");
+    }
+    for path in ["util.py", "lib/src/extra.py"] {
+        let (before, after) = edit(&mut session, root, path, "x = 2\n");
+        assert_ne!(before["worker"], after["worker"], "{path}");
+        assert_eq!(before["other"], after["other"]);
+    }
+}
+
 /// A TypeScript app: `web` imports `../shared/util` relatively, `@lib/db`
 /// through tsconfig `paths`, the workspace package `@acme/common` by name, and
 /// `./lazy` dynamically; `shared/unused.ts` is imported by no one.
