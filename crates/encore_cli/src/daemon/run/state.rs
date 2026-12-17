@@ -5234,7 +5234,7 @@ impl Run {
     /// wrong with them — as diagnostics, and as a problem until it is fixed. A
     /// config whose value is wrong keeps the last right one it had in running
     /// services.
-    async fn refresh_configs(&mut self, resolution: &encore_appconfig::files::Resolution) {
+    async fn refresh_configs(&mut self, resolution: &Arc<encore_appconfig::files::Resolution>) {
         let refresh = self.configs.refresh(resolution);
         if let Some(err) = refresh.write_error {
             self.out.error(format!("config: {err}")).await;

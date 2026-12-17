@@ -82,7 +82,7 @@ pub struct Revision {
     pub plain: Arc<ParseOutput>,
     /// The config values, for each target a run of the checkout resolves
     /// them for.
-    configs: Arc<Vec<(Target, Resolution)>>,
+    configs: Vec<(Target, Arc<Resolution>)>,
     /// What writing the generated clients warned of, on a clean parse.
     pub clients_warnings: Arc<Vec<String>>,
     /// The paths whose change this revision took in (absolute), and whether
@@ -110,7 +110,7 @@ impl Revision {
     }
 
     /// The config values for `target`, if they are among those resolved.
-    pub fn configs(&self, target: &Target) -> Option<&Resolution> {
+    pub fn configs(&self, target: &Target) -> Option<&Arc<Resolution>> {
         self.configs
             .iter()
             .find(|(t, _)| t == target)
@@ -542,7 +542,7 @@ struct FencedRead {
 struct Parts {
     snapshot: Snapshot,
     plain: ParseOutput,
-    configs: Vec<(Target, Resolution)>,
+    configs: Vec<(Target, Arc<Resolution>)>,
     clients_warnings: Vec<String>,
     filter: WatchFilter,
 }
@@ -573,14 +573,14 @@ impl Parts {
 
 /// The config values for every target a run of a checkout resolves them
 /// for: a run's and a test session's.
-fn configs_of(session: &ParseSession) -> Vec<(Target, Resolution)> {
+fn configs_of(session: &ParseSession) -> Vec<(Target, Arc<Resolution>)> {
     [
         crate::daemon::config::run_target(),
         crate::daemon::config::test_target(),
     ]
     .into_iter()
     .map(|target| {
-        let resolution = session.config_values(&target);
+        let resolution = session.shared_config_values(&target);
         (target, resolution)
     })
     .collect()
@@ -767,7 +767,7 @@ impl Task {
             parse_seq: self.parse_seq,
             snapshot: Arc::new(snapshot),
             plain: Arc::new(plain),
-            configs: Arc::new(configs),
+            configs,
             clients_warnings: Arc::new(clients_warnings),
             paths,
             rescan,
@@ -1003,7 +1003,7 @@ impl Task {
             parse_seq: current.parse_seq,
             snapshot: current.snapshot.clone(),
             plain: current.plain.clone(),
-            configs: Arc::new(configs),
+            configs,
             clients_warnings: Arc::new(Vec::new()),
             paths,
             rescan: false,
@@ -1227,6 +1227,58 @@ mod tests {
             .await;
         let revision = follower.try_next().unwrap().revision.unwrap();
         assert_eq!((revision.parse_seq, buckets(&revision)), (3, 1));
+    }
+
+    #[tokio::test]
+    async fn revisions_share_configs_until_their_inputs_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("encore.app.json"), "{}").unwrap();
+        std::fs::write(
+            root.join("encore.service.json"),
+            r#"{"name":"shop","lang":"typescript"}"#,
+        )
+        .unwrap();
+        let source = root.join("settings.ts");
+        let text = r#"import { config } from "@encore.dev/sdk/config";
+            interface Settings { limit: number }
+            export const settings = config<Settings>("settings");"#;
+        std::fs::write(&source, text).unwrap();
+        let config = root.join("settings.config.json");
+        std::fs::write(&config, r#"{"limit":1}"#).unwrap();
+
+        let parse = start(root, Duration::from_secs(60));
+        let first = parse.sync().await.unwrap();
+        std::fs::write(&source, format!("{text}\nexport const x = 1;")).unwrap();
+        parse
+            .changed(ChangeBatch {
+                paths: vec![source],
+                ..Default::default()
+            })
+            .await;
+        let edited = parse.sync().await.unwrap();
+        assert!(edited.parse_seq > first.parse_seq);
+        std::fs::write(&config, r#"{"limit":2}"#).unwrap();
+        parse
+            .changed(ChangeBatch {
+                paths: vec![config],
+                ..Default::default()
+            })
+            .await;
+        let changed = parse.sync().await.unwrap();
+        assert_eq!(changed.parse_seq, edited.parse_seq);
+        for target in [
+            crate::daemon::config::run_target(),
+            crate::daemon::config::test_target(),
+        ] {
+            let original = first.configs(&target).unwrap();
+            assert!(Arc::ptr_eq(original, edited.configs(&target).unwrap()));
+            assert_eq!(original.configs[0].value["limit"], 1);
+            assert_eq!(
+                changed.configs(&target).unwrap().configs[0].value["limit"],
+                2
+            );
+        }
     }
 
     #[tokio::test]

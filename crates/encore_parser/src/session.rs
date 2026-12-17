@@ -20,7 +20,7 @@ use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use salsa::Setter;
 
@@ -1224,6 +1224,15 @@ impl ParseSession {
         target: &encore_appconfig::files::Target,
     ) -> encore_appconfig::files::Resolution {
         crate::config_values::config_values(&self.db, self.ws, target.clone()).clone()
+    }
+
+    /// The same values as [`Self::config_values`], shared with the session
+    /// so a revision can keep them across subsequent edits.
+    pub fn shared_config_values(
+        &self,
+        target: &encore_appconfig::files::Target,
+    ) -> Arc<encore_appconfig::files::Resolution> {
+        crate::config_values::shared_config_values(&self.db, self.ws, target.clone()).clone()
     }
 
     /// The configs the app declares, each with its schema.
