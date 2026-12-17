@@ -309,7 +309,13 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
     // paths of the whole closure, to attribute embedded files by embedder.
     let mut reached: std::collections::BTreeMap<String, Vec<u64>> =
         std::collections::BTreeMap::new();
-    let embeds = embeds.files(db);
+    // A single //go:embed directive can expand to thousands of files.
+    // Check membership once per run of files from the same source, keeping
+    // the original hash order even if a source appears in several runs.
+    let embeds: Vec<_> = embeds
+        .files(db)
+        .chunk_by(|a, b| a.embedder == b.embedder)
+        .collect();
     let mut compiled: std::collections::BTreeMap<String, BTreeSet<&str>> =
         std::collections::BTreeMap::new();
     for &config in &files.configs {
@@ -378,14 +384,17 @@ pub fn service_fingerprints(db: &dyn Db, ws: Workspace, embeds: EmbedContents) -
             }
             // A service's embedded files are those its closure's sources embed
             // — or, untracked, those its own sources do.
-            for embed in embeds {
+            for &group in &embeds {
+                let embedder = group[0].embedder.as_str();
                 let embedded = match compiled.get(&svc.name) {
-                    Some(paths) => paths.contains(embed.embedder.as_str()),
-                    None => roots.owner(&embed.embedder) == Some(svc.name.as_str()),
+                    Some(paths) => paths.contains(embedder),
+                    None => roots.owner(embedder) == Some(svc.name.as_str()),
                 };
                 if embedded {
-                    embed.path.hash(&mut h);
-                    embed.hash.hash(&mut h);
+                    for embed in group {
+                        embed.path.hash(&mut h);
+                        embed.hash.hash(&mut h);
+                    }
                 }
             }
             ServiceFingerprint {
