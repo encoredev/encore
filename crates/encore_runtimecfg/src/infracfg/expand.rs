@@ -1,6 +1,7 @@
 //! Expand infra-config values before deserializing them. The schema tells us
 //! which strings must stay strings ("001", "false"), which are deferred
 //! credentials, and which JSON belongs to the application.
+use std::collections::HashSet;
 use std::env::VarError;
 use std::sync::LazyLock;
 
@@ -8,7 +9,7 @@ use serde::de::Error as _;
 use serde_json::{Error, Value, json};
 
 use super::InfraConfig;
-use crate::env_vars::is_valid_name;
+use crate::env_vars::{RESERVED_PREFIX, is_valid_name};
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../resources/infra.schema.source.json"))
@@ -25,7 +26,9 @@ pub fn parse(
     let mut resolver = Resolver {
         lookup,
         inputs: Vec::new(),
+        deferred: HashSet::new(),
     };
+    collect_deferred(&config, &SCHEMA, &mut resolver.deferred);
     resolver.expand(&mut config, &SCHEMA, "")?;
     serde_path_to_error::deserialize(config).map_err(|err| {
         // Serde errors (unknown variants, out-of-range numbers, etc.) may
@@ -135,13 +138,59 @@ fn contains_reference(value: &Value, schema: &Value) -> bool {
     }
 }
 
+// A credential copied into an ordinary field would survive the supervisor's
+// removal of its source variable from a service's environment. Collect names
+// before any lookup, regardless of field order. Consider all variants because
+// even the discriminator may come from the environment.
+fn collect_deferred(value: &Value, schema: &Value, names: &mut HashSet<String>) {
+    if schema["x-encore-literal"] == true {
+        return;
+    }
+    let schema = schema_for(schema);
+    if schema["x-encore-deferred"] == true
+        && let Ok(Some(name)) = reference(value, "")
+    {
+        names.insert(name.to_owned());
+        return;
+    }
+    for keyword in ["allOf", "oneOf", "anyOf"] {
+        for branch in schema[keyword].as_array().into_iter().flatten() {
+            collect_deferred(value, branch, names);
+        }
+    }
+    match value {
+        Value::Array(items) => {
+            if let Some(child) = schema.get("items") {
+                for item in items {
+                    collect_deferred(item, child, names);
+                }
+            }
+        }
+        Value::Object(map) => {
+            let extra = schema.get("additionalProperties").filter(|p| p.is_object());
+            for (key, item) in map {
+                if let Some(child) = schema["properties"].get(key).or(extra) {
+                    collect_deferred(item, child, names);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 struct Resolver<F> {
     lookup: F,
     inputs: Vec<(String, String)>,
+    deferred: HashSet<String>,
 }
 
 impl<F: Fn(&str) -> Result<String, VarError>> Resolver<F> {
     fn read(&mut self, path: &str, name: &str) -> Result<String, Error> {
+        if name.starts_with(RESERVED_PREFIX) || self.deferred.contains(name) {
+            return Err(Error::custom(format!(
+                "{path}: environment variable {name} is reserved or used as a secret and cannot be copied into an ordinary field"
+            )));
+        }
         self.inputs.push((path.to_owned(), name.to_owned()));
         (self.lookup)(name).map_err(|err| {
             let reason = match err {
@@ -158,8 +207,17 @@ impl<F: Fn(&str) -> Result<String, VarError>> Resolver<F> {
         }
         let schema = schema_for(field);
         let deferred = schema["x-encore-deferred"] == true;
-        let reference = reference(value, path)?;
-        if let Some(name) = reference {
+        if let Some(name) = reference(value, path)? {
+            if matches!(
+                name,
+                crate::RUNTIME_CONFIG_ENV
+                    | crate::RUNTIME_CONFIG_PATH_ENV
+                    | crate::INFRA_CONFIG_PATH_ENV
+            ) {
+                return Err(Error::custom(format!(
+                    "{path}: environment variable {name} is reserved for loading the runtime config"
+                )));
+            }
             if deferred {
                 *value = json!({"$env": name});
             } else {
@@ -333,6 +391,73 @@ mod tests {
         assert_eq!(
             f64::from(config.tracing.unwrap().sampling.unwrap().ratio.unwrap()),
             0.5
+        );
+    }
+
+    #[test]
+    fn ordinary_fields_cannot_copy_supervisor_credentials() {
+        for (input, name) in [
+            (json!("${ENCORE_RUNTIME_CONFIG}"), "ENCORE_RUNTIME_CONFIG"),
+            (
+                json!({"$env": "ENCORE_SERVICE_AUTH_KEY"}),
+                "ENCORE_SERVICE_AUTH_KEY",
+            ),
+            (json!("prefix-${DB_PASSWORD}"), "DB_PASSWORD"),
+            (json!({"$env": "SIGNING"}), "SIGNING"),
+            (json!("${SERVICE_TOKEN}"), "SERVICE_TOKEN"),
+            (json!("${PACKED}"), "PACKED"),
+            (json!("${S3_KEY}"), "S3_KEY"),
+        ] {
+            let config = json!({
+                "metadata": {"app_id": input},
+                "sql_servers": [{"host": "db", "databases": {"orders": {
+                    "username": "app", "password": {"$env":"DB_PASSWORD"}
+                }}}],
+                "services": {"orders":{"env":{"TOKEN":"${SERVICE_TOKEN}"}}},
+                "secrets": "${PACKED}",
+                "auth": [{"type":"key","id":1,"key":"${SIGNING}"}],
+                "object_storage": [{"type":"${PROVIDER}", "region":"eu","secret_access_key":"${S3_KEY}"}]
+            });
+            let err = parse(&config.to_string(), |key| match key {
+                "PROVIDER" => Ok("s3".into()),
+                _ => panic!("read protected variable {key}"),
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(
+                err.contains("metadata.app_id") && err.contains(name),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn runtime_config_cannot_be_forwarded_through_a_deferred_reference() {
+        let config = r#"{"services":{"orders":{"env":{"TOKEN":"${ENCORE_RUNTIME_CONFIG}"}}}}"#;
+        let err = parse(config, |_| panic!("unexpected lookup"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("services.orders.env.TOKEN") && err.contains("ENCORE_RUNTIME_CONFIG"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn signing_keys_stay_deferred_and_escaped_references_stay_literal() {
+        let config = parse(
+            r#"{
+            "metadata": {"app_id":"$${ENCORE_RUNTIME_CONFIG}"},
+            "auth": [{"type":"key","id":1,"key":{"$env":"ENCORE_SERVICE_AUTH_KEY"}}]
+        }"#,
+            |_| panic!("unexpected lookup"),
+        )
+        .unwrap();
+        let config = serde_json::to_value(config).unwrap();
+        assert_eq!(config["metadata"]["app_id"], "${ENCORE_RUNTIME_CONFIG}");
+        assert_eq!(
+            config["auth"][0]["key"],
+            json!({"$env":"ENCORE_SERVICE_AUTH_KEY"})
         );
     }
 
