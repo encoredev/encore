@@ -128,7 +128,7 @@ func BenchmarkDecodeBatch(b *testing.B) {
 		}
 		for _, tc := range []struct{ name, prefix string }{
 			{"compact", `{"users":`},
-			{"filtered", `{"Token":false,"users":`},
+			{"conflict", `{"Token":false,"users":`},
 		} {
 			b.Run(fmt.Sprintf("%s/%d", tc.name, n), func(b *testing.B) {
 				data, err := json.Marshal(users)

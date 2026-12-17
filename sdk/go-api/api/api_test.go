@@ -303,7 +303,8 @@ func TestMixedRequestBody(t *testing.T) {
 		{`{"user_id":false,"Token":123,"data":{"Token":true}}`, `{"Token":true}`},
 		{`{"To\u006ben":123,"data":true}`, `true`},
 		{`{"data":"Token"}`, `"Token"`},
-		{` { "data": [ 1, 2 ] } `, `[1,2]`},
+		{` { "data": [ 1, 2 ] } `, `[ 1, 2 ]`},
+		{`{"Token":false,"data": { "name" : "Ad\u0061" }}`, `{ "name" : "Ad\u0061" }`},
 	} {
 		got, err := decode(tc.body)
 		if err != nil || got.ID != 42 || got.Token != "real" || string(got.Data) != tc.want {
@@ -323,6 +324,93 @@ func TestMixedRequestBody(t *testing.T) {
 		if _, err := decode(body); err == nil {
 			t.Errorf("accepted invalid JSON %q", body)
 		}
+	}
+}
+
+func TestDiscardRequestMembers(t *testing.T) {
+	type Params struct {
+		ID    int    `path:"id" json:"user_id"`
+		Token string `header:"X-Token"`
+	}
+	type input struct {
+		Params
+		Query   string         `query:"q"`
+		Session string         `cookie:"sid"`
+		Name    string         `json:"name"`
+		Nested  map[string]int `json:"nested"`
+		Rest    map[string]any `json:",embed"`
+	}
+	q, err := newRequest(reflect.TypeFor[input](), map[string]bool{"id": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.bodyType == nil {
+		t.Fatal("expected a single-pass decoder")
+	}
+	decode := func(body string) (*input, error) {
+		r := httptest.NewRequest("POST", "/users/42?q=search", strings.NewReader(body))
+		r.SetPathValue("id", "42")
+		r.Header.Set("X-Token", "real")
+		r.Header.Set("Cookie", "sid=abc")
+		v, err := q.decode(r)
+		if err != nil {
+			return nil, err
+		}
+		return v.Interface().(*input), nil
+	}
+	got, err := decode(`{
+		"user_id": false, "To\u006ben": [1], "Query": {}, "Session": 1,
+		"name": "Ada Lovelace", "nested": {"Token": 1}, "other": true
+	}`)
+	want := &input{
+		Params:  Params{ID: 42, Token: "real"},
+		Query:   "search",
+		Session: "abc",
+		Name:    "Ada Lovelace",
+		Nested:  map[string]int{"Token": 1},
+		Rest:    map[string]any{"other": true},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v, want %+v", got, err, want)
+	}
+	for _, body := range []string{
+		`{"Token":1,"To\u006ben":2}`,
+		`{"Token":{"k":1,"k":2}}`,
+		`{"Token":[1,]}`,
+		"{\"Token\":\"\xff\"}",
+		`{"Token":1} {}`,
+		`{"name":false}`,
+		`[]`,
+	} {
+		if _, err := decode(body); err == nil || strings.Contains(err.Error(), "Discard0") {
+			t.Errorf("%q: %v", body, err)
+		}
+	}
+}
+
+type customRequest struct {
+	Token string `header:"X-Token"`
+	JSON  string
+}
+
+func (r *customRequest) UnmarshalJSON(b []byte) error {
+	r.JSON = string(b)
+	return nil
+}
+
+func TestCustomRequestSeesFilteredJSON(t *testing.T) {
+	q, err := newRequest(reflect.TypeFor[customRequest](), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/", strings.NewReader(`{ "Token": false, "other": [ 1 ] }`))
+	r.Header.Set("X-Token", "real")
+	v, err := q.decode(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.Interface().(*customRequest); got.Token != "real" || got.JSON != `{"other":[1]}` {
+		t.Fatalf("got %+v", got)
 	}
 }
 
