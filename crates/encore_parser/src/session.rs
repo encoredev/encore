@@ -147,6 +147,8 @@ pub struct ParseSession {
     /// The Go semantic layer's mirror of the workspace (see
     /// [`crate::go_workspace`]). Every Go text edit flows through it too.
     go: crate::go_workspace::GoMirror,
+    /// The first Go import can arrive on an edit, long after the seed.
+    go_runtime_loaded: bool,
     /// The TypeScript semantic layer's mirror (see [`crate::ts_workspace`]).
     ts: crate::ts_workspace::TsMirror,
     rules: IgnoreRules,
@@ -299,6 +301,13 @@ fn list_go_deps(app_modules: &[PathBuf], fresh: bool) -> DepListing {
     }
 }
 
+/// Without the literal keyword a Go file cannot import any packages. A
+/// comment or string can trigger extra work, but only parsed imports decide
+/// which dependencies to resolve (see `ParseSession::refresh_go_deps`).
+fn may_import_go_package(role: FileRole, text: &str) -> bool {
+    role == FileRole::Go && text.contains("import")
+}
+
 impl ParseSession {
     /// Seeds a session by walking `app_root` and building the salsa inputs.
     pub fn seed(app_root: PathBuf) -> Self {
@@ -328,12 +337,16 @@ impl ParseSession {
             })
             .collect();
 
-        // The session owns the filesystem, so it seeds the toolchain facts:
-        // the Infra SDK module. (`go list` output
-        // for third-party dependencies is layered on by the daemon.)
-        let runtime = {
-            let _span = trace::span!("runtime_modules");
+        // Walking the installed Go SDK and framework can cost more than
+        // parsing the whole app. Defer both until a file can import them.
+        let go_runtime_loaded = walk
+            .files
+            .values()
+            .any(|(role, text)| may_import_go_package(*role, text));
+        let runtime = if go_runtime_loaded {
             crate::go_workspace::golist_facts::runtime_modules()
+        } else {
+            Default::default()
         };
         let go = crate::go_workspace::GoMirror::new(&mut db, &source_files, runtime);
         let ts = {
@@ -352,6 +365,7 @@ impl ParseSession {
             db,
             ws,
             go,
+            go_runtime_loaded,
             ts,
             rules,
             embeds,
@@ -378,7 +392,7 @@ impl ParseSession {
         // Listing the build list runs `go`; start it now, so that it overlaps
         // the parse. The app's modules are known from the walk alone.
         let modules = session.go_modules();
-        if !modules.is_empty() {
+        if go_runtime_loaded && !modules.is_empty() {
             let list = modules.clone();
             session.dep_prefetch = std::thread::Builder::new()
                 .name("go-list".to_string())
@@ -1581,6 +1595,10 @@ impl ParseSession {
         set_changed: &mut bool,
         gomod_changed: &mut bool,
     ) {
+        if !self.go_runtime_loaded && may_import_go_package(role, &text) {
+            self.go.load_runtime(&mut self.db);
+            self.go_runtime_loaded = true;
+        }
         match self.files.get(path).copied() {
             Some(sf) => {
                 let unchanged = sf.text(&self.db) == &text;
@@ -2051,6 +2069,37 @@ mod tests {
         std::os::unix::fs::symlink(&outside, &config).unwrap();
         assert!(session.apply_changes(&[config]));
         assert!(session.output().metadata.services.is_empty());
+    }
+
+    #[test]
+    fn go_dependencies_follow_the_first_source_and_import() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        std::fs::write(dir.join("go.mod"), "module example.com/app\n\ngo 1.21\n").unwrap();
+        let mut session = ParseSession::seed(dir.to_owned());
+        assert!(!session.go_runtime_loaded);
+
+        let file = dir.join("main.go");
+        let paths = std::slice::from_ref(&file);
+        std::fs::write(&file, "package app\n").unwrap();
+        assert!(session.apply_changes(paths));
+        assert!(!session.go_runtime_loaded);
+
+        // A text-only edit can add the first import. C needs no Go installation.
+        std::fs::write(&file, "package app\nimport \"C\"\n").unwrap();
+        assert!(session.apply_changes(paths));
+        assert!(session.go_runtime_loaded);
+        let packages = |s: &ParseSession| s.go.ws.toolchain(&s.db).packages(&s.db).clone();
+        let runtime = packages(&session);
+        let seeded = ParseSession::seed(dir.to_owned());
+        assert!(seeded.go_runtime_loaded);
+        assert_eq!(runtime, packages(&seeded));
+
+        std::fs::remove_file(&file).unwrap();
+        assert!(session.apply_changes(paths));
+        std::fs::write(&file, "package app\nimport \"C\"\n").unwrap();
+        assert!(session.apply_changes(paths));
+        assert!(Arc::ptr_eq(&runtime, &packages(&session)));
     }
 
     #[test]
