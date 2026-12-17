@@ -27,7 +27,8 @@ type request struct {
 	// bodyless holds the JSON keys encoding/json/v2 gives the fields that
 	// travel elsewhere, which the body's members of are left out of its
 	// decoding: the field's location decides it, whatever the body holds.
-	bodyless map[string]bool
+	bodyless    map[string]bool
+	quotedNames [][]byte
 }
 
 // newRequest returns how a request of struct type t travels on a route
@@ -61,6 +62,7 @@ func newRequest(t reflect.Type, params map[string]bool) (*request, error) {
 	for _, f := range fs {
 		if f.loc != locUntagged && !f.jsonSkipped {
 			q.bodyless[f.jsonName] = true
+			q.quotedNames = append(q.quotedNames, []byte(`"`+f.jsonName+`"`))
 		}
 	}
 	return q, nil
@@ -104,7 +106,7 @@ func (q *request) decode(r *http.Request) (reflect.Value, error) {
 			return reflect.Value{}, invalid("reading the request body: %v", err)
 		}
 		if len(bytes.TrimSpace(body)) > 0 {
-			if len(q.bodyless) > 0 {
+			if len(q.bodyless) > 0 && q.needsBodyFilter(body) {
 				if body, err = withoutKeys(body, q.bodyless); err != nil {
 					return reflect.Value{}, invalid("the request body is not the JSON of the request: %v", err)
 				}
@@ -435,15 +437,40 @@ func withoutResponseKeys(b []byte, keys map[string]bool) ([]byte, error) {
 	return out, nil
 }
 
+// needsBodyFilter reports whether withoutKeys might change a valid body.
+// For compact JSON with no escapes, a missing quoted name rules out a
+// matching key. Let json.Unmarshal validate and decode that body in one
+// pass. Keep the usual normalization of escapes and whitespace for custom
+// unmarshaling methods, even if the body contains no keys to remove.
+func (q *request) needsBodyFilter(b []byte) bool {
+	// Bound the number of searches for endpoints with many parameters.
+	if len(q.quotedNames) > 4 {
+		return true
+	}
+	for _, c := range []byte("\\ \t\r\n") {
+		if bytes.IndexByte(b, c) >= 0 {
+			return true
+		}
+	}
+	for _, name := range q.quotedNames {
+		if bytes.Contains(b, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // withoutKeys is the JSON object in b without its top-level members named
 // by keys. Anything but an object is returned as is.
 func withoutKeys(b []byte, keys map[string]bool) ([]byte, error) {
 	if len(bytes.TrimSpace(b)) == 0 || bytes.TrimSpace(b)[0] != '{' {
 		return b, nil
 	}
-	dec := jsontext.NewDecoder(bytes.NewReader(b))
+	dec := jsontext.NewDecoder(bytes.NewBuffer(b))
 	var out bytes.Buffer
-	enc := jsontext.NewEncoder(&out)
+	// The decoder already rejects duplicate names, and removing members
+	// cannot introduce any.
+	enc := jsontext.NewEncoder(&out, jsontext.AllowDuplicateNames(true))
 	if _, err := dec.ReadToken(); err != nil {
 		return nil, err
 	}
@@ -470,6 +497,12 @@ func withoutKeys(b []byte, keys map[string]bool) ([]byte, error) {
 		if err := enc.WriteValue(val); err != nil {
 			return nil, err
 		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, err
+	}
+	if len(bytes.Trim(b[dec.InputOffset():], " \t\r\n")) != 0 {
+		return nil, errors.New("unexpected data after the JSON object")
 	}
 	if err := enc.WriteToken(jsontext.EndObject); err != nil {
 		return nil, err

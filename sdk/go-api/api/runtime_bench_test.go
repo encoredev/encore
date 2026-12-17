@@ -1,9 +1,12 @@
 package api
 
 import (
+	"encoding/json/v2"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -99,6 +102,47 @@ func BenchmarkWritePage(b *testing.B) {
 				for b.Loop() {
 					w := httptest.NewRecorder()
 					if err := codec.write(w, v, 0, nil); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A POST with a path parameter and a header can carry a batch of users.
+func BenchmarkDecodeBatch(b *testing.B) {
+	type batch struct {
+		ID    int    `path:"id"`
+		Token string `header:"X-Token"`
+		Users []User `json:"users"`
+	}
+	q, err := newRequest(reflect.TypeFor[batch](), map[string]bool{"id": true})
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, n := range []int{1, 100, 1000} {
+		users := make([]User, n)
+		for i := range users {
+			users[i] = User{ID: int64(i + 1), Name: "Anna"}
+		}
+		for _, tc := range []struct{ name, prefix string }{
+			{"compact", `{"users":`},
+			{"filtered", `{"Token":false,"users":`},
+		} {
+			b.Run(fmt.Sprintf("%s/%d", tc.name, n), func(b *testing.B) {
+				data, err := json.Marshal(users)
+				if err != nil {
+					b.Fatal(err)
+				}
+				body := tc.prefix + string(data) + "}"
+				r := httptest.NewRequest("POST", "/groups/42", nil)
+				r.SetPathValue("id", "42")
+				r.Header.Set("X-Token", "real")
+				b.ReportAllocs()
+				for b.Loop() {
+					r.Body = io.NopCloser(strings.NewReader(body))
+					if _, err := q.decode(r); err != nil {
 						b.Fatal(err)
 					}
 				}
