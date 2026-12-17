@@ -23,11 +23,11 @@
 //! [`published`] is another document of them, for `encore gen openapi` (ADR
 //! 0023): what people and their tools read, which may change as it likes.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use encore_apimodel::{
-    Endpoint, Literal, Param, RequestEncoding, Schema, SchemaKind, ServiceApi, StringFormat,
-    StructField, TypeDecl, TypeRef,
+    Endpoint, Literal, Param, RequestEncoding, Schema, SchemaKind, SchemaNames, ServiceApi,
+    StringFormat, StructField, TypeDecl, TypeRef,
 };
 use serde_json::{Map, Value, json};
 
@@ -152,7 +152,7 @@ struct Schemas<'a> {
     types: BTreeMap<&'a TypeRef, &'a TypeDecl>,
     /// Each type's name, unique in the service.
     names: BTreeMap<&'a TypeRef, String>,
-    taken: BTreeSet<String>,
+    taken: SchemaNames,
     /// The schema of each use rendered or to be, by the type and its
     /// arguments, as canonical JSON.
     uses: BTreeMap<(&'a TypeRef, String), String>,
@@ -166,26 +166,16 @@ impl<'a> Schemas<'a> {
         let mut cx = Schemas {
             types: types.iter().map(|t| (&t.ty, t)).collect(),
             names: BTreeMap::new(),
-            taken: BTreeSet::new(),
+            taken: SchemaNames::default(),
             uses: BTreeMap::new(),
             todo: Vec::new(),
             out: Map::new(),
         };
         for t in types {
-            let name = cx.unique(&t.ty.name);
+            let name = cx.taken.unique(&t.ty.name);
             cx.names.insert(&t.ty, name);
         }
         cx
-    }
-
-    fn unique(&mut self, base: &str) -> String {
-        let mut name = base.to_string();
-        let mut n = 2;
-        while !self.taken.insert(name.clone()) {
-            name = format!("{base}{n}");
-            n += 1;
-        }
-        name
     }
 
     /// The schemas of every use rendered, and of those they hold.
@@ -332,7 +322,7 @@ impl<'a> Schemas<'a> {
                     true => base,
                     false => {
                         let args: String = args.iter().map(arg_name).collect();
-                        self.unique(&format!("{base}{args}"))
+                        self.taken.unique(&format!("{base}{args}"))
                     }
                 };
                 self.uses.insert(key, name.clone());

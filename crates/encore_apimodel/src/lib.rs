@@ -455,6 +455,31 @@ pub struct TypeRef {
     pub name: String,
 }
 
+/// Names for the schemas in one document or generated entry. Types in
+/// different modules can have the same name, but their references share
+/// a namespace. Assign names in declaration order, starting at suffix 2.
+#[derive(Default)]
+pub struct SchemaNames {
+    // Every assigned name is also a possible base. Remember the next
+    // suffix to try so repeated names don't rescan all earlier suffixes.
+    next: BTreeMap<String, usize>,
+}
+
+impl SchemaNames {
+    pub fn unique(&mut self, base: &str) -> String {
+        let mut name = base.to_owned();
+        while self.next.contains_key(&name) {
+            // Always increment the original base, even if a type named
+            // e.g. Request2 has already taken the next candidate.
+            let n = self.next.get_mut(base).expect("base is taken");
+            name = format!("{base}{n}");
+            *n += 1;
+        }
+        self.next.insert(name.clone(), 2);
+        name
+    }
+}
+
 /// A named type an endpoint's schemas refer to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, salsa::Update)]
 pub struct TypeDecl {
@@ -493,4 +518,16 @@ pub struct Location {
 pub struct Diagnostic {
     pub location: Location,
     pub message: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SchemaNames;
+
+    #[test]
+    fn schema_names_share_one_namespace_with_numbered_types() {
+        let mut names = SchemaNames::default();
+        let assigned = ["T", "T2", "T", "T4", "T", "T3", "T2", "T"].map(|name| names.unique(name));
+        assert_eq!(assigned, ["T", "T2", "T3", "T4", "T5", "T32", "T22", "T6"]);
+    }
 }

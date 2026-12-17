@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use encore_parser::ts_entry::{ENTRY_DIR, ENTRY_FILE, generated_entry};
+use encore_parser::ts_entry::{ENTRY_DIR, ENTRY_FILE, generated_entry, has_generated_entry};
 
 /// Writes the entry Encore generates for the TypeScript service `svc`, whose
 /// parsed API is `api`, into `<node_modules>/.encore/<service>/entry.ts` of
@@ -22,7 +22,7 @@ pub(crate) fn write_entry(
     };
     let root = Path::new(&svc.root_dir);
     // Whether it gets one at all, before looking for where it goes.
-    if generated_entry(svc, api, domains, &svc.root_dir).is_none() {
+    if !has_generated_entry(svc, api) {
         return Ok(None);
     }
     let node_modules = nearest_node_modules(root).with_context(|| {
