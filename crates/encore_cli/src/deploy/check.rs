@@ -148,16 +148,6 @@ struct JsonOutput {
     report: Report,
 }
 
-/// Runs `encore deploy check` and returns the exit code (`0` on pass, `1` on
-/// check failures).
-pub fn run(args: Check) -> anyhow::Result<i32> {
-    let cwd = std::env::current_dir()?;
-    match execute(&cwd, &args) {
-        Ok(code) => Ok(code),
-        Err(err) => crate::report::fail(&err),
-    }
-}
-
 /// Runs `encore deploy check` for an explicit `app_root` (used by the MCP
 /// `deploy_check` tool) and returns the plain-text grouped report.
 pub(crate) fn run_for_mcp(app_root: &Path, args: &Check) -> Result<String, DeployError> {
@@ -179,7 +169,8 @@ pub(crate) fn run_for_mcp(app_root: &Path, args: &Check) -> Result<String, Deplo
     Ok(render_report(&report, &targets.subject(), false))
 }
 
-fn execute(cwd: &Path, args: &Check) -> Result<i32, DeployError> {
+/// Returns zero on pass and one on check failures.
+pub(super) fn run(cwd: &Path, args: &Check) -> Result<i32, DeployError> {
     let (app_root, _) = find_app_root(cwd)?;
     let manifest = AppManifest::load(&app_root)?;
     let local_app_id = Some(manifest.app_id.trim().to_owned()).filter(|id| !id.is_empty());
