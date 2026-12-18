@@ -89,10 +89,17 @@
     <button id="back" class="hidden" title="Back to the list of traces">← Traces</button>
     <h1 id="title">Trace</h1>
     <span id="total" class="muted mono"></span>
+    <button id="refresh" class="hidden">Refresh</button>
     <button id="fullscreen" class="hidden">Full screen</button>
   </header>
   <div id="status" class="message">Waiting for the trace…</div>
-  <div id="traces" class="panel hidden"></div>
+  <div id="traces" class="panel hidden">
+    <table>
+      <thead><tr><th>Request</th><th>Service</th><th class="num">Took</th><th class="num">Spans</th><th class="num">Started</th></tr></thead>
+      <tbody id="trace-rows"></tbody>
+    </table>
+    <p id="pagination" class="hidden"><button id="older">Older traces</button></p>
+  </div>
   <div id="trace" class="hidden"></div>
   <section id="detail" class="detail panel hidden"></section>
 </main>
@@ -108,14 +115,6 @@
     if (value >= 1000) return `${(value / 1000).toFixed(2)} s`;
     if (value >= 10) return `${value.toFixed(0)} ms`;
     return `${value.toFixed(1)} ms`;
-  }
-
-  function ago(unixMs) {
-    const secs = Math.max(0, (Date.now() - unixMs) / 1000);
-    if (secs < 60) return `${Math.floor(secs)}s ago`;
-    if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
-    if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
-    return `${Math.floor(secs / 86400)}d ago`;
   }
 
   // Runs `act` when `el` is clicked, or Enter or Space is pressed on it.
@@ -138,6 +137,15 @@
     show(["status"]);
   }
 
+  function reset() {
+    list = null;
+    shown = null;
+    $("title").textContent = "Trace";
+    $("total").textContent = "";
+    $("back").classList.add("hidden");
+    $("refresh").classList.add("hidden");
+  }
+
   // A tool's answer: the list of traces, one trace, or why there is neither.
   function render(result) {
     const data = result.structuredContent;
@@ -147,12 +155,14 @@
     }
     if (Array.isArray(data.traces)) renderList(data);
     else if (Array.isArray(data.spans)) renderTrace(data);
+    else say("Invalid trace data.", true);
   }
 
   function renderList(data) {
     list = data;
     shown = null;
-    $("title").textContent = "Recent traces";
+    $("title").textContent = "Traces";
+    $("refresh").classList.toggle("hidden", !args.app);
     $("total").textContent = "";
     $("back").classList.add("hidden");
     if (!data.traces.length) {
@@ -163,43 +173,54 @@
       say(filtered ? "No stored trace matches." : "No traces are stored for this app yet.");
       return;
     }
-    const rows = data.traces.map((t, i) => `
-      <tr data-i="${i}" tabindex="0" class="${t.error ? "failed" : ""}">
-        <td class="root">${t.error ? '<span class="dot error"></span> ' : ""}${esc(t.root || t.trace_id)}</td>
-        <td class="muted">${esc(t.service)}</td>
-        <td class="num">${ms(t.duration_ms)}</td>
-        <td class="num">${t.spans}</td>
-        <td class="num muted">${t.started ? ago(Date.parse(t.started)) : ""}</td>
-      </tr>`).join("");
-    $("traces").innerHTML = `
-      <table>
-        <thead><tr><th>Request</th><th>Service</th><th class="num">Took</th><th class="num">Spans</th><th class="num">When</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-      ${data.next ? '<p><button id="older">Older traces</button></p>' : ""}`;
-    for (const tr of $("traces").querySelectorAll("tbody tr")) {
-      activate(tr, () => openTrace(data.traces[Number(tr.dataset.i)].trace_id));
+    const rows = $("trace-rows");
+    rows.replaceChildren();
+    for (const t of data.traces) {
+      const row = rows.insertRow();
+      row.tabIndex = 0;
+      const cell = (className, text) => {
+        const td = row.insertCell();
+        td.className = className;
+        td.textContent = text;
+        return td;
+      };
+      const root = cell("root", t.root || t.trace_id);
+      if (t.error) {
+        row.className = "failed";
+        const dot = document.createElement("span");
+        dot.className = "dot error";
+        root.prepend(dot, " ");
+      }
+      cell("muted", t.service);
+      cell("num", ms(t.duration_ms));
+      cell("num", t.spans);
+      cell("num muted", t.started ? new Date(t.started).toLocaleString() : "");
+      activate(row, () => openTrace(t.trace_id));
     }
-    if ($("older")) $("older").addEventListener("click", () => older(data.next));
+    $("pagination").classList.toggle("hidden", !data.next);
     show(["traces"]);
   }
 
-  async function older(before) {
-    say("Loading older traces…");
+  // Keep the way back while the host reads a page or a trace, including
+  // when the read fails. Refresh repeats the original list query.
+  async function load(tool, call, message) {
+    $("back").classList.toggle("hidden", !list);
+    $("refresh").classList.add("hidden");
+    say(message);
     try {
-      render(await app.callTool("traces_list", { ...args, before }));
+      const result = await app.callLatest(tool, call);
+      if (result) render(result);
     } catch (err) {
-      say(`Could not load the traces: ${err.message}`, true);
+      say(`Could not load the trace data: ${err.message}`, true);
     }
   }
 
-  async function openTrace(traceId) {
-    say("Loading the trace…");
-    try {
-      render(await app.callTool("traces_get", { app: args.app, trace_id: traceId }));
-    } catch (err) {
-      say(`Could not load the trace: ${err.message}`, true);
-    }
+  $("older").addEventListener("click", () => load("traces_list", { ...args, before: list.next }, "Loading older traces…"));
+  $("refresh").addEventListener("click", () => load("traces_list", args, "Refreshing traces…"));
+
+  function openTrace(traceId) {
+    const { app, test_session } = args;
+    load("traces_get", { app, test_session, trace_id: traceId }, "Loading the trace…");
   }
 
   // What a span is, by what its attributes say: what it is coloured as.
@@ -309,19 +330,23 @@
       ${app.offers("message") ? '<button id="ask">Ask the agent about this span</button> <span id="asked" class="muted"></span>' : ""}`;
     $("detail").classList.remove("hidden");
     if (!$("ask")) return;
+    const asked = $("asked");
     $("ask").addEventListener("click", async () => {
       const what = `${span.kind} span "${span.label}" in trace ${shown.trace_id}`;
       const facts = `${span.dur_ms > 0 ? `it took ${ms(span.dur_ms)}, ` : ""}starting ${ms(span.start_ms)} into the trace${span.error ? ", and it failed" : ""}`;
       try {
         await app.message(`Look at the ${what}: ${facts}. What is it doing, and is anything wrong with it?`);
-        $("asked").textContent = "Asked.";
+        asked.textContent = "Asked.";
       } catch (err) {
-        $("asked").textContent = `The host did not take the message: ${err.message}`;
+        asked.textContent = `The host did not take the message: ${err.message}`;
       }
     });
   }
 
-  $("back").addEventListener("click", () => list && renderList(list));
+  $("back").addEventListener("click", () => {
+    app.stopWaiting();
+    if (list) renderList(list);
+  });
   $("fullscreen").addEventListener("click", async () => {
     const full = app.hostContext.displayMode === "fullscreen";
     try {
@@ -332,12 +357,19 @@
   });
 
   app.on("ui/notifications/tool-input", ({ arguments: input }) => {
+    reset();
     args = input || {};
     if (args.trace_id) say(`Loading trace ${args.trace_id}…`);
     else say("Loading the recent traces…");
   });
-  app.on("ui/notifications/tool-result", render);
-  app.on("ui/notifications/tool-cancelled", ({ reason }) => say(`Cancelled${reason ? `: ${reason}` : "."}`));
+  app.on("ui/notifications/tool-result", (result) => {
+    reset();
+    render(result);
+  });
+  app.on("ui/notifications/tool-cancelled", ({ reason }) => {
+    reset();
+    say(`Cancelled${reason ? `: ${reason}` : "."}`);
+  });
 
   app.start("encore-trace").then(() => {
     $("fullscreen").classList.toggle("hidden", !app.canFullscreen());

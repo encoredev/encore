@@ -4784,6 +4784,42 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler)
     }
 
     #[tokio::test]
+    async fn a_saved_validation_without_a_live_run_does_not_keep_the_view_polling() {
+        let server = Server::new().await;
+        let id = "vabc1234";
+        let dir = crate::daemon::validate::run_dir(Path::new(&server.root), id).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        for state in ["preparing", "running", "passed"] {
+            let report = json!({
+                "id": id, "app": server.root, "lang": "go", "suite": "suite",
+                "file": "", "state": state, "started_unix_ms": 1, "tests": []
+            });
+            std::fs::write(dir.join("result.json"), report.to_string()).unwrap();
+            let result = server
+                .call(
+                    "validation_get",
+                    json!({"app": server.root, "id": id, "wait_seconds": 20}),
+                )
+                .await;
+            assert_eq!(result["isError"], false, "{result}");
+            let data = &result["structuredContent"];
+            assert_eq!(data["id"], id);
+            assert!(data.get("next").is_none());
+            if state == "passed" {
+                assert_eq!(data["state"], state);
+            } else {
+                assert_eq!(data["state"], "error");
+                assert!(data.get("ended_unix_ms").is_none());
+                let message = data["problems"].as_str().unwrap();
+                assert!(
+                    message.contains(state) && message.contains("unknown"),
+                    "{message}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn a_host_that_shows_apps_finds_each_tools_view() {
         let server = Server::new().await;
         let (_, _, body) = server.modern("server/discover", Value::Null, |_| {}).await;

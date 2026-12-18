@@ -7,6 +7,7 @@
 <!-- encore:shared -->
 <style>
   :root { --line: var(--blue); }
+  #total { white-space: normal; }
 
   /* Six columns in a narrow frame: tighter cells, and the services wrap. */
   #metrics th, #metrics td, #exemplar th, #exemplar td { padding-left: 8px; padding-right: 8px; }
@@ -55,6 +56,7 @@
     <button id="back" class="hidden" title="Back to the list of metrics">← Metrics</button>
     <h1 id="title">Metrics</h1>
     <span id="total" class="muted"></span>
+    <button id="refresh" class="hidden">Refresh</button>
     <button id="fullscreen" class="hidden">Full screen</button>
   </header>
   <div id="status" class="message">Waiting for the metrics…</div>
@@ -66,7 +68,7 @@
   const $ = (id) => document.getElementById(id);
   let args = {}; // The arguments of the call shown: its app and window.
   let list = null; // The listing last shown, to go back to.
-  let picked = null; // The name of the metric picked from the list.
+  let picked = null; // The query for the metric picked from the list.
 
   const compact = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4, notation: "compact" });
   function num(n) {
@@ -187,6 +189,16 @@
       </svg>`;
   }
 
+  function reset() {
+    list = null;
+    picked = null;
+    shownMetric = null;
+    $("title").textContent = "Metrics";
+    $("total").textContent = "";
+    $("back").classList.add("hidden");
+    $("refresh").classList.add("hidden");
+  }
+
   // A tool's answer: the list of metrics, one metric's series, or why
   // there is neither.
   function render(result) {
@@ -197,6 +209,7 @@
     }
     if (Array.isArray(data.metrics)) renderList(data);
     else if (Array.isArray(data.series)) renderMetric(data);
+    else say("Invalid metric data.", true);
   }
 
   // The attributes a metric's series are told apart by: each key's values
@@ -210,11 +223,19 @@
     return keys.length ? `<div class="attrs muted">${esc(keys.join(" · "))}</div>` : "";
   }
 
+  // A saved card can be days old. Its window starts at the time returned
+  // by the tool, even after going back from a more recent detail query.
+  function windowLabel(data) {
+    const start = new Date(data.start).toLocaleString();
+    return args.app ? `${args.since || "5m"} from ${start}` : `Window starting ${start}`;
+  }
+
   function renderList(data) {
     list = data;
     picked = null;
     $("title").textContent = "Metrics";
-    $("total").textContent = `since ${time(Date.parse(data.start))}`;
+    $("refresh").classList.toggle("hidden", !args.app);
+    $("total").textContent = windowLabel(data);
     $("back").classList.add("hidden");
     if (!data.metrics.length) {
       say("The app has no metrics in the window.");
@@ -243,26 +264,39 @@
 
   // A listed metric's series: of its one service when only one records it,
   // as a row is listed for each service recording a metric of its own.
-  async function openMetric(metric) {
-    const name = metric.name;
-    say(`Loading ${name}…`);
-    const call = { app: args.app, name };
+  function openMetric(metric) {
+    const call = { app: args.app, test_session: args.test_session, name: metric.name };
     if (args.since) call.since = args.since;
     const services = metric.services || [];
     if (services.length === 1) call.attributes = { "service.name": services[0] };
+    picked = call;
+    load();
+  }
+
+  async function load() {
+    const call = picked || args;
+    $("back").classList.toggle("hidden", !picked);
+    $("total").textContent = "";
+    $("refresh").classList.add("hidden");
+    say(call.name ? `Loading ${call.name}…` : "Refreshing metrics…");
     try {
-      const result = await app.callTool("metrics_get", call);
-      picked = name;
+      const result = await app.callLatest(call.name ? "metrics_get" : "metrics_list", call);
+      if (!result) return;
+      $("refresh").classList.remove("hidden");
       render(result);
     } catch (err) {
-      say(`Could not load the metric: ${err.message}`, true);
+      $("refresh").classList.remove("hidden");
+      say(`Could not load the metrics: ${err.message}`, true);
     }
   }
 
+  $("refresh").addEventListener("click", load);
+
   function renderMetric(data) {
     shownMetric = data;
-    $("title").textContent = picked || args.name || "Metric";
-    $("total").textContent = `${data.series.length} series · since ${time(Date.parse(data.start))}`;
+    $("title").textContent = picked?.name || args.name || "Metric";
+    $("refresh").classList.toggle("hidden", !args.app || !(picked || args.name));
+    $("total").textContent = `${data.series.length} series · ${windowLabel(data)}`;
     $("back").classList.toggle("hidden", !list);
     if (!data.series.length) {
       say("It has no series in the window.");
@@ -309,7 +343,8 @@
     box.innerHTML = '<span class="muted">Loading the trace…</span>';
     box.classList.remove("hidden");
     try {
-      const result = await app.callTool("traces_get", { app: args.app, trace_id: traceId });
+      const result = await app.callLatest("traces_get", { app: args.app, test_session: args.test_session, trace_id: traceId });
+      if (!result) return;
       const trace = result.structuredContent;
       if (result.isError || !trace) {
         box.innerHTML = `<span class="danger">${esc(app.textOf(result) || "No such trace.")}</span>`;
@@ -335,7 +370,10 @@
     }
   }
 
-  $("back").addEventListener("click", () => list && renderList(list));
+  $("back").addEventListener("click", () => {
+    app.stopWaiting();
+    if (list) renderList(list);
+  });
   $("fullscreen").addEventListener("click", async () => {
     const full = app.hostContext.displayMode === "fullscreen";
     try {
@@ -346,16 +384,24 @@
   });
 
   app.on("ui/notifications/tool-input", ({ arguments: input }) => {
+    reset();
     args = input || {};
     say(args.name ? `Loading ${args.name}…` : "Loading the metrics…");
   });
-  app.on("ui/notifications/tool-result", render);
+  app.on("ui/notifications/tool-result", (result) => {
+    reset();
+    render(result);
+  });
 
   // The charts drawn again when the frame's width changes (the host changes
   // its height to fit them, which is no reason to).
   let shownMetric = null;
   let resized = null;
   let drawnWidth = window.innerWidth;
+  app.on("ui/resource-teardown", () => {
+    clearTimeout(resized);
+    shownMetric = null;
+  });
   window.addEventListener("resize", () => {
     clearTimeout(resized);
     resized = setTimeout(() => {
@@ -368,7 +414,10 @@
       if (exemplar) $("exemplar").classList.remove("hidden");
     }, 150);
   });
-  app.on("ui/notifications/tool-cancelled", ({ reason }) => say(`Cancelled${reason ? `: ${reason}` : "."}`));
+  app.on("ui/notifications/tool-cancelled", ({ reason }) => {
+    reset();
+    say(`Cancelled${reason ? `: ${reason}` : "."}`);
+  });
 
   app.start("encore-metrics").then(() => {
     $("fullscreen").classList.toggle("hidden", !app.canFullscreen());
