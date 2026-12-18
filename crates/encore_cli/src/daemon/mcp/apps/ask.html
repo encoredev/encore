@@ -43,6 +43,10 @@
   let done = false; // Whether the value was set, or the developer declined.
 
   function say(text, error) {
+    asked = null;
+    $("ask").innerHTML = "";
+    $("title").textContent = "Value";
+    $("summary").textContent = "";
     $("status").textContent = text;
     $("status").classList.toggle("error", Boolean(error));
     $("status").classList.remove("hidden");
@@ -110,18 +114,19 @@
     $("title").textContent = config ? `${a.key} · ${a.path}` : a.name;
     $("summary").textContent = config ? "config value" : "environment variable";
 
+    const when = outcome?.saved ? "Saved" : "When asked";
     const rows = config
       ? [
           ["Goes in", `${esc(layerText(a.layer))}${a.file ? ` · <code>${esc(a.file)}</code>` : ""}`],
           ["Takes", esc(shape(a.schema))],
-          ["Now", a.now === null
+          [when, a.now === null && !outcome?.saved
             ? `<span class="muted">not set${a.from ? "" : ": its default in code applies"}</span>`
             : `<code>${esc(JSON.stringify(a.now))}</code>${a.from ? ` <span class="muted">from ${esc(a.from)}</span>` : ""}`],
         ]
       : [
           ["Goes in", `<code>${esc(a.file)}</code> <span class="muted">· ${a.local ? "your own, usually not committed" : "committed, shared with the team"}</span>`],
           ["Given to", esc(a.service ? `service ${a.service}` : "every service")],
-          ["Now", a.here ? "set in this file; saving replaces it"
+          [when, a.here ? (done ? "set in this file" : "set in this file; saving replaces it")
             : a.elsewhere ? "set by another .env file; this one takes precedence where it applies"
             : '<span class="muted">not set</span>'],
         ];
@@ -197,8 +202,12 @@
   // Tells the agent, as a message of the developer's where the host takes
   // one, so that it goes on; else as context for its next turn.
   function tell(text) {
-    const sent = app.offers("message") ? app.message(text) : app.tellModel(text);
-    return sent.catch(() => (app.offers("updateModelContext") ? app.tellModel(text) : undefined)).catch(() => {});
+    const prompt = asked;
+    const context = () => {
+      if (asked === prompt && app.offers("updateModelContext")) app.tellModel(text).catch(() => {});
+    };
+    if (app.offers("message")) app.message(text).catch(context);
+    else context();
   }
 
   async function save() {
@@ -212,43 +221,47 @@
       : { app: a.app, name: a.name, file: a.local ? ".env.local" : ".env", value: got.value };
     if (!config && a.service) args.service = a.service;
     busy(true);
+    let said;
     try {
-      const result = await app.callTool(tool, args);
+      const result = await app.callLatest(tool, args);
+      if (!result) return;
       if (result.isError) {
         busy(false);
         draw({ ok: false, text: app.textOf(result) });
         return;
       }
-      done = true;
-      const said = app.textOf(result);
-      // Written, but the config's files are not all valid now (config_set
-      // says so after what it did): the value may not fit the rest of it.
-      const problems = config && said.includes("still have problems");
-      if (config) {
-        a.now = got.value;
-        a.from = null;
-      } else {
-        a.here = true;
-      }
-      draw({ ok: !problems, warn: problems, text: said });
-      tell(config
-        ? `I set \`${a.path}\` of the config ${a.key} to ${JSON.stringify(got.value)}, in its ${a.layer} layer, in the form.${problems ? ` config_set said:\n${said}` : ""}`
-        : `I set ${a.name} in ${a.file}, in the form. (Its value isn't shared here.)`);
-    } catch (err) {
-      busy(false);
-      draw({ ok: false, text: `Could not save it: ${err.message}` });
+      said = app.textOf(result);
+      if (!said) throw new Error("Missing confirmation");
+    } catch {
+      draw({ ok: false, warn: true, text: "Could not confirm the save. Check the file before trying again." });
+      return;
     }
+    done = true;
+    // Written, but the config's files are not all valid now (config_set
+    // says so after what it did): the value may not fit the rest of it.
+    const problems = config && said.includes("still have problems");
+    if (config) {
+      a.now = got.value;
+      a.from = null;
+    } else {
+      a.here = true;
+    }
+    draw({ ok: !problems, warn: problems, saved: true, text: said });
+    tell(config
+      ? `I set \`${a.path}\` of the config ${a.key} to ${JSON.stringify(got.value)}, in its ${a.layer} layer, in the form.${problems ? ` config_set said:\n${said}` : ""}`
+      : `I set ${a.name} in ${a.file}, in the form. (Its value isn't shared here.)`);
   }
 
   function decline() {
     const a = asked;
     done = true;
-    draw({ ok: false, text: "Not set." });
+    draw({ ok: false, text: "No changes made." });
     tell(a.view === "config"
       ? `I'd rather not set \`${a.path}\` of the config ${a.key} now.`
       : `I'd rather not set ${a.name} now.`);
   }
 
+  app.on("ui/notifications/tool-input", () => say("Loading the question…"));
   app.on("ui/notifications/tool-result", render);
   app.on("ui/notifications/tool-cancelled", ({ reason }) => say(`Cancelled${reason ? `: ${reason}` : "."}`));
   app.start("encore-ask").catch((err) => say(`Could not connect to the host: ${err.message}`, true));

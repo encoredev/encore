@@ -9,6 +9,8 @@
 //                             ui/resource-teardown before it answers
 //   app.start(name)           the handshake; resolves with the host's context
 //   app.callTool(name, args)  one of this server's tools, through the host
+//   app.callLatest(name, args)  one foreground call, null if superseded
+//   app.stopWaiting()         leave that call without cancelling it on the server
 //   app.message(text)         a message in the conversation, as the user
 //   app.tellModel(text)       what the model should know in its next turn
 //   app.hostContext           what the host said of the view and its theme
@@ -60,12 +62,13 @@ const app = (() => {
     for (const handler of handlers.get(msg.method) || []) handler(msg.params || {});
   });
 
-  self.request = (method, params) =>
-    new Promise((resolve, reject) => {
-      const id = nextId++;
+  function request(id, method, params) {
+    return new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject });
       post({ id, method, params });
     });
+  }
+  self.request = (method, params) => request(nextId++, method, params);
 
   self.notify = (method, params) => post({ method, params });
 
@@ -115,7 +118,9 @@ const app = (() => {
     self.hostCapabilities = result.hostCapabilities || {};
     self.hostInfo = result.hostInfo || {};
     self.notify("ui/notifications/initialized", {});
-    new ResizeObserver(reportSize).observe(document.body);
+    const observer = new ResizeObserver(reportSize);
+    observer.observe(document.body);
+    self.on("ui/resource-teardown", () => observer.disconnect());
     reportSize();
     return self.hostContext;
   };
@@ -124,6 +129,42 @@ const app = (() => {
     const result = await self.request("tools/call", { name, arguments: args || {} });
     return result || {};
   };
+
+  // For views with one foreground action. Forget the request id as soon
+  // as the user navigates away or the host stops answering. This never
+  // retries a call, and a timeout cannot tell us whether a write happened.
+  let latest = null;
+  self.stopWaiting = () => {
+    if (!latest) return;
+    const { id, timer } = latest;
+    latest = null;
+    clearTimeout(timer);
+    pending.get(id)?.resolve(null);
+    pending.delete(id);
+  };
+  self.callLatest = async (name, args) => {
+    self.stopWaiting();
+    const id = nextId++;
+    const timer = setTimeout(() => {
+      pending.get(id)?.reject(new Error("No response from the host."));
+    }, 30000);
+    latest = { id, timer };
+    try {
+      const result = await request(id, "tools/call", { name, arguments: args });
+      return latest?.id === id ? result || {} : null;
+    } finally {
+      if (latest?.id === id) self.stopWaiting();
+    }
+  };
+  self.on("ui/notifications/tool-input", self.stopWaiting);
+  self.on("ui/notifications/tool-result", self.stopWaiting);
+  self.on("ui/notifications/tool-cancelled", self.stopWaiting);
+  self.on("ui/resource-teardown", () => {
+    self.stopWaiting();
+    // Drop late replies (including ui/message fallbacks) and notifications.
+    pending.clear();
+    handlers.clear();
+  });
 
   // A host declares that it takes messages and context updates from a view;
   // one from before those were declared says nothing of either, and takes

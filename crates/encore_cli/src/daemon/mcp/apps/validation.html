@@ -211,12 +211,14 @@
     $("playing").textContent = `Loading the recording of ${test.name}…`;
     $("stage").innerHTML = "";
     const call = async (args) => {
-      const result = await app.callTool("validation_recording", { app: appRoot, id: report.id, test_id: test.test_id, ...args });
-      if (result.isError) throw new Error(app.textOf(result));
+      const result = await app.callLatest("validation_recording", { app: appRoot, id: report.id, test_id: test.test_id, ...args });
+      if (!result) return null;
+      if (result.isError || !result.structuredContent) throw new Error(app.textOf(result) || "Missing recording data.");
       return result.structuredContent;
     };
     try {
       const overview = await call({});
+      if (!overview) return;
       const pages = [];
       for (let i = 0; i < overview.pages.length; i++) {
         const events = [];
@@ -225,6 +227,7 @@
           if (mine !== loading) return;
           $("playing").textContent = `Loading the recording of ${test.name}: page ${i + 1} of ${overview.pages.length}, ${events.length} of ${overview.pages[i].events} events…`;
           const part = await call({ page: i, offset });
+          if (!part) return;
           events.push(...part.events);
           offset = part.next;
         }
@@ -233,7 +236,9 @@
       const screenshots = [];
       for (let i = 0; i < overview.screenshots.length; i++) {
         if (mine !== loading) return;
-        screenshots.push(await call({ screenshot: i }));
+        const shot = await call({ screenshot: i });
+        if (!shot) return;
+        screenshots.push(shot);
       }
       if (mine !== loading) return;
       const data = { meta: overview.meta, rows: overview.rows, truncated: overview.truncated, pages, screenshots };
@@ -258,11 +263,18 @@
     }
   }
 
-  $("close").addEventListener("click", () => {
+  function closeRecording() {
     loading++;
     $("player").classList.add("hidden");
     $("stage").innerHTML = "";
     for (const r of $("tests").querySelectorAll(".test")) r.classList.remove("selected");
+  }
+  app.on("ui/notifications/tool-input", closeRecording);
+  app.on("ui/notifications/tool-result", closeRecording);
+  app.on("ui/notifications/tool-cancelled", closeRecording);
+  $("close").addEventListener("click", () => {
+    app.stopWaiting();
+    closeRecording();
   });
   $("cancel").addEventListener("click", async () => {
     if (!report) return;
