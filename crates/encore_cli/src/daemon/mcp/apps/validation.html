@@ -62,11 +62,13 @@
     <span id="state" class="badge running hidden"></span>
     <h1 id="title">Validation run</h1>
     <button id="cancel" class="hidden">Stop</button>
+    <button id="retry" class="hidden">Retry</button>
     <button id="fullscreen" class="hidden">Full screen</button>
   </header>
   <div id="status" class="message">Waiting for the run…</div>
   <div id="run" class="hidden">
     <div id="summary" class="summary"></div>
+    <div id="refresh-error" class="message error hidden" role="status"></div>
     <div id="problems" class="message error problems hidden"></div>
     <ul id="notes" class="notes hidden"></ul>
     <div id="tests" class="tests panel hidden"></div>
@@ -87,7 +89,8 @@
   const $ = (id) => document.getElementById(id);
   let report = null; // The run's report as last answered.
   let appRoot = null;
-  let following = false; // Whether the run is being waited for.
+  let following = null;
+  let tornDown = false;
   let loading = 0; // Which recording load is current.
 
   function ms(value) {
@@ -112,6 +115,7 @@
   }
 
   function say(text, error) {
+    for (const id of ["state", "cancel", "retry"]) $(id).classList.add("hidden");
     $("status").textContent = text;
     $("status").classList.toggle("error", Boolean(error));
     $("status").classList.remove("hidden");
@@ -120,6 +124,8 @@
 
   // A tool's answer: the run's report, or why there is none.
   function render(result) {
+    if (tornDown) return;
+    stopFollowing();
     const data = result.structuredContent;
     if (result.isError || !data || !data.id) {
       say(app.textOf(result) || "Nothing to show.", result.isError);
@@ -127,6 +133,8 @@
     }
     report = data;
     appRoot = data.app || appRoot;
+    $("refresh-error").classList.add("hidden");
+    $("retry").classList.add("hidden");
     $("status").classList.add("hidden");
     $("run").classList.remove("hidden");
 
@@ -143,7 +151,7 @@
     const facts = [
       `${data.lang}`,
       tests.length ? `${tests.length} test${tests.length === 1 ? "" : "s"}: ${passed} passed${failed ? `, ${failed} failed` : ""}` : null,
-      took !== null ? `took ${ms(took)}` : "running…",
+      took !== null ? `took ${ms(took)}` : "",
       data.exit_code !== undefined && data.exit_code !== null ? `exit code ${data.exit_code}` : null,
       data.file ? data.file.split("/").slice(-1)[0] : null,
     ].filter(Boolean);
@@ -188,19 +196,55 @@
     }
   }
 
-  // Waits for a run under way, a part at a time, showing where it stands.
-  async function follow() {
-    if (following || !report) return;
-    following = true;
-    try {
-      while (report && ["preparing", "running"].includes(report.state)) {
-        const result = await app.callTool("validation_get", { app: appRoot, id: report.id, wait_seconds: 20 });
-        if (result.isError) break;
-        render(result);
-      }
-    } catch {}
-    following = false;
+  function stopFollowing() {
+    clearTimeout(following?.timer);
+    following = null;
   }
+
+  // Each report replaces the previous wait, including a final report
+  // returned by Stop. Only retry reads, never the cancellation.
+  async function follow(failures = 0) {
+    if (tornDown || !report) return;
+    const wait = {};
+    following = wait;
+    let result;
+    try {
+      // The host can also drop the reply entirely. Give the daemon's
+      // 20-second wait time to finish before retrying the read.
+      result = await Promise.race([
+        app.callTool("validation_get", { app: appRoot, id: report.id, wait_seconds: 20 }),
+        new Promise((_, reject) => {
+          wait.timer = setTimeout(() => reject(new Error("No response from the host.")), 30000);
+        }),
+      ]);
+      if (following !== wait) return;
+      if (result.isError) throw new Error(app.textOf(result) || "Status unavailable");
+      const data = result.structuredContent;
+      if (data?.id !== report.id || !data.state) throw new Error("Invalid validation report");
+    } catch (err) {
+      if (following !== wait) return;
+      clearTimeout(wait.timer);
+      const retry = failures < 3;
+      $("state").textContent = retry ? "Retrying" : "Not updating";
+      $("state").className = "badge warn";
+      $("refresh-error").textContent = `Last known state: ${report.state}. Could not refresh the run. ${err.message}`;
+      $("refresh-error").classList.remove("hidden");
+      $("retry").classList.toggle("hidden", retry);
+      if (retry) wait.timer = setTimeout(() => follow(failures + 1), 2000 * 2 ** failures);
+      return;
+    }
+    render(result);
+  }
+
+  $("retry").addEventListener("click", () => {
+    $("retry").classList.add("hidden");
+    $("state").textContent = "Retrying";
+    follow();
+  });
+  app.on("ui/resource-teardown", () => {
+    tornDown = true;
+    stopFollowing();
+  });
 
   // Plays `test`'s recording: its data read a part at a time, then put in
   // the viewer.
@@ -266,9 +310,17 @@
   });
   $("cancel").addEventListener("click", async () => {
     if (!report) return;
+    const id = report.id;
     try {
-      render(await app.callTool("validation_get", { app: appRoot, id: report.id, cancel: true }));
-    } catch {}
+      const result = await app.callTool("validation_get", { app: appRoot, id, cancel: true });
+      if (result.isError) throw new Error(app.textOf(result) || "No confirmation");
+      if (result.structuredContent?.id !== id) throw new Error("Invalid validation report");
+      if (following && report.id === id) render(result);
+    } catch (err) {
+      if (!following || report.id !== id) return;
+      $("refresh-error").textContent = `Could not confirm the stop request. ${err.message}`;
+      $("refresh-error").classList.remove("hidden");
+    }
   });
   $("ask").addEventListener("click", async () => {
     if (!report) return;
@@ -294,11 +346,15 @@
   });
 
   app.on("ui/notifications/tool-input", ({ arguments: input }) => {
+    stopFollowing();
     appRoot = (input && input.app) || appRoot;
     say(input && input.id ? `Loading run ${input.id}…` : "Running the test…");
   });
   app.on("ui/notifications/tool-result", render);
-  app.on("ui/notifications/tool-cancelled", ({ reason }) => say(`Cancelled${reason ? `: ${reason}` : "."}`));
+  app.on("ui/notifications/tool-cancelled", ({ reason }) => {
+    stopFollowing();
+    say(`Cancelled${reason ? `: ${reason}` : "."}`);
+  });
 
   app.start("encore-validation").then(() => {
     $("fullscreen").classList.toggle("hidden", !app.canFullscreen());
