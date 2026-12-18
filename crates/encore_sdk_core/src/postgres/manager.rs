@@ -883,45 +883,39 @@ fn build_database(
     let Some(target) = encore_sqlproxy::target(&servers.primary, &db, creds, &resolve)? else {
         return Ok(None);
     };
-    let pool = |read_only: bool| db.conn_pools.iter().find(|p| p.is_readonly == read_only);
-    let session_role = pool(false).and_then(|pool| runtime.session_role(pool));
+    let role_for =
+        |mode| encore_sqlproxy::primary_pool(&db, mode).and_then(|pool| runtime.session_role(pool));
+    let session_role = role_for(pb::SqlAccessMode::Write);
     let mut backend = encore_sqlproxy::Backend::new(&target)?;
-    // Build from the original connection config so each startup packet has
-    // exactly one role. Older configs keep sharing the writer pool.
-    let logical_pool = |roles: &std::collections::HashMap<String, String>| {
-        let role = roles.get(runtime.hosted_service.as_deref()?)?;
-        if role.is_empty() || Some(role.as_str()) == session_role.as_deref() {
+    // All primary handles use the writer's upstream target. Only a distinct
+    // startup role needs its own lazy client pool.
+    let logical_pool = |mode| {
+        let role = role_for(mode)?;
+        if Some(&role) == session_role.as_ref() {
             return None;
         }
         Some(AccessPoolConfig {
-            config: runtime.session_config(backend.config.clone(), Some(role)),
+            config: runtime.session_config(backend.config.clone(), Some(&role)),
             tls: backend.tls.clone(),
             pool: PoolConfig {
                 min_conns: 0,
                 max_conns: target.pool.max_conns,
                 retry_connects: runtime.retry_connects,
-                session_role: Some(role.as_str().into()),
+                session_role: Some(role),
             },
             on_primary: true,
         })
     };
-    let primary_reader = pool(false).and_then(|p| logical_pool(&p.reader_service_roles));
-    let admin = pool(false).and_then(|p| logical_pool(&p.admin_service_roles));
+    let primary_reader = logical_pool(pb::SqlAccessMode::Read);
+    let admin = logical_pool(pb::SqlAccessMode::Admin);
     backend.config = runtime.session_config(backend.config, session_role.as_deref());
 
     let read_only_server = servers.read_only.as_ref().unwrap_or(&servers.primary);
     let read_only_pool = encore_sqlproxy::read_only_target(read_only_server, &db, creds, &resolve)
         .with_context(|| format!("database {}: its read-only pool", db.encore_name))?
         .map(|target| -> anyhow::Result<_> {
-            let session_role = pool(true).and_then(|pool| {
-                runtime
-                    .hosted_service
-                    .as_deref()
-                    .and_then(|s| pool.reader_service_roles.get(s))
-                    .filter(|s| !s.is_empty())
-                    .map(|s| Arc::from(s.as_str()))
-                    .or_else(|| runtime.session_role(pool))
-            });
+            let session_role =
+                encore_sqlproxy::read_only_pool(&db).and_then(|p| runtime.session_role(p));
             let backend = encore_sqlproxy::Backend::new(&target)?;
             Ok(ReadOnlyPoolConfig {
                 config: runtime.session_config(backend.config, session_role.as_deref()),

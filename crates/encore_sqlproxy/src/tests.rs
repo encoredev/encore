@@ -146,6 +146,31 @@ fn a_database_without_a_read_write_pool_is_skipped() {
 }
 
 #[test]
+fn an_admin_pool_cannot_become_the_default_or_change_the_login() {
+    let admin = pb::SqlConnectionPool {
+        access_mode: pb::SqlAccessMode::Admin as i32,
+        ..pool("other", false)
+    };
+    let mut db = database(vec![admin]);
+    let server = server("db.internal", None);
+    let creds = creds(vec![
+        role("writer", "app", None),
+        role("other", "other", None),
+    ]);
+    assert!(
+        backend(&server, &db, &creds, &resolve_embedded)
+            .unwrap()
+            .is_none()
+    );
+
+    db.conn_pools.push(pool("writer", false));
+    assert_eq!(
+        error(backend(&server, &db, &creds, &resolve_embedded)),
+        "database orders: primary pools must share a login"
+    );
+}
+
+#[test]
 fn a_pool_whose_role_is_missing_is_an_error() {
     let result = backend(
         &server("db.internal", None),

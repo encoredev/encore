@@ -79,6 +79,28 @@ fn a_database_is_served_under_its_encore_name_as_its_role() {
 }
 
 #[test]
+fn logical_pools_share_the_writers_upstream_budget() {
+    let mut cfg = runtime("db.internal", None);
+    let resources = cfg.infra.as_mut().unwrap().resources.as_mut().unwrap();
+    let pools = &mut resources.sql_clusters[0].databases[0].conn_pools;
+    pools[0].access_mode = pb::SqlAccessMode::Write as i32;
+    for mode in [pb::SqlAccessMode::Read, pb::SqlAccessMode::Admin] {
+        pools.insert(
+            0,
+            pb::SqlConnectionPool {
+                access_mode: mode as i32,
+                role_rid: "role".into(),
+                ..Default::default()
+            },
+        );
+    }
+    let (config, _files) = mapped(&cfg);
+    assert_eq!(config.config.databases.len(), 1);
+    assert_eq!(config.users.users.len(), 1);
+    assert_eq!(config.config.databases[0].pool_size, Some(19));
+}
+
+#[test]
 fn clients_are_trusted_and_pooled_per_transaction() {
     let (config, _files) = mapped(&runtime("db.internal", None));
 
