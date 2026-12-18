@@ -72,15 +72,20 @@ impl Tools {
         let wait = number(args, "wait_seconds").map_or(Duration::ZERO, Duration::from_secs);
         match validations.get(&app_root, &id) {
             Some(Ok(run)) => Ok(answer(run.wait(wait.min(MAX_WAIT)).await)),
-            // After a daemon restart the only report may be a snapshot
-            // from before the run ended. There is no live run to wait on.
-            // Returning it as current would invite an immediate poll loop.
-            Some(Err(report)) if !report.state.is_done() => Err(format!(
-                "This daemon is not tracking validation run {id:?}. Its last saved state was {}. \
-                 The final outcome is unknown.",
-                json!(report.state)
-            )),
-            Some(Err(report)) => Ok(answer(report)),
+            Some(Err(mut report)) => {
+                // After a restart a saved report can still say "running".
+                // There is no live run to wait on. Give the view a terminal
+                // report without guessing an end time or changing the file.
+                if !report.state.is_done() {
+                    report.problems = format!(
+                        "This daemon is not tracking validation run {id:?}. Its last saved state was {}. \
+                         The final outcome is unknown.",
+                        json!(report.state)
+                    );
+                    report.state = validate::State::Error;
+                }
+                Ok(answer(report))
+            }
             None => Err(format!("the app has no validation run {id:?}")),
         }
     }

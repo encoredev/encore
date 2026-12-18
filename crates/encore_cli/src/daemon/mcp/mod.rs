@@ -4801,12 +4801,20 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler)
                     json!({"app": server.root, "id": id, "wait_seconds": 20}),
                 )
                 .await;
+            assert_eq!(result["isError"], false, "{result}");
+            let data = &result["structuredContent"];
+            assert_eq!(data["id"], id);
+            assert!(data.get("next").is_none());
             if state == "passed" {
-                assert_eq!(result["structuredContent"]["state"], state, "{result}");
+                assert_eq!(data["state"], state);
             } else {
-                assert_eq!(result["isError"], true, "{result}");
-                let message = result["content"][0]["text"].as_str().unwrap();
-                assert!(message.contains(id) && message.contains(state), "{message}");
+                assert_eq!(data["state"], "error");
+                assert!(data.get("ended_unix_ms").is_none());
+                let message = data["problems"].as_str().unwrap();
+                assert!(
+                    message.contains(state) && message.contains("unknown"),
+                    "{message}"
+                );
             }
         }
     }

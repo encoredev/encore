@@ -479,3 +479,29 @@ test("late host replies after teardown cannot send context or reopen a prompt", 
   assert.equal(e.title.textContent, "PORT");
   assert.equal(calls.length, 1);
 });
+
+test("an untracked validation stops polling and removes the running controls", async () => {
+  const run = {
+    app,
+    id: "v123",
+    lang: "go",
+    state: "running",
+    started_unix_ms: 1
+  };
+  const {
+    elements: e,
+    calls,
+    reply,
+    timers
+  } = await view("validation", { app }, run);
+  assert.equal(calls[0].params.name, "validation_get");
+  assert.equal(e.cancel.classList.contains("hidden"), false);
+  const problems = "The final outcome is unknown.";
+  await reply(calls[0], result({ ...run, state: "error", problems }));
+  assert.equal(e.state.textContent, "error");
+  assert.equal(e.problems.textContent, problems);
+  assert.equal(e.cancel.classList.contains("hidden"), true);
+  assert.doesNotMatch(e.summary.innerHTML, /running|took/);
+  assert.equal(calls.length, 1);
+  assert.equal(timers.size, 0);
+});

@@ -143,7 +143,7 @@
     const facts = [
       `${data.lang}`,
       tests.length ? `${tests.length} test${tests.length === 1 ? "" : "s"}: ${passed} passed${failed ? `, ${failed} failed` : ""}` : null,
-      took !== null ? `took ${ms(took)}` : "running…",
+      took !== null ? `took ${ms(took)}` : "",
       data.exit_code !== undefined && data.exit_code !== null ? `exit code ${data.exit_code}` : null,
       data.file ? data.file.split("/").slice(-1)[0] : null,
     ].filter(Boolean);
