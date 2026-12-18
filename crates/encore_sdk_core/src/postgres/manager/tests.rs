@@ -43,11 +43,30 @@ fn manager_configured(
                         rid: "db".into(),
                         encore_name: "users".into(),
                         cloud_name: "users_prod".into(),
-                        conn_pools: vec![pb::SqlConnectionPool {
-                            role_rid: "role".into(),
-                            service_roles: [("users".into(), "svc_users".into())].into(),
-                            ..Default::default()
-                        }],
+                        conn_pools: vec![
+                            pb::SqlConnectionPool {
+                                role_rid: "role".into(),
+                                access_mode: pb::SqlAccessMode::Admin as i32,
+                                service_roles: [("mixed".into(), "admin_svc_mixed".into())].into(),
+                                ..Default::default()
+                            },
+                            pb::SqlConnectionPool {
+                                role_rid: "role".into(),
+                                access_mode: pb::SqlAccessMode::Read as i32,
+                                service_roles: [("mixed".into(), "read_svc_mixed".into())].into(),
+                                ..Default::default()
+                            },
+                            pb::SqlConnectionPool {
+                                role_rid: "role".into(),
+                                access_mode: pb::SqlAccessMode::Write as i32,
+                                service_roles: [
+                                    ("users".into(), "svc_users".into()),
+                                    ("mixed".into(), "svc_mixed".into()),
+                                ]
+                                .into(),
+                                ..Default::default()
+                            },
+                        ],
                     }],
                 }],
                 ..Default::default()
@@ -72,7 +91,7 @@ fn manager_configured(
         sql: Some(infra_proxy.to_string()),
         ..Default::default()
     };
-    let infra = slice::for_service(&injected, "svc", &addrs)
+    let infra = slice::for_service(&injected, hosted_service.unwrap_or("svc"), &addrs)
         .infra
         .unwrap_or_default();
 
@@ -175,6 +194,7 @@ async fn sessions_start_acting_as_the_role_their_pool_names_for_the_hosted_servi
     // An ORM's, through the local proxy, read-write and read-only.
     for (access, expected) in [
         (Access::ReadWrite, "-c role=svc_users"),
+        (Access::Admin, "-c role=svc_users"),
         (
             Access::Read,
             "-c role=svc_users -c default_transaction_read_only=on",
@@ -186,6 +206,48 @@ async fn sessions_start_acting_as_the_role_their_pool_names_for_the_hosted_servi
         })
         .await;
         assert_eq!(options.as_deref(), Some(expected), "{access:?}");
+    }
+}
+
+#[tokio::test]
+async fn handles_and_orms_select_distinct_startup_roles_on_one_proxy_target() {
+    for (access, role) in [
+        (Access::ReadWrite, "svc_mixed"),
+        (Access::Admin, "admin_svc_mixed"),
+        (Access::Read, "read_svc_mixed"),
+    ] {
+        // A failed native startup may retry. Give every case its own listener.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let manager = manager_hosting(listener.local_addr().unwrap(), Some("mixed"));
+        let _serving = manager.start_serving();
+        let db = manager.database(&"users".into());
+        let base = db.pool().unwrap();
+        let reader = base.with_access(Access::Read).unwrap();
+        let admin = base.with_access(Access::Admin).unwrap();
+        assert!(!base.is(&admin) && !base.is(&reader) && !reader.is(&admin));
+        assert!(reader.is(&base.with_access(Access::ReadPrimary).unwrap()));
+        assert!(admin.is(&db.pool().unwrap().with_access(Access::Admin).unwrap()));
+        let pool = base.with_access(access).unwrap();
+        let read = access == Access::Read;
+        assert_eq!(pool.is_read_only(), read);
+        // The native pool sets read-only mode on checkout. For an ORM it
+        // belongs in the startup message, before the client gets control.
+        let uri = db.proxy_conn_string(access);
+        let options = startup_options(&listener, async move {
+            _ = tokio_postgres::connect(&uri, tokio_postgres::NoTls).await;
+        })
+        .await;
+        let mode = if read {
+            " -c default_transaction_read_only=on"
+        } else {
+            ""
+        };
+        assert_eq!(options.unwrap(), format!("-c role={role}{mode}"));
+        let options = startup_options(&listener, async move {
+            _ = pool.client().await;
+        })
+        .await;
+        assert_eq!(options.unwrap(), format!("-c role={role}"));
     }
 }
 
@@ -343,6 +405,13 @@ fn manager_with_read_only_pool_hosting(
                         min_connections: 1,
                         max_connections: 3,
                         service_roles: [("users".into(), "svc_users_ro".into())].into(),
+                        ..Default::default()
+                    },
+                    pb::SqlConnectionPool {
+                        role_rid: "writer".into(),
+                        access_mode: pb::SqlAccessMode::Read as i32,
+                        service_roles: [("users".into(), "read_svc_users".into())].into(),
+                        ..Default::default()
                     },
                     pb::SqlConnectionPool {
                         role_rid: "writer".into(),
@@ -511,6 +580,36 @@ async fn a_read_connection_string_connects_to_the_primary_read_only() {
             startup_param(&read, "options").as_deref(),
             Some(READ_ONLY_OPTION),
             "{access:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn primary_reads_keep_reader_privileges_when_a_replica_exists() {
+    let primary = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let replica = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let manager = manager_with_read_only_pool_hosting(
+        vec![
+            pb::SqlServer {
+                host: primary.local_addr().unwrap().to_string(),
+                ..sql_server("", pb::ServerKind::Primary)
+            },
+            pb::SqlServer {
+                host: replica.local_addr().unwrap().to_string(),
+                ..sql_server("", pb::ServerKind::ReadReplica)
+            },
+        ],
+        Some("users"),
+    );
+    let _serving = manager.start_serving();
+    for (access, listener, role) in [
+        (Access::Read, &replica, "svc_users_ro"),
+        (Access::ReadPrimary, &primary, "read_svc_users"),
+    ] {
+        let startup = backend_startup(&manager, access, listener).await;
+        assert_eq!(
+            startup_param(&startup, "options"),
+            Some(format!("-c role={role} {READ_ONLY_OPTION}"))
         );
     }
 }

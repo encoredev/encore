@@ -164,6 +164,33 @@ pub fn read_only_server(cluster: &pb::SqlCluster) -> Option<&pb::SqlServer> {
     of_kind(pb::ServerKind::ReadReplica).or_else(|| of_kind(pb::ServerKind::HotStandby))
 }
 
+/// The primary pool for a handle. Only the writer determines the upstream
+/// credentials and physical connection budget. Old configs omit access_mode.
+pub fn primary_pool(
+    db: &pb::SqlDatabase,
+    mode: pb::SqlAccessMode,
+) -> Option<&pb::SqlConnectionPool> {
+    db.conn_pools
+        .iter()
+        .find(|p| !p.is_readonly && p.access_mode == mode as i32)
+        .or_else(|| {
+            if mode == pb::SqlAccessMode::Write {
+                db.conn_pools
+                    .iter()
+                    .find(|p| !p.is_readonly && p.access_mode == 0)
+            } else {
+                None
+            }
+        })
+}
+
+/// A separate read target, independent of the primary's reader role.
+pub fn read_only_pool(db: &pb::SqlDatabase) -> Option<&pb::SqlConnectionPool> {
+    db.conn_pools.iter().find(|p| {
+        p.is_readonly && (p.access_mode == 0 || p.access_mode == pb::SqlAccessMode::Read as i32)
+    })
+}
+
 /// How to reach `db` on `server`, as the role of its read-write pool.
 ///
 /// `None` when the database has no read-write pool, which is not an error: the
@@ -175,13 +202,22 @@ pub fn target(
     creds: &pb::infrastructure::Credentials,
     secrets: &ResolveSecret,
 ) -> anyhow::Result<Option<Target>> {
-    let Some(pool) = db.conn_pools.iter().find(|p| !p.is_readonly) else {
+    let Some(pool) = primary_pool(db, pb::SqlAccessMode::Write) else {
         log::warn!(
             "no read-write pool found for database {}, skipping",
             db.encore_name
         );
         return Ok(None);
     };
+    for mode in [pb::SqlAccessMode::Read, pb::SqlAccessMode::Admin] {
+        if let Some(logical) = primary_pool(db, mode) {
+            anyhow::ensure!(
+                logical.role_rid == pool.role_rid,
+                "database {}: primary pools must share a login",
+                db.encore_name
+            );
+        }
+    }
     pool_target(server, db, pool, creds, secrets).map(Some)
 }
 
@@ -194,9 +230,7 @@ pub fn read_only_target(
     creds: &pb::infrastructure::Credentials,
     secrets: &ResolveSecret,
 ) -> anyhow::Result<Option<Target>> {
-    db.conn_pools
-        .iter()
-        .find(|p| p.is_readonly)
+    read_only_pool(db)
         .map(|pool| pool_target(server, db, pool, creds, secrets))
         .transpose()
 }

@@ -161,7 +161,8 @@ message SQLDatabase {
 }
 
 message SQLConnectionPool {
-  // Whether this connection pool is for read-only servers.
+  // Route to a read replica when available. A READ pool with this
+  // flag unset runs with reader privileges on the primary.
   bool is_readonly = 1;
 
   // The role to use to authenticate.
@@ -179,6 +180,19 @@ message SQLConnectionPool {
   // of each, and each must exist, or every connection fails. A service
   // without one, and a process hosting several, act as the pool's role.
   map<string, string> service_roles = 5;
+
+  // The handle that selects this logical pool. Primary pools share the
+  // writer's login and upstream connection budget. List the writer first
+  // for older runtimes. With no matching role, use the default pool.
+  SQLAccessMode access_mode = 6;
+}
+
+enum SQLAccessMode {
+  // Older configurations select the target solely by is_readonly.
+  SQL_ACCESS_MODE_UNSPECIFIED = 0;
+  SQL_ACCESS_MODE_WRITE = 1;
+  SQL_ACCESS_MODE_READ = 2;
+  SQL_ACCESS_MODE_ADMIN = 3;
 }
 
 // A ClickHouse deployment, reached over its HTTP interface.

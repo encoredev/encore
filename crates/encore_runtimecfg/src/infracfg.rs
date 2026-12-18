@@ -1647,7 +1647,7 @@ pub(crate) fn map_with_env(
                                 role_rid,
                                 min_connections: db.min_connections.unwrap_or(0),
                                 max_connections: db.max_connections.unwrap_or(100),
-                                service_roles: Default::default(),
+                                ..Default::default()
                             }],
                         }
                     })

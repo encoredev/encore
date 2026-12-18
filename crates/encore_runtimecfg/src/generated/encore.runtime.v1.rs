@@ -536,7 +536,8 @@ pub struct SqlDatabase {
 #[serde(default, deny_unknown_fields)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SqlConnectionPool {
-    /// Whether this connection pool is for read-only servers.
+    /// Route to a read replica when available. A READ pool with this
+    /// flag unset runs with reader privileges on the primary.
     #[prost(bool, tag = "1")]
     pub is_readonly: bool,
     /// The role to use to authenticate.
@@ -559,6 +560,14 @@ pub struct SqlConnectionPool {
         ::prost::alloc::string::String,
         ::prost::alloc::string::String,
     >,
+    /// The handle that selects this logical pool. Primary pools share the
+    /// writer's login and upstream connection budget. List the writer first
+    /// for older runtimes. With no matching role, use the default pool.
+    #[prost(enumeration = "SqlAccessMode", tag = "6")]
+    #[serde(
+        deserialize_with = "crate::json::enumeration::<crate::pb::SqlAccessMode, _>"
+    )]
+    pub access_mode: i32,
 }
 /// A ClickHouse deployment, reached over its HTTP interface.
 #[derive(serde::Deserialize)]
@@ -1894,6 +1903,41 @@ impl SqlAuthMethod {
         match value {
             "SQL_AUTH_METHOD_PASSWORD" => Some(Self::Password),
             "SQL_AUTH_METHOD_GCP_IAM" => Some(Self::GcpIam),
+            _ => None,
+        }
+    }
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SqlAccessMode {
+    /// Older configurations select the target solely by is_readonly.
+    Unspecified = 0,
+    Write = 1,
+    Read = 2,
+    Admin = 3,
+}
+impl SqlAccessMode {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SQL_ACCESS_MODE_UNSPECIFIED",
+            Self::Write => "SQL_ACCESS_MODE_WRITE",
+            Self::Read => "SQL_ACCESS_MODE_READ",
+            Self::Admin => "SQL_ACCESS_MODE_ADMIN",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SQL_ACCESS_MODE_UNSPECIFIED" => Some(Self::Unspecified),
+            "SQL_ACCESS_MODE_WRITE" => Some(Self::Write),
+            "SQL_ACCESS_MODE_READ" => Some(Self::Read),
+            "SQL_ACCESS_MODE_ADMIN" => Some(Self::Admin),
             _ => None,
         }
     }

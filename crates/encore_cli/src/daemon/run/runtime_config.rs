@@ -1099,7 +1099,7 @@ impl<'a> RuntimeConfigGenerator<'a> {
                     // Leave the bounds at zero so the runtime picks its defaults.
                     min_connections: 0,
                     max_connections: 0,
-                    service_roles: Default::default(),
+                    ..Default::default()
                 }],
             });
         }
@@ -2080,7 +2080,7 @@ fn external_sql_cluster(encore_name: &str, binding: &SqlBinding) -> (SqlCluster,
                 role_rid,
                 min_connections: 0,
                 max_connections: 0,
-                service_roles: Default::default(),
+                ..Default::default()
             }],
         }],
     };

@@ -392,7 +392,8 @@ export class DatabaseRef extends Queryable<runtime.SQLDatabase> {
  * {@link Database.named}.
  */
 export class Database extends BaseQueryExecutor<runtime.SQLDatabase> {
-  /** Cached read handles, created on first use. */
+  /** Cached access-specific handles, created on first use. */
+  private administrator?: DatabaseRef;
   private reader?: DatabaseRef;
   private primaryReader?: DatabaseRef;
   private readonly dbName: string;
@@ -429,7 +430,7 @@ export class Database extends BaseQueryExecutor<runtime.SQLDatabase> {
 
   /** Returns an admin handle with read, write, and admin access. */
   admin(): DatabaseRef {
-    return this.write();
+    return (this.administrator ??= this.ref(runtime.SQLAccess.Admin));
   }
 
   private ref(access: runtime.SQLAccess): DatabaseRef {

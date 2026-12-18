@@ -400,7 +400,8 @@ impl Access {
     /// The access the runtime runs the handle's statements with.
     fn core(self) -> CoreAccess {
         match self {
-            Access::Admin | Access::Write => CoreAccess::ReadWrite,
+            Access::Admin => CoreAccess::Admin,
+            Access::Write => CoreAccess::ReadWrite,
             Access::Read { primary: false } => CoreAccess::Read,
             Access::Read { primary: true } => CoreAccess::ReadPrimary,
         }

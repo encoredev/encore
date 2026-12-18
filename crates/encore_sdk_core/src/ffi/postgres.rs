@@ -223,6 +223,8 @@ pub const ENCORE_POSTGRES_ACCESS_READ_WRITE: c_int = 0;
 pub const ENCORE_POSTGRES_ACCESS_READ: c_int = 1;
 /// For a handle that only reads, from the primary.
 pub const ENCORE_POSTGRES_ACCESS_READ_PRIMARY: c_int = 2;
+/// For an admin handle on the primary.
+pub const ENCORE_POSTGRES_ACCESS_ADMIN: c_int = 3;
 
 /// The [`Access`] an `ENCORE_POSTGRES_ACCESS_*` constant names, setting
 /// `out_err` if it is none of them.
@@ -231,6 +233,7 @@ pub(super) unsafe fn access_of(access: c_int, out_err: *mut *mut c_char) -> Opti
         ENCORE_POSTGRES_ACCESS_READ_WRITE => Some(Access::ReadWrite),
         ENCORE_POSTGRES_ACCESS_READ => Some(Access::Read),
         ENCORE_POSTGRES_ACCESS_READ_PRIMARY => Some(Access::ReadPrimary),
+        ENCORE_POSTGRES_ACCESS_ADMIN => Some(Access::Admin),
         _ => {
             set_err(out_err, format!("encore: unknown access {access}"));
             None

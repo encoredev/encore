@@ -78,7 +78,7 @@ impl PostgresHandle {
 /// What a database handle may do, which decides the connections its statements
 /// run on.
 ///
-/// ReadWrite is a write or admin handle's. Read and ReadPrimary run on read-only
+/// ReadWrite and Admin use the primary. Read and ReadPrimary run on read-only
 /// connections, from a read replica if the database has a read-only pool on one
 /// (for Read) and otherwise from the primary.
 #[pyclass(eq, eq_int, from_py_object)]
@@ -87,6 +87,7 @@ pub enum PostgresAccess {
     ReadWrite,
     Read,
     ReadPrimary,
+    Admin,
 }
 
 impl From<PostgresAccess> for Access {
@@ -95,6 +96,7 @@ impl From<PostgresAccess> for Access {
             PostgresAccess::ReadWrite => Self::ReadWrite,
             PostgresAccess::Read => Self::Read,
             PostgresAccess::ReadPrimary => Self::ReadPrimary,
+            PostgresAccess::Admin => Self::Admin,
         }
     }
 }

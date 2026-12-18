@@ -36,7 +36,7 @@ parses.
 ## Classes
 
 ### Connection
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L846" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L849" />
 
 ```python
 class Connection(Queryable):
@@ -216,7 +216,7 @@ Closing an unstarted query does not execute SQL. Repeated closes have
 no effect. Wait for any active read or helper to finish before closing.
 
 ### Database
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L639" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L641" />
 
 ```python
 class Database:
@@ -298,7 +298,7 @@ Create a handle that records admin access for this service.
 
 **Returns**
 
-- [`DatabaseRef`](/py/runtime/storage-postgres#databaseref): A read-write reference sharing this database's pool.
+- [`DatabaseRef`](/py/runtime/storage-postgres#databaseref): A reference using the configured admin role when available.
 
 #### Database.write
 
@@ -310,7 +310,7 @@ Return a handle that records read-write access for this service.
 
 **Returns**
 
-- [`DatabaseRef`](/py/runtime/storage-postgres#databaseref): A read-write reference sharing this database's pool.
+- [`DatabaseRef`](/py/runtime/storage-postgres#databaseref): A read-write reference using the default service role.
 
 #### Database.read
 
@@ -330,7 +330,7 @@ The handle runs on read-only connections, and its writes fail.
 
 **Returns**
 
-- [`DatabaseRef`](/py/runtime/storage-postgres#databaseref): A read-only reference sharing this database's pool.
+- [`DatabaseRef`](/py/runtime/storage-postgres#databaseref): A read-only reference using the configured reader role when available.
 
 #### Database.query
 
@@ -474,7 +474,9 @@ A database handle that can be passed to other functions.
 
 Obtain a reference from Database.read(), Database.write(), or
 Database.admin() so Encore can infer the service's required permissions.
-References share the database's pool. A read reference runs on read-only
+When Encore configures separate PostgreSQL roles, each role uses its own
+client pool. References with the same role and target share a pool.
+A read reference runs on read-only
 connections: a statement that writes fails with read_only_sql_transaction
 (SQLSTATE 25006), and the transactions it begins, and those of the
 connections it acquires, are read-only. A write or admin reference runs
@@ -745,7 +747,7 @@ Execute a statement and discard any returned rows.
   type Postgres can't take, or its handle is busy or closed.
 
 ### Transaction
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L939" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/py/infra/encore/storage/postgres/__init__.py#L942" />
 
 ```python
 class Transaction(Queryable):
