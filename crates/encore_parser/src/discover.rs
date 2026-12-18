@@ -629,12 +629,18 @@ pub(crate) fn local_modules<'a>(
                 }
             }
             FileRole::PackageJson => {
-                for (name, target) in npm_path_dependencies(text) {
+                let Some(json) = npm_manifest(text) else {
+                    continue;
+                };
+                for (name, target) in npm_path_dependencies(&json) {
                     add(LocalModuleKind::Npm, name, normalize(&base.join(target)));
                 }
             }
             FileRole::PyProject => {
-                for target in python_path_dependencies(text) {
+                let Ok(toml) = text.parse::<toml::Table>() else {
+                    continue;
+                };
+                for target in python_path_dependencies(&toml) {
                     python_dirs.push(normalize(&base.join(target)));
                 }
             }
@@ -712,6 +718,52 @@ pub(crate) fn local_modules<'a>(
     }
 }
 
+/// Can an edit to an existing app manifest leave the local module candidates
+/// alone? Compare the same path dependencies as `local_modules`. A manifest
+/// can also start declaring a workspace, even if it wasn't watched as one yet.
+pub(crate) fn same_module_discovery(role: FileRole, before: &str, after: &str) -> bool {
+    if before == after {
+        return true;
+    }
+    match role {
+        FileRole::PackageJson => {
+            let (Some(a), Some(b)) = (npm_manifest(before), npm_manifest(after)) else {
+                return false;
+            };
+            a.get("workspaces") == b.get("workspaces")
+                && npm_path_dependencies(&a) == npm_path_dependencies(&b)
+        }
+        FileRole::PyProject | FileRole::CargoToml => {
+            let (Ok(a), Ok(b)) = (before.parse::<toml::Table>(), after.parse::<toml::Table>())
+            else {
+                return false;
+            };
+            if role == FileRole::PyProject {
+                uv_workspace_table(&a) == uv_workspace_table(&b)
+                    && python_path_dependencies(&a) == python_path_dependencies(&b)
+            } else {
+                a.get("workspace") == b.get("workspace")
+                    && cargo_local_dependencies(&a).eq(cargo_local_dependencies(&b))
+            }
+        }
+        _ => false,
+    }
+}
+
+/// A direct path or, for a dependency inherited from the workspace, no
+/// path until we consult the enclosing manifest.
+fn cargo_local_dependencies(toml: &toml::Table) -> impl Iterator<Item = (&str, Option<&str>)> {
+    ["dependencies", "dev-dependencies", "build-dependencies"]
+        .into_iter()
+        .filter_map(|field| toml.get(field)?.as_table())
+        .flatten()
+        .filter_map(|(name, spec)| {
+            let path = spec.get("path").and_then(|p| p.as_str());
+            let inherited = spec.get("workspace").and_then(|w| w.as_bool()) == Some(true);
+            (path.is_some() || inherited).then_some((name.as_str(), path))
+        })
+}
+
 /// A `Cargo.toml`'s dependencies on local packages: `(crate name, directory)`
 /// for each `path` dependency, and each `workspace = true` one the enclosing
 /// workspace's `[workspace.dependencies]` gives a path — whose manifest joins
@@ -724,41 +776,35 @@ fn cargo_path_dependencies(
     let Ok(toml) = text.parse::<toml::Table>() else {
         return Vec::new();
     };
-    let mut tables: Vec<&toml::Table> = Vec::new();
-    for field in ["dependencies", "dev-dependencies", "build-dependencies"] {
-        tables.extend(toml.get(field).and_then(|d| d.as_table()));
-    }
     let mut out = Vec::new();
     let mut workspace: Option<(PathBuf, toml::Table)> = None;
-    for table in tables {
-        for (name, spec) in table {
-            if let Some(path) = spec.get("path").and_then(|p| p.as_str()) {
-                out.push((name.clone(), normalize(&base.join(path))));
-            } else if spec.get("workspace").and_then(|w| w.as_bool()) == Some(true) {
-                if workspace.is_none() {
-                    workspace = base.ancestors().skip(1).find_map(|dir| {
-                        let manifest = dir.join("Cargo.toml");
-                        let text = std::fs::read_to_string(&manifest).ok()?;
-                        let table = text.parse::<toml::Table>().ok()?;
-                        table.contains_key("workspace").then(|| {
-                            manifests.push(manifest);
-                            (dir.to_path_buf(), table)
-                        })
-                    });
-                }
-                let path = workspace.as_ref().and_then(|(dir, table)| {
-                    let path = table
-                        .get("workspace")?
-                        .get("dependencies")?
-                        .get(name)?
-                        .get("path")?
-                        .as_str()?;
-                    Some(normalize(&dir.join(path)))
-                });
-                if let Some(path) = path {
-                    out.push((name.clone(), path));
-                }
-            }
+    for (name, path) in cargo_local_dependencies(&toml) {
+        if let Some(path) = path {
+            out.push((name.to_owned(), normalize(&base.join(path))));
+            continue;
+        }
+        if workspace.is_none() {
+            workspace = base.ancestors().skip(1).find_map(|dir| {
+                let manifest = dir.join("Cargo.toml");
+                let text = std::fs::read_to_string(&manifest).ok()?;
+                let table = text.parse::<toml::Table>().ok()?;
+                table.contains_key("workspace").then(|| {
+                    manifests.push(manifest);
+                    (dir.to_path_buf(), table)
+                })
+            });
+        }
+        let path = workspace.as_ref().and_then(|(dir, table)| {
+            let path = table
+                .get("workspace")?
+                .get("dependencies")?
+                .get(name)?
+                .get("path")?
+                .as_str()?;
+            Some(normalize(&dir.join(path)))
+        });
+        if let Some(path) = path {
+            out.push((name.to_owned(), path));
         }
     }
     out
@@ -767,10 +813,7 @@ fn cargo_path_dependencies(
 /// A `pyproject.toml`'s dependencies on a local directory, as written: uv's
 /// `[tool.uv.sources] name = { path = "…" }` and Poetry's
 /// `[tool.poetry.dependencies] name = { path = "…" }` (dev groups included).
-fn python_path_dependencies(text: &str) -> Vec<String> {
-    let Ok(toml) = text.parse::<toml::Table>() else {
-        return Vec::new();
-    };
+fn python_path_dependencies(toml: &toml::Table) -> Vec<String> {
     let tool = toml.get("tool").and_then(|t| t.as_table());
     let mut tables: Vec<&toml::Table> = Vec::new();
     if let Some(sources) = tool
@@ -831,6 +874,12 @@ fn python_packages_in(dir: &Path) -> Vec<String> {
     names
 }
 
+fn uv_workspace_table(toml: &toml::Table) -> Option<&toml::Value> {
+    toml.get("tool")
+        .and_then(|t| t.get("uv"))
+        .and_then(|u| u.get("workspace"))
+}
+
 /// A uv workspace enclosing an app: the nearest `pyproject.toml` at or above
 /// the app root declaring `[tool.uv.workspace]`, and its members' directories.
 fn uv_workspace(app_root: &Path) -> Option<NpmWorkspace> {
@@ -842,11 +891,7 @@ fn uv_workspace(app_root: &Path) -> Option<NpmWorkspace> {
         let Ok(toml) = text.parse::<toml::Table>() else {
             continue;
         };
-        let Some(workspace) = toml
-            .get("tool")
-            .and_then(|t| t.get("uv"))
-            .and_then(|u| u.get("workspace"))
-        else {
+        let Some(workspace) = uv_workspace_table(&toml) else {
             continue;
         };
         let patterns: Vec<String> = workspace
@@ -881,14 +926,13 @@ fn is_encore_sdk(kind: LocalModuleKind, name: &str) -> bool {
     }
 }
 
+fn npm_manifest(text: &str) -> Option<serde_json::Value> {
+    serde_json::from_str(&encore_lib::manifest::hujson::standardize(text)).ok()
+}
+
 /// A `package.json`'s dependencies on a local directory: `(name, path)` for
 /// every `file:` or `link:` specifier, the path as written.
-fn npm_path_dependencies(text: &str) -> Vec<(String, String)> {
-    let Ok(json) =
-        serde_json::from_str::<serde_json::Value>(&encore_lib::manifest::hujson::standardize(text))
-    else {
-        return Vec::new();
-    };
+fn npm_path_dependencies(json: &serde_json::Value) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for field in NPM_DEPENDENCY_FIELDS {
         let Some(deps) = json.get(field).and_then(|d| d.as_object()) else {
@@ -931,9 +975,7 @@ fn npm_workspace(app_root: &Path) -> Option<NpmWorkspace> {
         let Ok(text) = std::fs::read_to_string(&manifest) else {
             continue;
         };
-        let Ok(json) = serde_json::from_str::<serde_json::Value>(
-            &encore_lib::manifest::hujson::standardize(&text),
-        ) else {
+        let Some(json) = npm_manifest(&text) else {
             continue;
         };
         // `workspaces: [...]`, or Yarn's `workspaces: { packages: [...] }`.
@@ -1130,6 +1172,53 @@ mod tests {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, contents).unwrap();
+    }
+
+    #[test]
+    fn manifest_discovery_tracks_paths_and_workspace_declarations() {
+        use FileRole::{CargoToml, PackageJson, PyProject};
+
+        for (role, before, after) in [
+            (
+                PackageJson,
+                r#"{"dependencies":{"lib":"1"}}"#,
+                r#"{"dependencies":{"lib":"2"}}"#,
+            ),
+            (
+                PyProject,
+                "[project]\nversion='1'",
+                "[project]\nversion='2'",
+            ),
+            (
+                CargoToml,
+                "[dependencies]\nlib='1'",
+                "[dependencies]\nlib='2'",
+            ),
+        ] {
+            assert!(same_module_discovery(role, before, after));
+            assert!(!same_module_discovery(role, before, "{"));
+        }
+        for (role, before, after) in [
+            (PackageJson, "{}", r#"{"workspaces":["../*"]}"#),
+            (
+                PackageJson,
+                r#"{"devDependencies":{"lib":"file:../a"}}"#,
+                r#"{"devDependencies":{"lib":"link:../b"}}"#,
+            ),
+            (PyProject, "", "[tool.uv.workspace]"),
+            (PyProject, "", "[tool.uv.sources]\nlib={path='../a'}"),
+            (
+                PyProject,
+                "",
+                "[tool.poetry.group.dev.dependencies]\nlib={path='../a'}",
+            ),
+            (CargoToml, "", "[workspace]"),
+            (CargoToml, "", "[dev-dependencies]\nlib={workspace=true}"),
+            (CargoToml, "", "[build-dependencies]\nlib={path='../a'}"),
+        ] {
+            assert!(!same_module_discovery(role, before, after), "{after}");
+            assert!(!same_module_discovery(role, after, before), "{after}");
+        }
     }
 
     #[test]

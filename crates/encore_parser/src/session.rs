@@ -1096,20 +1096,29 @@ impl ParseSession {
                 continue;
             }
 
-            // A config edit can change which spec files are referenced, and a
-            // go.mod or package.json edit which local modules it names.
-            if matches!(
-                role,
-                FileRole::EncoreService
+            // A config edit can change which spec files are referenced. For
+            // existing app manifests only a change to local module discovery
+            // needs a walk. Workspace manifests were handled above.
+            if !rewalk {
+                rewalk = match role {
+                    FileRole::EncoreService
                     | FileRole::EncoreFrontend
                     | FileRole::EncoreSystest
                     | FileRole::AppManifest
-                    | FileRole::GoMod
-                    | FileRole::PackageJson
-                    | FileRole::PyProject
-                    | FileRole::CargoToml
-            ) {
-                rewalk = true;
+                    | FileRole::GoMod => true,
+                    FileRole::PackageJson | FileRole::PyProject | FileRole::CargoToml => {
+                        !path.starts_with(&self.app_root)
+                            || self.spec_files.contains(path)
+                            || !tracked.zip(text.as_deref()).is_some_and(|(file, after)| {
+                                crate::discover::same_module_discovery(
+                                    role,
+                                    file.text(&self.db),
+                                    after,
+                                )
+                            })
+                    }
+                    _ => false,
+                };
             }
             match text {
                 Some(text) => {
@@ -2022,6 +2031,50 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn manifest_edits_only_rewalk_when_discovery_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let shared = dir.path().join("shared");
+        std::fs::create_dir_all(app.join("worker/src")).unwrap();
+        std::fs::create_dir_all(shared.join("src")).unwrap();
+        std::fs::write(shared.join("Cargo.toml"), "[package]\nname='shared'").unwrap();
+        std::fs::write(shared.join("src/lib.rs"), "pub fn f() {}").unwrap();
+        std::fs::write(app.join("worker/src/main.rs"), "fn main() {}").unwrap();
+        std::fs::write(
+            app.join("worker/encore.service.json"),
+            r#"{"name":"worker","lang":"rust","dev":{"cmd":["true"]}}"#,
+        )
+        .unwrap();
+        let manifest = app.join("worker/Cargo.toml");
+        let original = "[package]\nname='worker'\nversion='0.1.0'\n";
+        std::fs::write(&manifest, original).unwrap();
+        let mut session = ParseSession::seed(app);
+        let before = session.output().content_identity();
+        let paths = std::slice::from_ref(&manifest);
+        let _ = session.watch_filter();
+        std::fs::write(&manifest, original.replace("0.1.0", "0.1.1")).unwrap();
+        assert!(session.apply_changes(paths));
+        assert_ne!(before, session.output().content_identity());
+        assert!(!session.apply_changes(paths));
+        assert!(session.watch_base.get().is_some());
+
+        let dep = "[dependencies]\nshared={path='../../shared'}";
+        std::fs::write(&manifest, format!("{original}{dep}")).unwrap();
+        assert!(session.apply_changes(paths));
+        assert_eq!(
+            session.watch_filter().roots(),
+            std::slice::from_ref(&shared)
+        );
+        assert!(session.files.contains_key(&shared.join("src/lib.rs")));
+
+        std::fs::write(&manifest, original).unwrap();
+        assert!(session.apply_changes(paths));
+        assert!(session.watch_filter().roots().is_empty());
+        assert!(!session.files.contains_key(&shared.join("src/lib.rs")));
+        assert_eq!(before, session.output().content_identity());
+    }
 
     #[test]
     fn service_edits_only_rewalk_when_discovery_changes() {
