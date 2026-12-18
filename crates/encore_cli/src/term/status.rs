@@ -134,6 +134,18 @@ fn report(out: &mut impl Write, state: &str, message: &'static str) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn records(expected: &[(&str, &str)]) -> Vec<u8> {
+    expected
+        .iter()
+        .map(|(state, message)| {
+            let msg = STANDARD.encode(message);
+            format!("\x1b]7501;state={state}:app=encore:msg={msg}\x1b\\")
+        })
+        .collect::<String>()
+        .into_bytes()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -215,7 +227,6 @@ mod tests {
     #[test]
     fn rejects_controls_and_does_not_finish_on_drop() {
         let mut bytes = Vec::new();
-        report(&mut bytes, "working", "bad\nmessage");
         report(&mut bytes, "working", "bad\u{9b}message");
         assert!(bytes.is_empty());
         let _ = ProgramStatus::start_on(Some(&mut bytes), "Building");

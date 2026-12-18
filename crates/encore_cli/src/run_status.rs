@@ -170,12 +170,11 @@ impl Watch {
 
 #[cfg(test)]
 mod tests {
-    use base64::Engine;
-    use base64::engine::general_purpose::STANDARD;
     use tokio::time::timeout;
 
     use super::*;
     use crate::daemon::pb::{RunProblem, RunProblemResolved, RunReload, RunServiceState};
+    use crate::term::status::records;
 
     const START: (&str, &str) = ("working", "Starting run");
     const UPDATE: (&str, &str) = ("working", "Updating app");
@@ -185,17 +184,6 @@ mod tests {
     fn status(bytes: &mut Vec<u8>) -> RunStatus<&mut Vec<u8>> {
         let program = ProgramStatus::start_on(Some(bytes), "Starting run");
         RunStatus(Some(Arc::new(Mutex::new(program))))
-    }
-
-    fn assert_reports(bytes: &[u8], reports: &[(&str, &str)]) {
-        let expected: String = reports
-            .iter()
-            .map(|(state, message)| {
-                let msg = STANDARD.encode(message);
-                format!("\x1b]7501;state={state}:app=encore:msg={msg}\x1b\\")
-            })
-            .collect();
-        assert_eq!(std::str::from_utf8(bytes).unwrap(), expected);
     }
 
     // A gap between batches lets a pending idle report fire, with no more
@@ -218,7 +206,7 @@ mod tests {
             }
         }
         drop(stream);
-        assert_reports(&bytes, reports);
+        assert_eq!(bytes, records(reports));
     }
 
     fn service(name: &str, state: RunUnitState) -> Msg {
@@ -405,7 +393,7 @@ mod tests {
             let mut run = status(&mut bytes);
             run.ended(code);
             run.finish(&Ok(code.unwrap_or_default()));
-            assert_reports(&bytes, &[START, report]);
+            assert_eq!(bytes, records(&[START, report]));
         }
     }
 
@@ -418,7 +406,7 @@ mod tests {
         ] {
             let mut bytes = Vec::new();
             status(&mut bytes).finish(&result);
-            assert_reports(&bytes, &[START, report]);
+            assert_eq!(bytes, records(&[START, report]));
         }
     }
 

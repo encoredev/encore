@@ -141,23 +141,8 @@ fn login(
             ))
         },
     ));
-    if let Some(result) = result {
-        return result;
-    }
-
-    // Preserve the signal exit. Dropping the runtime would wait for a
-    // blocking stdin read, even after the user pressed Ctrl-C.
-    #[cfg(unix)]
-    {
-        // SAFETY: reset SIGINT to the system default before signalling ourselves.
-        unsafe {
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
-            libc::raise(libc::SIGINT);
-        }
-        std::process::exit(130);
-    }
-    #[cfg(windows)]
-    std::process::exit(0xc000013a_u32 as i32); // STATUS_CONTROL_C_EXIT
+    // The stdin reader can still be blocked after Ctrl-C.
+    result.unwrap_or_else(|| crate::exit_interrupted())
 }
 
 async fn run_login<W: Write>(
@@ -420,6 +405,7 @@ mod tests {
     use encore_platform::Credentials;
 
     use super::*;
+    use crate::term::status::records;
 
     fn store() -> (tempfile::TempDir, CredentialStore) {
         let tmp = tempfile::tempdir().unwrap();
@@ -452,18 +438,6 @@ mod tests {
         PlatformClient::new(PlatformConfig::new(&url, "test").unwrap()).unwrap()
     }
 
-    fn assert_reports(bytes: &[u8], expected: &[(&str, &str)]) {
-        use base64::{Engine, engine::general_purpose::STANDARD};
-        let records: String = expected
-            .iter()
-            .map(|(state, message)| {
-                let msg = STANDARD.encode(message);
-                format!("\x1b]7501;state={state}:app=encore:msg={msg}\x1b\\")
-            })
-            .collect();
-        assert_eq!(std::str::from_utf8(bytes).unwrap(), records);
-    }
-
     #[tokio::test]
     async fn browser_login_reports_only_static_messages_and_stores_before_success() {
         let (_tmp, store) = store();
@@ -476,14 +450,14 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(store.load().unwrap().is_some());
-        assert_reports(
-            &bytes,
-            &[
+        assert_eq!(
+            bytes,
+            records(&[
                 ("working", "Logging in"),
                 ("blocked:kind=auth", "Approve login in browser"),
                 ("working", "Saving credentials"),
                 ("done", "Logged in"),
-            ],
+            ]),
         );
     }
 
@@ -505,9 +479,9 @@ mod tests {
             result,
             Err(CommandError::Auth(AuthError::Credentials(_)))
         ));
-        assert_reports(
-            &bytes,
-            &[("working", "Logging in"), ("error", "Login failed")],
+        assert_eq!(
+            bytes,
+            records(&[("working", "Logging in"), ("error", "Login failed")]),
         );
     }
 
@@ -536,9 +510,9 @@ mod tests {
         )
         .await;
         assert!(result.is_none());
-        assert_reports(
-            &bytes,
-            &[("working", "Logging in"), ("idle", "Login cancelled")],
+        assert_eq!(
+            bytes,
+            records(&[("working", "Logging in"), ("idle", "Login cancelled")]),
         );
     }
 

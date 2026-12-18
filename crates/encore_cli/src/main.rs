@@ -2944,6 +2944,21 @@ fn run_db_upgrade(namespace: Option<String>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Preserve the signal exit without waiting for blocking tasks on runtime shutdown.
+fn exit_interrupted() -> ! {
+    #[cfg(unix)]
+    {
+        // SAFETY: restore the default disposition before signalling ourselves.
+        unsafe {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::raise(libc::SIGINT);
+        }
+        std::process::exit(130);
+    }
+    #[cfg(windows)]
+    std::process::exit(0xc000013a_u32 as i32); // STATUS_CONTROL_C_EXIT
+}
+
 /// Listen before announcing work, including during daemon setup. Foreground
 /// waits temporarily leave interrupts to the runner. Noninteractive commands
 /// keep their own signal handling.
@@ -4197,45 +4212,38 @@ fn run_app_root(
     listen: &[String],
     port: &[String],
 ) -> anyhow::Result<Option<PathBuf>> {
-    // Locate the app root by its `encore.app.json` marker, walking up from the
-    // current directory, so the command works from any subdirectory. The daemon
-    // walks it for source files when it parses the application. A session
-    // named by its ref or id is wherever its checkout is.
-    let app_root = match &target {
-        None => Some(find_app_root()?),
-        Some(_) => None,
-    };
-
-    if let Some(app_root) = &app_root {
-        // Validate the service-set expression locally so syntax errors fail
-        // fast, before involving the daemon. Resolve the app's config so
-        // aliases are honored exactly as the daemon will; the daemon
-        // re-parses and evaluates it against the parsed application. An
-        // empty string means "use the default".
-        if !services.is_empty() {
-            encore_lib::settings::ResolvedSettings::for_app(app_root)
-                .context("load app settings")?
-                .parse_service_set(services)
-                .with_context(|| format!("invalid --services expression {services:?}"))?;
-        }
-        // Likewise check `--listen`/`--port` locally so a typo, or a port for
-        // a gateway, fails before we involve the daemon. The daemon folds
-        // them together with the app's `run.listen` config again, which is
-        // where the precedence lives.
-        encore_lib::settings::listen::parse_entries(listen, false)
-            .context("invalid --listen value")?;
-        encore_lib::settings::listen::parse_entries(port, true).context("invalid --port value")?;
-        let configured = encore_lib::settings::ResolvedSettings::for_app(app_root)
-            .ok()
-            .and_then(|settings| settings.run_listen().ok())
-            .unwrap_or_else(|| "127.0.0.1:4000".to_string());
-        if let Err(err @ encore_lib::settings::listen::ListenAddrError::GatewayPort { .. }) =
-            encore_lib::settings::listen::plan(&configured, listen, port)
-        {
-            anyhow::bail!("{err}");
-        }
+    // A session named by ref or id can belong to another checkout.
+    if target.is_some() {
+        return Ok(None);
     }
-    Ok(app_root)
+    let app_root = find_app_root()?;
+    // Validate the service-set expression locally so syntax errors fail
+    // fast, before involving the daemon. Resolve the app's config so
+    // aliases are honored exactly as the daemon will; the daemon
+    // re-parses and evaluates it against the parsed application. An
+    // empty string means "use the default".
+    if !services.is_empty() {
+        encore_lib::settings::ResolvedSettings::for_app(&app_root)
+            .context("load app settings")?
+            .parse_service_set(services)
+            .with_context(|| format!("invalid --services expression {services:?}"))?;
+    }
+    // Likewise check `--listen`/`--port` locally so a typo, or a port for
+    // a gateway, fails before we involve the daemon. The daemon folds
+    // them together with the app's `run.listen` config again, which is
+    // where the precedence lives.
+    encore_lib::settings::listen::parse_entries(listen, false).context("invalid --listen value")?;
+    encore_lib::settings::listen::parse_entries(port, true).context("invalid --port value")?;
+    let configured = encore_lib::settings::ResolvedSettings::for_app(&app_root)
+        .ok()
+        .and_then(|settings| settings.run_listen().ok())
+        .unwrap_or_else(|| "127.0.0.1:4000".to_string());
+    if let Err(err @ encore_lib::settings::listen::ListenAddrError::GatewayPort { .. }) =
+        encore_lib::settings::listen::plan(&configured, listen, port)
+    {
+        anyhow::bail!("{err}");
+    }
+    Ok(Some(app_root))
 }
 
 /// Runs the application via the daemon, attaching to its session as

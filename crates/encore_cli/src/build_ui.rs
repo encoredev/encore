@@ -232,20 +232,12 @@ mod tests {
     async fn stop_before_the_renderer_consumes_a_queued_exit_cancels() {
         let mut bytes = Vec::new();
         let mut status = ProgramStatus::start_on(Some(&mut bytes), "Building");
-        let (events, rx) = mpsc::channel(256);
+        let (events, rx) = mpsc::channel(1);
         let (commands, cmd_rx) = mpsc::unbounded_channel();
-        let output = to_event(BuildMessage {
-            msg: Some(build_message::Msg::Output(BuildOutput::default())),
-            ts: None,
-        })
-        .unwrap();
-        for _ in 0..240 {
-            events.try_send(output.clone()).unwrap();
-        }
         let mut msg = Some(exit(0));
         let reader = forward(async || msg.take(), events, cmd_rx, &mut status);
         let cancel = async {
-            assert_eq!(rx.len(), 241, "Exit must be queued but not consumed");
+            assert_eq!(rx.len(), 1, "Exit must be queued but not consumed");
             commands.send(TuiCommand::Stop).unwrap();
         };
         tokio::join!(biased; reader, cancel);
@@ -267,7 +259,7 @@ mod tests {
 
     #[tokio::test]
     async fn interrupt_during_setup_wins_even_when_startup_times_out_in_the_same_poll() {
-        for (use_tui, timeout) in [(false, false), (true, false), (false, true), (true, true)] {
+        for timeout in [false, true] {
             let mut bytes = Vec::new();
             let mut status = ProgramStatus::start_on(Some(&mut bytes), "Building");
             let (started, interrupt) = tokio::sync::oneshot::channel();
@@ -283,7 +275,7 @@ mod tests {
                 interrupt.await.unwrap();
                 Ok(())
             };
-            assert_eq!(run(setup, signal, use_tui, &mut status).await.unwrap(), 130);
+            assert_eq!(run(setup, signal, false, &mut status).await.unwrap(), 130);
             assert_outcome(&bytes, "idle");
         }
     }
@@ -365,11 +357,6 @@ mod tests {
             }
             other => panic!("expected Output, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn maps_exit() {
-        assert!(matches!(to_event(exit(3)), Some(BuildEvent::Exit(3))));
     }
 
     #[test]

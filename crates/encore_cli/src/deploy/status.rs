@@ -94,7 +94,8 @@ pub(super) fn run(cmd: DeployCommands) -> Result<i32, DeployError> {
                 encore_os::signal::interrupt(),
                 move |observe| super::execute(cmd, observe),
             ))
-            .unwrap_or_else(|| interrupted());
+            // Interrupting a blocked platform call does not cancel the remote rollout.
+            .unwrap_or_else(|| crate::exit_interrupted());
     }
     super::execute(cmd, &|_| {})
 }
@@ -142,29 +143,11 @@ async fn report(
     None
 }
 
-fn interrupted() -> ! {
-    // Interrupting the CLI does not cancel a remote rollout. Preserve the
-    // signal exit without waiting for a blocked platform call to return.
-    #[cfg(unix)]
-    {
-        // SAFETY: restore the default disposition before signalling ourselves.
-        unsafe {
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
-            libc::raise(libc::SIGINT);
-        }
-        std::process::exit(130);
-    }
-    #[cfg(windows)]
-    std::process::exit(0xc000013a_u32 as i32); // STATUS_CONTROL_C_EXIT
-}
-
 #[cfg(test)]
 mod tests {
     use std::future::pending;
     use std::time::Duration;
 
-    use base64::Engine;
-    use base64::engine::general_purpose::STANDARD;
     use clap::Parser;
     use encore_platform::rollout::AwaitingGrant;
     use tokio::sync::watch;
@@ -173,6 +156,7 @@ mod tests {
     use crate::deploy::follow::tests::{Scripted, rollout, stage};
     use crate::deploy::{logs, wait};
     use crate::report::Collected;
+    use crate::term::status::records;
 
     fn command(args: &str) -> DeployCommands {
         let cli =
@@ -181,19 +165,6 @@ mod tests {
             unreachable!()
         };
         cmd
-    }
-
-    fn records(expected: &[(&str, &str)]) -> Vec<u8> {
-        expected
-            .iter()
-            .map(|(state, msg)| {
-                format!(
-                    "\x1b]7501;state={state}:app=encore:msg={}\x1b\\",
-                    STANDARD.encode(msg)
-                )
-            })
-            .collect::<String>()
-            .into_bytes()
     }
 
     const FOLLOWING: (&str, &str) = ("working", "Following deploy");
