@@ -181,12 +181,10 @@ message SQLConnectionPool {
   // without one, and a process hosting several, act as the pool's role.
   map<string, string> service_roles = 5;
 
-  reserved 6, 7;
-
   // The handle that selects this logical pool. Primary pools share the
   // writer's login and upstream connection budget. List the writer first
   // for older runtimes. With no matching role, use the default pool.
-  SQLAccessMode access_mode = 8;
+  SQLAccessMode access_mode = 6;
 }
 
 enum SQLAccessMode {

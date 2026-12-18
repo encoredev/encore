@@ -563,7 +563,7 @@ pub struct SqlConnectionPool {
     /// The handle that selects this logical pool. Primary pools share the
     /// writer's login and upstream connection budget. List the writer first
     /// for older runtimes. With no matching role, use the default pool.
-    #[prost(enumeration = "SqlAccessMode", tag = "8")]
+    #[prost(enumeration = "SqlAccessMode", tag = "6")]
     #[serde(
         deserialize_with = "crate::json::enumeration::<crate::pb::SqlAccessMode, _>"
     )]
