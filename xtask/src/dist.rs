@@ -886,7 +886,7 @@ pub(crate) fn bundle_sdk_packages(archive_path: &Path, packages: &Path) -> Resul
 /// Bundles the SDK packages in `packages` into `sdk`: npm tarballs into
 /// `npm/`, the wheel into `pypi/`, and the crates of `rust-sdk.tar.gz` into
 /// `crates/`.
-fn stage_sdk_packages(packages: &Path, sdk: &Path) -> Result<(), BuildError> {
+pub(crate) fn stage_sdk_packages(packages: &Path, sdk: &Path) -> Result<(), BuildError> {
     let invalid = |why: &str| BuildError::InvalidSdkPackages(packages.to_path_buf(), why.into());
     let (mut npm, mut wheels, mut rust) = (0, 0, None);
     for entry in std::fs::read_dir(packages)? {

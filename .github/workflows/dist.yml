@@ -19,6 +19,10 @@ on:
         description: dev, alpha, beta, nightly, or stable
         required: true
         type: string
+      smoke_only:
+        description: Build only the dev distributions and dependencies used by smoke and container tests
+        type: boolean
+        default: false
       build_id:
         description: Prerelease number, or the nightly UTC date (YYYYMMDD); empty for a stable release
         required: false
@@ -160,10 +164,12 @@ jobs:
         with:
           key: rust-sdk-${{ hashFiles('Cargo.toml') }}
       - name: Install native build dependencies
+        if: ${{ !inputs.smoke_only }}
         run: |
           sudo apt-get update
           sudo apt-get install -y clang libclang-dev cmake pkg-config libssl-dev
       - name: Install Protoc
+        if: ${{ !inputs.smoke_only }}
         uses: arduino/setup-protoc@a8b67ba40b37d35169e222f3bb352603327985b6 # v2
         with:
           version: "36.0"
@@ -171,7 +177,13 @@ jobs:
       - name: Validate release metadata
         run: bash .github/scripts/release.sh prepare-build
       - name: Package and check the Rust SDK crates
+        if: ${{ !inputs.smoke_only }}
         run: cargo xtask rust-release validate --version "$RELEASE_VERSION"
+      # ci.yml verifies the archives and a standalone SDK consumer on every
+      # push to main. Smoke fixtures compile the packaged crates themselves.
+      - name: Package the Rust SDK crates for smoke tests
+        if: inputs.smoke_only
+        run: cargo xtask rust-release package --version "$RELEASE_VERSION"
       - name: Upload Rust SDK crates
         uses: actions/upload-artifact@v4
         with:
@@ -186,22 +198,15 @@ jobs:
   # The binaries `encore build` adds to images. Callers publish the artifacts'
   # image-bin/<os>-<arch>/<name> (+ .sha256) tree beside this build's CLI.
   image-bins:
-    name: Build image binaries for ${{ matrix.platform }}
-    runs-on: ${{ matrix.runner }}
+    name: Build image binaries for linux/${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'amd64' && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-8vcpu-ubuntu-2404-arm' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: blacksmith-8vcpu-ubuntu-2404
-            platform: linux/amd64
-            dir: linux-amd64
-            target: x86_64-unknown-linux-musl
-          - runner: blacksmith-8vcpu-ubuntu-2404-arm
-            platform: linux/arm64
-            dir: linux-arm64
-            target: aarch64-unknown-linux-musl
+        arch: ${{ fromJSON(inputs.smoke_only && '["amd64"]' || '["amd64","arm64"]') }}
     env:
+      MUSL_TARGET: ${{ matrix.arch == 'amd64' && 'x86_64' || 'aarch64' }}-unknown-linux-musl
       # cc-rs looks for <arch>-linux-musl-gcc when cross-compiling; Ubuntu's
       # musl-tools provides the host's as musl-gcc.
       CC_x86_64_unknown_linux_musl: musl-gcc
@@ -230,10 +235,10 @@ jobs:
         with:
           # The compiler the CLI distributions are built with.
           toolchain: nightly-2026-09-14
-          targets: ${{ matrix.target }}
+          targets: ${{ env.MUSL_TARGET }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: image-bins-${{ matrix.target }}-${{ hashFiles('Cargo.toml') }}
+          key: image-bins-${{ env.MUSL_TARGET }}-${{ hashFiles('Cargo.toml') }}
       - name: Install musl
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Install Protoc
@@ -244,11 +249,11 @@ jobs:
         run: bash .github/scripts/release.sh prepare-build
       - name: Build image binaries
         env:
-          PLATFORM: ${{ matrix.platform }}
+          PLATFORM: linux/${{ matrix.arch }}
         run: cargo xtask build-image-bins --platform "$PLATFORM"
       - name: Verify image binaries
         env:
-          DIR: ${{ matrix.dir }}
+          DIR: linux-${{ matrix.arch }}
         run: |
           # The artifact is target/image-bin, so it must hold only this platform.
           test "$(ls target/image-bin)" = "$DIR"
@@ -268,7 +273,7 @@ jobs:
       - name: Upload image binaries
         uses: actions/upload-artifact@v4
         with:
-          name: image-bin-${{ matrix.dir }}
+          name: image-bin-linux-${{ matrix.arch }}
           # Holds <os>-<arch>/<name>, so callers merge the platforms into one tree.
           path: target/image-bin/
           if-no-files-found: error
@@ -277,17 +282,19 @@ jobs:
       # The image-bins component: what a CLI building an image for this
       # platform downloads (see encore_lib::components).
       - name: Pack the image-bins component
+        if: ${{ !inputs.smoke_only }}
         env:
-          DIR: ${{ matrix.dir }}
+          DIR: linux-${{ matrix.arch }}
         run: >-
           cargo xtask pack-component image-bins --platform "$DIR"
           --dir "target/image-bin/$DIR" --exclude runtimes --exclude '*.sha256'
           --exclude encore-tail-sampler
           --output dist
       - name: Upload the image-bins component
+        if: ${{ !inputs.smoke_only }}
         uses: actions/upload-artifact@v4
         with:
-          name: components-image-bins-${{ matrix.dir }}
+          name: components-image-bins-linux-${{ matrix.arch }}
           # Holds image-bins/<os>-<arch>.tar.gz and its manifest fragment.
           path: dist/components/
           if-no-files-found: error
@@ -336,7 +343,9 @@ jobs:
   # that it runs Encore v1 apps on the last Encore v1, and the pin committed
   # for a dev build, which is no release.
   encore-v1:
-    name: Pin Encore v1
+    name: Prepare distribution builds
+    outputs:
+      targets: ${{ steps.targets.outputs.matrix }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 15
     steps:
@@ -346,6 +355,24 @@ jobs:
           ref: ${{ inputs.source_sha }}
           token: ${{ secrets.source_token }}
           persist-credentials: false
+      # Both the build and SDK bundling jobs need the same targets.
+      # We have no Intel Mac runner for smoke tests.
+      - name: Select targets
+        id: targets
+        env:
+          SMOKE_ONLY: ${{ toJSON(inputs.smoke_only) }}
+        run: |
+          matrix=$(jq -c --argjson smoke "$SMOKE_ONLY" 'map(select(.go_platform != "darwin-amd64" or ($smoke | not)))' <<'JSON'
+          [
+            {"target":"x86_64-unknown-linux-gnu", "go_platform":"linux-amd64", "runner":"blacksmith-8vcpu-ubuntu-2404"},
+            {"target":"aarch64-unknown-linux-gnu", "go_platform":"linux-arm64", "runner":"blacksmith-16vcpu-ubuntu-2404-arm"},
+            {"target":"x86_64-apple-darwin", "go_platform":"darwin-amd64", "runner":"blacksmith-6vcpu-macos-15"},
+            {"target":"aarch64-apple-darwin", "go_platform":"darwin-arm64", "runner":"blacksmith-6vcpu-macos-15"},
+            {"target":"x86_64-pc-windows-msvc", "go_platform":"windows-amd64", "runner":"blacksmith-16vcpu-windows-2025"}
+          ]
+          JSON
+          )
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
       - name: Pin
         if: inputs.channel != 'dev' || inputs.encore_v1_version != ''
         env:
@@ -385,6 +412,7 @@ jobs:
       CARGO_BUILD_FINGERPRINT: content
       # The compiler the distributions are built with, which their cache is of.
       RUST_TOOLCHAIN: nightly-2026-09-14
+      DIST_CACHE: ${{ inputs.smoke_only && 'smoke-dist-v2' || 'dist-v2' }}
     permissions:
       contents: read
       id-token: write
@@ -392,22 +420,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: blacksmith-8vcpu-ubuntu-2404
-            target: x86_64-unknown-linux-gnu
-            go_platform: linux-amd64
-          - runner: blacksmith-16vcpu-ubuntu-2404-arm
-            target: aarch64-unknown-linux-gnu
-            go_platform: linux-arm64
-          - runner: blacksmith-6vcpu-macos-15 # Apple Silicon; cross-compile for Intel.
-            target: x86_64-apple-darwin
-            go_platform: darwin-amd64
-          - runner: blacksmith-6vcpu-macos-15
-            target: aarch64-apple-darwin
-            go_platform: darwin-arm64
-          - runner: blacksmith-16vcpu-windows-2025
-            target: x86_64-pc-windows-msvc
-            go_platform: windows-amd64
+        include: ${{ fromJSON(needs.encore-v1.outputs.targets) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -437,10 +450,10 @@ jobs:
             ${{ env.CARGO_HOME }}/git/db/
             target/
             !target/cargo-timings/
-          key: dist-v2-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ env.DIST_CACHE }}-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            dist-v2-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-
-            dist-v2-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-
+            ${{ env.DIST_CACHE }}-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-
+            ${{ env.DIST_CACHE }}-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-
       - name: Validate inputs
         shell: bash
         run: |
@@ -448,6 +461,15 @@ jobs:
             echo "source_sha must be a full commit SHA" >&2
             exit 1
           }
+      # Keep release semantics (including disabled debug assertions), but
+      # skip cross-crate LTO and parallelize codegen for smoke tests.
+      - name: Configure smoke build
+        if: inputs.smoke_only
+        shell: bash
+        run: |
+          echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_RELEASE_OPT_LEVEL=1" >> "$GITHUB_ENV"
       - name: Prepare build version
         run: bash .github/scripts/release.sh prepare-build
       - name: Set release channel
@@ -590,6 +612,7 @@ jobs:
       # <os>-<arch>.tar.gz and their manifest fragment, which the components
       # job merges.
       - name: Upload components
+        if: ${{ !inputs.smoke_only }}
         uses: actions/upload-artifact@v4
         with:
           name: components-${{ matrix.go_platform }}
@@ -602,6 +625,7 @@ jobs:
       # which its platform's runtime module holds, and the C headers, as
       # runtime/go/<os>-<arch>.tar.gz.
       - name: Upload Go module inputs
+        if: ${{ !inputs.smoke_only }}
         uses: actions/upload-artifact@v4
         with:
           name: go-module-${{ matrix.go_platform }}
@@ -614,7 +638,7 @@ jobs:
       # target/image-bin/<os>-<arch>/runtimes/, and callers publish them with
       # the image binaries.
       - name: Upload image runtimes
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && (!inputs.smoke_only || matrix.go_platform == 'linux-amd64')
         uses: actions/upload-artifact@v4
         with:
           name: image-bin-runtimes-${{ matrix.go_platform }}
@@ -634,26 +658,21 @@ jobs:
             ${{ env.CARGO_HOME }}/git/db/
             target/
             !target/cargo-timings/
-          key: dist-v2-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ env.DIST_CACHE }}-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Adds the SDK packages of this build's version to a dev distribution's
   # archive, replacing the dist job's artifact: the build need not wait for
   # them, as only this needs them.
   sdk-packages:
     name: Bundle SDK packages into ${{ matrix.target }}
-    if: inputs.channel == 'dev'
-    needs: [dist, python, npm, rust-sdk]
+    if: inputs.channel == 'dev' && !inputs.smoke_only
+    needs: [encore-v1, dist, python, npm, rust-sdk]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - x86_64-unknown-linux-gnu
-          - aarch64-unknown-linux-gnu
-          - x86_64-apple-darwin
-          - aarch64-apple-darwin
-          - x86_64-pc-windows-msvc
+        include: ${{ fromJSON(needs.encore-v1.outputs.targets) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -704,6 +723,42 @@ jobs:
           compression-level: 0
           retention-days: 2
 
+  # All smoke runners use identical packages. Stage them once while the
+  # native builds run, without downloading and repacking each distribution.
+  smoke-sdk:
+    if: inputs.smoke_only
+    needs: [python, npm, rust-sdk]
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: xtask-${{ hashFiles('Cargo.toml') }}
+      - name: Download SDK packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '{python-packages,npm-packages,rust-sdk}'
+          merge-multiple: true
+          path: ${{ runner.temp }}/sdk-packages
+      - name: Stage shared SDK files
+        run: |
+          cargo xtask stage-sdk-packages --sdk-packages "$RUNNER_TEMP/sdk-packages" --output "$RUNNER_TEMP/sdk"
+          tar -czf smoke-sdk.tar.gz -C "$RUNNER_TEMP" sdk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-sdk
+          path: smoke-sdk.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
   # The protoc plugins' archives (protoc-gen/*), built from their pinned
   # upstream releases and checked against the pins. A job of their own,
   # without the components job's id-token: write: building protoc-gen-es runs
@@ -749,7 +804,7 @@ jobs:
   components:
     name: Lay out components
     needs: [dist, image-bins, protoc-plugins]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !inputs.smoke_only && !cancelled() && !failure() }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     permissions:
@@ -791,6 +846,50 @@ jobs:
           name: components
           # Holds components/, to upload to gs://encore-optional/v2/.
           path: ${{ runner.temp }}/components-out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  # Dev distributions bundle the runtime components. Prepare only the pins
+  # each smoke runner downloads, in parallel with the distribution builds.
+  smoke-components:
+    if: inputs.smoke_only
+    needs: [encore-v1, protoc-plugins]
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.encore-v1.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: encoredev/encore
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.source_token }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: protoc-plugins
+          path: ${{ runner.temp }}/components-out
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: Copy the pinned archives
+        run: >-
+          python3 .github/scripts/components.py pinned --platform "${{ matrix.go_platform }}"
+          --to "$RUNNER_TEMP/components-out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: components-mirror-${{ matrix.go_platform }}
+          path: |
+            ${{ runner.temp }}/components-out/components/**/${{ matrix.go_platform }}.tar.gz
+            ${{ runner.temp }}/components-out/components/**/${{ matrix.go_platform }}.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
