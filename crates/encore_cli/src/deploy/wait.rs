@@ -53,18 +53,26 @@ pub struct Wait {
 }
 
 /// Runs `encore deploy wait`.
-pub(super) fn run(cwd: &Path, args: &Wait) -> Result<(), DeployError> {
+pub(super) fn run(cwd: &Path, args: &Wait, observe: &dyn Fn(&Rollout)) -> Result<(), DeployError> {
     let (app, id) = target::resolve(cwd, args.app.as_deref(), args.deploy.as_deref())?;
     let cloud = Session::connect::<DeployError>()?;
-    execute(&app, id.as_deref(), args, &cloud, &mut Streams::detect())
+    execute(
+        &app,
+        id.as_deref(),
+        args,
+        &cloud,
+        &mut Streams::detect(),
+        observe,
+    )
 }
 
-fn execute(
+pub(super) fn execute(
     app: &str,
     id: Option<&str>,
     args: &Wait,
     cloud: &dyn Cloud,
     out: &mut dyn Out,
+    observe: &dyn Fn(&Rollout),
 ) -> Result<(), DeployError> {
     let first = match id {
         Some(id) => cloud.rollout(app, id)?,
@@ -77,7 +85,7 @@ fn execute(
     };
     announce(app, &first, out);
     let options = options(args.logs, args.format, args.timeout);
-    let rollout = follow::follow(app, first, options, cloud, out)?;
+    let rollout = follow::follow(app, first, options, cloud, out, observe)?;
     conclude(app, &rollout, args.format, cloud, out)
 }
 
@@ -246,7 +254,7 @@ mod tests {
     fn a_success_says_so_and_exits_zero() {
         let cloud = Scripted::polling(vec![succeeded()]);
         let mut out = Collected::default();
-        execute("shop", Some("00tt"), &args(), &cloud, &mut out).unwrap();
+        execute("shop", Some("00tt"), &args(), &cloud, &mut out, &|_| {}).unwrap();
         assert_eq!(
             out.lines,
             [
@@ -273,6 +281,7 @@ mod tests {
             &args(),
             &cloud,
             &mut Collected::default(),
+            &|_| {},
         )
         .unwrap_err();
         assert_eq!(err.to_string(), "deploy to \"staging\" failed during build");
@@ -288,7 +297,7 @@ mod tests {
             format: Format::Json,
             ..args()
         };
-        let result = execute("shop", Some("00tt"), &args, &cloud, &mut out);
+        let result = execute("shop", Some("00tt"), &args, &cloud, &mut out, &|_| {});
         assert!(matches!(result, Err(DeployError::Unsuccessful { .. })));
         let printed: serde_json::Value = serde_json::from_str(&out.lines[0]).unwrap();
         assert_eq!(printed["id"], "00tt");
@@ -310,7 +319,8 @@ mod tests {
             env: Some("staging".into()),
             ..args()
         };
-        execute("shop", None, &args, &cloud, &mut Collected::default()).unwrap();
+        let mut out = Collected::default();
+        execute("shop", None, &args, &cloud, &mut out, &|_| {}).unwrap();
         assert_eq!(
             *cloud.queries.borrow(),
             ["env=Some(\"staging\") state=Some(Running) limit=1"]
@@ -322,7 +332,8 @@ mod tests {
     #[test]
     fn with_nothing_running_says_so() {
         let cloud = Scripted::polling(vec![succeeded()]);
-        let err = execute("shop", None, &args(), &cloud, &mut Collected::default()).unwrap_err();
+        let mut out = Collected::default();
+        let err = execute("shop", None, &args(), &cloud, &mut out, &|_| {}).unwrap_err();
         assert_eq!(
             err.to_string(),
             "nothing is deploying to any of shop's environments"

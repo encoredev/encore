@@ -19,6 +19,7 @@ use encore_parser::Lang;
 use encore_parser::ir::ErrorCode;
 
 use crate::daemon::pb::run_message;
+use crate::term::status::ProgramStatus;
 
 use crate::daemon::api;
 use encore_daemon_api as v3;
@@ -59,6 +60,7 @@ mod python_runtime_env;
 mod report;
 mod run_client;
 mod run_log;
+mod run_status;
 mod run_ui;
 mod sdk_deps;
 mod secret;
@@ -658,8 +660,22 @@ enum CompletionCommands {
     Zsh,
 }
 
+/// Use the name the user invoked, not the target of a channel symlink.
+fn cli_name(executable: &std::ffi::OsStr) -> &'static str {
+    match Path::new(executable)
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+    {
+        Some("encore-alpha") => "encore-alpha",
+        Some("encore-beta") => "encore-beta",
+        Some("encore-nightly") => "encore-nightly",
+        _ => "encore",
+    }
+}
+
 impl CompletionCommands {
     fn script(self, executable: &std::ffi::OsStr) -> Vec<u8> {
+        use clap::CommandFactory;
         use clap_complete::Shell;
 
         let shell = match self {
@@ -668,16 +684,7 @@ impl CompletionCommands {
             Self::PowerShell => Shell::PowerShell,
             Self::Zsh => Shell::Zsh,
         };
-        let name = match std::path::Path::new(executable)
-            .file_stem()
-            .and_then(std::ffi::OsStr::to_str)
-        {
-            Some("encore-alpha") => "encore-alpha",
-            Some("encore-beta") => "encore-beta",
-            Some("encore-nightly") => "encore-nightly",
-            _ => "encore",
-        };
-        use clap::CommandFactory;
+        let name = cli_name(executable);
 
         // Clap's Bash generator computes mismatched subcommand paths when
         // the binary name contains a hyphen. Rename only the registration.
@@ -1808,7 +1815,8 @@ fn run_cli() -> anyhow::Result<()> {
             exit(code);
         }
         Commands::Build(cmd) => {
-            let code = run_build(cmd)?;
+            let mut status = ProgramStatus::start("Building");
+            let code = run_build(cmd, &mut status).inspect_err(|_| status.error("Build failed"))?;
             exit(code);
         }
         Commands::Version { command: None } => run_version(),
@@ -1864,17 +1872,31 @@ fn run_cli() -> anyhow::Result<()> {
             args,
         } => {
             agent_hint::print("test");
-            let reporting = report_dir
-                .map(|dir| test_report::ReportArgs::new(&dir, coverage))
-                .transpose()?;
-            run_test(
-                services,
-                concurrency,
-                args,
-                redact,
-                reporting,
-                pass_with_no_tests,
-            )
+            let mut status = ProgramStatus::for_terminal();
+            let result = interruptible(status.is_active(), async {
+                status.working("Testing");
+                let reporting = report_dir
+                    .map(|dir| test_report::ReportArgs::new(&dir, coverage))
+                    .transpose()?;
+                run_test(
+                    services,
+                    concurrency,
+                    args,
+                    redact,
+                    reporting,
+                    pass_with_no_tests,
+                    status.is_active(),
+                )
+                .await
+            });
+            match result {
+                Ok(0) => status.done("Testing complete"),
+                Ok(130) => status.idle("Tests cancelled"),
+                #[cfg(windows)]
+                Ok(code) if code as u32 == 0xc000013a => status.idle("Tests cancelled"), // STATUS_CONTROL_C_EXIT
+                _ => status.error("Tests failed"),
+            }
+            exit(result?);
         }
         Commands::GoTestReport {
             service,
@@ -2927,29 +2949,61 @@ fn run_db_upgrade(namespace: Option<String>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Preserve the signal exit without waiting for blocking tasks on runtime shutdown.
+fn exit_interrupted() -> ! {
+    #[cfg(unix)]
+    {
+        // SAFETY: restore the default disposition before signalling ourselves.
+        unsafe {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::raise(libc::SIGINT);
+        }
+        std::process::exit(130);
+    }
+    #[cfg(windows)]
+    std::process::exit(0xc000013a_u32 as i32); // STATUS_CONTROL_C_EXIT
+}
+
+/// Listen before announcing work, including during daemon setup. Foreground
+/// waits temporarily leave interrupts to the runner. Noninteractive commands
+/// keep their own signal handling.
+fn interruptible(
+    interactive: bool,
+    work: impl Future<Output = anyhow::Result<i32>>,
+) -> anyhow::Result<i32> {
+    runtime()?.block_on(async {
+        tokio::select! {
+            biased;
+            Ok(()) = encore_os::signal::interrupt(), if interactive => Ok(130),
+            result = async {
+                let result = work.await;
+                // Cold startup waits synchronously under daemon.lock. Give a
+                // queued interrupt priority even if that wait timed out.
+                tokio::task::yield_now().await;
+                result
+            } => result,
+        }
+    })
+}
+
 /// Runs `encore test`: ensures the daemon is running and runs the tests of the
 /// selected services with `ENCORE_TEST` set, so the Encore runtime in each test
 /// process drives infrastructure provisioning over the daemon's
 /// `TestOrchestration` stream.
 ///
-/// A single test command replaces this process (its runner keeps the TTY and
-/// its exit code becomes ours); multiple services run in parallel — bounded by
-/// `--concurrency`, the `test.concurrency` setting, or the number of
-/// CPUs — with their output prefixed per service.
-///
-/// With `reporting`, the services' test commands write their results under the
-/// report directory, and this process outlives them to write what spans the
-/// services (see [`test_report`]): a single command then runs in the
-/// foreground instead of replacing it.
-fn run_test(
+/// A single runner keeps the terminal. Wait for it when reporting terminal
+/// status, writing reports or running an after hook; otherwise hand off the
+/// process. Multiple services run in parallel with prefixed output.
+async fn run_test(
     services: Option<String>,
     concurrency: Option<usize>,
     args: Vec<String>,
     redact: bool,
     reporting: Option<test_report::ReportArgs>,
     pass_with_no_tests: bool,
-) -> anyhow::Result<()> {
-    let (app_root, app_ref) = prepare_daemon_app_ref()?;
+    wait: bool,
+) -> anyhow::Result<i32> {
+    let (app_root, app_ref) = prepare_daemon_app_ref().await?;
 
     let config =
         encore_lib::settings::ResolvedSettings::for_app(&app_root).context("load app settings")?;
@@ -2965,22 +3019,21 @@ fn run_test(
     // An explicit command with no service selection runs verbatim from the
     // current directory (the escape hatch).
     if !args.is_empty() && service_set.is_none() {
-        let (program, rest) = args.split_first().expect("args is non-empty");
         report_first_test_run(None, None);
-        return exec_with_env(
-            program,
-            rest,
+        return foreground_test(
+            &args,
             None,
             &redaction_env(redact, dotenv_here(&app_root)?),
-            "ENCORE_TEST",
             &app_ref,
-        );
+            wait,
+        )
+        .await;
     }
 
     // Derive a command per selected service from its `test` strategy; an
     // explicit command combined with `--services` runs that command in each
     // selected service's root instead.
-    let mut targets = test_commands(&app_root, services.as_deref(), reporting.as_ref())?;
+    let mut targets = test_commands(&app_root, services.as_deref(), reporting.as_ref()).await?;
     for t in &mut targets {
         if !args.is_empty() {
             t.command = args.clone();
@@ -3020,67 +3073,45 @@ fn run_test(
                 eprintln!("==> failed to write test reports: {err:#}");
             }
         }
-        return Ok(());
+        return Ok(0);
     }
     if let Some(reporting) = &reporting {
         test_report::prepare(reporting, &targets)?;
     }
 
+    // Report preparation is synchronous. Let a queued interrupt win before
+    // starting even a before hook or scheduling the first parallel target.
+    tokio::task::yield_now().await;
     let exit_codes = match targets.as_slice() {
-        // A single service: replace this process so its runner keeps the TTY,
-        // once its `test.before` has run — unless a `test.after` is to run
-        // once it has passed.
-        [t] if reporting.is_none() && t.hooks.after.is_none() && t.failed.is_none() => {
-            let before = test_hooks::run(t, test_hooks::Which::Before, test_hooks::Output::Inherit);
-            if let Err(code) = runtime()?.block_on(before) {
-                report_first_test_run(Some(1), Some(false));
-                exit(code);
-            }
-            let (program, rest) = t.command.split_first().expect("command is non-empty");
-            report_first_test_run(Some(1), None);
-            return exec_with_env(
-                program,
-                rest,
-                Some(&t.root_dir),
-                &t.env,
-                "ENCORE_TEST",
-                &app_ref,
-            );
-        }
-        // A single service with reporting: its runner keeps the TTY, and this
-        // process waits for it to write the reports.
         [t] if t.failed.is_none() => {
-            let hook = |which| -> anyhow::Result<i32> {
-                let run = test_hooks::run(t, which, test_hooks::Output::Inherit);
-                Ok(runtime()?.block_on(run).err().unwrap_or(0))
-            };
-            let mut code = hook(test_hooks::Which::Before)?;
+            use test_hooks::{Output, Which};
+            let before = test_hooks::run(t, Which::Before, Output::Inherit).await;
+            if reporting.is_none() && t.hooks.after.is_none() {
+                if let Err(code) = before {
+                    report_first_test_run(Some(1), Some(false));
+                    return Ok(code);
+                }
+                report_first_test_run(Some(1), None);
+                return foreground_test(&t.command, Some(&t.root_dir), &t.env, &app_ref, wait)
+                    .await;
+            }
+
+            let mut code = before.err().unwrap_or(0);
             if code == 0 {
-                let (program, rest) = t.command.split_first().expect("command is non-empty");
-                let status = foreground_command(
-                    program,
-                    rest,
-                    Some(&t.root_dir),
-                    &t.env,
-                    "ENCORE_TEST",
-                    &app_ref,
-                )
-                .and_then(|command| {
-                    encore_os::process::wait_foreground(command)
-                        .map_err(|err| command_error(program, err))
-                });
                 // A runner that cannot start is a failed service, as when
                 // several run: the manifest still says so.
-                code = match status {
-                    Ok(status) => exit_code(status),
-                    Err(err) => {
+                code = foreground_test(&t.command, Some(&t.root_dir), &t.env, &app_ref, true)
+                    .await
+                    .unwrap_or_else(|err| {
                         eprintln!("==> {}: {err:#}", t.service);
                         1
-                    }
-                };
+                    });
             }
             if code == 0 {
-                code = hook(test_hooks::Which::After)?;
+                code = test_hooks::run(t, Which::After, Output::Inherit)
+                    .await
+                    .err()
+                    .unwrap_or(0);
             }
             vec![(t.service.clone(), code)]
         }
@@ -3098,7 +3129,7 @@ fn run_test(
                     None => std::thread::available_parallelism().map_or(1, |n| n.get()),
                 },
             };
-            runtime()?.block_on(run_tests_parallel(&targets, concurrency, &app_ref))
+            run_tests_parallel(&targets, concurrency, &app_ref).await
         }
     };
 
@@ -3110,19 +3141,42 @@ fn run_test(
             eprintln!("==> failed to write test reports: {err:#}");
         }
     }
-    // The last failure's exit code, as the services finished.
-    let worst = exit_codes.iter().rev().map(|&(_, c)| c).find(|&c| c != 0);
-    report_first_test_run(Some(targets.len()), Some(worst.is_none()));
-    if let Some(code) = worst {
-        exit(code);
+    let code = test_exit_code(&exit_codes);
+    report_first_test_run(Some(targets.len()), Some(code == 0));
+    Ok(code)
+}
+
+/// The last failure's exit code, in completion order.
+fn test_exit_code(results: &[(String, i32)]) -> i32 {
+    results
+        .iter()
+        .rfind(|(_, code)| *code != 0)
+        .map_or(0, |&(_, code)| code)
+}
+
+async fn foreground_test(
+    command: &[String],
+    cwd: Option<&Path>,
+    env: &std::collections::BTreeMap<String, String>,
+    app_ref: &str,
+    wait: bool,
+) -> anyhow::Result<i32> {
+    let (program, args) = command.split_first().expect("command is non-empty");
+    let cmd = foreground_command(program, args, cwd, env, "ENCORE_TEST", app_ref);
+    if wait {
+        // Dotenv and runner setup can block. Recheck cancellation before the
+        // foreground wait takes over signal handling until the runner exits.
+        tokio::task::yield_now().await;
+        encore_os::process::wait_foreground(cmd).map(exit_code)
+    } else {
+        Err(encore_os::process::run_foreground(cmd))
     }
-    Ok(())
+    .map_err(|err| command_error(program, err))
 }
 
 /// Reports the first `encore test` this install runs, once: how many services
 /// and suites it tested (unknown for an explicit command), and whether they
-/// passed — unknown when the test runner is about to replace this process,
-/// which leaves nothing to learn the outcome.
+/// passed — unknown when sent before handing off to a single runner.
 ///
 /// Seen on its way at once, since what comes next may be an exec: handed to a
 /// process of its own, so the tests never wait for it. Not at all once this
@@ -3157,45 +3211,43 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 /// too ([`dotenv_under`]). Those are applied here rather than by the daemon:
 /// the CLI's own environment, which the daemon does not have, wins over them.
 /// What resolving them did that the user is told of goes to stderr.
-fn test_commands(
+async fn test_commands(
     app_root: &Path,
     services: Option<&str>,
     reporting: Option<&test_report::ReportArgs>,
 ) -> anyhow::Result<Vec<crate::daemon::test::strategy::TestTarget>> {
     use crate::daemon::test::strategy::{TargetReports, TestOutputs};
     let socket_path = crate::daemon::default_socket_path()?;
-    let commands = runtime()?.block_on(async {
-        let api = daemon_api(&socket_path).await?;
-        // Preparing the tests may install a runtime: shown as it downloads.
-        let resp = components::cli::showing_downloads(
-            &api,
-            api.workspaces
-                .get_test_commands(v3::GetTestCommandsRequest {
-                    workspace: workspace(app_root, None),
-                    services: services.unwrap_or_default().to_string(),
-                    // Our environment, for what the daemon runs to prepare the
-                    // tests (installs), as a build gets it.
-                    environ: std::env::vars().map(|(k, v)| format!("{k}={v}")).collect(),
-                    reporting: match reporting {
-                        Some(r) => buffa::MessageField::some(v3::TestReporting {
-                            dir: r.dir.to_string_lossy().into_owned(),
-                            coverage: r.coverage,
-                            ..Default::default()
-                        }),
-                        None => buffa::MessageField::none(),
-                    },
-                    ..Default::default()
-                }),
-        )
-        .await
-        .map_err(said)?
-        .into_owned();
-        for note in &resp.notes {
-            eprintln!("{note}");
-        }
-        anyhow::Ok(resp.commands)
-    })?;
-    Ok(commands
+    let api = daemon_api(&socket_path).await?;
+    // Preparing the tests may install a runtime: shown as it downloads.
+    let resp = components::cli::showing_downloads(
+        &api,
+        api.workspaces
+            .get_test_commands(v3::GetTestCommandsRequest {
+                workspace: workspace(app_root, None),
+                services: services.unwrap_or_default().to_string(),
+                // Our environment, for what the daemon runs to prepare the
+                // tests (installs), as a build gets it.
+                environ: std::env::vars().map(|(k, v)| format!("{k}={v}")).collect(),
+                reporting: match reporting {
+                    Some(r) => buffa::MessageField::some(v3::TestReporting {
+                        dir: r.dir.to_string_lossy().into_owned(),
+                        coverage: r.coverage,
+                        ..Default::default()
+                    }),
+                    None => buffa::MessageField::none(),
+                },
+                ..Default::default()
+            }),
+    )
+    .await
+    .map_err(said)?
+    .into_owned();
+    for note in &resp.notes {
+        eprintln!("{note}");
+    }
+    Ok(resp
+        .commands
         .into_iter()
         .map(|c| {
             let path = |p: &str| (!p.is_empty()).then(|| PathBuf::from(p));
@@ -3406,7 +3458,7 @@ async fn pump_prefixed(
 /// (the runtime connects to it but never starts it). The reference is the
 /// daemon's to give: which app a checkout is, is something it remembers, and
 /// asking it here is what makes the stream target the same app a run does.
-fn prepare_daemon_app_ref() -> anyhow::Result<(PathBuf, String)> {
+async fn prepare_daemon_app_ref() -> anyhow::Result<(PathBuf, String)> {
     let app_root = find_app_root()?;
 
     // The daemon does the app's setup — currently fetching the secret values
@@ -3415,20 +3467,18 @@ fn prepare_daemon_app_ref() -> anyhow::Result<(PathBuf, String)> {
     // developer's command. After that there is no Encore process left to say
     // anything: see `daemon::secrets`.
     let socket_path = crate::daemon::default_socket_path()?;
-    let prepared = runtime()?.block_on(async {
-        let api = daemon_api(&socket_path)
-            .await
-            .context("ensure the Encore daemon is running")?;
-        let prepared = api
-            .workspaces
-            .prepare(v3::PrepareRequest {
-                workspace: workspace(&app_root, None),
-                ..Default::default()
-            })
-            .await
-            .map_err(|err| api_error("Workspaces.Prepare", err))?;
-        anyhow::Ok(prepared.into_owned())
-    })?;
+    let api = daemon_api(&socket_path)
+        .await
+        .context("ensure the Encore daemon is running")?;
+    let prepared = api
+        .workspaces
+        .prepare(v3::PrepareRequest {
+            workspace: workspace(&app_root, None),
+            ..Default::default()
+        })
+        .await
+        .map_err(|err| api_error("Workspaces.Prepare", err))?
+        .into_owned();
     for warning in prepared.warnings {
         eprintln!("warning: {warning}");
     }
@@ -3442,16 +3492,20 @@ fn prepare_daemon_app_ref() -> anyhow::Result<(PathBuf, String)> {
 /// it calls the run's services and uses the run's databases, object storage,
 /// Pub/Sub and Redis, on demand as the command uses them.
 fn run_exec(args: Vec<String>, redact: bool) -> anyhow::Result<()> {
-    let (app_root, app_ref) = prepare_daemon_app_ref()?;
+    let (app_root, app_ref) = runtime()?.block_on(prepare_daemon_app_ref())?;
     let (program, rest) = args.split_first().expect("clap requires a command");
-    exec_with_env(
+    let cmd = foreground_command(
         program,
         rest,
         None,
         &redaction_env(redact, dotenv_here(&app_root)?),
         "ENCORE_EXEC",
         &app_ref,
-    )
+    );
+    Err(command_error(
+        program,
+        encore_os::process::run_foreground(cmd),
+    ))
 }
 
 /// What the app's `.env` files set (`encore_parser::dotenv::read`). A file
@@ -3518,26 +3572,8 @@ fn redaction_env(
 /// Names whether `encore test` or `encore exec` was asked to `--redact`.
 const REDACT_ENV: &str = "ENCORE_REDACT";
 
-/// Hand control to `program` + `args`, optionally in `cwd`, with
-/// `envs` plus `env_key` set to `app_ref` so the Encore runtime inside the
-/// command drives infra provisioning over the daemon's orchestration stream.
-/// Only returns on a launch or wait error.
-fn exec_with_env(
-    program: &str,
-    args: &[String],
-    cwd: Option<&Path>,
-    envs: &std::collections::BTreeMap<String, String>,
-    env_key: &str,
-    app_ref: &str,
-) -> anyhow::Result<()> {
-    let cmd = foreground_command(program, args, cwd, envs, env_key, app_ref)?;
-    Err(command_error(
-        program,
-        encore_os::process::run_foreground(cmd),
-    ))
-}
-
-/// The command [`exec_with_env`] hands control to.
+/// The command `test` or `exec` hands the terminal to, with the app reference
+/// its runtime uses to provision infrastructure through the daemon.
 fn foreground_command(
     program: &str,
     args: &[String],
@@ -3545,7 +3581,7 @@ fn foreground_command(
     envs: &std::collections::BTreeMap<String, String>,
     env_key: &str,
     app_ref: &str,
-) -> anyhow::Result<Command> {
+) -> Command {
     let mut cmd = Command::new(program);
     let mut envs = envs.clone();
     python_runtime_env::configure_python_runtime(&mut envs);
@@ -3558,7 +3594,7 @@ fn foreground_command(
     if let Some(dir) = cwd {
         cmd.current_dir(dunce::simplified(dir));
     }
-    Ok(cmd)
+    cmd
 }
 
 /// Why a foreground command could not be run.
@@ -4175,6 +4211,46 @@ enum Attaching {
     },
 }
 
+fn run_app_root(
+    target: Option<&str>,
+    services: &str,
+    listen: &[String],
+    port: &[String],
+) -> anyhow::Result<Option<PathBuf>> {
+    // A session named by ref or id can belong to another checkout.
+    if target.is_some() {
+        return Ok(None);
+    }
+    let app_root = find_app_root()?;
+    // Validate the service-set expression locally so syntax errors fail
+    // fast, before involving the daemon. Resolve the app's config so
+    // aliases are honored exactly as the daemon will; the daemon
+    // re-parses and evaluates it against the parsed application. An
+    // empty string means "use the default".
+    if !services.is_empty() {
+        encore_lib::settings::ResolvedSettings::for_app(&app_root)
+            .context("load app settings")?
+            .parse_service_set(services)
+            .with_context(|| format!("invalid --services expression {services:?}"))?;
+    }
+    // Likewise check `--listen`/`--port` locally so a typo, or a port for
+    // a gateway, fails before we involve the daemon. The daemon folds
+    // them together with the app's `run.listen` config again, which is
+    // where the precedence lives.
+    encore_lib::settings::listen::parse_entries(listen, false).context("invalid --listen value")?;
+    encore_lib::settings::listen::parse_entries(port, true).context("invalid --port value")?;
+    let configured = encore_lib::settings::ResolvedSettings::for_app(&app_root)
+        .ok()
+        .and_then(|settings| settings.run_listen().ok())
+        .unwrap_or_else(|| "127.0.0.1:4000".to_string());
+    if let Err(err @ encore_lib::settings::listen::ListenAddrError::GatewayPort { .. }) =
+        encore_lib::settings::listen::plan(&configured, listen, port)
+    {
+        anyhow::bail!("{err}");
+    }
+    Ok(Some(app_root))
+}
+
 /// Runs the application via the daemon, attaching to its session as
 /// `attaching` says, streaming its output to the terminal, and returns the
 /// command's exit code.
@@ -4205,46 +4281,8 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
         json,
     } = client;
     let (listen, port, redact, background) = opening.unwrap_or_default();
-    let socket_path = crate::daemon::default_socket_path()?;
-    // Locate the app root by its `encore.app.json` marker, walking up from the
-    // current directory, so the command works from any subdirectory. The daemon
-    // walks it for source files when it parses the application. A session
-    // named by its ref or id is wherever its checkout is.
-    let app_root = match &target {
-        None => Some(find_app_root()?),
-        Some(_) => None,
-    };
-
     let services = services.unwrap_or_default();
-    if let Some(app_root) = &app_root {
-        // Validate the service-set expression locally so syntax errors fail
-        // fast, before involving the daemon. Resolve the app's config so
-        // aliases are honored exactly as the daemon will; the daemon
-        // re-parses and evaluates it against the parsed application. An
-        // empty string means "use the default".
-        if !services.is_empty() {
-            encore_lib::settings::ResolvedSettings::for_app(app_root)
-                .context("load app settings")?
-                .parse_service_set(&services)
-                .with_context(|| format!("invalid --services expression {services:?}"))?;
-        }
-        // Likewise check `--listen`/`--port` locally so a typo, or a port for
-        // a gateway, fails before we involve the daemon. The daemon folds
-        // them together with the app's `run.listen` config again, which is
-        // where the precedence lives.
-        encore_lib::settings::listen::parse_entries(&listen, false)
-            .context("invalid --listen value")?;
-        encore_lib::settings::listen::parse_entries(&port, true).context("invalid --port value")?;
-        let configured = encore_lib::settings::ResolvedSettings::for_app(app_root)
-            .ok()
-            .and_then(|settings| settings.run_listen().ok())
-            .unwrap_or_else(|| "127.0.0.1:4000".to_string());
-        if let Err(err @ encore_lib::settings::listen::ListenAddrError::GatewayPort { .. }) =
-            encore_lib::settings::listen::plan(&configured, &listen, &port)
-        {
-            anyhow::bail!("{err}");
-        }
-    }
+    let mut status = run_status::RunStatus::new(json, background);
 
     // The TUI both draws and reads keys, so it needs a terminal on each half.
     // `--ui=plain` is the way out for anyone who wants the line-by-line log on
@@ -4262,27 +4300,35 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
         }
     };
 
-    runtime()?.block_on(async {
+    let result = runtime()?.block_on(async {
         let show_progress = interactive && std::io::stderr().is_terminal();
         // Keep listening while rendering a frame or printing a batch of logs.
         // Re-registering on every select can lose Ctrl+C between iterations.
         let interrupt = encore_os::signal::interrupt();
         tokio::pin!(interrupt);
-        let connecting = show_progress.then(|| term::Spinner::start("Connecting to Encore"));
-        let api = tokio::select! {
-            result = daemon_api(&socket_path) => result?,
+        let (api, app_root, workspace) = tokio::select! {
+            biased;
             Ok(()) = &mut interrupt, if interactive => {
-                drop(connecting);
                 eprintln!("Cancelled");
                 return Ok(0);
             }
+            result = async {
+                status.start();
+                let socket_path = crate::daemon::default_socket_path()?;
+                let app_root = run_app_root(target.as_deref(), &services, &listen, &port)?;
+                let _connecting = show_progress.then(|| term::Spinner::start("Connecting to Encore"));
+                let api = daemon_api(&socket_path).await;
+                // Let an interrupt queued during synchronous daemon startup win.
+                tokio::task::yield_now().await;
+                let api = api?;
+                let workspace = match (&target, &app_root) {
+                    (Some(target), _) => session_workspace(&api, target).await?,
+                    (None, Some(app_root)) => api::workspace_at(app_root),
+                    (None, None) => unreachable!("a run names a session or is in a checkout"),
+                };
+                anyhow::Ok((api, app_root, workspace))
+            } => result?,
         };
-        let workspace = match (&target, &app_root) {
-            (Some(target), _) => session_workspace(&api, target).await?,
-            (None, Some(app_root)) => api::workspace_at(app_root),
-            (None, None) => unreachable!("a run names a session or is in a checkout"),
-        };
-        drop(connecting);
         // Keep the handshake alive on the first interrupt. Only the daemon
         // knows whether this invocation opened the app, and the reply gives
         // us the exact session to stop, even during startup.
@@ -4342,7 +4388,8 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
         if background {
             return run.finish(Exit::Background).await;
         }
-        let (req_tx, mut stream) = (attachment.commands, attachment.messages);
+        let req_tx = attachment.commands;
+        let mut stream = status.follow(attachment.messages);
         // The checkout the session is of, as the daemon says.
         let app_root = match attachment.app_root.as_os_str().is_empty() {
             true => app_root.unwrap_or_default(),
@@ -4474,6 +4521,9 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
                 .context("run TUI")?;
             commander.abort();
             let code = run.finish(outcome.exit).await?;
+            if let Exit::Ended(code) = outcome.exit {
+                status.ended(Some(code));
+            }
             reader.abort();
             if code != 0 {
                 for line in diagnostics.lock().unwrap().iter() {
@@ -4519,7 +4569,7 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
             }
             stdout.flush()
         };
-        let mut code = 0;
+        let mut code = None;
 
         loop {
             tokio::select! {
@@ -4550,7 +4600,7 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
                         None => break,
                     };
                     if let Some(run_message::Msg::Exit(exit)) = &msg.msg {
-                        code = exit.code;
+                        code = Some(exit.code);
                     }
                     started |= matches!(msg.msg, Some(run_message::Msg::Started(_)));
                     // The source changed and left something stale: ask for the
@@ -4569,8 +4619,11 @@ fn run_run(attaching: Attaching) -> anyhow::Result<i32> {
         }
         print(renderer.finish())?;
 
-        anyhow::Ok(code)
-    })
+        status.ended(code);
+        anyhow::Ok(code.unwrap_or_default())
+    });
+    status.finish(&result);
+    result
 }
 
 /// Runs `encore status`: prints what the app is doing right now.
@@ -5122,7 +5175,7 @@ fn build_output(cmd: BuildCommands) -> anyhow::Result<BuildArgs> {
 /// rendered by the Build TUI (on a terminal) or as plain lines. The `Build` RPC
 /// is a one-way server stream, so dropping it (aborting, or interrupting the CLI)
 /// cancels the build — killing the daemon's child processes.
-fn run_build(cmd: BuildCommands) -> anyhow::Result<i32> {
+fn run_build(cmd: BuildCommands, status: &mut ProgramStatus) -> anyhow::Result<i32> {
     let socket_path = crate::daemon::default_socket_path()?;
     let app_root = find_app_root()?;
 
@@ -5154,10 +5207,10 @@ fn run_build(cmd: BuildCommands) -> anyhow::Result<i32> {
         }
     };
 
-    runtime()?.block_on(async {
+    let setup = async {
         let api = daemon_api(&socket_path).await?;
 
-        let stream = api
+        let mut stream = api
             .builds
             .build(v3::BuildRequest {
                 workspace: workspace(&app_root, None),
@@ -5188,57 +5241,17 @@ fn run_build(cmd: BuildCommands) -> anyhow::Result<i32> {
             })
             .await
             .map_err(|err| api_error("Builds.Build", err))?;
-
-        // One reader task owns the response stream for both modes: it maps each
-        // BuildMessage to a BuildEvent and forwards it, and stops — dropping the
-        // stream, which the daemon observes and cancels the build — when the TUI
-        // asks to abort or the command channel closes.
-        let (ev_tx, ev_rx) = tokio::sync::mpsc::channel::<encore_build_tui::BuildEvent>(256);
-        let (cmd_tx, mut cmd_rx) =
-            tokio::sync::mpsc::unbounded_channel::<encore_build_tui::TuiCommand>();
-
-        let reader = tokio::spawn(async move {
-            let mut stream = stream;
-            loop {
-                tokio::select! {
-                    msg = stream.message() => match msg {
-                        Ok(Some(m)) => {
-                            let m = api::down::<_, crate::daemon::pb::BuildMessage>(
-                                &m.to_owned_message(),
-                            );
-                            if let Some(ev) = crate::build_ui::to_event(m)
-                                && ev_tx.send(ev).await.is_err() {
-                                    break;
-                                }
-                        }
-                        // The stream ended (exit delivered) or errored.
-                        Ok(None) | Err(_) => break,
-                    },
-                    // An abort/quit command (or the channel closing) drops the
-                    // stream, cancelling the build.
-                    _ = cmd_rx.recv() => break,
-                }
-            }
-            // Dropping `stream` here cancels the build if it was still running.
-        });
-
-        let code = if use_tui {
-            encore_build_tui::run(ev_rx, cmd_tx)
-                .await
-                .context("build TUI")?
-        } else {
-            // Plain: `cmd_tx` stays bound here (never moved), so `cmd_rx` stays
-            // pending and the reader only reacts to stream messages. There is no
-            // TUI to translate Ctrl-C into a command, so handle the interrupt
-            // here — returning 130 aborts the reader, dropping the stream.
-            tokio::select! {
-                code = encore_build_tui::run_plain(ev_rx) => code,
-                _ = encore_os::signal::interrupt() => 130, // 128 + SIGINT
-            }
-        };
-        reader.abort();
-        anyhow::Ok(code)
-    })
+        Ok(async move || {
+            let msg = stream.message().await.ok()??;
+            Some(api::down(&msg.to_owned_message()))
+        })
+    };
+    runtime()?.block_on(build_ui::run(
+        setup,
+        encore_os::signal::interrupt(),
+        use_tui,
+        status,
+    ))
 }
 
 /// Runs `encore gen clients`: asks the daemon to regenerate the typed
@@ -6178,6 +6191,69 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_exit_code_keeps_the_last_failure_even_if_a_success_finishes_last() {
+        let results = [("a".into(), 3), ("b".into(), 7), ("c".into(), 0)];
+        assert_eq!(super::test_exit_code(&results), 7);
+        assert_eq!(super::test_exit_code(&results[2..]), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_foreground_handoff_preserves_interrupts() {
+        use std::os::unix::process::ExitStatusExt;
+        const MODE: &str = "ENCORE_TEST_FOREGROUND_MODE";
+        if let Ok(mode) = std::env::var(MODE) {
+            let wait = mode == "wait";
+            let command = [
+                "/bin/sh".into(),
+                "-c".into(),
+                "test \"$ENCORE_TEST\" = app && kill -INT $$".into(),
+            ];
+            let result = super::interruptible(
+                wait,
+                super::foreground_test(&command, None, &Default::default(), "app", wait),
+            );
+            std::process::exit(result.unwrap());
+        }
+        // A successful exec replaces the test process. Only the interactive
+        // wrapper should survive to translate the signal into an exit code.
+        let home = tempfile::tempdir().unwrap();
+        for mode in ["exec", "wait"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .current_dir(home.path())
+                .env_clear()
+                .env("HOME", home.path())
+                .env("ENCORE_HOME", home.path())
+                .args([
+                    "--exact",
+                    "tests::test_foreground_handoff_preserves_interrupts",
+                ])
+                .env(MODE, mode)
+                .output()
+                .unwrap();
+            if mode == "exec" {
+                assert_eq!(output.status.signal(), Some(libc::SIGINT), "{output:?}");
+            } else {
+                assert_eq!(output.status.code(), Some(130), "{output:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_foreground_cancellation_during_preparation_prevents_launch() {
+        let (cancel, interrupted) = tokio::sync::oneshot::channel();
+        tokio::select! {
+            biased;
+            _ = interrupted => {}
+            result = async {
+                // Preparation completes with an interrupt already queued.
+                cancel.send(()).unwrap();
+                super::foreground_test(&[String::new()], None, &Default::default(), "app", true).await
+            } => panic!("attempted to launch the runner: {result:?}"),
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn test_exit_code_of_a_signal_is_the_shells() {
@@ -6409,6 +6485,15 @@ mod tests {
         assert!(script.starts_with("#compdef encore\n"));
         assert!(script.contains("'login:Log in to the Encore Platform'"));
         assert!(script.contains("--auth-key"));
+    }
+
+    #[test]
+    fn cli_name_recognizes_only_encore_channels() {
+        for name in ["encore", "encore-alpha", "encore-beta", "encore-nightly"] {
+            assert_eq!(super::cli_name(name.as_ref()), name);
+            assert_eq!(super::cli_name(format!("bin/{name}.exe").as_ref()), name);
+        }
+        assert_eq!(super::cli_name("encore:state=error".as_ref()), "encore");
     }
 
     #[test]
