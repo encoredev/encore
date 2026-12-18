@@ -93,7 +93,13 @@
     <button id="fullscreen" class="hidden">Full screen</button>
   </header>
   <div id="status" class="message">Waiting for the trace…</div>
-  <div id="traces" class="panel hidden"></div>
+  <div id="traces" class="panel hidden">
+    <table>
+      <thead><tr><th>Request</th><th>Service</th><th class="num">Took</th><th class="num">Spans</th><th class="num">Started</th></tr></thead>
+      <tbody id="trace-rows"></tbody>
+    </table>
+    <p id="pagination" class="hidden"><button id="older">Older traces</button></p>
+  </div>
   <div id="trace" class="hidden"></div>
   <section id="detail" class="detail panel hidden"></section>
 </main>
@@ -167,24 +173,31 @@
       say(filtered ? "No stored trace matches." : "No traces are stored for this app yet.");
       return;
     }
-    const rows = data.traces.map((t, i) => `
-      <tr data-i="${i}" tabindex="0" class="${t.error ? "failed" : ""}">
-        <td class="root">${t.error ? '<span class="dot error"></span> ' : ""}${esc(t.root || t.trace_id)}</td>
-        <td class="muted">${esc(t.service)}</td>
-        <td class="num">${ms(t.duration_ms)}</td>
-        <td class="num">${t.spans}</td>
-        <td class="num muted">${t.started ? esc(new Date(t.started).toLocaleString()) : ""}</td>
-      </tr>`).join("");
-    $("traces").innerHTML = `
-      <table>
-        <thead><tr><th>Request</th><th>Service</th><th class="num">Took</th><th class="num">Spans</th><th class="num">Started</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-      ${data.next ? '<p><button id="older">Older traces</button></p>' : ""}`;
-    for (const tr of $("traces").querySelectorAll("tbody tr")) {
-      activate(tr, () => openTrace(data.traces[Number(tr.dataset.i)].trace_id));
+    const rows = $("trace-rows");
+    rows.replaceChildren();
+    for (const t of data.traces) {
+      const row = rows.insertRow();
+      row.tabIndex = 0;
+      const cell = (className, text) => {
+        const td = row.insertCell();
+        td.className = className;
+        td.textContent = text;
+        return td;
+      };
+      const root = cell("root", t.root || t.trace_id);
+      if (t.error) {
+        row.className = "failed";
+        const dot = document.createElement("span");
+        dot.className = "dot error";
+        root.prepend(dot, " ");
+      }
+      cell("muted", t.service);
+      cell("num", ms(t.duration_ms));
+      cell("num", t.spans);
+      cell("num muted", t.started ? new Date(t.started).toLocaleString() : "");
+      activate(row, () => openTrace(t.trace_id));
     }
-    if ($("older")) $("older").addEventListener("click", () => load("traces_list", { ...args, before: data.next }, "Loading older traces…"));
+    $("pagination").classList.toggle("hidden", !data.next);
     show(["traces"]);
   }
 
@@ -202,6 +215,7 @@
     }
   }
 
+  $("older").addEventListener("click", () => load("traces_list", { ...args, before: list.next }, "Loading older traces…"));
   $("refresh").addEventListener("click", () => load("traces_list", args, "Refreshing traces…"));
 
   function openTrace(traceId) {

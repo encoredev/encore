@@ -25,6 +25,20 @@ async function view(name, args, data) {
     return (elements[id] ??= {
       dataset,
       focus() {},
+      replaceChildren() {
+        this.rows = [];
+      },
+      insertRow() {
+        const row = element(`row-${this.rows.length}`);
+        row.cells = [];
+        this.rows.push(row);
+        return row;
+      },
+      insertCell() {
+        const cell = { prepend() {} };
+        this.cells.push(cell);
+        return cell;
+      },
       classList: {
         add: (c) => classes.add(c),
         remove: (c) => classes.delete(c),
@@ -81,6 +95,7 @@ async function view(name, args, data) {
       },
       document: {
         body: {},
+        createElement: () => ({}),
         getElementById: element,
         querySelector: () => ({ clientWidth: 500 })
       },
@@ -138,7 +153,7 @@ const metric = { start: metrics.start, series: [] };
 
 test("a trace keeps its session and Back supersedes a pending detail", async () => {
   const { elements: e, calls, reply } = await view("trace", input, traces);
-  e.row.click();
+  e["trace-rows"].rows[0].click();
   assert.deepEqual(calls[0].params, {
     name: "traces_get",
     arguments: { ...input, trace_id: "abc" }
@@ -147,7 +162,23 @@ test("a trace keeps its session and Back supersedes a pending detail", async () 
   e.back.click();
   await reply(calls[0], result({ trace_id: "abc", spans: [] }));
   assert.equal(e.traces.classList.contains("hidden"), false);
-  assert.doesNotMatch(e.traces.innerHTML, / ago/);
+  assert.equal(
+    e["trace-rows"].rows[0].cells[4].textContent,
+    new Date(traces.traces[0].started).toLocaleString()
+  );
+});
+
+test("trace list values remain literal text even in a malformed host reply", async () => {
+  const root = "<b>Orders</b>",
+    service = "<i>shop</i>",
+    spans = "<b>count</b>";
+  const { elements } = await view("trace", input, {
+    traces: [{ ...traces.traces[0], root, service, spans }]
+  });
+  const { cells } = elements["trace-rows"].rows[0];
+  assert.equal(cells[0].textContent, root);
+  assert.equal(cells[1].textContent, service);
+  assert.equal(cells[3].textContent, spans);
 });
 
 test("older traces can time out, go Back, and refresh the original filtered list", async () => {
