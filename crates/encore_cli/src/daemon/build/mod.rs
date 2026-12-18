@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
@@ -41,6 +41,7 @@ use super::pb::{
 
 mod build_env_file;
 mod buildx;
+mod cargo_workspace;
 pub(crate) mod check;
 mod frontends;
 pub(crate) mod hooks;
@@ -961,7 +962,7 @@ async fn run_all(params: StartParams, tx: Tx, cancel: CancellationToken) -> i32 
     // Build under a shared concurrency limit: each service stages into a fresh
     // `release/<service>/` directory, and for image outputs each image is then
     // assembled from its services.
-    let cx = TaskCx {
+    let mut cx = TaskCx {
         sem: Arc::new(Semaphore::new(permits)),
         platform: Arc::new(platform),
         integrations: Arc::new(integrations),
@@ -987,9 +988,38 @@ async fn run_all(params: StartParams, tx: Tx, cancel: CancellationToken) -> i32 
         gateway_csrf: Arc::new(packaging::declared_gateway_csrf(&parsed.meta)),
         worker_subscriptions: packaging::declared_worker_subscriptions(&parsed.meta).into(),
         topics: packaging::declared_topics(&parsed.meta).into(),
+        cargo_groups: Default::default(),
         cancel: cancel.clone(),
     };
     let image_count = images.len();
+    let by_name: HashMap<String, ServiceBuild> = specs.iter().cloned().collect();
+    let jobs: Vec<ImageJob> = images
+        .into_iter()
+        .map(|image| ImageJob {
+            config: configs.remove(&image.name),
+            members: image
+                .members
+                .iter()
+                .map(|m| (m.clone(), by_name[m].clone()))
+                .collect(),
+            step: package_steps[&image.name].clone(),
+            labels: image_labels(&image, revision.as_deref()),
+            bins: Arc::clone(bins.as_ref().expect("resolved for image outputs")),
+            image,
+        })
+        .collect();
+    // The Rust services staged on this host, which the buildx backend does
+    // not build, are built with the others of their workspace.
+    let native: Vec<(&String, &ServiceBuild)> = if image_count == 0 {
+        specs.iter().map(|(name, spec)| (name, spec)).collect()
+    } else {
+        jobs.iter()
+            .filter(|job| buildx_service(&job.members, &job.step).is_none())
+            .flat_map(|job| job.members.iter().map(|(name, spec)| (name, spec)))
+            .collect()
+    };
+    let cargo_groups = cargo_workspace::plan(native, &cx, &tx).await;
+    cx.cargo_groups = Arc::new(cargo_groups);
     let mut set: JoinSet<Outcome> = JoinSet::new();
     // The frontends beside the services, under the same limit.
     if let Some(out) = &frontends_out {
@@ -1003,7 +1033,7 @@ async fn run_all(params: StartParams, tx: Tx, cancel: CancellationToken) -> i32 
             });
         }
     }
-    if images.is_empty() {
+    if image_count == 0 {
         for (name, spec) in specs.clone() {
             // Scope the handle to this service: all its output/state is tagged
             // with its name (no `[service] ` prefix), so the TUI buckets it.
@@ -1012,21 +1042,7 @@ async fn run_all(params: StartParams, tx: Tx, cancel: CancellationToken) -> i32 
             set.spawn(async move { build_dist(&name, &spec, &cx, &tx).await });
         }
     } else {
-        let by_name: HashMap<String, ServiceBuild> = specs.iter().cloned().collect();
-        let bins = bins.expect("resolved for image outputs");
-        for image in images {
-            let job = ImageJob {
-                config: configs.remove(&image.name),
-                members: image
-                    .members
-                    .iter()
-                    .map(|m| (m.clone(), by_name[m].clone()))
-                    .collect(),
-                step: package_steps[&image.name].clone(),
-                labels: image_labels(&image, revision.as_deref()),
-                bins: Arc::clone(&bins),
-                image,
-            };
+        for job in jobs {
             let cx = cx.clone();
             let tx = tx.clone();
             set.spawn(async move { build_image(job, &cx, &tx).await });
@@ -1316,6 +1332,9 @@ struct TaskCx {
     /// container spec carries.
     worker_subscriptions: Arc<[encore_lib::runtimepb::WorkerSubscription]>,
     topics: Arc<[encore_lib::runtimepb::Topic]>,
+    /// The `cargo build` each Rust service built with others of its
+    /// workspace is built by, by service name.
+    cargo_groups: Arc<HashMap<String, Arc<cargo_workspace::Group>>>,
     cancel: CancellationToken,
 }
 
@@ -1585,13 +1604,17 @@ fn parsed_app(snapshot: Snapshot, app_root: &Path, color: bool) -> anyhow::Resul
 /// Builds a service for `dist`: stages its release layout, which is the
 /// artifact.
 async fn build_dist(name: &str, spec: &ServiceBuild, cx: &TaskCx, tx: &BuildTx) -> Outcome {
-    // Respect the concurrency limit; the permit is released when this returns.
-    let _permit = Arc::clone(&cx.sem)
-        .acquire_owned()
-        .await
-        .expect("semaphore is never closed");
+    // The permit is released when this returns.
+    let (cargo_built, _permit) = match take_turn(name, cx, tx).await {
+        Ok(turn) => turn,
+        Err(reason) => {
+            tx.state(BuildStatus::Failed, Some(reason)).await;
+            return Outcome::Failed;
+        }
+    };
     tx.state(BuildStatus::Building, None).await;
-    match stage(name, spec, &cx.release.join(name), false, cx, tx).await {
+    let dest = cx.release.join(name);
+    match stage(name, spec, &dest, false, cargo_built.as_deref(), cx, tx).await {
         Ok(_) => {
             tx.state(BuildStatus::Done, None).await;
             Outcome::Staged
@@ -1716,12 +1739,12 @@ async fn build_image(job: ImageJob, cx: &TaskCx, root: &BuildTx) -> Outcome {
     for (name, spec) in &members {
         let (name, spec, cx, tx) = (name.clone(), spec.clone(), cx.clone(), root.service(name));
         staging.spawn(async move {
-            let _permit = Arc::clone(&cx.sem)
-                .acquire_owned()
-                .await
-                .expect("semaphore is never closed");
             let dest = cx.release.join(&name);
-            let staged = stage(&name, &spec, &dest, true, &cx, &tx).await;
+            let (cargo_built, _permit) = match take_turn(&name, &cx, &tx).await {
+                Ok(turn) => turn,
+                Err(reason) => return (name, dest, Err(reason)),
+            };
+            let staged = stage(&name, &spec, &dest, true, cargo_built.as_deref(), &cx, &tx).await;
             (name, dest, staged)
         });
     }
@@ -1838,25 +1861,59 @@ async fn build_image(job: ImageJob, cx: &TaskCx, root: &BuildTx) -> Outcome {
     }
 }
 
+/// Service `name`'s turn to stage under the concurrency limit: the permit,
+/// with the executables the `cargo build` of its workspace built for it when
+/// it is built by one (see [`cargo_workspace`]); `Err` why that build failed,
+/// said on `tx`. It waits for that build before taking the permit, as the
+/// build takes one of its own, which members waiting with every permit held
+/// would keep it from getting.
+async fn take_turn(
+    name: &str,
+    cx: &TaskCx,
+    tx: &BuildTx,
+) -> Result<(Option<Vec<PathBuf>>, OwnedSemaphorePermit), String> {
+    let cargo_built = match cx.cargo_groups.get(name) {
+        None => None,
+        Some(group) => match group.built(name, cx).await {
+            Ok(executables) => Some(executables),
+            Err(reason) => {
+                tx.errline(format!("error: {reason}")).await;
+                return Err(reason);
+            }
+        },
+    };
+    let permit = Arc::clone(&cx.sem)
+        .acquire_owned()
+        .await
+        .expect("semaphore is never closed");
+    Ok((cargo_built, permit))
+}
+
 /// Stages one service's release layout into `dest` with its build strategy,
 /// starting from an empty directory so stale artifacts never linger. For an
 /// image, `shared_runtimes`, the SDK runtimes are left to the image.
+///
+/// A Rust service its workspace's `cargo build` built, `cargo_built`, has
+/// had its directory emptied and its `build.before` run by that build.
 async fn stage(
     name: &str,
     spec: &ServiceBuild,
     dest: &Path,
     shared_runtimes: bool,
+    cargo_built: Option<&[PathBuf]>,
     cx: &TaskCx,
     tx: &BuildTx,
 ) -> Result<strategy::BuildOutput, String> {
-    if let Err(e) = reset_dir(dest).await {
-        let reason = format!("failed to prepare output directory {}: {e}", dest.display());
-        tx.errline(format!("error: {reason}")).await;
-        return Err(reason);
-    }
     let env = cx
         .env
         .with_dotenv(cx.dotenv.get(name).cloned().unwrap_or_default());
+    // The cargo build that built it prepared it.
+    if cargo_built.is_none()
+        && let Err(reason) = prepare(name, spec, dest, &env, cx, tx).await
+    {
+        tx.errline(format!("error: {reason}")).await;
+        return Err(reason);
+    }
     let python = match spec.lang {
         encore_parser::ir::ServiceLang::Python => packaging::image_python(spec),
         _ => None,
@@ -1877,15 +1934,14 @@ async fn stage(
         python_entry: spec.python_entry.as_deref(),
         python: python.as_deref(),
         shared_runtimes,
+        cargo_built,
         env: &env,
         tx,
         cancel: &cx.cancel,
     };
-    // Its hooks run around the strategy (ADR 0011), the postbuild once the
-    // release is complete.
+    // Its postbuild hook runs once the release is complete (ADR 0011).
     let hooks = service_hooks(name, spec, Some(dest), &env, tx, &cx.cancel);
     let built = async {
-        hooks.run(hooks::Hook::Prebuild, &spec.hooks).await?;
         let mut output = strategy::build_strategy(&spec.build).build(&bcx).await?;
         // The native modules Encore's npm packages load go into a TypeScript
         // service's release whichever strategy built it.
@@ -1909,6 +1965,25 @@ async fn stage(
             Err(reason)
         }
     }
+}
+
+/// Empties service `name`'s staging directory `dest` and runs its
+/// `build.before` there (ADR 0011); `Err` why either failed.
+async fn prepare(
+    name: &str,
+    spec: &ServiceBuild,
+    dest: &Path,
+    env: &BuildEnv,
+    cx: &TaskCx,
+    tx: &BuildTx,
+) -> Result<(), String> {
+    reset_dir(dest)
+        .await
+        .map_err(|e| format!("failed to prepare output directory {}: {e}", dest.display()))?;
+    service_hooks(name, spec, Some(dest), env, tx, &cx.cancel)
+        .run(hooks::Hook::Prebuild, &spec.hooks)
+        .await
+        .map_err(|e| format!("build failed: {e}"))
 }
 
 /// Where and how service `name`'s build hooks run: in its root, in its build's
@@ -3466,6 +3541,7 @@ mod tests {
             gateway_csrf: Default::default(),
             worker_subscriptions: Default::default(),
             topics: Default::default(),
+            cargo_groups: Default::default(),
             cancel: CancellationToken::new(),
         };
         let job = ImageJob {

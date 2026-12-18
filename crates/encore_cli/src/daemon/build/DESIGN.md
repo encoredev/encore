@@ -103,7 +103,8 @@ hard error asking for `{name}`). Applies to both `docker` sinks and `oci`'s
 build commands get plus, for a service, `ENCORE_SERVICE` and
 `ENCORE_OUTPUT_DIR` (its staged release). The buildx backend runs a
 `build.before` on the host before the container build; a service with a
-`build.after` is built by the daemonless backend.
+`build.after` is built by the daemonless backend. The Rust services one
+`cargo build` builds (below) each run their `build.before` before it.
 
 ```json
 "build": { "before": "bun install --frozen-lockfile && bun run build" }
@@ -154,6 +155,43 @@ The strategy produces ordered layers; the packager maps them:
 
 Layer order puts rarely-changing content (deps) below frequently-changing
 content (compiled) for cache reuse.
+
+### The Rust services of a workspace
+
+The Rust services a build stages on the host (`dist`, `--native`, and every
+image of several services) that are members of one cargo workspace are built
+by one `cargo build --release -p <package>...` in its root
+(`cargo_workspace.rs`), rather than a `cargo build` each. Their builds share
+the workspace's target directory, whose lock made them run one after another,
+and each compiled again every dependency its package's dependencies give other
+features. A deployed build starts from no target directory, so it compiled the
+SDK and everything under it once per such service: three services whose
+dependencies each gave it other features took 977 s on 4 CPUs, one build of
+them 412 s.
+
+One build unifies features over the packages it selects, so each binary has
+the features any of them give a dependency, as `cargo build --workspace` does.
+A service whose binary must have only its own gets a build of its own when
+its package is left out of the workspace (`exclude`, or a `[workspace]` of
+its own) or it has a `build.cmd`. So do services whose build environments
+(their `.env` and `--build-env` values) differ from the others', services
+whose packages have a binary of the same name, which one target directory
+holds one of, a service whose directory is not its package's, and a service
+with a `.cargo/config.toml` or `rust-toolchain.toml` of its own (in its
+directory or between it and the workspace's root), which cargo and rustup
+read from the directory they run in up, so a build in the workspace's root
+does not.
+
+The SDK's integration features are named through each member's name for the
+SDK, all on the one command line: cargo accepts `encore-dev/aws` across
+several packages when any of them depends on a crate by that name. Each
+member's `build.before` runs before the build, in its staging directory, and
+one whose hook fails is left out of it. The first member to stage runs the
+build, under one permit of the concurrency limit; the others wait for it
+holding none. Cargo's output is the first member's, each member's own
+diagnostics its own (from `--message-format=json`). The build stops at the
+first error, so a member that does not compile fails them all: its reason
+says it does not compile, the others' that the build they share failed.
 
 ### Python source
 

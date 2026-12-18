@@ -8,7 +8,9 @@
 //!   historical behavior; the escape hatch for any language).
 //! - **Go** — `go build -o <dest>/<service>[.exe] <package>`.
 //! - **Rust** — `cargo build --release` in the service's own target directory,
-//!   copying only the produced binary to `<dest>/<service>[.exe]`.
+//!   copying only the produced binary to `<dest>/<service>[.exe]`; or the
+//!   binary one `cargo build` of its workspace's services built
+//!   ([`super::cargo_workspace`]).
 //! - **TypeScript** — bundle the entrypoints with `rolldown` and assemble a
 //!   flat, self-contained `node_modules` (via the `encore_ts_build` crate).
 //! - **Python** — copy the service source plus its dependency manifests and
@@ -75,6 +77,10 @@ pub(super) struct BuildCtx<'a> {
     /// runtimes for all its services ([`BuildOutput::runtimes`]), rather than
     /// for a `dist` release, which holds its own.
     pub shared_runtimes: bool,
+    /// The executables of a Rust service's package, when the `cargo build`
+    /// of its workspace's services built them
+    /// ([`super::cargo_workspace`]); `None` builds them with one of its own.
+    pub cargo_built: Option<&'a [PathBuf]>,
     /// The environment every subprocess this build spawns runs in — the
     /// requesting CLI's, not the daemon's (see [`super::BuildEnv`]). Also the
     /// source for build configuration read from the environment, so what the
@@ -1019,16 +1025,21 @@ impl BuildStrategy for RustBuild {
         // cache is reused and stays out of the release output), locating the
         // produced binary from cargo's JSON artifact messages. Only the binary
         // ships: copy it to `<dest>/<service>`, preserving a Windows .exe suffix.
-        let mut args = vec![
-            "build".to_string(),
-            "--release".to_string(),
-            "--message-format=json-render-diagnostics".to_string(),
-        ];
-        match crate::daemon::rust::integrations_arg(cx.root_dir, cx.integrations) {
-            Ok(features) => args.extend(features),
-            Err(warning) => cx.tx.errline(warning).await,
-        }
-        let executables = run_cargo_artifacts(cx, &args).await?;
+        let executables = match cx.cargo_built {
+            Some(executables) => executables.to_vec(),
+            None => {
+                let mut args = vec![
+                    "build".to_string(),
+                    "--release".to_string(),
+                    "--message-format=json-render-diagnostics".to_string(),
+                ];
+                match crate::daemon::rust::integrations_arg(cx.root_dir, cx.integrations) {
+                    Ok(features) => args.extend(features),
+                    Err(warning) => cx.tx.errline(warning).await,
+                }
+                run_cargo_artifacts(cx, &args).await?
+            }
+        };
         let bin_name = |exe: &PathBuf| {
             exe.file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -2081,10 +2092,53 @@ async fn run_cargo_artifacts(
     cx: &BuildCtx<'_>,
     args: &[String],
 ) -> Result<Vec<PathBuf>, BuildError> {
+    let (status, executables) = run_cargo(
+        cx.env,
+        cx.root_dir,
+        args,
+        cx.tx.clone(),
+        cx.cancel,
+        |mut lines| async move {
+            let mut executables = Vec::new();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Some(built) = crate::daemon::rust::BuiltBinary::from_message(&line) {
+                    executables.push(built.executable);
+                }
+            }
+            executables
+        },
+    )
+    .await?;
+    match status.success() {
+        true => Ok(executables),
+        false => Err(BuildError::CommandFailed(status.code().unwrap_or(1))),
+    }
+}
+
+/// The lines of a cargo command's stdout.
+pub(super) type CargoStdout = tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>;
+
+/// Runs cargo with `args` in `dir`, streaming its stderr (progress, and
+/// diagnostics unless `args` ask for them on stdout) to `stderr` while `read`
+/// reads its stdout, and returns how it exited with what `read` made of it.
+/// Cancelling `cancel` kills it.
+pub(super) async fn run_cargo<T, F, Fut>(
+    env: &super::BuildEnv,
+    dir: &Path,
+    args: &[String],
+    stderr: BuildTx,
+    cancel: &CancellationToken,
+    read: F,
+) -> Result<(std::process::ExitStatus, T), BuildError>
+where
+    T: Send + 'static,
+    F: FnOnce(CargoStdout) -> Fut,
+    Fut: std::future::Future<Output = T> + Send + 'static,
+{
     let mut cmd = Command::new("cargo");
-    cx.env.apply(&mut cmd);
+    env.apply(&mut cmd);
     cmd.args(args)
-        .current_dir(cx.root_dir)
+        .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2098,39 +2152,26 @@ async fn run_cargo_artifacts(
 
     let err_pump = tokio::spawn(super::pump(
         child.stderr.take().expect("stderr is piped"),
-        cx.tx.clone(),
+        stderr,
         true,
     ));
-
     let stdout = child.stdout.take().expect("stdout is piped");
-    let out_task = tokio::spawn(async move {
-        let mut lines = tokio::io::BufReader::new(stdout).lines();
-        let mut executables = Vec::new();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if let Some(built) = crate::daemon::rust::BuiltBinary::from_message(&line) {
-                executables.push(built.executable);
-            }
-        }
-        executables
-    });
+    let out_task = tokio::spawn(read(tokio::io::BufReader::new(stdout).lines()));
 
     let status = tokio::select! {
         status = child.wait() => status,
-        _ = cx.cancel.cancelled() => {
+        _ = cancel.cancelled() => {
             let _ = child.start_kill();
             child.wait().await
         }
     };
-    let executables = out_task
+    let read = out_task
         .await
         .map_err(|e| BuildError::Join(e.to_string()))?;
     let _ = err_pump.await;
 
-    match status {
-        Ok(s) if s.success() => Ok(executables),
-        Ok(s) => Err(BuildError::CommandFailed(s.code().unwrap_or(1))),
-        Err(e) => Err(BuildError::Wait(e.to_string())),
-    }
+    let status = status.map_err(|e| BuildError::Wait(e.to_string()))?;
+    Ok((status, read))
 }
 
 struct TsBuild(encore_parser::ir::TsBuild);
@@ -2762,6 +2803,7 @@ mod ts_gateway_runtime_tests {
             python_entry: None,
             python: None,
             shared_runtimes: false,
+            cargo_built: None,
             env: &env,
             tx: &tx,
             cancel: &cancel,
@@ -2837,6 +2879,7 @@ mod ts_gateway_runtime_tests {
             python_entry: None,
             python: None,
             shared_runtimes,
+            cargo_built: None,
             env: &env,
             tx: &tx,
             cancel: &cancel,
@@ -3055,6 +3098,7 @@ mod custom_build_tests {
             python_entry: None,
             python: None,
             shared_runtimes: false,
+            cargo_built: None,
             env: &env,
             tx: &tx,
             cancel: &cancel,

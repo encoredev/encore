@@ -121,6 +121,7 @@ mod tests {
             .map(|name| BuiltBinary {
                 name: name.to_string(),
                 executable: PathBuf::from(format!("/target/debug/{name}")),
+                manifest_path: PathBuf::from("/Cargo.toml"),
             })
             .collect()
     }
