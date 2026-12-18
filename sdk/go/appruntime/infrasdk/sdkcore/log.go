@@ -16,6 +16,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// The core fixes the console format on first use. Check it once so disabled
+// logging can skip building records without a cgo call on every log line.
+var consoleEnabled = sync.OnceValue(func() bool { return C.encore_log_enabled() != 0 })
+
 // LogRecord is a log record for [EmitLog]. An empty string is none.
 type LogRecord struct {
 	// Severity is the OpenTelemetry severity number, 1–24; 0 is none.
@@ -115,6 +119,9 @@ const (
 // as the runtime's lines are: under the runtime's logger, with fields as its
 // attributes. It does not need the runtime.
 func Log(level uint8, target, message string, fields map[string]any) {
+	if !consoleEnabled() {
+		return
+	}
 	r := LogRecord{Severity: lineSeverity(level), Message: message, RuntimeTarget: target}
 	if len(fields) > 0 {
 		if b, err := json.Marshal(fields); err == nil {

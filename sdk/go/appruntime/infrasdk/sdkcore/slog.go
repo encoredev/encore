@@ -103,9 +103,9 @@ var defaultName = sync.OnceValue(func() string {
 	return "app"
 })
 
-// Enabled reports whether level is at least the handler's level.
+// Enabled reports whether the level and the console allow the record.
 func (h *slogHandler) Enabled(_ context.Context, level slog.Level) bool {
-	return level >= h.level.Level()
+	return level >= h.level.Level() && consoleEnabled()
 }
 
 // encoding is a record's buffers, pooled.
@@ -120,8 +120,13 @@ var encodings = sync.Pool{New: func() any {
 
 // Handle prints r as one line.
 func (h *slogHandler) Handle(ctx context.Context, r slog.Record) error {
-	fields := make([]field, len(h.attrs), len(h.attrs)+r.NumAttrs())
-	copy(fields, h.attrs)
+	// Keep small records on the stack, as slog.Record does for its first five attributes.
+	var small [5]field
+	fields := small[:0]
+	if n := len(h.attrs) + r.NumAttrs(); n > len(small) {
+		fields = make([]field, 0, n)
+	}
+	fields = append(fields, h.attrs...)
 	r.Attrs(func(a slog.Attr) bool {
 		fields = appendField(fields, h.prefix, a)
 		return true

@@ -16,10 +16,15 @@ use super::encode::{own_record, record};
 use super::{HostRecord, Line, set_handler};
 use crate::telemetry::context::CONTEXT_BYTES_LEN;
 
-static WRITER: LazyLock<ConsoleWriter> = LazyLock::new(|| {
-    ConsoleWriter::new(Encoder::Json.with_env(|k| std::env::var(k).ok()))
-        .with_delivery(Delivery::Direct)
-});
+static ENCODER: LazyLock<Encoder> =
+    LazyLock::new(|| Encoder::Json.with_env(|k| std::env::var(k).ok()));
+static WRITER: LazyLock<ConsoleWriter> =
+    LazyLock::new(|| ConsoleWriter::new(ENCODER.clone()).with_delivery(Delivery::Direct));
+
+/// Whether the host console prints records. The format is fixed on first use.
+pub fn enabled() -> bool {
+    *ENCODER != Encoder::Off
+}
 
 /// Prints `r`. Never panics: a record that cannot be printed is dropped.
 ///
@@ -29,7 +34,11 @@ static WRITER: LazyLock<ConsoleWriter> = LazyLock::new(|| {
 /// `raw.<name>`, or the format is another.
 pub fn emit(r: &HostRecord) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        if let Some(raw) = raw_attrs(r.attrs_json)
+        if !enabled() {
+            return;
+        }
+        if *ENCODER == Encoder::Json
+            && let Some(raw) = raw_attrs(r.attrs_json)
             && WRITER.emit_with_raw(own_record(r), &raw)
         {
             return;
@@ -57,6 +66,9 @@ pub fn print_runtime_lines() {
 }
 
 fn emit_line(line: &Line) {
+    if !enabled() {
+        return;
+    }
     let attrs = serde_json::to_vec(&line.fields).unwrap_or_default();
     let ctx = line.trace.map(|t| {
         let mut b = [0u8; CONTEXT_BYTES_LEN];
