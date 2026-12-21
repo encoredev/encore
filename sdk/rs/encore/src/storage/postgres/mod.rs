@@ -311,7 +311,7 @@ impl Database {
     /// tx.commit().await?;
     /// ```
     pub async fn transaction(&self) -> Result<Transaction<'static>, Error> {
-        self.begin(CoreAccess::ReadWrite, &TransactionOptions::default())
+        self.begin(CoreAccess::Implicit, &TransactionOptions::default())
             .await
     }
 
@@ -326,7 +326,7 @@ impl Database {
     ///     .await?;
     /// ```
     pub fn build_transaction(&self) -> TransactionBuilder<'_> {
-        TransactionBuilder::new(Target::Database(self, CoreAccess::ReadWrite))
+        TransactionBuilder::new(Target::Database(self, CoreAccess::Implicit))
     }
 
     /// The pool a handle with `access` runs on. See [`Pool::with_access`].
@@ -348,7 +348,7 @@ impl Database {
     /// Acquire a connection from the database's connection pool. It is returned
     /// to the pool when closed or dropped.
     pub async fn acquire(&self) -> Result<Connection, Error> {
-        self.acquire_as(CoreAccess::ReadWrite).await
+        self.acquire_as(CoreAccess::Implicit).await
     }
 
     async fn acquire_as(&self, access: CoreAccess) -> Result<Connection, Error> {
@@ -366,7 +366,7 @@ impl Database {
     /// read-only connection string, call [`DatabaseRef::connection_string`] on
     /// a read handle.
     pub fn connection_string(&self) -> Result<String, Error> {
-        self.connection_string_as(CoreAccess::ReadWrite)
+        self.connection_string_as(CoreAccess::Implicit)
     }
 
     fn connection_string_as(&self, access: CoreAccess) -> Result<String, Error> {
@@ -738,7 +738,7 @@ impl<'a> On<'a> {
 
 impl Database {
     fn on(&self) -> On<'_> {
-        On::Database(self, CoreAccess::ReadWrite)
+        On::Database(self, CoreAccess::Implicit)
     }
 }
 

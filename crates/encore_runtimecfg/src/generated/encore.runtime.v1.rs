@@ -536,8 +536,9 @@ pub struct SqlDatabase {
 #[serde(default, deny_unknown_fields)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SqlConnectionPool {
-    /// Route to a read replica when available. A READ pool with this
-    /// flag unset runs with reader privileges on the primary.
+    /// Legacy replica pool marker. Older runtimes use the first unmarked
+    /// pool for primary traffic and the first marked pool for replica reads.
+    #[deprecated]
     #[prost(bool, tag = "1")]
     pub is_readonly: bool,
     /// The role to use to authenticate.
@@ -560,9 +561,9 @@ pub struct SqlConnectionPool {
         ::prost::alloc::string::String,
         ::prost::alloc::string::String,
     >,
-    /// The handle that selects this logical pool. Primary pools share the
-    /// writer's login and upstream connection budget. List the writer first
-    /// for older runtimes. With no matching role, use the default pool.
+    /// Configured capability. Both kinds of read use READ credentials.
+    /// The requested operation selects the server independently. Keep WRITE
+    /// first for older runtimes. Managed pools share the container login.
     #[prost(enumeration = "SqlAccessMode", tag = "6")]
     #[serde(
         deserialize_with = "crate::json::enumeration::<crate::pb::SqlAccessMode, _>"

@@ -161,9 +161,9 @@ message SQLDatabase {
 }
 
 message SQLConnectionPool {
-  // Route to a read replica when available. A READ pool with this
-  // flag unset runs with reader privileges on the primary.
-  bool is_readonly = 1;
+  // Legacy replica pool marker. Older runtimes use the first unmarked
+  // pool for primary traffic and the first marked pool for replica reads.
+  bool is_readonly = 1 [deprecated = true];
 
   // The role to use to authenticate.
   string role_rid = 2;
@@ -181,9 +181,9 @@ message SQLConnectionPool {
   // without one, and a process hosting several, act as the pool's role.
   map<string, string> service_roles = 5;
 
-  // The handle that selects this logical pool. Primary pools share the
-  // writer's login and upstream connection budget. List the writer first
-  // for older runtimes. With no matching role, use the default pool.
+  // Configured capability. Both kinds of read use READ credentials.
+  // The requested operation selects the server independently. Keep WRITE
+  // first for older runtimes. Managed pools share the container login.
   SQLAccessMode access_mode = 6;
 }
 

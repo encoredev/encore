@@ -164,49 +164,61 @@ pub fn read_only_server(cluster: &pb::SqlCluster) -> Option<&pb::SqlServer> {
     of_kind(pb::ServerKind::ReadReplica).or_else(|| of_kind(pb::ServerKind::HotStandby))
 }
 
-/// The primary pool for a handle. Only the writer determines the upstream
-/// credentials and physical connection budget. Old configs omit access_mode.
+#[allow(deprecated)]
+fn legacy_replica(pool: &pb::SqlConnectionPool) -> bool {
+    pool.access_mode == 0 && pool.is_readonly
+}
+
 pub fn primary_pool(
     db: &pb::SqlDatabase,
     mode: pb::SqlAccessMode,
 ) -> Option<&pb::SqlConnectionPool> {
     db.conn_pools
         .iter()
-        .find(|p| !p.is_readonly && p.access_mode == mode as i32)
+        .find(|p| p.access_mode == mode as i32)
         .or_else(|| {
-            if mode == pb::SqlAccessMode::Write {
-                db.conn_pools
-                    .iter()
-                    .find(|p| !p.is_readonly && p.access_mode == 0)
-            } else {
-                None
+            if mode != pb::SqlAccessMode::Write {
+                return None;
             }
+            db.conn_pools
+                .iter()
+                .find(|p| p.access_mode == 0 && !legacy_replica(p))
         })
 }
 
-/// A separate read target, independent of the primary's reader role.
-pub fn read_only_pool(db: &pb::SqlDatabase) -> Option<&pb::SqlConnectionPool> {
-    db.conn_pools.iter().find(|p| {
-        p.is_readonly && (p.access_mode == 0 || p.access_mode == pb::SqlAccessMode::Read as i32)
-    })
+/// The upstream login and budget are shared across primary handles.
+pub fn default_pool(db: &pb::SqlDatabase) -> Option<&pb::SqlConnectionPool> {
+    use pb::SqlAccessMode::*;
+    [Write, Admin, Read]
+        .into_iter()
+        .find_map(|mode| primary_pool(db, mode))
+        .or_else(|| read_only_pool(db))
 }
 
-/// How to reach `db` on `server`, as the role of its read-write pool.
-///
-/// `None` when the database has no read-write pool, which is not an error: the
-/// database is simply not reachable for writing, and is skipped. The connection
-/// targets the database's `cloud_name`.
+/// A legacy replica pool may have independent credentials and limits.
+pub fn read_only_pool(db: &pb::SqlDatabase) -> Option<&pb::SqlConnectionPool> {
+    db.conn_pools.iter().find(|p| legacy_replica(p))
+}
+
+pub fn replica_pool(db: &pb::SqlDatabase) -> Option<&pb::SqlConnectionPool> {
+    read_only_pool(db)
+        .or_else(|| primary_pool(db, pb::SqlAccessMode::Read))
+        .or_else(|| default_pool(db))
+}
+
+/// Distinct PgDog routes on one listener. ':' cannot occur in an Encore database name.
+pub fn replica_name(name: &str) -> String {
+    format!("replica:{name}")
+}
+
+/// How to reach the primary, if the database has any configured access.
 pub fn target(
     server: &pb::SqlServer,
     db: &pb::SqlDatabase,
     creds: &pb::infrastructure::Credentials,
     secrets: &ResolveSecret,
 ) -> anyhow::Result<Option<Target>> {
-    let Some(pool) = primary_pool(db, pb::SqlAccessMode::Write) else {
-        log::warn!(
-            "no read-write pool found for database {}, skipping",
-            db.encore_name
-        );
+    let Some(pool) = default_pool(db) else {
         return Ok(None);
     };
     for mode in [pb::SqlAccessMode::Read, pb::SqlAccessMode::Admin] {
@@ -236,7 +248,7 @@ pub fn read_only_target(
 }
 
 /// How to reach `db` on `server` as the role of `pool`, with its limits.
-fn pool_target(
+pub fn pool_target(
     server: &pb::SqlServer,
     db: &pb::SqlDatabase,
     pool: &pb::SqlConnectionPool,

@@ -294,7 +294,9 @@ impl Error {
             Error::ConnectTimeout => Some(DatabaseError::connection_failure(
                 "timed out waiting for a connection",
             )),
-            Error::TestData(why) => Some(DatabaseError::connection_failure(why)),
+            Error::TestData(why) | Error::UnavailableAccess(why) => {
+                Some(DatabaseError::connection_failure(why))
+            }
         }
     }
 }

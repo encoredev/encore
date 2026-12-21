@@ -287,9 +287,12 @@ async def test_read_handles_run_with_read_access(monkeypatch):
     native = Native()
     monkeypatch.setattr(postgres, "runtime", lambda: native)
     db = postgres.Database("orders")
-    assert db.write().connection_string == "postgres://None"
+    assert db.connection_string == "postgres://None"
     assert native.handles == []
     for _ in range(2):
+        assert (
+            db.write().connection_string == f"postgres://{_native.PostgresAccess.ReadWrite}"
+        )
         assert (
             db.admin().connection_string == f"postgres://{_native.PostgresAccess.Admin}"
         )
@@ -301,7 +304,7 @@ async def test_read_handles_run_with_read_access(monkeypatch):
             == f"postgres://{_native.PostgresAccess.ReadPrimary}"
         )
     # Made once each.
-    assert len(native.handles) == 3
+    assert len(native.handles) == 4
 
 
 @pytest.fixture

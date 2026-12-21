@@ -68,6 +68,8 @@ impl From<telemetry::Pipeline> for Instruments {
 /// statements run on: see [`Pool::with_access`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
+    /// An unqualified database operation. Prefer write, then admin, then read.
+    Implicit,
     /// Read and write, on the primary: a write handle.
     ReadWrite,
     /// Read only, from a read replica if the database has a read-only pool
@@ -85,10 +87,37 @@ impl Access {
     /// whether that pool connects to the primary. See [`Pool::with_access`].
     pub(crate) fn uses_read_only_pool(self, on_primary: bool) -> bool {
         match self {
-            Access::ReadWrite | Access::Admin => false,
+            Access::Implicit | Access::ReadWrite | Access::Admin => false,
             Access::Read => true,
             Access::ReadPrimary => on_primary,
         }
+    }
+}
+
+/// Capabilities resolved once for the hosted service. Legacy databases
+/// have a single unrestricted login with no declared access levels.
+#[derive(Clone, Copy, Default)]
+pub(super) enum Capabilities {
+    #[default]
+    Legacy,
+    Configured {
+        write: bool,
+        admin: bool,
+    },
+}
+
+impl Capabilities {
+    pub(super) fn allows(self, access: Access) -> bool {
+        match (self, access) {
+            (Self::Configured { admin, .. }, Access::Admin) => admin,
+            (Self::Configured { write, admin }, Access::ReadWrite) => write || admin,
+            _ => true,
+        }
+    }
+
+    pub(super) fn read_only(self, access: Access) -> bool {
+        matches!(access, Access::Read | Access::ReadPrimary)
+            || (access == Access::Implicit && !self.allows(Access::ReadWrite))
     }
 }
 
@@ -113,6 +142,7 @@ pub struct Pool {
     read_only: bool,
     /// The database's read-only pool, if its runtime config has one.
     read_only_pool: Option<Arc<LazyPool>>,
+    capabilities: Capabilities,
     primary_reader: Option<Arc<LazyPool>>,
     admin: Option<Arc<LazyPool>>,
     /// The role the pool's sessions act as, which its connection config sets
@@ -751,9 +781,12 @@ impl Pool {
 
     pub(super) fn with_primary_roles(
         mut self,
+        capabilities: Capabilities,
         reader: Option<postgres::manager::AccessPoolConfig>,
         admin: Option<postgres::manager::AccessPoolConfig>,
     ) -> Self {
+        self.capabilities = capabilities;
+        self.read_only = capabilities.read_only(Access::Implicit);
         self.primary_reader = reader.map(|cfg| self.lazy(cfg));
         self.admin = admin.map(|cfg| self.lazy(cfg));
         self
@@ -807,6 +840,7 @@ impl Pool {
             tls,
             read_only: false,
             read_only_pool: None,
+            capabilities: Capabilities::Legacy,
             primary_reader: None,
             admin: None,
             session_role: pool_cfg.session_role.clone(),
@@ -866,8 +900,14 @@ impl Pool {
     /// roles, handles share the primary pool and switch its read-only mode
     /// at checkout. Always call this on the database's base pool.
     pub fn with_access(&self, access: Access) -> Result<Pool, Error> {
+        if !self.capabilities.allows(access) {
+            return Err(Error::UnavailableAccess(format!(
+                "database {} has no configured role for {access:?}",
+                self.namespace
+            )));
+        }
         let selected = match access {
-            Access::ReadWrite => None,
+            Access::Implicit | Access::ReadWrite => None,
             Access::Admin => self.admin.as_ref(),
             Access::Read | Access::ReadPrimary => self
                 .read_only_pool
@@ -879,7 +919,7 @@ impl Pool {
             Some(pool) => pool.get()?.routed(self.route.clone()),
             None => self.clone(),
         };
-        pool.read_only = matches!(access, Access::Read | Access::ReadPrimary);
+        pool.read_only = self.capabilities.read_only(access);
         Ok(pool)
     }
 
@@ -1605,6 +1645,7 @@ pub enum Error {
     /// In a service of a test session: the instance of the database that is
     /// the test's the operation is done for could not be had, and why.
     TestData(String),
+    UnavailableAccess(String),
 }
 
 impl std::fmt::Display for Error {
@@ -1619,7 +1660,7 @@ impl std::fmt::Display for Error {
             }
             Error::Closed => f.write_str("connection_closed"),
             Error::ConnectTimeout => f.write_str("timeout establishing connection"),
-            Error::TestData(why) => f.write_str(why),
+            Error::TestData(why) | Error::UnavailableAccess(why) => f.write_str(why),
         }
     }
 }
@@ -1802,7 +1843,9 @@ fn error_attrs(err: &Error) -> (String, Option<String>) {
         },
         Error::Closed => ("connection_closed".to_string(), None),
         Error::ConnectTimeout => ("timeout".to_string(), None),
-        Error::TestData(_) => (value::error_type::OTHER.to_string(), None),
+        Error::TestData(_) | Error::UnavailableAccess(_) => {
+            (value::error_type::OTHER.to_string(), None)
+        }
     }
 }
 

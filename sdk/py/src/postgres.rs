@@ -68,7 +68,7 @@ impl PostgresHandle {
             target: Target::Pool(Arc::new(DatabasePool {
                 source,
                 shared: Arc::new(OnceCell::new()),
-                access: Access::ReadWrite,
+                access: Access::Implicit,
                 pool: OnceCell::new(),
             })),
         }

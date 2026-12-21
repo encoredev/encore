@@ -210,7 +210,7 @@ impl SQLDatabase {
         Self {
             db,
             shared: Arc::new(OnceLock::new()),
-            access: postgres::Access::ReadWrite,
+            access: postgres::Access::Implicit,
             pool: OnceLock::new(),
         }
     }
@@ -221,7 +221,7 @@ impl SQLDatabase {
         Self {
             db,
             shared: Arc::new(OnceLock::from(Marc::new(Ok(pool)))),
-            access: postgres::Access::ReadWrite,
+            access: postgres::Access::Implicit,
             pool: OnceLock::new(),
         }
     }

@@ -98,6 +98,7 @@ type PostgresDB struct{ h *C.EncorePostgresDb }
 type PostgresAccess C.int
 
 const (
+	PostgresImplicit    PostgresAccess = C.ENCORE_POSTGRES_ACCESS_IMPLICIT
 	PostgresReadWrite   PostgresAccess = C.ENCORE_POSTGRES_ACCESS_READ_WRITE
 	PostgresRead        PostgresAccess = C.ENCORE_POSTGRES_ACCESS_READ
 	PostgresReadPrimary PostgresAccess = C.ENCORE_POSTGRES_ACCESS_READ_PRIMARY

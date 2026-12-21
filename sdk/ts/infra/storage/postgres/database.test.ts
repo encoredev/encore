@@ -60,7 +60,7 @@ const database = {
       connString: () => `postgres://access-${access}`,
       isReadOnly: () => readOnly,
       async acquire() {
-        return {...connection, isReadOnly: () => readOnly};
+        return {...(await database.acquire()), isReadOnly: () => readOnly};
       },
     };
   },
@@ -153,7 +153,9 @@ test('access handles are queryable; declarations are not', async () => {
 test("a handle's connection string is its access's", () => {
   const db = new Database('orders');
   expect(db.connectionString).toBe('postgres://test');
-  expect(db.write().connectionString).toBe('postgres://test');
+  expect(db.write().connectionString).toBe(
+    `postgres://access-${SQLAccess.ReadWrite}`,
+  );
   expect(db.admin().connectionString).toBe(
     `postgres://access-${SQLAccess.Admin}`,
   );
@@ -165,14 +167,15 @@ test("a handle's connection string is its access's", () => {
   );
 });
 
-test('read and admin handles select their access once', () => {
+test('explicit handles select their access once', () => {
   const db = new Database('orders');
   db.write();
-  expect(accesses).toEqual([]);
+  expect(accesses).toEqual([SQLAccess.ReadWrite]);
   const admin = db.admin();
   const reader = db.read();
   const primaryReader = db.read({primary: true});
   expect(accesses).toEqual([
+    SQLAccess.ReadWrite,
     SQLAccess.Admin,
     SQLAccess.Read,
     SQLAccess.ReadPrimary,
@@ -181,7 +184,7 @@ test('read and admin handles select their access once', () => {
   expect(db.read()).toBe(reader);
   expect(db.read({primary: true})).toBe(primaryReader);
   expect(db.admin()).toBe(admin);
-  expect(accesses).toHaveLength(3);
+  expect(accesses).toHaveLength(4);
 });
 
 test('tagged queries bind values and normalize undefined', async () => {

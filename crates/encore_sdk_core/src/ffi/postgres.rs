@@ -35,14 +35,10 @@
 //!
 //! # Access
 //!
-//! A statement or transaction run on a database's pool says what the handle
-//! running it may do, as an `ENCORE_POSTGRES_ACCESS_*` constant: read and
-//! write, read, or read from the primary. A read one runs on the database's
-//! read-only pool if its runtime config has one (a read-primary one only if
-//! that pool is on the primary), and otherwise on a connection of the
-//! database's pool made read-only. Either way its writes fail with
-//! `read_only_sql_transaction` (SQLSTATE 25006), and its transactions are
-//! read-only. See [`Pool::with_access`].
+//! Preserve implicit, write, admin, read and read-primary requests until
+//! the database resolves the available roles. Both reads enforce read-only
+//! sessions, including when falling back to writer or admin. Only ordinary
+//! reads may use a replica. See [`Pool::with_access`].
 //!
 //! # Errors
 //!
@@ -225,6 +221,8 @@ pub const ENCORE_POSTGRES_ACCESS_READ: c_int = 1;
 pub const ENCORE_POSTGRES_ACCESS_READ_PRIMARY: c_int = 2;
 /// For an admin handle on the primary.
 pub const ENCORE_POSTGRES_ACCESS_ADMIN: c_int = 3;
+/// For an unqualified database operation on the primary.
+pub const ENCORE_POSTGRES_ACCESS_IMPLICIT: c_int = 4;
 
 /// The [`Access`] an `ENCORE_POSTGRES_ACCESS_*` constant names, setting
 /// `out_err` if it is none of them.
@@ -234,6 +232,7 @@ pub(super) unsafe fn access_of(access: c_int, out_err: *mut *mut c_char) -> Opti
         ENCORE_POSTGRES_ACCESS_READ => Some(Access::Read),
         ENCORE_POSTGRES_ACCESS_READ_PRIMARY => Some(Access::ReadPrimary),
         ENCORE_POSTGRES_ACCESS_ADMIN => Some(Access::Admin),
+        ENCORE_POSTGRES_ACCESS_IMPLICIT => Some(Access::Implicit),
         _ => {
             set_err(out_err, format!("encore: unknown access {access}"));
             None
@@ -393,7 +392,7 @@ impl From<Error> for Failure {
             Error::ConnectTimeout => {
                 Failure::Unavailable("timed out waiting for a connection".into())
             }
-            Error::TestData(why) => Failure::Unavailable(why),
+            Error::TestData(why) | Error::UnavailableAccess(why) => Failure::Unavailable(why),
         }
     }
 }

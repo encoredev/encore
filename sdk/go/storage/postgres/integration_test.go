@@ -688,7 +688,7 @@ func TestRefConnectionStringsAreForTheirAccess(t *testing.T) {
 	}{
 		{"database", db.ConnectionString, "encore"},
 		{"write", db.Write().ConnectionString, "encore"},
-		{"admin", db.Admin().ConnectionString, "encore"},
+		{"admin", db.Admin().ConnectionString, "encore_admin"},
 		{"read", db.Read().ConnectionString, "encore_read"},
 		{"read primary", db.ReadPrimary().ConnectionString, "encore_read_primary"},
 	}

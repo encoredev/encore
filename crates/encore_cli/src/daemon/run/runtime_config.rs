@@ -1094,7 +1094,6 @@ impl<'a> RuntimeConfigGenerator<'a> {
                 encore_name: db.encore_name.clone(),
                 cloud_name: db.cloud_name.clone(),
                 conn_pools: vec![SqlConnectionPool {
-                    is_readonly: false,
                     role_rid,
                     // Leave the bounds at zero so the runtime picks its defaults.
                     min_connections: 0,
@@ -2076,7 +2075,6 @@ fn external_sql_cluster(encore_name: &str, binding: &SqlBinding) -> (SqlCluster,
             encore_name: encore_name.to_string(),
             cloud_name: database.clone(),
             conn_pools: vec![SqlConnectionPool {
-                is_readonly: false,
                 role_rid,
                 min_connections: 0,
                 max_connections: 0,

@@ -8,7 +8,7 @@ use tokio_postgres::proxy::{AcceptConn, AuthMethod, ClientBouncer, RejectConn};
 
 use crate::encore::runtime::v1 as pb;
 use crate::names::EncoreName;
-use crate::postgres::client::Route;
+use crate::postgres::client::{Capabilities, Route};
 use crate::postgres::proxy_socket::{ProxyAddr, ProxyListener};
 use crate::postgres::{Access, Instruments, Pool};
 use crate::resolver::{ResourceKind, ResourceResolver};
@@ -409,6 +409,7 @@ pub struct DatabaseImpl {
     session_role: Option<Arc<str>>,
     read_only_pool: Option<ReadOnlyPoolConfig>,
     // Logical pools on the primary. These do not add upstream targets.
+    capabilities: Capabilities,
     primary_reader: Option<AccessPoolConfig>,
     admin: Option<AccessPoolConfig>,
     /// The read-only pool's config, its sessions read-only: what the proxy
@@ -445,7 +446,10 @@ impl DatabaseImpl {
                     .as_ref()
                     .map_or_else(|| self.config.clone(), |cfg| Arc::new(cfg.config.clone())),
             ),
-            (Access::ReadWrite, _) => (self.tls.clone(), self.config.clone()),
+            (Access::Implicit, _) if self.capabilities.read_only(access) => {
+                (self.tls.clone(), self.read_only_config.clone())
+            }
+            (Access::Implicit | Access::ReadWrite, _) => (self.tls.clone(), self.config.clone()),
             (_, Some((pool, config))) => (pool.tls.clone(), config.clone()),
             (_, None) => (self.tls.clone(), self.read_only_config.clone()),
         }
@@ -552,13 +556,24 @@ impl Database for DatabaseImpl {
             return Ok(pool.clone());
         }
         let pool = Pool::new_managed(self, self.instruments.clone(), self.lifecycle.clone())?
-            .with_primary_roles(self.primary_reader.clone(), self.admin.clone())
+            .with_primary_roles(
+                self.capabilities,
+                self.primary_reader.clone(),
+                self.admin.clone(),
+            )
             .routed(self.test_pools.clone());
         *shared = Some(pool.clone());
         Ok(pool)
     }
 
     fn proxy_conn_string(&self, access: Access) -> String {
+        // Keep the pre-access-mode URL for older configurations.
+        let access =
+            if access == Access::Implicit && matches!(self.capabilities, Capabilities::Legacy) {
+                Access::ReadWrite
+            } else {
+                access
+            };
         self.proxy_addr.conn_string(&self.name, access)
     }
 }
@@ -642,6 +657,9 @@ impl ClientBouncer for Bouncer {
                 .and_then(|user| proxy_access(user))
                 .ok_or(RejectConn::UnknownUser)?;
 
+            if !db.capabilities.allows(access) {
+                return Err(RejectConn::UnknownUser);
+            }
             let (tls, backend_config) = db.proxy_backend(access);
             Ok(AcceptConn {
                 auth_method: AuthMethod::Trust,
@@ -658,6 +676,7 @@ impl ClientBouncer for Bouncer {
 /// ([`Database::proxy_conn_string`]), and refuses any other user.
 pub(super) fn proxy_user(access: Access) -> &'static str {
     match access {
+        Access::Implicit => "encore_implicit",
         Access::ReadWrite => "encore",
         Access::Admin => "encore_admin",
         Access::Read => "encore_read",
@@ -668,6 +687,7 @@ pub(super) fn proxy_user(access: Access) -> &'static str {
 /// The access the proxy user `user` names. See [`proxy_user`].
 fn proxy_access(user: &[u8]) -> Option<Access> {
     [
+        Access::Implicit,
         Access::ReadWrite,
         Access::Admin,
         Access::Read,
@@ -883,14 +903,48 @@ fn build_database(
     let Some(target) = encore_sqlproxy::target(&servers.primary, &db, creds, &resolve)? else {
         return Ok(None);
     };
-    let role_for =
-        |mode| encore_sqlproxy::primary_pool(&db, mode).and_then(|pool| runtime.session_role(pool));
-    let session_role = role_for(pb::SqlAccessMode::Write);
+    use pb::SqlAccessMode::{Admin, Read, Write};
+    let pool_for = |mode| encore_sqlproxy::primary_pool(&db, mode);
+    let role_for = |mode| pool_for(mode).and_then(|pool| runtime.session_role(pool));
+    let reader = role_for(Read);
+    let admin_role = role_for(Admin);
+    let writer = role_for(Write);
+    // A read-only service is also listed in the first pool for older
+    // runtimes. This compatibility entry conveys no writer capability.
+    let scoped = reader.is_some() || writer.is_some() || admin_role.is_some();
+    let available = |mode, role: &Option<Arc<str>>| {
+        if scoped {
+            role.is_some()
+        } else {
+            pool_for(mode).is_some()
+        }
+    };
+    let write = available(Write, &writer) && !(reader.is_some() && reader == writer);
+    let has_admin = available(Admin, &admin_role);
+    let capabilities = if pool_for(Write).is_some_and(|pool| pool.access_mode == 0) {
+        Capabilities::Legacy
+    } else {
+        Capabilities::Configured {
+            write,
+            admin: has_admin,
+        }
+    };
+    // All non-reader requests that can succeed use the same primary pool
+    // except an explicit admin request when a writer is also configured.
+    let session_role = if write {
+        writer
+    } else if has_admin {
+        admin_role.clone()
+    } else {
+        reader
+            .clone()
+            .or_else(|| encore_sqlproxy::read_only_pool(&db).and_then(|p| runtime.session_role(p)))
+    };
     let mut backend = encore_sqlproxy::Backend::new(&target)?;
-    // All primary handles use the writer's upstream target. Only a distinct
+    // All primary handles share one upstream target. Only a distinct
     // startup role needs its own lazy client pool.
-    let logical_pool = |mode| {
-        let role = role_for(mode)?;
+    let logical_pool = |role: Option<Arc<str>>| {
+        let role = role?;
         if Some(&role) == session_role.as_ref() {
             return None;
         }
@@ -906,16 +960,34 @@ fn build_database(
             on_primary: true,
         })
     };
-    let primary_reader = logical_pool(pb::SqlAccessMode::Read);
-    let admin = logical_pool(pb::SqlAccessMode::Admin);
+    let primary_reader = logical_pool(reader.clone());
+    let admin = logical_pool(admin_role);
     backend.config = runtime.session_config(backend.config, session_role.as_deref());
 
     let read_only_server = servers.read_only.as_ref().unwrap_or(&servers.primary);
-    let read_only_pool = encore_sqlproxy::read_only_target(read_only_server, &db, creds, &resolve)
-        .with_context(|| format!("database {}: its read-only pool", db.encore_name))?
-        .map(|target| -> anyhow::Result<_> {
-            let session_role =
-                encore_sqlproxy::read_only_pool(&db).and_then(|p| runtime.session_role(p));
+    let legacy_reader = encore_sqlproxy::read_only_pool(&db);
+    let replica = if servers.read_only.is_some() {
+        encore_sqlproxy::replica_pool(&db)
+    } else {
+        // A legacy pool can use a separate login even on the primary.
+        legacy_reader.filter(|_| pool_for(Write).is_some())
+    };
+    let read_only_pool = replica
+        .map(|pool| -> anyhow::Result<_> {
+            let mut target =
+                encore_sqlproxy::pool_target(read_only_server, &db, pool, creds, &resolve)
+                    .with_context(|| format!("database {}: its read-only pool", db.encore_name))?;
+            if read_only_server
+                .rid
+                .ends_with(encore_runtimecfg::slice::SQL_REPLICA_PROXY_SUFFIX)
+            {
+                target.dbname = encore_sqlproxy::replica_name(&db.encore_name);
+            }
+            let session_role = if legacy_reader.is_some() {
+                runtime.session_role(pool)
+            } else {
+                reader.clone().or_else(|| session_role.clone())
+            };
             let backend = encore_sqlproxy::Backend::new(&target)?;
             Ok(ReadOnlyPoolConfig {
                 config: runtime.session_config(backend.config, session_role.as_deref()),
@@ -943,6 +1015,7 @@ fn build_database(
                 .map_or(&backend.config, |cfg| &cfg.config),
         )),
         primary_reader,
+        capabilities,
         admin,
         config: Arc::new(backend.config),
         tls: backend.tls,
