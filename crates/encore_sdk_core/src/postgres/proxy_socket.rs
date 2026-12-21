@@ -53,9 +53,7 @@ pub(crate) trait ProxyStream:
 #[cfg(test)]
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> ProxyStream for T {}
 
-/// The port a socket's connection strings give, which names its file: the
-/// default, so they need not give it.
-#[cfg(unix)]
+/// The port naming the socket file.
 const SOCKET_PORT: u16 = 5432;
 
 impl ProxyAddr {
@@ -77,6 +75,20 @@ impl ProxyAddr {
             }
         }
     }
+
+    /// SQLx parses the URL before reading its query parameters and rejects
+    /// credentials with an empty host. Encode the socket directory as the
+    /// host for Rust clients only: Go's net/url rejects escaped slashes there.
+    pub fn url(&self, db: &str, access: Access) -> String {
+        let ProxyAddr::Unix(dir) = self else {
+            return self.conn_string(db, access);
+        };
+        let user = super::manager::proxy_user(access);
+        let path = dir.path.to_string_lossy();
+        let host = percent_encoding::utf8_percent_encode(&path, SOCKET_HOST);
+        // SQLx otherwise takes the socket's port from PGPORT.
+        format!("postgresql://{user}:password@{host}:{SOCKET_PORT}/{db}?sslmode=disable")
+    }
 }
 
 /// What a query parameter's value escapes: all but the unreserved characters
@@ -87,6 +99,8 @@ const QUERY_VALUE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUM
     .remove(b'_')
     .remove(b'~')
     .remove(b'/');
+
+const SOCKET_HOST: &percent_encoding::AsciiSet = &QUERY_VALUE.add(b'/');
 
 /// A directory the process made for its socket, removed with it when the
 /// manager shuts down, or dropped. A process that exits without either, as one
@@ -244,9 +258,40 @@ mod tests {
 
     #[test]
     fn a_tcp_proxy_is_named_by_its_port() {
+        let addr = ProxyAddr::Tcp(4321);
         assert_eq!(
-            ProxyAddr::Tcp(4321).conn_string("orders", Access::Read),
+            addr.conn_string("orders", Access::Read),
             "postgresql://encore_read:password@127.0.0.1:4321/orders?sslmode=disable"
+        );
+        assert_eq!(
+            addr.url("orders", Access::Read),
+            addr.conn_string("orders", Access::Read)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rust_clients_parse_the_socket_directory_as_the_url_host() {
+        let path = PathBuf::from("/tmp/Encore pg%#?");
+        let addr = std::mem::ManuallyDrop::new(ProxyAddr::Unix(Arc::new(SocketDir {
+            path: path.clone(),
+            _lock: None,
+        })));
+        let uri = addr.url("orders", Access::Read);
+        // The URL parser SQLx uses rejects an empty host with credentials.
+        let url = url::Url::parse(&uri).unwrap();
+        assert_eq!(url.host_str(), Some("%2Ftmp%2FEncore%20pg%25%23%3F"));
+        let config: tokio_postgres::Config = uri.parse().unwrap();
+        assert_eq!(
+            config.get_hosts(),
+            [tokio_postgres::config::Host::Unix(path)]
+        );
+        assert_eq!(config.get_ports(), [5432]);
+        assert_eq!(config.get_user(), Some("encore_read"));
+        assert_eq!(config.get_dbname(), Some("orders"));
+        assert_eq!(
+            config.get_ssl_mode(),
+            tokio_postgres::config::SslMode::Disable
         );
     }
 

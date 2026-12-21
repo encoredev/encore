@@ -390,6 +390,11 @@ pub trait Database: Send + Sync {
     /// read-only (`default_transaction_read_only` is on), so its writes fail
     /// with SQLSTATE 25006 until SQL on it changes that.
     fn proxy_conn_string(&self, access: Access) -> String;
+
+    /// Like [`Self::proxy_conn_string`], with a nonempty URL host for Rust clients.
+    fn proxy_url(&self, access: Access) -> String {
+        self.proxy_conn_string(access)
+    }
 }
 
 /// Represents a SQL Database available to the runtime.
@@ -553,6 +558,10 @@ impl Database for DatabaseImpl {
     fn proxy_conn_string(&self, access: Access) -> String {
         self.proxy_addr.conn_string(&self.name, access)
     }
+
+    fn proxy_url(&self, access: Access) -> String {
+        self.proxy_addr.url(&self.name, access)
+    }
 }
 
 /// A database this process can't use, and why.
@@ -600,6 +609,10 @@ impl Database for NoopDatabase {
         // as this is typically called during initialization.
         // The proxy will reject any connections to the database.
         self.proxy_addr.conn_string(&self.name, access)
+    }
+
+    fn proxy_url(&self, access: Access) -> String {
+        self.proxy_addr.url(&self.name, access)
     }
 }
 

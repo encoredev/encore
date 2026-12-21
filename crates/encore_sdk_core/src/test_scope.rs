@@ -758,15 +758,21 @@ impl TestScope {
         Ok(pool)
     }
 
-    /// The connection string of the test's instance of the database `name`,
-    /// for `access`: through the runtime's local proxy, as for the app's own.
-    pub fn connection_string(&self, name: &EncoreName, access: Access) -> anyhow::Result<String> {
-        // Provisions the instance, which the connection string routes to.
+    /// The database instance the proxy routes to, provisioned on first use.
+    pub fn database_instance(
+        &self,
+        name: &EncoreName,
+    ) -> anyhow::Result<Arc<dyn crate::postgres::Database>> {
         self.database(name)?;
         self.resources
             .postgres()
             .try_database_instance(name, &self.id)
-            .map(|db| db.proxy_conn_string(access))
+    }
+
+    /// The connection string of the test's instance of the database `name`,
+    /// for `access`: through the runtime's local proxy, as for the app's own.
+    pub fn connection_string(&self, name: &EncoreName, access: Access) -> anyhow::Result<String> {
+        Ok(self.database_instance(name)?.proxy_conn_string(access))
     }
 
     /// The test's instance of the ClickHouse database `name`, provisioned

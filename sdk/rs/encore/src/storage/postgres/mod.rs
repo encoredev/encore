@@ -370,15 +370,11 @@ impl Database {
     }
 
     fn connection_string_as(&self, access: CoreAccess) -> Result<String, Error> {
-        if let Some(test) = testing::active().map_err(test_err)? {
-            return test
-                .database_connection_string(self.name, access)
-                .map_err(test_err);
-        }
-        Ok(core()
-            .postgres()
-            .database(&self.name.into())
-            .proxy_conn_string(access))
+        let db = match testing::active().map_err(test_err)? {
+            Some(test) => test.database_instance(self.name).map_err(test_err)?,
+            None => core().postgres().database(&self.name.into()),
+        };
+        Ok(db.proxy_url(access))
     }
 }
 

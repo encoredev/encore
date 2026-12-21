@@ -100,6 +100,8 @@ async fn read_handles_refuse_writes_and_write_handles_still_write() {
     ];
     for (conn_string, read_only) in conn_strings {
         let conn_string = conn_string.expect("a connection string");
+        // SQLx first parses the connection string as a URL.
+        reqwest::Url::parse(&conn_string).expect("a valid URL for external clients");
         let (client, conn) = tokio_postgres::connect(&conn_string, tokio_postgres::NoTls)
             .await
             .expect("connect through the proxy");
