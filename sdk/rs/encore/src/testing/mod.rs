@@ -82,7 +82,7 @@ use std::pin::pin;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use encore_sdk_core::objects;
-use encore_sdk_core::postgres::{self, Pool};
+use encore_sdk_core::postgres::{Access, Pool};
 use encore_sdk_core::test_scope::{self, FixtureChoiceError, TestScope as CoreScope};
 use tokio::runtime::{Handle, Id, RuntimeFlavor};
 
@@ -661,13 +661,16 @@ impl Scope {
         self.core_scope()?.redis(&name.into()).map_err(infra_err)
     }
 
-    /// The test's instance of the database `name`, for its proxy URL.
-    pub(crate) fn database_instance(
+    /// The connection string of the test's instance of the database `name`,
+    /// for `access`.
+    pub(crate) fn database_connection_string(
         &self,
         name: &'static str,
-    ) -> Result<Arc<dyn postgres::Database>, Error> {
+        access: Access,
+    ) -> Result<String, Error> {
         self.core_scope()?
             .database_instance(&name.into())
+            .map(|db| db.proxy_url(access))
             .map_err(infra_err)
     }
 }
