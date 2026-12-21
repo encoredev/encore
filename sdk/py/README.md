@@ -5,16 +5,19 @@ and imported as `encore`. It provides infrastructure resources for Python
 applications: SQL databases, Pub/Sub, object storage, Redis, cron jobs, metrics,
 and secrets.
 
-Requires Python 3.9 or later. Install from PyPI with pip:
+Requires Python 3.9 or later and the [Encore CLI](https://encore.dev/docs/quick-start).
+Install the SDK version that matches the CLI's runtime.
+
+**pip**
 
 ```sh
-python -m pip install encore-dev
+python -m pip install "encore-dev==$(encore version)"
 ```
 
-Or add it to a uv project:
+**uv**
 
 ```sh
-uv add encore-dev
+uv add "encore-dev==$(encore version)"
 ```
 
 Run your application with `encore run` to provide the runtime and configuration

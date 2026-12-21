@@ -458,6 +458,9 @@ pub(crate) fn attach_checkout(root: &Path, id: &str) -> anyhow::Result<serde_jso
     bind_checkout(root, &app, &source)
 }
 
+const FIRST_PUSH: &str = "The first branch you push to Encore becomes the app's main branch. \
+    By default, this push deploys to staging.";
+
 fn bind_checkout(root: &Path, app: &App, source: &GitHubLink) -> anyhow::Result<serde_json::Value> {
     // All clients of the daemon share its checkouts and Git remotes. Serialize
     // the local read/modify/write sequence after the Cloud reads have finished.
@@ -587,10 +590,14 @@ fn bind_checkout(root: &Path, app: &App, source: &GitHubLink) -> anyhow::Result<
     if manifest.app_id != app.slug {
         AppManifest::set_app_id(root, &app.slug)?;
     }
-    Ok(
-        serde_json::json!({"app_slug": app.slug, "app_id": app.eid, "remote": remote_name,
-        "repository": url, "main_branch": app.main_branch}),
-    )
+    let mut binding = serde_json::json!({
+        "app_slug": app.slug, "app_id": app.eid, "remote": remote_name,
+        "repository": url, "main_branch": app.main_branch
+    });
+    if !source.linked && app.main_branch.is_none() {
+        binding["first_push"] = FIRST_PUSH.into();
+    }
+    Ok(binding)
 }
 
 /// Connects to the platform, logging in first when nobody is logged in and
@@ -1145,6 +1152,9 @@ fn settle_remote(
             )
         }
     });
+    if app.main_branch.is_none() {
+        lines.push(format!("  deploys          {FIRST_PUSH}"));
+    }
 
     Ok(lines)
 }
@@ -2365,6 +2375,7 @@ mod tests {
         let app = app("shop-a4b2", "shop");
         let source = GitHubLink::default();
         let first = bind_checkout(repo.path(), &app, &source).unwrap();
+        assert_eq!(first["first_push"], FIRST_PUSH);
         assert_eq!(first, bind_checkout(repo.path(), &app, &source).unwrap());
         assert_eq!(recorded(&repo), app.slug);
         assert_eq!(encore_remote(&repo).as_deref(), Some("encore://shop-a4b2"));
@@ -2453,6 +2464,7 @@ mod tests {
         assert!(recorded(&repo).is_empty());
         let binding = bind_checkout(repo.path(), &app, &github).unwrap();
         assert_eq!(binding["remote"], "origin");
+        assert!(binding.get("first_push").is_none());
         assert_eq!(recorded(&repo), app.slug);
     }
 
@@ -2552,6 +2564,7 @@ mod tests {
         let outcome = link(repo.path(), &args(None), &platform).unwrap();
 
         assert_eq!(platform.created.borrow().len(), 1, "nothing was created");
+        assert!(outcome.report.contains(FIRST_PUSH), "{}", outcome.report);
         assert_eq!(recorded(&repo), "shop-a4b2");
         assert_eq!(encore_remote(&repo).as_deref(), Some("encore://shop-a4b2"));
         assert!(
@@ -2718,6 +2731,7 @@ mod tests {
             outcome.report
         );
         // And nothing tells the user to push to a remote that is not there.
+        assert!(!outcome.report.contains(FIRST_PUSH));
         assert!(!outcome.report.contains("Next:"), "{}", outcome.report);
     }
 
@@ -2879,6 +2893,20 @@ mod tests {
         assert_eq!(recorded(&repo), "shop-a4b2", "the id is still recorded");
         assert_eq!(encore_remote(&repo), None);
         assert!(outcome.report.contains("--no-remote"), "{}", outcome.report);
+        assert!(!outcome.report.contains(FIRST_PUSH));
+    }
+
+    #[test]
+    fn an_app_with_a_main_branch_skips_first_push_guidance() {
+        let repo = linked_repo(None);
+        let mut existing = app("shop-a4b2", "shop");
+        existing.main_branch = Some("trunk".into());
+        let binding = bind_checkout(repo.path(), &existing, &GitHubLink::default()).unwrap();
+        assert!(binding.get("first_push").is_none());
+
+        let platform = Fake::holding(existing);
+        let outcome = link(repo.path(), &args(None), &platform).unwrap();
+        assert!(!outcome.report.contains(FIRST_PUSH));
     }
 
     #[test]

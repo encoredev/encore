@@ -15,16 +15,19 @@ plus your cloud provider's charges.
 
 ## Installation
 
-Requires Python 3.9 or later. Install from PyPI with pip:
+Requires Python 3.9 or later and the [Encore CLI](https://encore.dev/docs/quick-start).
+Install the SDK version that matches the CLI's runtime.
+
+**pip**
 
 ```sh
-python -m pip install encore-dev
+python -m pip install "encore-dev==$(encore version)"
 ```
 
-Or add it to a uv project:
+**uv**
 
 ```sh
-uv add encore-dev
+uv add "encore-dev==$(encore version)"
 ```
 
 ## The Encore CLI
