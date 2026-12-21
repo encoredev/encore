@@ -914,7 +914,7 @@ mod ranking_tests {
                 hit(
                     "Object Storage",
                     "configuring-public-buckets",
-                    "public: true",
+                    "bucket = Bucket(\"images\", public=True)",
                 ),
                 hit(
                     "Object Storage",
