@@ -799,6 +799,28 @@ impl Sink for Gated {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn shutdown_times_out_on_a_sink_after_the_reader_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    LogWriter::new(dir.path(), "a").out("last line");
+    let fast = Collecting::default();
+    let blocked = Gated {
+        gate: Arc::new(Semaphore::new(0)),
+        inner: Collecting::default(),
+    };
+    let (collector, _tx) =
+        LogCollector::spawn(config(dir.path()), vec![fast.boxed(), Box::new(blocked)]);
+
+    let start = tokio::time::Instant::now();
+    let stats = tokio::time::timeout(TIMEOUT, collector.shutdown(DRAIN))
+        .await
+        .unwrap();
+    assert_eq!(start.elapsed(), DRAIN);
+    assert_eq!(fast.bodies("a"), ["last line"]);
+    assert_eq!(stats.lines_read, 1);
+    assert_eq!(stats.unread_lines, 0);
+}
+
 #[tokio::test]
 async fn a_slow_sink_drops_its_own_batches_only() {
     let dir = tempfile::tempdir().unwrap();
