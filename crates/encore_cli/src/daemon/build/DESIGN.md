@@ -164,10 +164,9 @@ by one `cargo build --release -p <package>...` in its root
 (`cargo_workspace.rs`), rather than a `cargo build` each. Their builds share
 the workspace's target directory, whose lock made them run one after another,
 and each compiled again every dependency its package's dependencies give other
-features. A deployed build starts from no target directory, so it compiled the
-SDK and everything under it once per such service: three services whose
-dependencies each gave it other features took 977 s on 4 CPUs, one build of
-them 412 s.
+features. A build that starts from no target directory compiled the SDK and
+everything under it once per such service: three services whose dependencies
+each gave it other features took 977 s from cold, one build of them 412 s.
 
 One build unifies features over the packages it selects, so each binary has
 the features any of them give a dependency, as `cargo build --workspace` does.

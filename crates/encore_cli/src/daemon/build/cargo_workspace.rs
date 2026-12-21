@@ -4,8 +4,8 @@
 //! services of one workspace share its target directory, whose lock makes
 //! their builds run one after another, and each build compiles again every
 //! dependency its package's dependencies give other features: a build that
-//! starts from no target directory, as a deployed one does, compiles the SDK
-//! and all it depends on once for each such service. So the services of a
+//! starts from no target directory compiles the SDK and all it depends on
+//! once for each such service. So the services of a
 //! workspace that are built on this host are built by one
 //! `cargo build -p <package>...`, which compiles each dependency once, with
 //! the features all of them give it.
