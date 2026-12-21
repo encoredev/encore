@@ -5,7 +5,7 @@ toc: true
 
 Package encore is the root of the Encore Cloud SDK for Go (`sdk.encore.dev/v2`). It provides [Run](#run) to run a service's net/http handler from main until graceful shutdown, and [Start](#start) to initialize the runtime, logging, and Pub/Sub subscriptions when serving another way. The rest of the SDK is organized into subpackages:
 
-  - [sdk.encore.dev/v2/env](/go/runtime/env): application, environment, and deployment metadata.
+  - [sdk.encore.dev/v2/env](/go/runtime/env): application, environment, and deployment metadata and the URLs of services, gateways, and frontends.
   - [sdk.encore.dev/v2/storage/postgres](/go/runtime/storage-postgres), [sdk.encore.dev/v2/storage/redis](/go/runtime/storage-redis), [sdk.encore.dev/v2/storage/clickhouse](/go/runtime/storage-clickhouse), and [sdk.encore.dev/v2/storage/objects](/go/runtime/storage-objects): SQL databases, Redis, ClickHouse, and object storage buckets.
   - [sdk.encore.dev/v2/pubsub](/go/runtime/pubsub): Pub/Sub topics and subscriptions.
   - [sdk.encore.dev/v2/cron](/go/runtime/cron): cron jobs.
@@ -14,12 +14,11 @@ Package encore is the root of the Encore Cloud SDK for Go (`sdk.encore.dev/v2`).
   - [sdk.encore.dev/v2/metrics](/go/runtime/metrics): counters, gauges, and histograms.
   - [sdk.encore.dev/v2/tracing](/go/runtime/tracing) and [sdk.encore.dev/v2/redaction](/go/runtime/redaction): distributed tracing and telemetry redaction.
   - [sdk.encore.dev/v2/clients](/go/runtime/clients): calling other services in the application.
-  - [sdk.encore.dev/v2/env](/go/runtime/env): application metadata and the URLs of services, gateways, and frontends.
   - [sdk.encore.dev/v2/reqctx](/go/runtime/reqctx): Request Context values propagated across service calls (such as authenticated user data).
   - [sdk.encore.dev/v2/shutdown](/go/runtime/shutdown): graceful shutdown hooks.
   - [sdk.encore.dev/v2/gateway](/go/runtime/gateway): middleware for service-hosted gateways (authentication, rate limiting, and metering for public requests).
 
-Encore's API framework for typed //encore:api endpoints lives in a separate module built on this SDK: framework.encore.dev/v2.
+To define typed endpoints, use api.Service\[S] or api.Stateless from [framework.encore.dev/v2/api](/go/runtime/framework). This optional framework builds on the SDK.
 
 For more information, visit [https://encore.dev/docs/go](https://encore.dev/docs/go).
 

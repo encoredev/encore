@@ -4,7 +4,8 @@
 // Pub/Sub subscriptions when serving another way. The rest of the SDK is organized
 // into subpackages:
 //
-//   - [sdk.encore.dev/v2/env]: application, environment, and deployment metadata.
+//   - [sdk.encore.dev/v2/env]: application, environment, and deployment metadata
+//     and the URLs of services, gateways, and frontends.
 //   - [sdk.encore.dev/v2/storage/postgres], [sdk.encore.dev/v2/storage/redis],
 //     [sdk.encore.dev/v2/storage/clickhouse], and [sdk.encore.dev/v2/storage/objects]:
 //     SQL databases, Redis, ClickHouse, and object storage buckets.
@@ -16,16 +17,14 @@
 //   - [sdk.encore.dev/v2/tracing] and [sdk.encore.dev/v2/redaction]: distributed
 //     tracing and telemetry redaction.
 //   - [sdk.encore.dev/v2/clients]: calling other services in the application.
-//   - [sdk.encore.dev/v2/env]: application metadata and the URLs of services,
-//     gateways, and frontends.
 //   - [sdk.encore.dev/v2/reqctx]: Request Context values propagated across
 //     service calls (such as authenticated user data).
 //   - [sdk.encore.dev/v2/shutdown]: graceful shutdown hooks.
 //   - [sdk.encore.dev/v2/gateway]: middleware for service-hosted gateways
 //     (authentication, rate limiting, and metering for public requests).
 //
-// Encore's API framework for typed //encore:api endpoints lives in a separate
-// module built on this SDK: framework.encore.dev/v2.
+// To define typed endpoints, use api.Service[S] or api.Stateless from
+// [framework.encore.dev/v2/api]. This optional framework builds on the SDK.
 //
 // For more information, visit https://encore.dev/docs/go.
 package encore
