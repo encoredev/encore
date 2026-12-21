@@ -7,7 +7,7 @@ toc: true
 
 <!-- symbol-start: Connection -->
 ### Connection
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L555" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L556" />
 
 Represents a dedicated PostgreSQL connection acquired from the pool.
 
@@ -22,7 +22,7 @@ Represents a dedicated PostgreSQL connection acquired from the pool.
 #### Methods
 
 ##### \[asyncDispose\]()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L573" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L574" />
 
 `asyncDispose: Promise<void>`
 
@@ -35,7 +35,7 @@ Represents a dedicated PostgreSQL connection acquired from the pool.
 `AsyncDisposable.[asyncDispose]`
 
 ##### begin()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L569" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L570" />
 
 `begin(options?): Promise<Transaction>`
 
@@ -54,7 +54,7 @@ See [Database.begin](#begin-1).
 `Promise`\<[`Transaction`](#transaction)\>
 
 ##### close()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L580" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L581" />
 
 `close(): Promise<void>`
 
@@ -411,7 +411,7 @@ To reference an existing database without declaring a duplicate, use
 #### Constructors
 
 ##### Constructor
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L401" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L402" />
 
 `new Database(name, _cfg?): Database`
 
@@ -451,7 +451,7 @@ For a read-only connection string, use [DatabaseRef.connectionString](#connectio
 #### Methods
 
 ##### acquire()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L467" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L468" />
 
 `acquire(): Promise<Connection>`
 
@@ -471,7 +471,7 @@ tenant ID for row-level security to one unit of work, use
 A dedicated [Connection](#connection) implementing `AsyncDisposable`.
 
 ##### admin()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L432" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L433" />
 
 `admin(): DatabaseRef`
 
@@ -482,7 +482,7 @@ Returns an admin handle with read, write, and admin access.
 [`DatabaseRef`](#databaseref)
 
 ##### begin()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L494" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L495" />
 
 `begin(options?): Promise<Transaction>`
 
@@ -842,7 +842,7 @@ const result = await database.rawQueryRow(query, email);
 `BaseQueryExecutor.rawQueryRow`
 
 ##### read()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L419" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L420" />
 
 `read(options?): DatabaseRef`
 
@@ -861,7 +861,7 @@ write statements fail.
 [`DatabaseRef`](#databaseref)
 
 ##### write()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L427" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L428" />
 
 `write(): DatabaseRef`
 
@@ -872,7 +872,7 @@ Returns a read-write handle.
 [`DatabaseRef`](#databaseref)
 
 ##### named()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L410" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L411" />
 
 `static named<name>(name): Database`
 
@@ -1986,7 +1986,7 @@ Thrown by `queryRow` and `rawQueryRow` when a query returns more than one row.
 
 <!-- symbol-start: Transaction -->
 ### Transaction
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L512" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L513" />
 
 Represents an active database transaction.
 
@@ -2011,7 +2011,7 @@ await tx.commit();
 #### Methods
 
 ##### \[asyncDispose\]()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L545" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L546" />
 
 `asyncDispose: Promise<void>`
 
@@ -2024,7 +2024,7 @@ await tx.commit();
 `AsyncDisposable.[asyncDispose]`
 
 ##### commit()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L526" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L527" />
 
 `commit(): Promise<void>`
 
@@ -2361,7 +2361,7 @@ const result = await database.rawQueryRow(query, email);
 [`Queryable`](#abstract-queryable).[`rawQueryRow`](#rawqueryrow-3)
 
 ##### rollback()
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L537" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/ts/infra/storage/postgres/database.ts#L538" />
 
 `rollback(): Promise<void>`
 
