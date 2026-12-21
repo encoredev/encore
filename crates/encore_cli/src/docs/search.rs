@@ -212,6 +212,23 @@ async fn search(
         focused["optionalWords"] = json!([]);
     } else {
         focused["restrictSearchableAttributes"] = json!(["resource", "frameworks", "topics"]);
+        let lower = text.to_lowercase();
+        let terms = rank::terms(&lower);
+        let resources = rank::resources(&terms);
+        if !resources.is_empty() {
+            // Search headings as well as resource tags. A long free-text query
+            // can otherwise crowd an entire guide out of both candidate sets.
+            let topic = rank::guide_query(&resources, &terms);
+            focused["restrictSearchableAttributes"] = json!(["resource", "sectionTitle"]);
+            focused["queryType"] = json!("prefixAll");
+            focused["optionalWords"] = json!(topic.split_whitespace().collect::<Vec<_>>());
+            focused["query"] = json!(topic);
+        } else if terms.contains(&"bucket") && !terms.contains(&"storage") {
+            // The metadata calls buckets "Object Storage".
+            let topic = format!("{text} object storage");
+            focused["optionalWords"] = json!(topic.split_whitespace().collect::<Vec<_>>());
+            focused["query"] = json!(topic);
+        }
     }
     let batch =
         json!({"requests":[encoded_query(index, &general), encoded_query(index, &focused)]});
@@ -289,8 +306,16 @@ fn ranked(
     // Keep Algolia's order for ties. Terms in the page title and a matching
     // SDK example are stronger signals than incidental mentions in prose.
     let lower = query.to_lowercase();
-    let terms = rank::terms(&lower);
+    let mut terms = rank::terms(&lower);
     let member = member_name(query);
+    let mut resources = if member.is_none() {
+        rank::resources(&terms)
+    } else {
+        Vec::new()
+    };
+    if resources.contains(&"databases") && !terms.contains(&"database") {
+        terms.push("database");
+    }
     let mut hits = hits
         .into_iter()
         .filter_map(|h| {
@@ -303,12 +328,37 @@ fn ranked(
                 }
                 (true, name == symbol, 0)
             } else {
-                (false, false, h.score(&terms, lang, packages)?)
+                (
+                    false,
+                    false,
+                    h.score(&terms, lang, packages, !resources.is_empty())?,
+                )
             };
             Some((priority, h))
         })
         .collect::<Vec<_>>();
-    hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    hits.sort_by_key(|(score, hit)| {
+        let requested =
+            !resources.is_empty() && hit.primitive().is_some_and(|r| resources.contains(&r));
+        std::cmp::Reverse((requested, *score))
+    });
+    // Put the best section from each requested guide first. Break ties with
+    // the existing order and fill any remaining slots from those guides.
+    if !resources.is_empty() {
+        let mut next = 0;
+        for i in 0..hits.len() {
+            if resources.is_empty() || next == 3 {
+                break;
+            }
+            if let Some(name) = hits[i].1.primitive()
+                && let Some(pos) = resources.iter().position(|&resource| resource == name)
+            {
+                resources.swap_remove(pos);
+                hits[next..=i].rotate_right(1);
+                next += 1;
+            }
+        }
+    }
     let mut results = Vec::new();
     for (_, hit) in hits {
         let Some(id) = hit
@@ -520,6 +570,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bucket_queries_expand_only_the_guide_pass() {
+        async fn respond(Json(batch): Json<Value>) -> Json<Value> {
+            let requests = batch["requests"].as_array().unwrap();
+            assert_eq!(requests.len(), 2);
+            let general = parse(&requests[0]);
+            let guides = parse(&requests[1]);
+            let original = "upload file Bucket";
+            let expanded = "upload file Bucket object storage";
+            for (request, text) in [(&general, original), (&guides, expanded)] {
+                assert_eq!(request["query"], text);
+                assert_eq!(
+                    request["optionalWords"],
+                    json!(text.split_whitespace().collect::<Vec<_>>())
+                );
+                assert_eq!(request["tagFilters"], json!(["-sdk_member"]));
+            }
+            Json(json!({"results":[{"hits":[]},{"hits":[]}]}))
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new().fallback(post(respond));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        search(
+            &endpoint,
+            INDEX,
+            "upload a file to a Bucket",
+            Some("rs"),
+            &[],
+        )
+        .await
+        .unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn looks_up_qualified_members_without_crowding_out_guides() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -683,8 +768,165 @@ mod tests {
 mod ranking_tests {
     use super::*;
     fn hit(title: &str, header: &str, text: &str) -> Hit {
-        serde_json::from_value(json!({"versions":["v2"],"lang":"py","path":"/docs/py/primitives/databases","pageTitle":title,"sectionHeadingID":header,"sectionTitle":header,"plaintextContent":text})).unwrap()
+        let page = title.to_lowercase().replace(' ', "-");
+        serde_json::from_value(json!({
+            "versions":["v2"], "lang":"py", "path":format!("/docs/py/primitives/{page}"),
+            "pageTitle":title, "sectionHeadingID":header, "sectionTitle":header, "plaintextContent":text
+        })).unwrap()
     }
+
+    #[test]
+    fn mixed_queries_surface_each_guide_before_extra_sections() {
+        let mut platform = hit(
+            "Pub/Sub Topic Subscription SQLDatabase Migrations",
+            "Pub/Sub Topics and Subscriptions",
+            "PostgreSQL",
+        );
+        platform.path = "/docs/platform/migration/from-terraform".into();
+        let sub = || {
+            hit(
+                "Pubsub",
+                "subscribing-to-events",
+                "Pub/Sub Topic Subscription SQLDatabase",
+            )
+        };
+        let hits = vec![
+            platform,
+            sub(),
+            sub(),
+            hit(
+                "Pubsub",
+                "subscription-options",
+                "PostgreSQL Topic Subscription",
+            ),
+            hit("Databases", "migrations", "schema"),
+            hit("Object Storage", "uploading-files", "bucket"),
+        ];
+        let result = ranked(
+            hits,
+            "Pub/Sub topic subscription SQLDatabase migrations upload to a bucket",
+            Some("py"),
+            &[],
+            "test",
+        );
+        let results = result["results"].as_array().unwrap();
+        assert_eq!(results.len(), 3);
+        for id in [
+            "py/primitives/pubsub#subscribing-to-events",
+            "py/primitives/databases#migrations",
+            "py/primitives/object-storage#uploading-files",
+        ] {
+            assert!(
+                results.iter().any(|r| r["docs_get"]["section"] == id),
+                "{result}"
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_guide_search_is_limited_to_distinct_application_resources() {
+        for query in [
+            "terraform pubsub postgres migrations",
+            "import a bucket and pubsub topics",
+            "redis pub/sub channels",
+            "redis database cache",
+            "clickhouse database migrations",
+            "postgres sqldatabase migrations",
+            "pubsub topic subscriptions",
+        ] {
+            assert!(rank::resources(&rank::terms(query)).is_empty(), "{query}");
+        }
+        let terms = rank::terms("pub/sub subscription postgres migrations");
+        let resources = rank::resources(&terms);
+        assert_eq!(resources, ["databases", "pubsub"]);
+        assert_eq!(
+            rank::guide_query(&resources, &terms),
+            "databases pubsub migrations subscribing"
+        );
+    }
+
+    #[test]
+    fn storage_guides_follow_the_requested_operation() {
+        for (query, expected) in [
+            ("bucket upload", "uploading-objects"),
+            ("upload a file to a bucket", "uploading-objects"),
+            ("stream a file upload", "streaming-uploads"),
+            ("streaming upload", "streaming-uploads"),
+            ("delete a file from a bucket", "removing-objects"),
+        ] {
+            let hits = [
+                "streaming-uploads",
+                "creating-a-bucket",
+                "uploading-objects",
+                "removing-objects",
+            ]
+            .map(|heading| hit("Object Storage", heading, "bucket.upload(key, bytes)"));
+            let result = ranked(hits.into(), query, Some("py"), &[], "test");
+            assert_eq!(result["results"][0]["section"], expected, "{query}");
+        }
+    }
+
+    #[test]
+    fn a_named_sdk_type_survives_extra_resource_keywords() {
+        let mut entry = hit(
+            "Object Storage",
+            "ListEntry",
+            "A single entry yielded by Bucket.list. The name is the object key.",
+        );
+        entry.path = "/docs/py/runtime/storage-objects".into();
+        let guide = hit(
+            "Object Storage",
+            "creating-a-bucket",
+            "Use a bucket key name.",
+        );
+        let result = ranked(
+            vec![guide, entry],
+            "ListEntry key name bucket",
+            Some("py"),
+            &[],
+            "test",
+        );
+        assert_eq!(result["results"][0]["section"], "ListEntry");
+    }
+
+    #[test]
+    fn worker_declarations_and_deployment_have_different_intent() {
+        for (query, expected) in [
+            ("configure a background worker", "declaring-workers"),
+            ("configure worker deployment", "deploying-workers"),
+        ] {
+            let hits = vec![
+                hit("Workers", "deploying-workers", "background worker config"),
+                hit("Workers", "declaring-workers", "background worker"),
+            ];
+            let result = ranked(hits, query, Some("py"), &[], "test");
+            assert_eq!(result["results"][0]["section"], expected, "{query}");
+        }
+    }
+
+    #[test]
+    fn private_bucket_queries_do_not_promote_public_access_instructions() {
+        for (query, expected) in [
+            ("configure a private bucket", "bucket-configuration-options"),
+            ("configure a public bucket", "configuring-public-buckets"),
+        ] {
+            let hits = vec![
+                hit(
+                    "Object Storage",
+                    "configuring-public-buckets",
+                    "public: true",
+                ),
+                hit(
+                    "Object Storage",
+                    "bucket-configuration-options",
+                    "Configure a bucket",
+                ),
+            ];
+            let result = ranked(hits, query, Some("py"), &[], "test");
+            assert_eq!(result["results"][0]["section"], expected, "{query}");
+        }
+    }
+
     #[test]
     fn excerpt_finds_a_late_keyword_and_keeps_unicode() {
         let h = hit(

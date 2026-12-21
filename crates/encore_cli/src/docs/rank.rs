@@ -12,6 +12,12 @@ fn normalize(word: &str) -> &str {
         "declaring" | "declare" | "creating" | "defining" | "define" => "create",
         "publishing" => "publish",
         "subscribing" | "subscription" | "subscriptions" => "subscribe",
+        "streaming" => "stream",
+        "deploying" | "deployment" | "deployments" => "deploy",
+        "deleting" | "removing" | "remove" => "delete",
+        "ordered" | "ordering" => "order",
+        "filtering" => "filter",
+        "failed" | "fails" | "failure" | "failures" => "error",
         "uploading" => "upload",
         "downloading" => "download",
         "running" => "run",
@@ -67,14 +73,84 @@ pub(super) fn terms(query: &str) -> Vec<&str> {
     terms
 }
 
+// A query about several primitives needs room for each guide. Keep platform
+// imports and ambiguous single-resource names (Redis Pub/Sub) on the usual path.
+pub(super) fn resources(terms: &[&str]) -> Vec<&'static str> {
+    let has = |word| terms.contains(&word);
+    if terms.iter().any(|t| {
+        matches!(
+            *t,
+            "terraform" | "opentofu" | "import" | "importing" | "aws" | "gcp" | "azure"
+        )
+    }) {
+        return Vec::new();
+    }
+    let mut guides = Vec::new();
+    if has("postgres") || (has("database") && !has("redis") && !has("clickhouse")) {
+        guides.push("databases");
+    }
+    if has("topic")
+        || (!has("redis") && (has("subscribe") || has("pubsub") || (has("pub") && has("sub"))))
+    {
+        guides.push("pubsub");
+    }
+    if has("bucket") || (has("object") && has("storage")) {
+        guides.push("object-storage");
+    }
+    for (name, guide) in [
+        ("worker", "workers"),
+        ("redis", "redis"),
+        ("clickhouse", "clickhouse"),
+        ("cron", "cron-jobs"),
+    ] {
+        if has(name) {
+            guides.push(guide);
+        }
+    }
+    if guides.len() < 2 {
+        guides.clear();
+    }
+    guides
+}
+
+// Use the words from the guide headings in the metadata pass. Leave
+// project names, frameworks and other context in the full-text search.
+pub(super) fn guide_query(resources: &[&str], terms: &[&str]) -> String {
+    let topics = resources.iter().map(|name| match *name {
+        "object-storage" => "storage",
+        "cron-jobs" => "cron",
+        name => name,
+    });
+    let actions = terms.iter().filter_map(|&t| match t {
+        "subscribe" => Some("subscribing"),
+        "migration" => Some("migrations"),
+        "create" => Some("creating"),
+        "cache" if resources.contains(&"redis") && !terms.contains(&"create") => Some("creating"),
+        "transaction" | "publish" | "upload" | "download" | "list" | "deploy" | "order"
+        | "delete" | "schedule" => Some(t),
+        _ => None,
+    });
+    topics.chain(actions).collect::<Vec<_>>().join(" ")
+}
+
 impl Hit {
+    pub(super) fn primitive(&self) -> Option<&str> {
+        self.heading.as_ref()?;
+        self.path.split_once("/primitives/").map(|(_, name)| name)
+    }
+
     pub(super) fn score(
         &self,
         terms: &[&str],
         lang: Option<&str>,
         packages: &[&str],
+        combined: bool,
     ) -> Option<i32> {
-        let page = format!("{} {}", self.path, self.page_title).to_lowercase();
+        let mut page = format!("{} {}", self.path, self.page_title).to_lowercase();
+        // Buckets are the resource described by the Object Storage guide.
+        if self.path.ends_with("/object-storage") {
+            page.push_str(" bucket");
+        }
         let heading = self.section_title.to_lowercase();
         let heading_words = words(&heading).collect::<Vec<_>>();
         let body = self.plaintext_content.to_lowercase();
@@ -112,8 +188,24 @@ impl Hit {
             .iter()
             .any(|area| self.path.contains(area));
         let specific = self.heading.is_some();
+        // A public access recipe can do the opposite of what was requested.
+        if terms.contains(&"private")
+            && !terms.contains(&"public")
+            && heading_words.contains(&"public")
+            && !heading_words.contains(&"private")
+        {
+            score -= 14;
+        }
         if self.path.contains("/runtime/") && terms.len() > 1 {
-            score -= 6;
+            // A compound SDK identifier ("ListEntry key name") is a
+            // stronger signal than a common resource noun ("bucket").
+            let named_type = terms.contains(&heading.as_str())
+                && self
+                    .section_title
+                    .as_bytes()
+                    .windows(2)
+                    .any(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase());
+            score += if named_type { 20 } else { -6 };
         }
         let code = self.has_code_example || body.contains("import ") || body.contains(" = ");
         score += 9 * i32::from(lang == Some(self.lang.as_str()))
@@ -127,7 +219,9 @@ impl Hit {
             let extra = heading_words.iter().filter(|w| !terms.contains(w)).count();
             score -= extra.min(5) as i32 * 2;
             if extra == 0 && !heading_words.is_empty() {
-                score += 6;
+                // In combined queries an incidental phrase ("file structure")
+                // may match words meant for a different guide.
+                score += if combined { 20 } else { 6 };
             }
             // General resource queries should show a working declaration.
             // More specific operations have their own heading matches.
@@ -137,6 +231,13 @@ impl Hit {
                     .all(|w| contains(&page, w) || contains(&metadata, w))
                 {
                     16
+                } else if terms.contains(&"config")
+                    && heading_words
+                        .iter()
+                        .any(|w| *w != "config" && terms.contains(w))
+                {
+                    // A resource declaration is also where its options are set.
+                    7
                 } else {
                     3
                 };
@@ -149,6 +250,9 @@ impl Hit {
                     *w,
                     "upload"
                         | "download"
+                        | "delete"
+                        | "order"
+                        | "error"
                         | "route"
                         | "expose"
                         | "list"
@@ -170,9 +274,9 @@ impl Hit {
         // A test, failure mode or framework-specific variant can share every
         // page keyword with the main how-to.
         for qualifier in [
+            "stream",
             "test",
             "error",
-            "failure",
             "conflict",
             "other",
             "csrf",
