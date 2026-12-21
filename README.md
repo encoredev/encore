@@ -32,7 +32,7 @@ Encore lets you declare infrastructure in application code, run it locally, and 
 
 ## The Cloud SDK
 
-You can mix TypeScript, Go, Python, and Rust services in the same application. The examples below show four ways to declare the same resources for an orders service in a [starter app](#quick-start). Choose one language. Add the declarations at module scope, reusing imports the starter already has. In a `migrations` directory next to that file, add `1_create_orders.up.sql` containing `CREATE TABLE orders (id text PRIMARY KEY);`.
+You can mix TypeScript (Node.js or Bun), Go, Python, and Rust services in the same application. The examples below show four ways to declare the same resources for an orders service in a [starter app](#quick-start). Choose one language. Add the declarations at module scope, reusing imports the starter already has. In a `migrations` directory next to that file, add `1_create_orders.up.sql` containing `CREATE TABLE orders (id text PRIMARY KEY);`.
 
 #### [TypeScript](https://encore.dev/docs/ts) (`@encore.dev/sdk`)
 
@@ -229,7 +229,6 @@ If you leave the Platform, you can continue using the Cloud SDK and take over pr
 
 Encore has some known limitations:
 
-- The Cloud SDK supports TypeScript (Node.js / Bun), Go, Python, and Rust. The [Python](https://encore.dev/docs/py) and [Rust](https://encore.dev/docs/rs) SDKs are in early access.
 - **Infrastructure scope:** Encore covers the core primitives most distributed backends depend on: services, gateways, PostgreSQL, Pub/Sub, object storage, Redis, cron jobs, typed config, and secrets. For specialized or domain-specific cloud services, you can use the provider's SDK or Terraform alongside Encore as normal.
 - Encore Platform automates provisioning on AWS and Google Cloud. For other clouds or on-premises environments, you can self-host.
 

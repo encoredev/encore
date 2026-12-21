@@ -3,7 +3,7 @@
 Use `encore-dev` with FastAPI, Django, or your existing Python framework.
 Declare Postgres databases, Pub/Sub topics and subscriptions, storage buckets,
 Redis databases, cron jobs, metrics, and secrets as module-level variables.
-The [Python SDK](https://encore.dev/docs/py) is in early access. APIs may change.
+See the [Python SDK guide](https://encore.dev/docs/py).
 
 `encore run` starts your service with local infrastructure. Use
 [`encore test`](https://encore.dev/docs/py/develop/testing) to run tests
