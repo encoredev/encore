@@ -683,7 +683,9 @@ class Database:
         )
         self._implicit = DatabaseRef(self._handle.get, access="writer")
         # Role-specific native handles, made on first use.
-        self._writer = Handle(lambda: self._with_access(_native.PostgresAccess.ReadWrite))
+        self._writer = Handle(
+            lambda: self._with_access(_native.PostgresAccess.ReadWrite)
+        )
         self._admin = Handle(lambda: self._with_access(_native.PostgresAccess.Admin))
         self._reader = Handle(lambda: self._with_access(_native.PostgresAccess.Read))
         self._primary_reader = Handle(

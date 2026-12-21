@@ -291,7 +291,8 @@ async def test_read_handles_run_with_read_access(monkeypatch):
     assert native.handles == []
     for _ in range(2):
         assert (
-            db.write().connection_string == f"postgres://{_native.PostgresAccess.ReadWrite}"
+            db.write().connection_string
+            == f"postgres://{_native.PostgresAccess.ReadWrite}"
         )
         assert (
             db.admin().connection_string == f"postgres://{_native.PostgresAccess.Admin}"
