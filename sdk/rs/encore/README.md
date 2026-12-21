@@ -3,8 +3,7 @@
 Use `encore-dev` with Axum, tonic, or your existing Rust framework. Declare
 Postgres databases, Pub/Sub topics and subscriptions, storage buckets,
 Redis, ClickHouse, cron jobs, and secrets as module-level statics. The SDK
-also provides metrics and tracing. The [Rust SDK](https://encore.dev/docs/rs)
-is in early access. APIs may change.
+also provides metrics and tracing. See the [Rust SDK guide](https://encore.dev/docs/rs).
 
 `encore run` starts your service with local infrastructure. Use
 [`encore test`](https://encore.dev/docs/rs/develop/testing) to run tests
