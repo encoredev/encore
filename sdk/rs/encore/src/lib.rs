@@ -1,16 +1,10 @@
-//! The [Encore Cloud SDK](https://encore.dev/docs/rs) lets you declare
-//! infrastructure in Rust and keep your existing web framework. For example,
-//! the [Axum service](https://github.com/encoredev/examples/tree/cloud-sdk/services/rust-axum-object-storage)
-//! saves receipts in a private [bucket](objects::Bucket) and uses a conditional
-//! write to prevent a second request from overwriting the first receipt.
+//! The native Rust SDK for [Encore](https://encore.dev).
 //!
-//! The Encore CLI runs your service and its infrastructure locally for
-//! development and testing. The optional Encore Platform can provision
-//! those resources and deploy your service to your AWS account or Google
-//! Cloud project.
+//! Unlike the Go and TypeScript SDKs (which reach the runtime over a C ABI or N-API),
+//! this crate links `encore_sdk_core` directly with no marshalling layer.
 //!
-//! This crate links `encore_sdk_core` directly with no marshalling layer.
-//! Declare resources as module-level `static`s using `const` constructors.
+//! Infrastructure resources are declared as module-scope `static`s using `const`
+//! constructors, mirroring Encore's other SDKs:
 //!
 //! ```ignore
 //! use encore::{pubsub, secrets};

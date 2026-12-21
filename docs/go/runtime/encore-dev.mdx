@@ -3,13 +3,7 @@ title: "sdk.encore.dev/v2"
 toc: true
 ---
 
-Package encore is the entry point for the Encore Cloud SDK for Go (`sdk.encore.dev/v2`). Keep your existing net/http handlers and declare infrastructure in Go. For example, the [webhook processor](https://github.com/encoredev/examples/tree/cloud-sdk/services/go-webhook-processor) publishes events to a Pub/Sub topic and stores them in PostgreSQL.
-
-The Encore CLI runs your service and its infrastructure locally for development and testing. The optional Encore Platform can provision those resources and deploy your service to your AWS account or Google Cloud project.
-
-Call [Run](#run) from main to serve an [http.Handler](https://pkg.go.dev/net/http#Handler) until graceful shutdown. If you run your own HTTP server, call [Start](#start) to initialize the runtime, logging, and Pub/Sub subscriptions.
-
-The rest of the SDK is organized into subpackages:
+Package encore is the root of the Encore Cloud SDK for Go (`sdk.encore.dev/v2`). It provides [Run](#run) to run a service's net/http handler from main until graceful shutdown, and [Start](#start) to initialize the runtime, logging, and Pub/Sub subscriptions when serving another way. The rest of the SDK is organized into subpackages:
 
   - [sdk.encore.dev/v2/env](/go/runtime/env): application, environment, and deployment metadata and the URLs of services, gateways, and frontends.
   - [sdk.encore.dev/v2/storage/postgres](/go/runtime/storage-postgres), [sdk.encore.dev/v2/storage/redis](/go/runtime/storage-redis), [sdk.encore.dev/v2/storage/clickhouse](/go/runtime/storage-clickhouse), and [sdk.encore.dev/v2/storage/objects](/go/runtime/storage-objects): SQL databases, Redis, ClickHouse, and object storage buckets.

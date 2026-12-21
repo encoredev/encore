@@ -1,18 +1,8 @@
-// Package encore is the entry point for the Encore Cloud SDK for Go
-// (`sdk.encore.dev/v2`). Keep your existing net/http handlers and declare
-// infrastructure in Go. For example, the [webhook processor] publishes
-// events to a Pub/Sub topic and stores them in PostgreSQL.
-//
-// The Encore CLI runs your service and its infrastructure locally for
-// development and testing. The optional Encore Platform can provision
-// those resources and deploy your service to your AWS account or Google
-// Cloud project.
-//
-// Call [Run] from main to serve an [http.Handler] until graceful shutdown.
-// If you run your own HTTP server, call [Start] to initialize the runtime,
-// logging, and Pub/Sub subscriptions.
-//
-// The rest of the SDK is organized into subpackages:
+// Package encore is the root of the Encore Cloud SDK for Go (`sdk.encore.dev/v2`).
+// It provides [Run] to run a service's net/http handler from main until
+// graceful shutdown, and [Start] to initialize the runtime, logging, and
+// Pub/Sub subscriptions when serving another way. The rest of the SDK is organized
+// into subpackages:
 //
 //   - [sdk.encore.dev/v2/env]: application, environment, and deployment metadata
 //     and the URLs of services, gateways, and frontends.
@@ -37,6 +27,4 @@
 // [framework.encore.dev/v2/api]. This optional framework builds on the SDK.
 //
 // For more information, visit https://encore.dev/docs/go.
-//
-// [webhook processor]: https://github.com/encoredev/examples/tree/cloud-sdk/services/go-webhook-processor
 package encore
