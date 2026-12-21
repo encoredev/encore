@@ -227,9 +227,11 @@ impl LogCollectorHandle {
             for worker in &self.workers {
                 worker.abort();
             }
-            if tokio::time::timeout(UNREAD_COUNT, &mut self.reader)
-                .await
-                .is_err()
+            // A sink may have timed out after we already joined the reader.
+            if !self.reader.is_finished()
+                && tokio::time::timeout(UNREAD_COUNT, &mut self.reader)
+                    .await
+                    .is_err()
             {
                 self.reader.abort();
             }
