@@ -897,21 +897,17 @@ fn build_database(
     routing_name: EncoreName,
 ) -> anyhow::Result<Option<DatabaseImpl>> {
     let encore_name = EncoreName::from(db.encore_name.clone());
-    let resolve = |data: &pb::SecretData| -> anyhow::Result<Vec<u8>> {
-        Ok(secrets.load(data.clone()).get()?.to_vec())
-    };
-    let Some(target) = encore_sqlproxy::target(&servers.primary, &db, creds, &resolve)? else {
-        return Ok(None);
-    };
     use pb::SqlAccessMode::{Admin, Read, Write};
     let pool_for = |mode| encore_sqlproxy::primary_pool(&db, mode);
     let role_for = |mode| pool_for(mode).and_then(|pool| runtime.session_role(pool));
     let reader = role_for(Read);
     let admin_role = role_for(Admin);
     let writer = role_for(Write);
-    // A read-only service is also listed in the first pool for older
-    // runtimes. This compatibility entry conveys no writer capability.
-    let scoped = reader.is_some() || writer.is_some() || admin_role.is_some();
+    let scoped = runtime.hosted_service.is_some()
+        && db
+            .conn_pools
+            .iter()
+            .any(|pool| !pool.service_roles.is_empty());
     let available = |mode, role: &Option<Arc<str>>| {
         if scoped {
             role.is_some()
@@ -919,6 +915,8 @@ fn build_database(
             pool_for(mode).is_some()
         }
     };
+    // A read-only service is also listed in the first pool for older
+    // runtimes. This compatibility entry conveys no writer capability.
     let write = available(Write, &writer) && !(reader.is_some() && reader == writer);
     let has_admin = available(Admin, &admin_role);
     let capabilities = if pool_for(Write).is_some_and(|pool| pool.access_mode == 0) {
@@ -939,6 +937,17 @@ fn build_database(
         reader
             .clone()
             .or_else(|| encore_sqlproxy::read_only_pool(&db).and_then(|p| runtime.session_role(p)))
+    };
+    // A missing grant must not expose the container login. Omitting the
+    // database here also keeps it out of the local ORM proxy's routing map.
+    if scoped && session_role.is_none() {
+        return Ok(None);
+    }
+    let resolve = |data: &pb::SecretData| -> anyhow::Result<Vec<u8>> {
+        Ok(secrets.load(data.clone()).get()?.to_vec())
+    };
+    let Some(target) = encore_sqlproxy::target(&servers.primary, &db, creds, &resolve)? else {
+        return Ok(None);
     };
     let mut backend = encore_sqlproxy::Backend::new(&target)?;
     // All primary handles share one upstream target. Only a distinct
@@ -966,7 +975,11 @@ fn build_database(
 
     let read_only_server = servers.read_only.as_ref().unwrap_or(&servers.primary);
     let legacy_reader = encore_sqlproxy::read_only_pool(&db);
-    let replica = if servers.read_only.is_some() {
+    let replica = if scoped && legacy_reader.is_some_and(|p| runtime.session_role(p).is_none()) {
+        // A separate legacy login needs its own grant. Keep reads on the
+        // authorized primary rather than connecting as the replica login.
+        None
+    } else if servers.read_only.is_some() {
         encore_sqlproxy::replica_pool(&db)
     } else {
         // A legacy pool can use a separate login even on the primary.

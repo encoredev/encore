@@ -357,11 +357,121 @@ async fn handles_and_orms_select_distinct_startup_roles_on_one_proxy_target() {
 }
 
 #[tokio::test]
-async fn without_a_role_for_the_hosted_service_sessions_act_as_their_login_role() {
+#[allow(deprecated)] // legacy replica pool
+async fn only_granted_databases_are_registered_for_a_service() {
+    let runtime = DatabaseRuntime {
+        lifecycle: &Lifecycle::new(),
+        proxy_addr: ProxyAddr::Tcp(0),
+        instruments: &Instruments::new(&telemetry::Pipeline::noop(), None),
+        retry_connects: false,
+        hosted_service: Some("orders".into()),
+        application_name: None,
+        test_pools: None,
+    };
+    let database = |name: &str, service_roles| pb::SqlDatabase {
+        encore_name: name.into(),
+        cloud_name: name.into(),
+        conn_pools: vec![pb::SqlConnectionPool {
+            role_rid: "login".into(),
+            service_roles,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut orders = database("orders", [("orders".into(), "svc_orders".into())].into());
+    orders.conn_pools[0].access_mode = pb::SqlAccessMode::Write as i32;
+    orders.conn_pools.push(pb::SqlConnectionPool {
+        role_rid: "login".into(),
+        is_readonly: true,
+        service_roles: [("other".into(), "read_svc_other".into())].into(),
+        ..Default::default()
+    });
+    let mut other = database("other", [("other".into(), "svc_other".into())].into());
+    other.conn_pools[0].access_mode = pb::SqlAccessMode::Write as i32;
+    let cluster = pb::SqlCluster {
+        servers: vec![sql_server("primary", pb::ServerKind::Primary)],
+        databases: vec![
+            orders,
+            other,
+            database("empty", [("orders".into(), String::new())].into()),
+            database("legacy", Default::default()),
+        ],
+        ..Default::default()
+    };
+    let creds = pb::infrastructure::Credentials {
+        sql_roles: vec![pb::SqlRole {
+            rid: "login".into(),
+            username: "login".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let databases = databases_from_cfg(
+        &runtime,
+        vec![cluster],
+        &creds,
+        &secrets::Manager::new(vec![], &[]),
+    )
+    .unwrap();
+    let orders = &databases[&EncoreName::from("orders")];
+    assert!(
+        orders
+            .pool()
+            .unwrap()
+            .with_access(Access::ReadWrite)
+            .is_ok()
+    );
+    assert!(
+        orders.read_only_pool().is_none(),
+        "no grant on the legacy replica"
+    );
+    assert!(databases.contains_key(&EncoreName::from("legacy")));
+    assert!(!databases.contains_key(&EncoreName::from("other")));
+    assert!(!databases.contains_key(&EncoreName::from("empty")));
+
+    let proxy = Bouncer {
+        databases: Arc::new(databases.into_iter().collect()),
+    };
+    for access in [
+        Access::Implicit,
+        Access::ReadWrite,
+        Access::Read,
+        Access::ReadPrimary,
+        Access::Admin,
+    ] {
+        let startup = StartupData {
+            parameters: [
+                ("database".into(), "other".into()),
+                ("user".into(), proxy_user(access).into()),
+            ]
+            .into(),
+        };
+        assert!(
+            matches!(
+                proxy.handle_startup(&startup).await,
+                Err(RejectConn::UnknownDatabase)
+            ),
+            "{access:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unscoped_databases_and_processes_without_one_service_keep_the_login_role() {
     let infra_proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    // A service the pool names no role for, and no one service (exec mode).
     for hosted_service in [Some("orders"), None] {
-        let manager = manager_hosting(infra_proxy.local_addr().unwrap(), hosted_service);
+        let manager = manager_with_cluster(
+            infra_proxy.local_addr().unwrap(),
+            hosted_service,
+            None,
+            |cluster| {
+                if hosted_service.is_some() {
+                    for pool in &mut cluster.databases[0].conn_pools {
+                        pool.service_roles.clear();
+                    }
+                }
+            },
+        );
         let pool = manager.database(&"users".into()).pool().unwrap();
         let options = startup_options(&infra_proxy, async move {
             _ = pool.client().await;

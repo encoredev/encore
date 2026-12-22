@@ -554,8 +554,10 @@ pub struct SqlConnectionPool {
     /// service starts the pool's connections with the role set (`-c role=...`),
     /// as if by `SET ROLE`, and its sessions go back to it when reset; the role
     /// the pool logs in as stays `session_user`. The pool's role must be a member
-    /// of each, and each must exist, or every connection fails. A service
-    /// without one, and a process hosting several, act as the pool's role.
+    /// of each, and each must exist, or every connection fails. If any pool
+    /// names service roles, a single hosted service needs a role for this
+    /// database. Unscoped databases and processes without a single hosted
+    /// service use the login role.
     #[prost(map = "string, string", tag = "5")]
     pub service_roles: ::std::collections::HashMap<
         ::prost::alloc::string::String,
