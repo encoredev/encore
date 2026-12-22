@@ -42,22 +42,33 @@ pub(crate) fn integrations_arg(
     root_dir: &Path,
     integrations: &BTreeSet<Integration>,
 ) -> Result<Option<String>, String> {
+    let features = integration_features(root_dir, integrations)?;
+    Ok((!features.is_empty()).then(|| format!("--features={}", features.join(","))))
+}
+
+/// The features compiling `integrations` into the runtime of the package in
+/// `root_dir`, each named through the name it depends on the SDK by
+/// (`encore-dev/aws`): what [`integrations_arg`] enables, with its warning.
+pub(crate) fn integration_features(
+    root_dir: &Path,
+    integrations: &BTreeSet<Integration>,
+) -> Result<Vec<String>, String> {
     if integrations.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let features: Vec<&str> = integrations.iter().map(|&i| feature(i)).collect();
-    match features_arg(root_dir, &features) {
-        Some(arg) => Ok(Some(arg)),
-        None => {
-            let integrations: Vec<String> = integrations.iter().map(ToString::to_string).collect();
-            Err(format!(
-                "warning: this service does not depend on the Rust SDK \
-                 (`encore-dev`) directly, so its runtime will be built with the integrations \
-                 enabled by its own features rather than {}",
-                integrations.join(", ")
-            ))
-        }
-    }
+    let Some(dep) = encore_dependency(root_dir) else {
+        let integrations: Vec<String> = integrations.iter().map(ToString::to_string).collect();
+        return Err(format!(
+            "warning: this service does not depend on the Rust SDK \
+             (`encore-dev`) directly, so its runtime will be built with the integrations \
+             enabled by its own features rather than {}",
+            integrations.join(", ")
+        ));
+    };
+    Ok(integrations
+        .iter()
+        .map(|&i| format!("{dep}/{}", feature(i)))
+        .collect())
 }
 
 /// The name the package in `root_dir` depends on the Rust SDK, the
@@ -133,6 +144,8 @@ pub(crate) struct BuiltBinary {
     pub name: String,
     /// The executable cargo wrote, in its target directory.
     pub executable: PathBuf,
+    /// The manifest of the package the binary is of.
+    pub manifest_path: PathBuf,
 }
 
 impl BuiltBinary {
@@ -147,6 +160,8 @@ impl BuiltBinary {
             target: Option<Target>,
             #[serde(default)]
             executable: Option<PathBuf>,
+            #[serde(default)]
+            manifest_path: PathBuf,
         }
         #[derive(serde::Deserialize)]
         struct Target {
@@ -163,6 +178,7 @@ impl BuiltBinary {
         Some(Self {
             name: target.name,
             executable: msg.executable?,
+            manifest_path: msg.manifest_path,
         })
     }
 }
@@ -195,12 +211,13 @@ mod tests {
 
     #[test]
     fn a_binary_is_read_from_its_artifact_message() {
-        let bin = r#"{"reason":"compiler-artifact","package_id":"path+file:///app/svc#0.1.0","target":{"kind":["bin"],"crate_types":["bin"],"name":"svc","src_path":"/app/svc/src/main.rs"},"filenames":["/app/target/debug/svc"],"executable":"/app/target/debug/svc","fresh":true}"#;
+        let bin = r#"{"reason":"compiler-artifact","package_id":"path+file:///app/svc#0.1.0","manifest_path":"/app/svc/Cargo.toml","target":{"kind":["bin"],"crate_types":["bin"],"name":"svc","src_path":"/app/svc/src/main.rs"},"filenames":["/app/target/debug/svc"],"executable":"/app/target/debug/svc","fresh":true}"#;
         assert_eq!(
             BuiltBinary::from_message(bin),
             Some(BuiltBinary {
                 name: "svc".to_string(),
                 executable: PathBuf::from("/app/target/debug/svc"),
+                manifest_path: PathBuf::from("/app/svc/Cargo.toml"),
             })
         );
         for other in [
