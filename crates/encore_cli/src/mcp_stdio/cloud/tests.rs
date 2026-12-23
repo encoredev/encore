@@ -108,6 +108,8 @@ async fn local_routes_and_cloud_calls_across_browser_consent() {
     }));
     let names: HashSet<_> = listed.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(listed.len(), names.len());
+    assert!(names.contains("cloud_aws_setup"));
+    assert!(names.contains("cloud_integrations_connect"));
 
     let env_list = listed
         .iter()
