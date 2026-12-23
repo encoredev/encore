@@ -119,6 +119,25 @@ func TestSlogWithAttrsIsACopy(t *testing.T) {
 	}
 }
 
+func TestSlogManyFields(t *testing.T) {
+	got := slogFields(t, func() {
+		l := slog.New(NewSlogHandler(nil)).With("app", "users")
+		l.Info("group", slog.Group("req", "a", 1, "b", 2, "c", 3, "d", 4, "e", 5))
+		l.Info("plain", "a", 1, "b", 2, "c", 3, "d", 4, "e", 5)
+	})
+	for _, m := range got {
+		delete(m, "logger")
+		delete(m, "message")
+	}
+	want := []map[string]any{
+		{"app": "users", "req.a": 1.0, "req.b": 2.0, "req.c": 3.0, "req.d": 4.0, "req.e": 5.0},
+		{"app": "users", "a": 1.0, "b": 2.0, "c": 3.0, "d": 4.0, "e": 5.0},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 func TestSlogEnabledRespectsLevel(t *testing.T) {
 	ctx := context.Background()
 	h := NewSlogHandler(nil)
@@ -128,6 +147,30 @@ func TestSlogEnabledRespectsLevel(t *testing.T) {
 	h = NewSlogHandler(&SlogOptions{Level: slog.LevelWarn})
 	if h.Enabled(ctx, slog.LevelInfo) || !h.Enabled(ctx, slog.LevelWarn) || !h.Enabled(ctx, slog.LevelError) {
 		t.Error("level warn not honoured")
+	}
+}
+
+func TestSlogConsoleOff(t *testing.T) {
+	for _, tc := range []struct{ format, noLog string }{
+		{"off", ""},
+		{"json", "1"},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			t.Setenv("ENCORE_LOG_FORMAT", tc.format)
+			t.Setenv("ENCORE_NOLOG", tc.noLog)
+			lines := stderrLines(t, func() {
+				logger := slog.New(NewSlogHandler(nil))
+				if logger.Enabled(context.Background(), slog.LevelError) {
+					t.Fatal("disabled console accepts errors")
+				}
+				logger.Error("host")
+				Log(LogError, "test", "sdk", nil)
+				EmitLog(&LogRecord{Severity: 17, Message: "direct"})
+			})
+			if len(lines) != 1 || lines[0] != "" {
+				t.Fatalf("disabled console printed %q", lines)
+			}
+		})
 	}
 }
 
