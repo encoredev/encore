@@ -181,6 +181,122 @@ test("trace list values remain literal text even in a malformed host reply", asy
   assert.equal(cells[3].textContent, spans);
 });
 
+// A span of a request, as `traces_get` answers with it.
+const span = (name, kind, attributes, ...children) => ({
+  name,
+  kind,
+  attributes,
+  children,
+  start_ms: 0,
+  duration_ms: 1,
+  self_ms: 0,
+  status: "unset"
+});
+const target = { "encore.target.service.name": "web" };
+const labels = (html) =>
+  [...html.matchAll(/<span class="label">([^<]*)<\/span>/g)]
+    .map(([, label]) => label)
+    .slice(1);
+
+test("the trace list shows the path requested in place of its route", async () => {
+  for (const [root, path, shown] of [
+    ["POST /{*rest}", "/journal", "POST /journal"],
+    ["GET /orders/{id}", "/orders/7", "GET /orders/7"],
+    ["GET /orders/:id", "/orders/7", "GET /orders/7"],
+    ["GET /files/{rest...}", "/files/a/b", "GET /files/a/b"],
+    ["GET", "/missing", "GET /missing"],
+    // The service saw another path than the one requested of the gateway.
+    ["POST /api/{*rest}", "/journal", "POST /api/{*rest}"],
+    ["GET /orders/{id}", "/orders/7/items", "GET /orders/{id}"],
+    ["GET /orders/{id}", undefined, "GET /orders/{id}"],
+    ["orders.Orders/Get", "/orders.Orders/Get", "orders.Orders/Get"]
+  ]) {
+    const { elements } = await view("trace", input, {
+      traces: [{ ...traces.traces[0], root, path }]
+    });
+    assert.equal(elements["trace-rows"].rows[0].cells[0].textContent, shown);
+  }
+});
+
+test("a gateway's spans show the path its target service recorded", async () => {
+  const name = "POST /{*rest}";
+  const relayed = { ...target, "url.path": "/{*rest}" };
+  const { elements } = await view("trace", input, {
+    trace_id: "abc",
+    spans: [
+      span(
+        name,
+        "server",
+        relayed,
+        span(
+          name,
+          "client",
+          { ...target, "url.full": "http://127.0.0.1:1/{*rest}" },
+          span(
+            name,
+            "server",
+            { ...target, "url.path": "/journal" },
+            span(
+              name,
+              "client",
+              { ...target, "url.full": "http://127.0.0.1:2/journal?a=b" },
+              span(
+                name,
+                "server",
+                { "url.path": "/journal" },
+                span("INSERT visits", "client", {
+                  "db.system.name": "postgresql"
+                })
+              )
+            )
+          )
+        )
+      )
+    ]
+  });
+  assert.equal(elements.title.textContent, "POST /journal");
+  assert.deepEqual(labels(elements.trace.innerHTML), [
+    ...Array(5).fill("POST /journal"),
+    "INSERT visits"
+  ]);
+});
+
+test("a path withheld as sensitive is not taken from another request", async () => {
+  const name = "GET /{*rest}";
+  const withheld = { ...target, "url.path": "/{*rest}" };
+  const { elements } = await view("trace", input, {
+    trace_id: "abc",
+    spans: [
+      span(
+        name,
+        "server",
+        withheld,
+        span(
+          name,
+          "server",
+          { "url.path": "/{*rest}" },
+          span(name, "client", { "url.full": "https://example.com/other" })
+        )
+      )
+    ]
+  });
+  assert.deepEqual(labels(elements.trace.innerHTML), [
+    name,
+    name,
+    "GET /other"
+  ]);
+});
+
+test("a requested path is never markup", async () => {
+  const path = "/<img src=x>";
+  const { elements: e } = await view("trace", input, {
+    trace_id: "abc",
+    spans: [span("GET /{*rest}", "server", { "url.path": path })]
+  });
+  assert.equal(e.title.textContent, `GET ${path}`);
+  assert.doesNotMatch(e.trace.innerHTML, /<img/);
+});
+
 test("older traces can time out, go Back, and refresh the original filtered list", async () => {
   const args = { ...input, errors: true, limit: 10 };
   const {

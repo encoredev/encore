@@ -184,7 +184,7 @@
         td.textContent = text;
         return td;
       };
-      const root = cell("root", t.root || t.trace_id);
+      const root = cell("root", t.root ? requestLabel(t.root, t.path) : t.trace_id);
       if (t.error) {
         row.className = "failed";
         const dot = document.createElement("span");
@@ -260,7 +260,7 @@
       }
       const status = s.status_message ? [["status", s.status_message]] : [];
       rows.push({
-        span: true, kind: kindOf(s), label: s.name, start_ms: s.start_ms, dur_ms: s.duration_ms,
+        span: true, kind: kindOf(s), name: s.name, label: spanLabel(s), start_ms: s.start_ms, dur_ms: s.duration_ms,
         self_ms: s.self_ms, parent_missing: s.parent_missing, error: s.status === "error",
         attrs: [...status, ...Object.entries(s.attributes)], depth,
       });
@@ -277,7 +277,7 @@
     const timed = rows.filter((s) => !s.omitted);
     const total = Math.max(data.duration_ms || 0, ...timed.map((s) => s.start_ms + s.dur_ms), 0.001);
     const spans = rows.filter((s) => s.span).length;
-    $("title").textContent = data.spans.length ? data.spans[0].name : `Trace ${data.trace_id}`;
+    $("title").textContent = data.spans.length ? spanLabel(data.spans[0]) : `Trace ${data.trace_id}`;
     $("total").textContent = `${ms(total)} · ${spans} spans`;
     $("back").classList.toggle("hidden", !list);
 
@@ -332,7 +332,9 @@
     if (!$("ask")) return;
     const asked = $("asked");
     $("ask").addEventListener("click", async () => {
-      const what = `${span.kind} span "${span.label}" in trace ${shown.trace_id}`;
+      // The span's own name, not its label: the path is the caller's text,
+      // which must not go into the person's message.
+      const what = `${span.kind} span "${span.name ?? span.label}" in trace ${shown.trace_id}`;
       const facts = `${span.dur_ms > 0 ? `it took ${ms(span.dur_ms)}, ` : ""}starting ${ms(span.start_ms)} into the trace${span.error ? ", and it failed" : ""}`;
       try {
         await app.message(`Look at the ${what}: ${facts}. What is it doing, and is anything wrong with it?`);
