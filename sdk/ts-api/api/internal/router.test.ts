@@ -66,6 +66,43 @@ describe('Router', () => {
     }
   });
 
+  test('matches a root wildcard at the root, its remainder empty', () => {
+    const r = new Router<string>();
+    r.add(['GET'], '/{*path}', 'site');
+    expect(r.match('GET', '/')).toEqual({route: 'site', params: {path: ''}});
+    expect(r.match('HEAD', '/')?.route).toBe('site');
+    expect(r.match('GET', '/a/b')).toEqual({
+      route: 'site',
+      params: {path: 'a/b'},
+    });
+    expect(r.match('POST', '/')).toEqual({allowed: ['GET']});
+  });
+
+  test('takes a route at the root before a root wildcard, by method', () => {
+    const r = new Router<string>();
+    r.add(['GET', 'POST', 'DELETE'], '/{*path}', 'rest');
+    r.add(['GET'], '/', 'home');
+    r.add(['PUT'], '/', 'replace');
+    expect(r.match('GET', '/')).toEqual({route: 'home', params: {}});
+    expect(r.match('HEAD', '/')?.route).toBe('home');
+    expect(r.match('PUT', '/')?.route).toBe('replace');
+    expect(r.match('POST', '/')).toEqual({route: 'rest', params: {path: ''}});
+    expect(r.match('PATCH', '/')).toEqual({
+      allowed: ['DELETE', 'GET', 'POST', 'PUT'],
+    });
+  });
+
+  test('does not match a wildcard below the root at the root', () => {
+    const r = new Router<string>();
+    r.add(['GET'], '/files/{*path}', 'file');
+    expect(r.match('GET', '/')).toBeUndefined();
+    expect(r.match('GET', '/files')).toBeUndefined();
+    expect(r.match('GET', '/files/')).toEqual({
+      route: 'file',
+      params: {path: ''},
+    });
+  });
+
   test('refuses a route routed twice, whatever its parameters are named', () => {
     expect(() => r.add(['GET'], '/users/{id}', 'again')).toThrow(
       'duplicate route GET /users/{id}',

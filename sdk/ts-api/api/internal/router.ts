@@ -112,15 +112,29 @@ export class Router<T> {
    * fall back to a `GET` route if no `HEAD` route is registered. */
   match(method: string, path: string): Match<T> {
     if (!path.startsWith('/')) return undefined;
-    const segs = path === '/' ? [] : path.slice(1).split('/');
     const values: string[] = [];
-    const found = this.find(this.root, segs, 0, values);
-    if (!found) return undefined;
-    const entry =
-      found.methods.get(method) ??
-      (method === 'HEAD' ? found.methods.get('GET') : undefined);
+    let found: Node<T>[];
+    if (path === '/') {
+      // The root is also the empty remainder of a root wildcard, which takes
+      // the methods no route at the root does, as in the gateway router.
+      found = [this.root, this.root.wildcard].filter(
+        n => n !== undefined && n.methods.size > 0,
+      ) as Node<T>[];
+      values.push('');
+    } else {
+      const n = this.find(this.root, path.slice(1).split('/'), 0, values);
+      found = n ? [n] : [];
+    }
+    if (found.length === 0) return undefined;
+    let entry: {route: T; names: string[]} | undefined;
+    for (const n of found) {
+      entry ??=
+        n.methods.get(method) ??
+        (method === 'HEAD' ? n.methods.get('GET') : undefined);
+    }
     if (entry === undefined) {
-      return {allowed: [...found.methods.keys()].sort()};
+      const allowed = new Set(found.flatMap(n => [...n.methods.keys()]));
+      return {allowed: [...allowed].sort()};
     }
     const params: Record<string, string> = {};
     entry.names.forEach((name, i) => {
