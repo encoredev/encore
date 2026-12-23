@@ -2928,6 +2928,21 @@ fn run_db_upgrade(namespace: Option<String>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Preserve the signal exit without waiting for blocking tasks on runtime shutdown.
+fn exit_interrupted() -> ! {
+    #[cfg(unix)]
+    {
+        // SAFETY: restore the default disposition before signalling ourselves.
+        unsafe {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::raise(libc::SIGINT);
+        }
+        std::process::exit(130);
+    }
+    #[cfg(windows)]
+    std::process::exit(0xc000013a_u32 as i32); // STATUS_CONTROL_C_EXIT
+}
+
 /// Runs `encore test`: ensures the daemon is running and runs the tests of the
 /// selected services with `ENCORE_TEST` set, so the Encore runtime in each test
 /// process drives infrastructure provisioning over the daemon's

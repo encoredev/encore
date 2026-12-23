@@ -10,17 +10,22 @@ use base64::engine::general_purpose::STANDARD;
 /// the handle says nothing about whether the command succeeded.
 pub struct ProgramStatus<W = io::Stderr> {
     output: Option<W>,
+    last: (&'static str, &'static str),
 }
 
 impl ProgramStatus {
     pub fn start(message: &'static str) -> Self {
+        Self::start_on(Self::interactive_output(), message)
+    }
+
+    pub(crate) fn interactive_output() -> Option<io::Stderr> {
         let enabled = interactive(
             io::stdin().is_terminal(),
             io::stdout().is_terminal(),
             io::stderr().is_terminal(),
             std::env::var("TERM").ok().as_deref(),
         );
-        Self::start_on(enabled.then(io::stderr), message)
+        enabled.then(io::stderr)
     }
 }
 
@@ -43,7 +48,27 @@ impl<W: Write> ProgramStatus<W> {
         {
             output = None;
         }
-        Self { output }
+        Self {
+            output,
+            last: ("working", message),
+        }
+    }
+
+    pub fn working(&mut self, message: &'static str) {
+        self.update("working", message);
+    }
+
+    pub fn blocked_auth(&mut self, message: &'static str) {
+        self.update("blocked:kind=auth", message);
+    }
+
+    fn update(&mut self, state: &'static str, message: &'static str) {
+        if let Some(out) = &mut self.output
+            && self.last != (state, message)
+            && report(out, state, message)
+        {
+            self.last = (state, message);
+        }
     }
 
     pub fn done(&mut self, message: &'static str) {
@@ -83,6 +108,18 @@ fn report(out: &mut impl Write, state: &str, message: &'static str) -> bool {
     let msg = STANDARD.encode(message);
     let record = format!("\x1b]7501;state={state}:app={app}:msg={msg}\x1b\\");
     out.write_all(record.as_bytes()).is_ok()
+}
+
+#[cfg(test)]
+pub(crate) fn records(expected: &[(&str, &str)]) -> Vec<u8> {
+    expected
+        .iter()
+        .map(|(state, message)| {
+            let msg = STANDARD.encode(message);
+            format!("\x1b]7501;state={state}:app=encore:msg={msg}\x1b\\")
+        })
+        .collect::<String>()
+        .into_bytes()
 }
 
 #[cfg(test)]
@@ -127,9 +164,36 @@ mod tests {
     }
 
     #[test]
+    fn updates_only_on_change_and_never_after_an_outcome() {
+        let mut bytes = Vec::new();
+        let mut status = ProgramStatus::start_on(Some(&mut bytes), "Login");
+        status.working("Login");
+        status.blocked_auth("Approve");
+        status.blocked_auth("Approve");
+        status.working("Login");
+        status.working("Saving");
+        status.error("Failed");
+        status.blocked_auth("Approve");
+        status.working("Login");
+        assert_eq!(
+            bytes,
+            concat!(
+                "\x1b]7501;state=working:app=encore:msg=TG9naW4=\x1b\\",
+                "\x1b]7501;state=blocked:kind=auth:app=encore:msg=QXBwcm92ZQ==\x1b\\",
+                "\x1b]7501;state=working:app=encore:msg=TG9naW4=\x1b\\",
+                "\x1b]7501;state=working:app=encore:msg=U2F2aW5n\x1b\\",
+                "\x1b]7501;state=error:app=encore:msg=RmFpbGVk\x1b\\",
+            )
+            .as_bytes()
+        );
+    }
+
+    #[test]
     fn a_suppressed_start_suppresses_the_result() {
         let mut bytes = Vec::new();
         let mut status = ProgramStatus::start_on(Some(&mut bytes), "bad\nmessage");
+        status.blocked_auth("Approve");
+        status.working("Login");
         status.done("Build succeeded");
         assert!(bytes.is_empty());
     }
