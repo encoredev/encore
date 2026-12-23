@@ -7,7 +7,7 @@
       OUT/components/release/<tag>.json, and copies each archive they list,
       checked, to OUT/components/<name>/<tag>/<platform>.tar.gz.
 
-  pinned --to OUT
+  pinned --to OUT [--platform PLATFORM]
       Copies the archives components.toml pins and Encore serves itself (an
       artifact without a `url` of its own), checked against the pins, from
       where they are built to OUT/components/<name>/<version>/<platform>.<ext>:
@@ -370,9 +370,11 @@ def stage(names: list[str], store: pathlib.Path) -> None:
                 print(f"{name} {version} staged in {dest}")
 
 
-def pinned(out: pathlib.Path) -> None:
+def pinned(out: pathlib.Path, only: str | None = None) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         for name, version, platform, artifact in pins():
+            if only and platform != only:
+                continue
             if artifact.get("url"):
                 continue  # Downloaded from where it is published.
             if name in BUILDS:
@@ -488,6 +490,7 @@ def main() -> None:
     r.add_argument("--to", dest="out", required=True, type=pathlib.Path)
     p = commands.add_parser("pinned")
     p.add_argument("--to", dest="out", required=True, type=pathlib.Path)
+    p.add_argument("--platform")
     b = commands.add_parser("build")
     b.add_argument("names", nargs="+")
     b.add_argument("--to", dest="out", required=True, type=pathlib.Path)
@@ -504,7 +507,7 @@ def main() -> None:
     if args.command == "release":
         release(args.tag, args.source, args.out)
     elif args.command == "pinned":
-        pinned(args.out)
+        pinned(args.out, args.platform)
     elif args.command == "pin":
         pin(args.name, args.version, args.platforms)
     elif args.command == "build":

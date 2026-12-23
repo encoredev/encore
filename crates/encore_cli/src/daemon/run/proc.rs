@@ -68,10 +68,11 @@ impl ReservedPort {
     /// Reserves a port of the OS's choosing on localhost. Nothing else can
     /// bind it while it is kept.
     ///
-    /// In tests, one below the OS's range for those instead
-    /// ([`below_ephemeral`](Self::below_ephemeral)).
+    /// Unit tests and the smoke harness (which runs a packaged CLI) use
+    /// [`below_ephemeral`](Self::below_ephemeral) to avoid competing with
+    /// other fixtures for ephemeral ports during the handoff.
     pub fn any() -> std::io::Result<Self> {
-        if cfg!(test) {
+        if cfg!(test) || std::env::var("ENCORE_TEST_RESERVED_PORTS").as_deref() == Ok("1") {
             Self::below_ephemeral()
         } else {
             Self::from_os()
