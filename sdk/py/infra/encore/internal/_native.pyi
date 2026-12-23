@@ -749,10 +749,11 @@ class PostgresAccess:
     What a database handle may do, which decides the connections its statements
     run on.
 
-    ReadWrite is a write or admin handle's. Read and ReadPrimary run on read-only
+    ReadWrite and Admin use the primary. Read and ReadPrimary run on read-only
     connections, from a read replica if the database has a read-only pool on one
     (for Read) and otherwise from the primary.
     """
+    Admin: Final[PostgresAccess]
     Read: Final[PostgresAccess]
     ReadPrimary: Final[PostgresAccess]
     ReadWrite: Final[PostgresAccess]

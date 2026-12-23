@@ -1643,11 +1643,10 @@ pub(crate) fn map_with_env(
                             encore_name: name.clone(),
                             cloud_name: db.name.unwrap_or(name),
                             conn_pools: vec![SqlConnectionPool {
-                                is_readonly: false,
                                 role_rid,
                                 min_connections: db.min_connections.unwrap_or(0),
                                 max_connections: db.max_connections.unwrap_or(100),
-                                service_roles: Default::default(),
+                                ..Default::default()
                             }],
                         }
                     })

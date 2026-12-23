@@ -223,6 +223,16 @@
 #define ENCORE_POSTGRES_ACCESS_READ_PRIMARY 2
 
 /**
+ * For an admin handle on the primary.
+ */
+#define ENCORE_POSTGRES_ACCESS_ADMIN 3
+
+/**
+ * For an unqualified database operation on the primary.
+ */
+#define ENCORE_POSTGRES_ACCESS_IMPLICIT 4
+
+/**
  * The statement was prepared, and not run: its parameters are not of the
  * types the call said. See [`encore_postgres_run`].
  */

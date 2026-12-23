@@ -68,13 +68,17 @@ impl From<telemetry::Pipeline> for Instruments {
 /// statements run on: see [`Pool::with_access`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
-    /// Read and write, on the primary: a write or admin handle.
+    /// An unqualified database operation. Prefer write, then admin, then read.
+    Implicit,
+    /// Read and write, on the primary: a write handle.
     ReadWrite,
     /// Read only, from a read replica if the database has a read-only pool
     /// on one.
     Read,
     /// Read only, from the primary.
     ReadPrimary,
+    /// Schema administration on the primary.
+    Admin,
 }
 
 impl Access {
@@ -83,10 +87,37 @@ impl Access {
     /// whether that pool connects to the primary. See [`Pool::with_access`].
     pub(crate) fn uses_read_only_pool(self, on_primary: bool) -> bool {
         match self {
-            Access::ReadWrite => false,
+            Access::Implicit | Access::ReadWrite | Access::Admin => false,
             Access::Read => true,
             Access::ReadPrimary => on_primary,
         }
+    }
+}
+
+/// Capabilities resolved once for the hosted service. Legacy databases
+/// have a single unrestricted login with no declared access levels.
+#[derive(Clone, Copy, Default)]
+pub(super) enum Capabilities {
+    #[default]
+    Legacy,
+    Configured {
+        write: bool,
+        admin: bool,
+    },
+}
+
+impl Capabilities {
+    pub(super) fn allows(self, access: Access) -> bool {
+        match (self, access) {
+            (Self::Configured { admin, .. }, Access::Admin) => admin,
+            (Self::Configured { write, admin }, Access::ReadWrite) => write || admin,
+            _ => true,
+        }
+    }
+
+    pub(super) fn read_only(self, access: Access) -> bool {
+        matches!(access, Access::Read | Access::ReadPrimary)
+            || (access == Access::Implicit && !self.allows(Access::ReadWrite))
     }
 }
 
@@ -110,7 +141,10 @@ pub struct Pool {
     /// statements and transactions refuse writes.
     read_only: bool,
     /// The database's read-only pool, if its runtime config has one.
-    read_only_pool: Option<Arc<ReadOnlyPool>>,
+    read_only_pool: Option<Arc<LazyPool>>,
+    capabilities: Capabilities,
+    primary_reader: Option<Arc<LazyPool>>,
+    admin: Option<Arc<LazyPool>>,
     /// The role the pool's sessions act as, which its connection config sets
     /// at startup: a reset sets it again (see [`Conn::reset_session`]).
     /// `None`: the one they log in as. Kept here rather than on each
@@ -134,16 +168,16 @@ pub(crate) struct Route {
     pub(crate) database: EncoreName,
 }
 
-/// A database's read-only pool, made when a handle first needs it.
-struct ReadOnlyPool {
-    config: postgres::ReadOnlyPoolConfig,
+/// A pool built on first use and shared by handles with the same access.
+struct LazyPool {
+    config: postgres::manager::AccessPoolConfig,
     name: String,
     instruments: Instruments,
     lifecycle: Lifecycle,
     pool: std::sync::Mutex<Option<Pool>>,
 }
 
-impl ReadOnlyPool {
+impl LazyPool {
     /// The pool, made the first time.
     fn get(&self) -> Result<Pool, Error> {
         let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
@@ -160,10 +194,6 @@ impl ReadOnlyPool {
             self.lifecycle.clone(),
         )
         .map_err(|_| Error::Closed)?;
-        let built = Pool {
-            read_only: true,
-            ..built
-        };
         *pool = Some(built.clone());
         Ok(built)
     }
@@ -732,19 +762,34 @@ impl Pool {
             instruments.clone(),
             lifecycle.clone(),
         )?;
-        let read_only_pool = db.read_only_pool().cloned().map(|config| {
-            Arc::new(ReadOnlyPool {
-                config,
-                name,
-                instruments,
-                lifecycle,
-                pool: std::sync::Mutex::new(None),
-            })
-        });
+        let read_only_pool = db.read_only_pool().cloned().map(|cfg| pool.lazy(cfg));
         Ok(Self {
             read_only_pool,
             ..pool
         })
+    }
+
+    fn lazy(&self, config: postgres::manager::AccessPoolConfig) -> Arc<LazyPool> {
+        Arc::new(LazyPool {
+            config,
+            name: self.namespace.clone(),
+            instruments: self.instruments.clone(),
+            lifecycle: self.lifecycle.clone(),
+            pool: std::sync::Mutex::new(None),
+        })
+    }
+
+    pub(super) fn with_primary_roles(
+        mut self,
+        capabilities: Capabilities,
+        reader: Option<postgres::manager::AccessPoolConfig>,
+        admin: Option<postgres::manager::AccessPoolConfig>,
+    ) -> Self {
+        self.capabilities = capabilities;
+        self.read_only = capabilities.read_only(Access::Implicit);
+        self.primary_reader = reader.map(|cfg| self.lazy(cfg));
+        self.admin = admin.map(|cfg| self.lazy(cfg));
+        self
     }
 
     fn build(
@@ -795,6 +840,9 @@ impl Pool {
             tls,
             read_only: false,
             read_only_pool: None,
+            capabilities: Capabilities::Legacy,
+            primary_reader: None,
+            admin: None,
             session_role: pool_cfg.session_role.clone(),
             route: None,
             #[cfg(test)]
@@ -847,43 +895,32 @@ impl Pool {
         }))
     }
 
-    /// The pool a handle with `access` runs its statements on, the
-    /// connections it takes put in the mode the access needs:
-    ///
-    /// - [`Access::ReadWrite`]: this pool, read-write.
-    /// - [`Access::Read`]: the database's read-only pool, if its runtime
-    ///   config has one, and otherwise this pool, read-only.
-    /// - [`Access::ReadPrimary`]: the same, but the read-only pool only if it
-    ///   connects to the primary, the cluster having no read replica or hot
-    ///   standby.
-    ///
-    /// Read-only, a connection's statements and transactions refuse writes:
-    /// a write fails with `read_only_sql_transaction` (SQLSTATE 25006). The
-    /// pool's connections are shared by every access, each one switched to
-    /// the mode the handle taking it needs, which costs a round trip only
-    /// when it was last in the other, or ran a statement that may have
-    /// changed it (see [`Conn::will_run`]).
-    ///
-    /// On this pool, that refuses mistaken writes, not deliberate ones: SQL
-    /// that changes the session's `default_transaction_read_only` on the same
-    /// connection lifts it. Against untrusted code, the read-only pool's
-    /// database role is what refuses writes.
-    ///
-    /// Called on the pool the database made ([`postgres::Database::pool`]).
+    /// Select a logical pool by startup role. Read handles still prefer a
+    /// configured read target, subject to ReadPrimary. Without separate
+    /// roles, handles share the primary pool and switch its read-only mode
+    /// at checkout. Always call this on the database's base pool.
     pub fn with_access(&self, access: Access) -> Result<Pool, Error> {
-        let read_only_pool = self
-            .read_only_pool
-            .as_deref()
-            .filter(|pool| access.uses_read_only_pool(pool.config.on_primary));
-        match read_only_pool {
-            // A test's work is done on the test's own instance through
-            // this handle too, read-only as the handle is.
-            Some(pool) => Ok(pool.get()?.routed(self.route.clone())),
-            None => Ok(Pool {
-                read_only: access != Access::ReadWrite,
-                ..self.clone()
-            }),
+        if !self.capabilities.allows(access) {
+            return Err(Error::UnavailableAccess(format!(
+                "database {} has no configured role for {access:?}",
+                self.namespace
+            )));
         }
+        let selected = match access {
+            Access::Implicit | Access::ReadWrite => None,
+            Access::Admin => self.admin.as_ref(),
+            Access::Read | Access::ReadPrimary => self
+                .read_only_pool
+                .as_ref()
+                .filter(|pool| access.uses_read_only_pool(pool.config.on_primary))
+                .or(self.primary_reader.as_ref()),
+        };
+        let mut pool = match selected {
+            Some(pool) => pool.get()?.routed(self.route.clone()),
+            None => self.clone(),
+        };
+        pool.read_only = self.capabilities.read_only(access);
+        Ok(pool)
     }
 
     /// Whether the pool's connections are read-only, as a read handle's are:
@@ -1608,6 +1645,7 @@ pub enum Error {
     /// In a service of a test session: the instance of the database that is
     /// the test's the operation is done for could not be had, and why.
     TestData(String),
+    UnavailableAccess(String),
 }
 
 impl std::fmt::Display for Error {
@@ -1622,7 +1660,7 @@ impl std::fmt::Display for Error {
             }
             Error::Closed => f.write_str("connection_closed"),
             Error::ConnectTimeout => f.write_str("timeout establishing connection"),
-            Error::TestData(why) => f.write_str(why),
+            Error::TestData(why) | Error::UnavailableAccess(why) => f.write_str(why),
         }
     }
 }
@@ -1805,7 +1843,9 @@ fn error_attrs(err: &Error) -> (String, Option<String>) {
         },
         Error::Closed => ("connection_closed".to_string(), None),
         Error::ConnectTimeout => ("timeout".to_string(), None),
-        Error::TestData(_) => (value::error_type::OTHER.to_string(), None),
+        Error::TestData(_) | Error::UnavailableAccess(_) => {
+            (value::error_type::OTHER.to_string(), None)
+        }
     }
 }
 
