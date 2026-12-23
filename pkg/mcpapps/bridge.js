@@ -210,3 +210,46 @@ function esc(text) {
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
 }
+
+// Whether `path` is one the route template `route` matches: `{id}` and `:id`
+// match a segment, `{*rest}`, `{rest...}` and `*rest` what is left.
+function matchesRoute(route, path) {
+  const want = route.split("/");
+  const got = path.split("/");
+  for (const [i, segment] of want.entries()) {
+    if (/^(\{\*.*\}|\{.*\.\.\.\}|\*.*)$/.test(segment)) return got.length > i;
+    if (/^:|\{.*\}/.test(segment) ? !got[i] : segment !== got[i]) return false;
+  }
+  return want.length === got.length;
+}
+
+// A request's name, `POST /orders/{id}`, with the path that was requested in
+// place of its route. A name that is no route `path` matches stays as it is.
+function requestLabel(name, path) {
+  const [, method, route] = /^([A-Z]+)(?: (\/\S*))?$/.exec(name) || [];
+  if (!method || typeof path !== "string" || !path) return name;
+  return route && !matchesRoute(route, path) ? name : `${method} ${path}`;
+}
+
+// The path a span's request was for. A gateway's own spans have only its
+// route when it does not know which of the path's values are sensitive, so
+// theirs is the one recorded further in, by the service it sent the request to:
+// a few spans in at most, which also ends the search where parents form a cycle.
+function requestPath(span, depth = 8) {
+  const { "url.path": path, "url.full": url, "encore.target.service.name": target } = span.attributes;
+  const own = path ?? /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^?#]*)/i.exec(url)?.[1];
+  if (typeof own === "string" && own && !/\{.*\}/.test(own)) return own;
+  if (!target || !depth) return undefined;
+  for (const child of span.children || []) {
+    const to = child.attributes["encore.target.service.name"];
+    if (to !== target && (to || child.kind !== "server")) continue;
+    const found = requestPath(child, depth - 1);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+// What a span is shown as: its name, with the path requested for its route.
+function spanLabel(span) {
+  return requestLabel(span.name, requestPath(span));
+}

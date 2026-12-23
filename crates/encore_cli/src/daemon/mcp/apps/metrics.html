@@ -358,7 +358,7 @@
       for (const root of trace.spans) walk(root, 0);
       const rows = spans.map((s) => `
         <tr>
-          <td class="name" style="padding-left:${8 + s.depth * 14}px">${s.status === "error" ? '<span class="danger">●</span> ' : ""}${esc(s.name)}</td>
+          <td class="name" style="padding-left:${8 + s.depth * 14}px">${s.status === "error" ? '<span class="danger">●</span> ' : ""}${esc(spanLabel(s))}</td>
           <td class="num">+${esc(num(s.start_ms))} ms</td>
           <td class="num">${esc(num(s.duration_ms))} ms</td>
         </tr>`).join("");

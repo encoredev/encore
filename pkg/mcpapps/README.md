@@ -5,7 +5,8 @@ What every MCP app view of Encore's is built on, whichever server serves it:
 - `common.css`: the look of Encore's dashboards (the webapp's colours,
   type and shapes), in the host's light or dark mode.
 - `bridge.js`: the view's side of the MCP Apps protocol (`app.start`,
-  `app.callTool`, `app.message`, ...).
+  `app.callTool`, `app.message`, ...), and what the views word alike, such as
+  a request's span (`spanLabel`).
 
 A view's page has `<!-- encore:shared -->` in its `<head>`, and the server
 puts both files in its place before serving the page.
