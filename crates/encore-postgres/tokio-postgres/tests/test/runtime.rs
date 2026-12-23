@@ -42,14 +42,6 @@ async fn multiple_hosts_multiple_ports() {
 }
 
 #[tokio::test]
-async fn wrong_port_count() {
-    tokio_postgres::connect("host=localhost port=5433,5433 user=postgres", NoTls)
-        .await
-        .err()
-        .unwrap();
-}
-
-#[tokio::test]
 async fn target_session_attrs_ok() {
     smoke_test("host=localhost port=5433 user=postgres target_session_attrs=read-write").await;
 }
@@ -67,55 +59,35 @@ async fn target_session_attrs_err() {
 }
 
 #[tokio::test]
-async fn host_only_ok() {
-    let _ = tokio_postgres::connect(
+async fn hostaddr_and_host_combinations_connect() {
+    for s in [
+        // host only
         "host=localhost port=5433 user=pass_user dbname=postgres password=password",
-        NoTls,
-    )
-    .await
-    .unwrap();
-}
-
-#[tokio::test]
-async fn hostaddr_only_ok() {
-    let _ = tokio_postgres::connect(
+        // hostaddr only
         "hostaddr=127.0.0.1 port=5433 user=pass_user dbname=postgres password=password",
-        NoTls,
-    )
-    .await
-    .unwrap();
-}
-
-#[tokio::test]
-async fn hostaddr_and_host_ok() {
-    let _ = tokio_postgres::connect(
+        // hostaddr and host
         "hostaddr=127.0.0.1 host=localhost port=5433 user=pass_user dbname=postgres password=password",
-        NoTls,
-    )
-    .await
-    .unwrap();
+    ] {
+        let _ = tokio_postgres::connect(s, NoTls)
+            .await
+            .unwrap_or_else(|e| panic!("connect failed for {s:?}: {e}"));
+    }
 }
 
 #[tokio::test]
-async fn hostaddr_host_mismatch() {
-    let _ = tokio_postgres::connect(
+async fn invalid_host_port_configs_fail() {
+    for s in [
+        // wrong port count
+        "host=localhost port=5433,5433 user=postgres",
+        // hostaddr/host count mismatch
         "hostaddr=127.0.0.1,127.0.0.2 host=localhost port=5433 user=pass_user dbname=postgres password=password",
-        NoTls,
-    )
-    .await
-    .err()
-    .unwrap();
-}
-
-#[tokio::test]
-async fn hostaddr_host_both_missing() {
-    let _ = tokio_postgres::connect(
+        // both hostaddr and host missing
         "port=5433 user=pass_user dbname=postgres password=password",
-        NoTls,
-    )
-    .await
-    .err()
-    .unwrap();
+    ] {
+        if tokio_postgres::connect(s, NoTls).await.is_ok() {
+            panic!("expected connect to fail for {s:?}");
+        }
+    }
 }
 
 #[tokio::test]
