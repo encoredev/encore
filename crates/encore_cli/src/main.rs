@@ -658,8 +658,22 @@ enum CompletionCommands {
     Zsh,
 }
 
+/// Use the name the user invoked, not the target of a channel symlink.
+fn cli_name(executable: &std::ffi::OsStr) -> &'static str {
+    match Path::new(executable)
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+    {
+        Some("encore-alpha") => "encore-alpha",
+        Some("encore-beta") => "encore-beta",
+        Some("encore-nightly") => "encore-nightly",
+        _ => "encore",
+    }
+}
+
 impl CompletionCommands {
     fn script(self, executable: &std::ffi::OsStr) -> Vec<u8> {
+        use clap::CommandFactory;
         use clap_complete::Shell;
 
         let shell = match self {
@@ -668,16 +682,7 @@ impl CompletionCommands {
             Self::PowerShell => Shell::PowerShell,
             Self::Zsh => Shell::Zsh,
         };
-        let name = match std::path::Path::new(executable)
-            .file_stem()
-            .and_then(std::ffi::OsStr::to_str)
-        {
-            Some("encore-alpha") => "encore-alpha",
-            Some("encore-beta") => "encore-beta",
-            Some("encore-nightly") => "encore-nightly",
-            _ => "encore",
-        };
-        use clap::CommandFactory;
+        let name = cli_name(executable);
 
         // Clap's Bash generator computes mismatched subcommand paths when
         // the binary name contains a hyphen. Rename only the registration.
@@ -1803,7 +1808,8 @@ fn run_cli() -> anyhow::Result<()> {
             exit(code);
         }
         Commands::Build(cmd) => {
-            let code = run_build(cmd)?;
+            let mut status = term::status::ProgramStatus::start("Building");
+            let code = run_build(cmd, &mut status).inspect_err(|_| status.error("Build failed"))?;
             exit(code);
         }
         Commands::Version { command: None } => run_version(),
@@ -5115,7 +5121,7 @@ fn build_output(cmd: BuildCommands) -> anyhow::Result<BuildArgs> {
 /// rendered by the Build TUI (on a terminal) or as plain lines. The `Build` RPC
 /// is a one-way server stream, so dropping it (aborting, or interrupting the CLI)
 /// cancels the build — killing the daemon's child processes.
-fn run_build(cmd: BuildCommands) -> anyhow::Result<i32> {
+fn run_build(cmd: BuildCommands, status: &mut term::status::ProgramStatus) -> anyhow::Result<i32> {
     let socket_path = crate::daemon::default_socket_path()?;
     let app_root = find_app_root()?;
 
@@ -5147,10 +5153,10 @@ fn run_build(cmd: BuildCommands) -> anyhow::Result<i32> {
         }
     };
 
-    runtime()?.block_on(async {
+    let setup = async {
         let api = daemon_api(&socket_path).await?;
 
-        let stream = api
+        let mut stream = api
             .builds
             .build(v3::BuildRequest {
                 workspace: workspace(&app_root, None),
@@ -5181,57 +5187,17 @@ fn run_build(cmd: BuildCommands) -> anyhow::Result<i32> {
             })
             .await
             .map_err(|err| api_error("Builds.Build", err))?;
-
-        // One reader task owns the response stream for both modes: it maps each
-        // BuildMessage to a BuildEvent and forwards it, and stops — dropping the
-        // stream, which the daemon observes and cancels the build — when the TUI
-        // asks to abort or the command channel closes.
-        let (ev_tx, ev_rx) = tokio::sync::mpsc::channel::<encore_build_tui::BuildEvent>(256);
-        let (cmd_tx, mut cmd_rx) =
-            tokio::sync::mpsc::unbounded_channel::<encore_build_tui::TuiCommand>();
-
-        let reader = tokio::spawn(async move {
-            let mut stream = stream;
-            loop {
-                tokio::select! {
-                    msg = stream.message() => match msg {
-                        Ok(Some(m)) => {
-                            let m = api::down::<_, crate::daemon::pb::BuildMessage>(
-                                &m.to_owned_message(),
-                            );
-                            if let Some(ev) = crate::build_ui::to_event(m)
-                                && ev_tx.send(ev).await.is_err() {
-                                    break;
-                                }
-                        }
-                        // The stream ended (exit delivered) or errored.
-                        Ok(None) | Err(_) => break,
-                    },
-                    // An abort/quit command (or the channel closing) drops the
-                    // stream, cancelling the build.
-                    _ = cmd_rx.recv() => break,
-                }
-            }
-            // Dropping `stream` here cancels the build if it was still running.
-        });
-
-        let code = if use_tui {
-            encore_build_tui::run(ev_rx, cmd_tx)
-                .await
-                .context("build TUI")?
-        } else {
-            // Plain: `cmd_tx` stays bound here (never moved), so `cmd_rx` stays
-            // pending and the reader only reacts to stream messages. There is no
-            // TUI to translate Ctrl-C into a command, so handle the interrupt
-            // here — returning 130 aborts the reader, dropping the stream.
-            tokio::select! {
-                code = encore_build_tui::run_plain(ev_rx) => code,
-                _ = encore_os::signal::interrupt() => 130, // 128 + SIGINT
-            }
-        };
-        reader.abort();
-        anyhow::Ok(code)
-    })
+        Ok(async move || {
+            let msg = stream.message().await.ok()??;
+            Some(api::down(&msg.to_owned_message()))
+        })
+    };
+    runtime()?.block_on(build_ui::run(
+        setup,
+        encore_os::signal::interrupt(),
+        use_tui,
+        status,
+    ))
 }
 
 /// Runs `encore gen clients`: asks the daemon to regenerate the typed
@@ -6402,6 +6368,15 @@ mod tests {
         assert!(script.starts_with("#compdef encore\n"));
         assert!(script.contains("'login:Log in to the Encore Platform'"));
         assert!(script.contains("--auth-key"));
+    }
+
+    #[test]
+    fn cli_name_recognizes_only_encore_channels() {
+        for name in ["encore", "encore-alpha", "encore-beta", "encore-nightly"] {
+            assert_eq!(super::cli_name(name.as_ref()), name);
+            assert_eq!(super::cli_name(format!("bin/{name}.exe").as_ref()), name);
+        }
+        assert_eq!(super::cli_name("encore:state=error".as_ref()), "encore");
     }
 
     #[test]
