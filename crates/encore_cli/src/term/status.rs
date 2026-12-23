@@ -6,7 +6,7 @@ use std::io::{self, IsTerminal, Write};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
-/// One finite command. Only the first explicit outcome is reported; dropping
+/// One command. Only the first explicit outcome is reported; dropping
 /// the handle says nothing about whether the command succeeded.
 pub struct ProgramStatus<W = io::Stderr> {
     output: Option<W>,
@@ -87,6 +87,11 @@ impl<W: Write> ProgramStatus<W> {
 
     pub fn error(&mut self, message: &'static str) {
         self.finish("error", message);
+    }
+
+    /// Idle between builds, without ending the watcher.
+    pub fn watching(&mut self, message: &'static str) {
+        self.update("idle", message);
     }
 
     pub fn idle(&mut self, message: &'static str) {
