@@ -17,6 +17,7 @@ mod inert;
 mod list;
 mod logs;
 pub(crate) mod new;
+mod status;
 mod target;
 mod wait;
 
@@ -69,24 +70,26 @@ pub enum DeployCommands {
 
 /// Runs an `encore deploy` subcommand.
 pub fn run(cmd: DeployCommands) -> anyhow::Result<()> {
-    let cwd = std::env::current_dir()?;
-    let result = match cmd {
-        DeployCommands::Check(args) => {
-            let code = check::run(args)?;
-            if code != 0 {
-                std::process::exit(code);
-            }
-            return Ok(());
-        }
-        DeployCommands::New(args) => return new::run(args),
-        DeployCommands::List(args) => list::run(&cwd, &args),
-        DeployCommands::Logs(args) => logs::run(&cwd, &args),
-        DeployCommands::Wait(args) => wait::run(&cwd, &args),
-    };
-    match result {
-        Ok(()) => Ok(()),
+    match status::run(cmd) {
+        Ok(0) => Ok(()),
+        Ok(code) => std::process::exit(code),
         Err(err) => crate::report::fail(&err),
     }
+}
+
+fn execute(
+    cmd: DeployCommands,
+    observe: &dyn Fn(&encore_platform::rollout::Rollout),
+) -> Result<i32, DeployError> {
+    let cwd = std::env::current_dir().map_err(anyhow::Error::from)?;
+    match cmd {
+        DeployCommands::Check(args) => return check::run(&cwd, &args),
+        DeployCommands::New(args) => new::run(&cwd, &args, observe),
+        DeployCommands::List(args) => list::run(&cwd, &args),
+        DeployCommands::Logs(args) => logs::run(&cwd, &args, observe),
+        DeployCommands::Wait(args) => wait::run(&cwd, &args, observe),
+    }?;
+    Ok(0)
 }
 
 /// What went wrong with a deploy.

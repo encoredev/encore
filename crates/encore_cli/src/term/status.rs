@@ -68,6 +68,10 @@ impl<W: Write> ProgramStatus<W> {
         self.update("blocked:kind=auth", message);
     }
 
+    pub fn blocked_permission(&mut self, message: &'static str) {
+        self.update("blocked:kind=permission", message);
+    }
+
     fn update(&mut self, state: &'static str, message: &'static str) {
         if let Some(out) = &mut self.output
             && self.last != Some((state, message))
