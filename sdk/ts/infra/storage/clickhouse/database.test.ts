@@ -160,15 +160,11 @@ test('tagged templates bind each value as a typed placeholder', async () => {
   expect(calls[0].params!.values[2]).toBeInstanceOf(Typed);
 
   await db.exec`INSERT INTO t VALUES (${new Decimal('12.300')}, ${[new Decimal('1')]})`;
-  expect(calls[1].sql).toBe(
-    'INSERT INTO t VALUES ({p0:Decimal(76, 3)}, {p1:String})',
-  );
-  const [dec, decs] = calls[1].params!.values as [
-    {value: string; type: string},
-    {value: string; type: string}[],
-  ];
-  expect([dec.value, dec.type]).toEqual(['12.300', 'Decimal(76, 3)']);
-  expect([decs[0].value, decs[0].type]).toEqual(['1', 'Decimal(76, 0)']);
+  expect(calls[1].sql).toBe('INSERT INTO t VALUES ({p0:String}, {p1:String})');
+  // The native module reads decimals itself, wherever they are.
+  const [dec, decs] = calls[1].params!.values as [unknown, unknown[]];
+  expect(dec).toBeInstanceOf(Decimal);
+  expect(decs[0]).toBeInstanceOf(Decimal);
 });
 
 test('raw forms pass named parameters, settings as text, and the query id', async () => {
@@ -269,11 +265,11 @@ test('insert sends the rows, and an empty insert sends nothing', async () => {
   expect(calls[0].access).toBe(1);
   expect(calls[0].settings).toEqual({async_insert: '1'});
   const [first, second] = calls[0].params!.values as [
-    {a: number; d: {value: string; type: string}},
+    {a: number; d: unknown},
     Map<string, number>,
   ];
   expect(first.a).toBe(1);
-  expect([first.d.value, first.d.type]).toEqual(['1.5', 'Decimal(76, 1)']);
+  expect(first.d).toBeInstanceOf(Decimal);
   expect(second).toBeInstanceOf(Map);
   expect(second.get('b')).toBe(2);
 });
