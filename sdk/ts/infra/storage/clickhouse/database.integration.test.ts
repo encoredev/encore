@@ -191,6 +191,31 @@ test.skipIf(!serverUrl)(
       assert.equal(types.at.getTime(), at.getTime());
       assert.deepEqual([...types.imap], [[1, "x"]]);
 
+      // Decimals inside other values, with the scale that holds them all.
+      const [ten, price] = [new Decimal("10"), new Decimal("19.99")];
+      const decs = await db.queryRow\`SELECT
+        toTypeName(\${[ten, null, price]}) AS arr, toTypeName(\${[[ten], [price]]}) AS nested,
+        toTypeName(\${{ a: ten, b: price }}) AS map,
+        \${[[ten], [price]]} AS nestedv, \${new Map([["a", price]])} AS mapv,
+        has(\${[ten, price]}, toDecimal64('19.99', 2)) AS has,
+        \${typed(price, "Decimal(10, 3)")} AS scalar,
+        \${typed([price], "Array(Decimal(10, 3))")} AS list\`;
+      assert.deepEqual(decs, {
+        arr: "Array(Nullable(Decimal(76, 2)))", nested: "Array(Array(Decimal(76, 2)))",
+        map: "Map(String, Decimal(76, 2))", nestedv: [["10.00"], ["19.99"]],
+        mapv: { a: "19.99" }, has: 1, scalar: "19.990", list: ["19.990"],
+      });
+      await db.admin().exec\`CREATE TABLE prices (id UInt8, tiers Array(Array(Decimal(10, 2))),
+        by_region Map(String, Decimal(10, 2))) ENGINE = MergeTree ORDER BY id\`;
+      await db.insert("prices", [
+        { id: 1, tiers: [[ten], [price]], by_region: { eu: price } },
+        { id: 2, by_region: new Map([["us", ten]]) },
+      ]);
+      assert.deepEqual(await db.queryAll\`SELECT * FROM prices ORDER BY id\`, [
+        { id: 1, tiers: [["10.00"], ["19.99"]], by_region: { eu: "19.99" } },
+        { id: 2, tiers: [], by_region: { us: "10.00" } },
+      ]);
+
       // Empty bytes are an empty String, whatever holds them.
       assert.deepEqual(
         await db.queryRow\`SELECT

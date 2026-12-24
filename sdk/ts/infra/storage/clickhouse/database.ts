@@ -2,7 +2,7 @@ import {activeCtxBytes} from '../../internal/otel/index';
 import * as runtime from '../../internal/runtime/mod';
 import {currentScope, testMode} from '../../internal/testing/scope';
 import {StringLiteral} from '../../internal/utils/constraints';
-import {Decimal} from '../../types/mod';
+import type {Decimal} from '../../types/mod';
 import {native, nativeSync, TooManyRowsError} from './errors';
 
 /**
@@ -57,7 +57,7 @@ export type Row = Record<string, any>;
  * - `Date` → `DateTime64(6, 'UTC')`
  * - `Decimal` → `Decimal(76, s)` where `s` is the decimal scale
  * - array → `Array(T)` inferred from the first non-null element (`Nullable(T)`
- *   if the array contains `null`)
+ *   if the array contains `null`), with the largest scale of any `Decimal`
  * - plain object or `Map` → `Map(K, V)`
  * - `null`/`undefined` → `Nullable(String)` (`NULL`)
  *
@@ -289,16 +289,9 @@ class BaseQueryExecutor {
     if (rows.length === 0) {
       return {rowsWritten: 0, bytesWritten: 0, rowsRead: 0, queryId: ''};
     }
-    const prepared = rows.map(row =>
-      row instanceof Map
-        ? new Map([...row].map(([k, v]) => [k, prepare(v)]))
-        : Object.fromEntries(
-            Object.entries(row).map(([k, v]) => [k, prepare(v)]),
-          ),
-    );
-    const native_ = nativeSync(
-      () => new runtime.ClickHouseInsertRows(prepared),
-    );
+    // Only an object's own properties are columns.
+    const own = rows.map(row => (row instanceof Map ? row : {...row}));
+    const native_ = nativeSync(() => new runtime.ClickHouseInsertRows(own));
     const summary = await native(
       this.impl.insert(
         this.access,
@@ -510,9 +503,7 @@ function buildQuery(
   params: Param[],
 ): {sql: string; args: runtime.ClickHouseParams} {
   const names = params.map((_, i) => `p${i}`);
-  const args = nativeSync(
-    () => new runtime.ClickHouseParams(names, params.map(prepare)),
-  );
+  const args = nativeSync(() => new runtime.ClickHouseParams(names, params));
   const types = args.types();
   let sql = '';
   for (let i = 0; i < strings.length; i++) {
@@ -530,23 +521,9 @@ function namedParams(
     () =>
       new runtime.ClickHouseParams(
         entries.map(([name]) => name),
-        entries.map(([, value]) => prepare(value)),
+        entries.map(([, value]) => value),
       ),
   );
-}
-
-/** Converts `Decimal` values (including inside arrays) into explicit `Typed` values for the native layer. */
-function prepare(value: unknown): unknown {
-  if (value instanceof Decimal) {
-    const text = value.toString();
-    const dot = text.indexOf('.');
-    const scale = dot < 0 ? 0 : Math.min(text.length - dot - 1, 76);
-    return new Typed(text, `Decimal(76, ${scale})`);
-  }
-  if (Array.isArray(value) && value.some(v => v instanceof Decimal)) {
-    return value.map(prepare);
-  }
-  return value;
 }
 
 function settingsOf(

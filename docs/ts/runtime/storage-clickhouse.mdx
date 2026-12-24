@@ -1648,7 +1648,7 @@ queries, the ClickHouse parameter type is inferred automatically:
 - `Date` → `DateTime64(6, 'UTC')`
 - `Decimal` → `Decimal(76, s)` where `s` is the decimal scale
 - array → `Array(T)` inferred from the first non-null element (`Nullable(T)`
-  if the array contains `null`)
+  if the array contains `null`), with the largest scale of any `Decimal`
 - plain object or `Map` → `Map(K, V)`
 - `null`/`undefined` → `Nullable(String)` (`NULL`)
 
