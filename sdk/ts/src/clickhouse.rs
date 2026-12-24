@@ -503,6 +503,9 @@ const MAX_DEPTH: usize = 128;
 /// The marker `typed()`'s wrapper has on its prototype (`database.ts`).
 const TYPED_MARKER: &str = "__encore_clickhouse_type";
 
+/// The marker the SDK's `Decimal` has on its prototype (`types/mod.ts`).
+const DECIMAL_MARKER: &str = "__encore_decimal";
+
 /// The JS globals converting values needs.
 struct Globals {
     env: Env,
@@ -691,6 +694,10 @@ impl Globals {
                 Ok(ty) => coerce(value, &ty),
                 Err(_) => value,
             });
+        }
+        if obj.has_property(DECIMAL_MARKER)? {
+            let text = obj.get_named_property::<JsString>("value")?;
+            return Ok(Value::Decimal(text.into_utf8()?.into_owned()?));
         }
         if obj.instanceof(&self.map)? {
             let entries = self
