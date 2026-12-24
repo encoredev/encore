@@ -525,10 +525,7 @@ pub fn infer_type(v: &Value) -> String {
         Value::BigInt(_) => "UInt256".into(),
         Value::Float32(_) => "Float32".into(),
         Value::Float64(_) => "Float64".into(),
-        Value::Decimal(s) => {
-            let scale = s.split_once('.').map_or(0, |(_, f)| f.len()).min(76);
-            format!("Decimal(76, {scale})")
-        }
+        Value::Decimal(_) => format!("Decimal(76, {})", decimal_scale(v)),
         Value::String(_) | Value::Json(_) | Value::Enum(_) => "String".into(),
         Value::Uuid(_) => "UUID".into(),
         Value::Date(_) => "Date32".into(),
@@ -545,7 +542,7 @@ pub fn infer_type(v: &Value) -> String {
         Value::Ipv4(_) => "IPv4".into(),
         Value::Ipv6(_) => "IPv6".into(),
         Value::Array(items) => {
-            let elem = element_type(items.iter());
+            let elem = element_type(&mut items.iter());
             format!("Array({elem})")
         }
         Value::Tuple(items) => {
@@ -553,29 +550,64 @@ pub fn infer_type(v: &Value) -> String {
             format!("Tuple({})", parts.join(", "))
         }
         Value::Map(entries) => {
-            let k = element_type(entries.iter().map(|(k, _)| k));
-            let v = element_type(entries.iter().map(|(_, v)| v));
+            let k = element_type(&mut entries.iter().map(|(k, _)| k));
+            let v = element_type(&mut entries.iter().map(|(_, v)| v));
             format!("Map({k}, {v})")
         }
     }
 }
 
 /// The type of a list's elements: the first non-null one's, nullable when
-/// any is null.
-fn element_type<'a>(items: impl Iterator<Item = &'a Value>) -> String {
+/// any is null. All of them say what is in a type that holds others, and what
+/// scale a decimal has: ClickHouse drops the digits a smaller one can't hold.
+fn element_type(items: &mut dyn Iterator<Item = &Value>) -> String {
     let mut nullable = false;
-    let mut ty = None;
+    let mut present = Vec::with_capacity(items.size_hint().0);
     for v in items {
         if matches!(v, Value::Null) {
             nullable = true;
-        } else if ty.is_none() {
-            ty = Some(infer_type(v));
+        } else {
+            present.push(v);
         }
     }
-    match ty {
-        None => "Nullable(String)".into(),
-        Some(t) if nullable && can_be_nullable(&t) => format!("Nullable({t})"),
-        Some(t) => t,
+    let ty = match present.first() {
+        None => return "Nullable(String)".into(),
+        Some(Value::Decimal(_)) => {
+            let scale = present.iter().map(|v| decimal_scale(v)).max().unwrap_or(0);
+            format!("Decimal(76, {scale})")
+        }
+        Some(Value::Array(_)) => {
+            let elem = element_type(&mut present.iter().flat_map(|v| match v {
+                Value::Array(items) => items.as_slice(),
+                _ => &[],
+            }));
+            format!("Array({elem})")
+        }
+        Some(Value::Map(_)) => {
+            let entries = || {
+                present.iter().flat_map(|v| match v {
+                    Value::Map(entries) => entries.as_slice(),
+                    _ => &[],
+                })
+            };
+            let k = element_type(&mut entries().map(|(k, _)| k));
+            let v = element_type(&mut entries().map(|(_, v)| v));
+            format!("Map({k}, {v})")
+        }
+        Some(v) => infer_type(v),
+    };
+    if nullable && can_be_nullable(&ty) {
+        format!("Nullable({ty})")
+    } else {
+        ty
+    }
+}
+
+/// The digits a decimal has after its point, up to the most ClickHouse keeps.
+fn decimal_scale(v: &Value) -> usize {
+    match v {
+        Value::Decimal(s) => s.split_once('.').map_or(0, |(_, f)| f.len()).min(76),
+        _ => 0,
     }
 }
 
@@ -654,6 +686,37 @@ mod tests {
                 Value::Array(vec![Value::Int(1)])
             )])),
             "Map(String, Array(Int64))"
+        );
+    }
+
+    #[test]
+    fn inferred_element_types() {
+        let list = |vs: &[Value]| Value::Array(vs.to_vec());
+        let dec = |s: &str| Value::Decimal(s.into());
+
+        // The scale that holds every element, however deep.
+        let mixed = list(&[dec("10"), Value::Null, dec("19.99"), dec("0.5")]);
+        assert_eq!(infer_type(&mixed), "Array(Nullable(Decimal(76, 2)))");
+        let nested = list(&[list(&[dec("1.5")]), list(&[]), list(&[dec("1.255")])]);
+        assert_eq!(infer_type(&nested), "Array(Array(Decimal(76, 3)))");
+        let map = Value::Map(vec![
+            (Value::from("a"), dec("10")),
+            (Value::from("b"), dec("19.99")),
+        ]);
+        assert_eq!(infer_type(&map), "Map(String, Decimal(76, 2))");
+        assert_eq!(
+            infer_type(&list(&[Value::Map(vec![]), map])),
+            "Array(Map(String, Decimal(76, 2)))"
+        );
+
+        // An empty or null-free first list doesn't speak for the others.
+        assert_eq!(
+            infer_type(&list(&[list(&[]), list(&[Value::Int(1)])])),
+            "Array(Array(Int64))"
+        );
+        assert_eq!(
+            infer_type(&list(&[list(&[Value::Int(1)]), list(&[Value::Null])])),
+            "Array(Array(Nullable(Int64)))"
         );
     }
 
