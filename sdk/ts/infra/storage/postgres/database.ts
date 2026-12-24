@@ -610,8 +610,16 @@ function buildQueryArgs(params: Primitive[]): runtime.QueryArgs {
 /** Converts `undefined` to `null` and `Temporal.Duration` to ISO 8601 strings for PostgreSQL. */
 function param(p: Primitive): Primitive {
   if (p === undefined) return null;
-  if (isTemporalDuration(p)) return p.toString();
+  if (isTemporalDuration(p)) return durationText(p.toString());
   return p;
+}
+
+/**
+ * PostgreSQL has no leading sign in ISO 8601 intervals, which is how Temporal
+ * writes a negative duration: `-P1DT2H` must go as `P-1DT-2H`.
+ */
+function durationText(iso: string): string {
+  return iso.startsWith('-') ? iso.slice(1).replace(/[\d.]+/g, '-$&') : iso;
 }
 
 /** Detects `Temporal.Duration` instances when the runtime supports Temporal. */
