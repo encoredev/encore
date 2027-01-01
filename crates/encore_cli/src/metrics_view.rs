@@ -682,8 +682,11 @@ fn points(out: &mut String, metric: &v3::MetricDescriptor, points: &[v3::MetricP
 /// `None` across a reset (a new start, or a smaller value).
 fn rate(prev: &v3::MetricPoint, from: f64, p: &v3::MetricPoint, to: f64) -> Option<f64> {
     let secs = p.time_unix_nanos.checked_sub(prev.time_unix_nanos)? as f64 / 1e9;
-    (p.start_unix_nanos == prev.start_unix_nanos && to >= from && secs > 0.0)
-        .then(|| (to - from) / secs)
+    if p.start_unix_nanos == prev.start_unix_nanos && to >= from && secs > 0.0 {
+        Some((to - from) / secs)
+    } else {
+        None
+    }
 }
 
 /// What kind of instrument reports a metric like this: `counter`,
