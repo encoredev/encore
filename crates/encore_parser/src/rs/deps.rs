@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::Db;
 use crate::discover::normalize;
-use crate::queries::{FileRole, SourceFile, StructuralModule, Workspace, file_index, structure};
+use crate::queries::{FileRole, ParsedModule, SourceFile, Workspace, file_index, parse};
 
 /// A Cargo package of the workspace.
 #[derive(Debug, Clone, PartialEq, Eq, salsa::Update)]
@@ -152,6 +152,16 @@ pub struct ModuleTree {
     pub modules: BTreeMap<(String, Vec<String>), String>,
 }
 
+/// Only out-of-line module declarations affect the shape of the tree.
+/// Let Salsa reuse it when a function body or other item changes.
+#[salsa::tracked(returns(ref))]
+fn module_declarations(db: &dyn Db, file: SourceFile) -> Vec<super::usage::ModDecl> {
+    match parse(db, file) {
+        Some(ParsedModule::Rs(parsed)) => parsed.mod_decls().to_vec(),
+        _ => Vec::new(),
+    }
+}
+
 /// Grows each crate's module tree from its root, following `mod name;`
 /// declarations (and `#[path]`s) to the files they name.
 #[salsa::tracked(returns(ref))]
@@ -174,9 +184,10 @@ pub fn rs_module_tree(db: &dyn Db, ws: Workspace) -> ModuleTree {
                     root: root.clone(),
                     module: module.clone(),
                 });
-                let Some(StructuralModule::Rs(parsed)) = structure(db, file) else {
+                let declarations = module_declarations(db, file);
+                if declarations.is_empty() {
                     continue;
-                };
+                }
                 let file_path = Path::new(&path);
                 let dir = file_path.parent().unwrap_or(Path::new(""));
                 // A crate root or `mod.rs` holds its children beside it; any
@@ -188,7 +199,7 @@ pub fn rs_module_tree(db: &dyn Db, ws: Workspace) -> ModuleTree {
                 } else {
                     dir.join(file_path.file_stem().unwrap_or_default())
                 };
-                for decl in parsed.mod_decls() {
+                for decl in declarations {
                     let mut child = module.clone();
                     child.extend(decl.inline.iter().cloned());
                     child.push(decl.name.clone());
@@ -293,6 +304,51 @@ pub fn rs_direct_deps(db: &dyn Db, ws: Workspace, file: SourceFile) -> Option<Ve
 mod tests {
     use super::*;
     use crate::{Database, FileInput, build_workspace};
+
+    #[test]
+    fn module_tree_reuses_unchanged_declarations() {
+        use crate::testing::{assert_query_not_run, assert_query_ran, native_path};
+        use salsa::Setter;
+
+        let mut db = Database::with_event_log();
+        let lib = native_path("app/src/lib.rs");
+        let a = native_path("app/src/a.rs");
+        let b = native_path("app/src/b.rs");
+        let ws = build_workspace(
+            &mut db,
+            vec![
+                FileInput::new(
+                    native_path("app/Cargo.toml"),
+                    "[package]\nname = 'app'",
+                    FileRole::CargoToml,
+                ),
+                FileInput::rust(&lib, "mod a; fn value() -> u8 { 1 }"),
+                FileInput::rust(&a, ""),
+                FileInput::rust(&b, ""),
+            ],
+        );
+        let root = ws.files(&db)[1];
+        let key = (lib, vec!["a".to_string()]);
+        assert_eq!(rs_module_tree(&db, ws).modules.get(&key), Some(&a));
+        db.take_events();
+
+        root.set_text(&mut db)
+            .to("mod a; fn value() -> u8 { 2 }".to_string());
+        assert_eq!(rs_module_tree(&db, ws).modules.get(&key), Some(&a));
+        let events = db.take_events();
+        assert_query_ran(&db, module_declarations, root, &events);
+        assert_query_not_run(&db, rs_module_tree, ws, &events);
+
+        root.set_text(&mut db)
+            .to(r#"#[path = "b.rs"] mod a;"#.to_string());
+        let tree = rs_module_tree(&db, ws);
+        assert_eq!(tree.modules.get(&key), Some(&b));
+        assert!(!tree.files.contains_key(&a));
+        assert_query_ran(&db, rs_module_tree, ws, &db.take_events());
+
+        root.set_text(&mut db).to("mod a {}".to_string());
+        assert!(!rs_module_tree(&db, ws).files.contains_key(&b));
+    }
 
     #[test]
     fn package_lookup_tracks_the_deepest_manifest() {
