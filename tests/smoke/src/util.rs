@@ -228,6 +228,9 @@ impl App {
             .current_dir(&self.root)
             .env_clear()
             .envs(&self.env)
+            // Use the CLI tests' port range. Another fixture can otherwise
+            // claim a service's port between reservation and startup.
+            .env("ENCORE_TEST_RESERVED_PORTS", "1")
             .stdin(Stdio::null())
             .stdout(out.try_clone().unwrap())
             .stderr(out);

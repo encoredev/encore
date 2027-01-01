@@ -49,6 +49,12 @@ pub struct RustReleaseArgs {
 enum ReleaseCommand {
     /// Print package names and manifest versions in publication order.
     Plan,
+    /// Package the SDK for smoke fixtures, which compile the crates themselves.
+    Package {
+        /// Encore development version, including optional v prefix.
+        #[arg(long)]
+        version: String,
+    },
     /// Verify all package archives and a standalone SDK consumer; never upload.
     Validate {
         /// Encore release version, including optional v prefix.
@@ -377,7 +383,12 @@ fn bundle(
     crate::checksum::write(&archive)
 }
 
-fn validate(repo: &Path, target: &Path, packages: &[ReleasePackage]) -> io::Result<()> {
+fn package(
+    repo: &Path,
+    target: &Path,
+    packages: &[ReleasePackage],
+    verify: bool,
+) -> io::Result<()> {
     let artifacts = target.join("rust-release");
     if artifacts.exists() {
         fs::remove_dir_all(&artifacts)?;
@@ -391,7 +402,9 @@ fn validate(repo: &Path, target: &Path, packages: &[ReleasePackage]) -> io::Resu
     for p in packages {
         command.args(["-p", &p.name]);
     }
-    // Verify normalized archives together, including unpublished dependencies.
+    if !verify {
+        command.arg("--no-verify");
+    }
     checked(&mut command)?;
 
     let temporary = tempfile::tempdir()?;
@@ -411,6 +424,9 @@ fn validate(repo: &Path, target: &Path, packages: &[ReleasePackage]) -> io::Resu
                 .arg("-C")
                 .arg(&archives),
         )?;
+    }
+    if !verify {
+        return bundle(repo, packages, &archives, &artifacts);
     }
     fs::write(project.join("Cargo.toml"), consumer_manifest(packages))?;
     fs::write(
@@ -563,7 +579,7 @@ fn validation_target(staged: &Path) -> PathBuf {
         .unwrap_or_else(|| staged.join("target"))
 }
 
-fn validate_release(repo: &Path, input: &str) -> io::Result<()> {
+fn package_release(repo: &Path, input: &str, verify: bool) -> io::Result<()> {
     let version = release_version(input)?;
     let names = PACKAGES.iter().copied().collect();
     let temporary = stage_release(repo, &names, &version)?;
@@ -575,7 +591,7 @@ fn validate_release(repo: &Path, input: &str) -> io::Result<()> {
         ));
     }
     let target = validation_target(&staged);
-    validate(&staged, &target, &packages)?;
+    package(&staged, &target, &packages, verify)?;
     let destination = repo.join("target/rust-release");
     fs::create_dir_all(&destination)?;
     for name in ["rust-sdk.tar.gz", "rust-sdk.tar.gz.sha256", "plan.tsv"] {
@@ -590,7 +606,8 @@ fn validate_release(repo: &Path, input: &str) -> io::Result<()> {
 pub fn run(repo: &Path, args: &RustReleaseArgs) -> Result<(), BuildError> {
     match args.command {
         ReleaseCommand::Plan => print!("{}", plan_tsv(&plan(&metadata(repo, true)?, PACKAGES)?)),
-        ReleaseCommand::Validate { ref version } => validate_release(repo, version)?,
+        ReleaseCommand::Package { ref version } => package_release(repo, version, false)?,
+        ReleaseCommand::Validate { ref version } => package_release(repo, version, true)?,
     }
     Ok(())
 }
