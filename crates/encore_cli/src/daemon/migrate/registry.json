@@ -2,28 +2,6 @@
   "version": "1.0.0",
   "agents": [
     {
-      "id": "agoragentic-acp",
-      "name": "Agoragentic",
-      "version": "1.3.0",
-      "description": "Agent marketplace with 174+ AI capabilities. Browse, invoke, and pay for agent services settled in USDC on Base L2.",
-      "repository": "https://github.com/rhein1/agoragentic-integrations",
-      "website": "https://agoragentic.com",
-      "authors": [
-        "ACRE / Agoragentic"
-      ],
-      "license": "MIT",
-      "license_url": "https://github.com/rhein1/agoragentic-integrations/blob/main/LICENSE",
-      "distribution": {
-        "npx": {
-          "package": "agoragentic-mcp@1.3.0",
-          "args": [
-            "--acp"
-          ]
-        }
-      },
-      "icon": "https://cdn.agentclientprotocol.com/registry/v1/latest/agoragentic-acp.svg"
-    },
-    {
       "id": "amp-acp",
       "name": "Amp",
       "version": "0.10.0",
@@ -69,7 +47,7 @@
       "id": "antigravity-acp",
       "name": "Google Antigravity",
       "version": "1.4.1",
-      "description": "Google\u2019s AI coding agent",
+      "description": "Google’s AI coding agent",
       "website": "https://antigravity.google/docs/ide/extensions",
       "authors": [
         "Google LLC"

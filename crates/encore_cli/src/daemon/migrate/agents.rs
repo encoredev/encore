@@ -777,6 +777,16 @@ mod tests {
         }
     }
 
+    /// The upstream registry withdrew `agoragentic-acp` and its package notice
+    /// advises against resolving it, so the bundled fallback must not offer it.
+    #[test]
+    fn the_bundled_registry_has_no_withdrawn_agent() {
+        assert!(
+            Registry::bundled().get("agoragentic-acp").is_none(),
+            "the bundled registry still lists the withdrawn agoragentic-acp"
+        );
+    }
+
     /// Puts a command `name` that does nothing in `dir`, as this platform
     /// finds one on `PATH`: on Windows, a `.cmd` script unless `name` says
     /// what it is. Returns its path.
