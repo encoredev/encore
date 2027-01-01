@@ -16,6 +16,8 @@ use std::time::Duration;
 
 use console::Term;
 
+pub mod status;
+
 /// A tick for a completed action.
 ///
 /// Always the glyph, as `→` and `✗` beside it are. An `Emoji` with an empty

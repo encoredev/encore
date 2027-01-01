@@ -7,13 +7,17 @@
 //! Output strings are matched to the Go CLI exactly. They are the sort of thing
 //! shell scripts grep for, and there is nothing to gain by rewording them.
 
+use std::io::{self, IsTerminal, Write};
+
 use crate::report::{self, Hint};
+use crate::term::status::ProgramStatus;
 use crate::term::{self, Spinner};
 use anyhow::{Result, bail};
 use clap::Subcommand;
 use encore_platform::login::device;
 use encore_platform::{
-    AuthError, CredentialStore, Credentials, CredentialsError, Identity, Secret, login,
+    AuthError, CredentialStore, Credentials, CredentialsError, Identity, PlatformClient, Secret,
+    login,
 };
 
 /// The `encore auth` subcommands.
@@ -114,38 +118,84 @@ pub fn run(cmd: AuthCommands) -> Result<()> {
 
 /// Performs the subcommand, returning what to print on success.
 fn execute(cmd: AuthCommands) -> Result<String, CommandError> {
-    let store = CredentialStore::from_env()?;
     match cmd {
-        AuthCommands::Login { auth_key } => login(&store, auth_key),
-        AuthCommands::Logout => Ok(logout(&store)?),
-        AuthCommands::Whoami => Ok(whoami(&store)?),
+        AuthCommands::Login { auth_key } => login(auth_key, ProgramStatus::interactive_output()),
+        AuthCommands::Logout => Ok(logout(&CredentialStore::from_env()?)?),
+        AuthCommands::Whoami => Ok(whoami(&CredentialStore::from_env()?)?),
     }
 }
 
-/// Logs in, by whichever route the arguments asked for.
-///
+fn login(
+    auth_key: Option<Option<String>>,
+    output: Option<io::Stderr>,
+) -> Result<String, CommandError> {
+    let runtime = crate::runtime()?;
+    let result = runtime.block_on(run_login(
+        auth_key,
+        output,
+        encore_os::signal::interrupt(),
+        || {
+            Ok((
+                CredentialStore::from_env()?,
+                crate::session::client::<CommandError>()?,
+            ))
+        },
+    ));
+    // The stdin reader can still be blocked after Ctrl-C.
+    result.unwrap_or_else(|| crate::exit_interrupted())
+}
+
+async fn run_login<W: Write>(
+    auth_key: Option<Option<String>>,
+    output: Option<W>,
+    interrupt: impl Future<Output = io::Result<()>>,
+    setup: impl FnOnce() -> Result<(CredentialStore, PlatformClient), CommandError>,
+) -> Option<Result<String, CommandError>> {
+    let prompt = matches!(auth_key, Some(None)) && term::interactive();
+    let mut status = None;
+    let result = tokio::select! {
+        // Register before the first report, but leave nested and piped logins alone.
+        biased;
+        Ok(()) = interrupt, if output.is_some() || prompt => None,
+        result = async {
+            let status = status.insert(ProgramStatus::start_on(output, "Logging in"));
+            let result = authenticate(auth_key, status, setup).await;
+            // Give an interrupt queued during the synchronous store priority.
+            tokio::task::yield_now().await;
+            result
+        } => Some(result),
+    };
+    if let Some(mut status) = status {
+        match &result {
+            Some(Ok(_)) => status.done("Logged in"),
+            Some(Err(_)) => status.error("Login failed"),
+            None => status.idle("Login cancelled"),
+        }
+    }
+    result
+}
+
 /// The nested option distinguishes three cases the user can express:
 /// no flag at all (approve in a browser), the flag with a value (use that key),
 /// and the flag alone (read a key from the terminal or stdin).
-fn login(
-    store: &CredentialStore,
+async fn authenticate(
     auth_key: Option<Option<String>>,
+    status: &mut ProgramStatus<impl Write>,
+    setup: impl FnOnce() -> Result<(CredentialStore, PlatformClient), CommandError>,
 ) -> Result<String, CommandError> {
-    match auth_key {
-        None => login_in_browser(store),
-        Some(Some(key)) => login_with_key(store, Secret::new(key)),
-        Some(None) => {
-            let key = read_auth_key()?;
-            login_with_key(store, key)
+    let (store, client) = setup()?;
+    let credentials = match auth_key {
+        None => login_in_browser(&client, status).await?,
+        Some(key) => {
+            let key = match key {
+                Some(key) => Secret::new(key),
+                None => read_auth_key(status).await?,
+            };
+            status.working("Logging in");
+            login::with_auth_key(&client, &key).await?
         }
-    }
-}
-
-/// Exchanges an auth key for credentials and stores them.
-fn login_with_key(store: &CredentialStore, key: Secret) -> Result<String, CommandError> {
-    let client = crate::session::client::<CommandError>()?;
-    let credentials = crate::runtime()?.block_on(login::with_auth_key(&client, &key))?;
-    Ok(store_credentials(store, &credentials)?)
+    };
+    Ok(store_credentials(&store, &credentials)?)
 }
 
 /// The two lines that introduce a pairing code.
@@ -169,16 +219,16 @@ fn pairing_code_banner(user_code: &str, styled: bool) -> String {
 /// Logs in through the browser, for a command that found nobody logged in and
 /// has a terminal to do it on. Returns the confirmation line to print.
 pub(crate) fn login_for_command() -> Result<String, CommandError> {
-    login_in_browser(&CredentialStore::from_env()?)
+    login(None, None)
 }
 
 /// Runs the device-authorization flow: show a code, let the user approve it in a
 /// browser, and wait.
-fn login_in_browser(store: &CredentialStore) -> Result<String, CommandError> {
-    let client = crate::session::client::<CommandError>()?;
-    let runtime = crate::runtime()?;
-
-    let authorization = runtime.block_on(device::begin(&client))?;
+async fn login_in_browser(
+    client: &PlatformClient,
+    status: &mut ProgramStatus<impl Write>,
+) -> Result<Credentials, CommandError> {
+    let authorization = device::begin(client).await?;
 
     // The pairing code is what lets the user confirm the page they are
     // approving belongs to this terminal, so it has to be shown before the
@@ -201,12 +251,13 @@ fn login_in_browser(store: &CredentialStore) -> Result<String, CommandError> {
             authorization.verification_uri
         );
     }
-    let credentials = runtime.block_on(async {
-        // Dropped when the wait ends, which stops the animation and clears it.
+    status.blocked_auth("Approve login in browser");
+    let credentials = {
         let _spinner = Spinner::start("Waiting for login confirmation");
-        device::wait_for_credentials(&client, &authorization).await
-    })?;
-    Ok(store_credentials(store, &credentials)?)
+        device::wait_for_credentials(client, &authorization).await?
+    };
+    status.working("Saving credentials");
+    Ok(credentials)
 }
 
 /// Reads an auth key that was not supplied on the command line.
@@ -214,20 +265,74 @@ fn login_in_browser(store: &CredentialStore) -> Result<String, CommandError> {
 /// Only trailing newlines are removed from what comes back, matching the Go
 /// CLI's handling of piped secret values: a key is an opaque string, so trimming
 /// all whitespace could silently alter one.
-fn read_auth_key() -> Result<Secret> {
-    let input = crate::term::read_secret("Enter auth key: ").map_err(|err| {
-        // Turn a platform gap into something the user can act on rather than a
-        // bare io error.
-        if err.kind() == std::io::ErrorKind::Unsupported {
-            anyhow::anyhow!(
-                "cannot prompt for an auth key on this platform yet; \
-                 pass it with `--auth-key=<KEY>` or pipe it to stdin"
-            )
-        } else {
-            anyhow::Error::new(err)
-        }
-    })?;
+async fn read_auth_key(status: &mut ProgramStatus<impl Write>) -> Result<Secret> {
+    if !term::interactive() || !io::stderr().is_terminal() {
+        return parse_auth_key(&term::read_secret("Enter auth key: ")?);
+    }
+
+    // The login future owns the terminal mode, not the blocking reader. Dropping
+    // it on Ctrl-C restores echo before reporting cancellation.
+    #[cfg(unix)]
+    let _echo = EchoOff::new()?;
+    status.blocked_auth("Enter auth key");
+    #[cfg(unix)]
+    let input = {
+        use tokio::io::AsyncBufReadExt;
+        write!(io::stderr(), "Enter auth key: ")?;
+        let mut line = String::new();
+        tokio::io::BufReader::new(tokio::io::stdin())
+            .read_line(&mut line)
+            .await?;
+        writeln!(io::stderr())?;
+        line
+    };
+    // Windows reads console key events directly without switching echo modes.
+    #[cfg(windows)]
+    let input = tokio::task::spawn_blocking(|| term::read_secret("Enter auth key: "))
+        .await?
+        .map_err(|err| {
+            if err.kind() == io::ErrorKind::Unsupported {
+                anyhow::anyhow!(
+                    "cannot prompt for an auth key on this platform yet; \
+                     pass it with `--auth-key=<KEY>` or pipe it to stdin"
+                )
+            } else {
+                anyhow::Error::new(err)
+            }
+        })?;
     parse_auth_key(&input)
+}
+
+#[cfg(unix)]
+struct EchoOff(libc::termios);
+
+#[cfg(unix)]
+impl EchoOff {
+    fn new() -> io::Result<Self> {
+        // SAFETY: tcgetattr initializes the buffer on success. Both calls
+        // operate on stdin, the same terminal the reader uses.
+        unsafe {
+            let mut original = std::mem::MaybeUninit::uninit();
+            if libc::tcgetattr(libc::STDIN_FILENO, original.as_mut_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let original = original.assume_init();
+            let mut hidden = original;
+            hidden.c_lflag &= !libc::ECHO;
+            if libc::tcsetattr(libc::STDIN_FILENO, libc::TCSAFLUSH, &hidden) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self(original))
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for EchoOff {
+    fn drop(&mut self) {
+        // SAFETY: restore the settings read from this terminal before the prompt.
+        unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSAFLUSH, &self.0) };
+    }
 }
 
 /// Interprets raw input as an auth key.
@@ -300,6 +405,7 @@ mod tests {
     use encore_platform::Credentials;
 
     use super::*;
+    use crate::term::status::records;
 
     fn store() -> (tempfile::TempDir, CredentialStore) {
         let tmp = tempfile::tempdir().unwrap();
@@ -310,6 +416,104 @@ mod tests {
     fn write(store: &CredentialStore, json: &str) {
         let credentials: Credentials = serde_json::from_str(json).unwrap();
         store.store(&credentials).unwrap();
+    }
+
+    async fn fake_platform() -> PlatformClient {
+        use axum::{Router, routing::post};
+        use encore_platform::PlatformConfig;
+
+        let api = Router::new()
+            .route("/login/auth-key", post(async || {
+                r#"{"ok":true,"data":{"app_slug":"fixture","token":{"access_token":"secret"}}}"#
+            }))
+            .route("/oauth/device-auth", post(async || {
+                r#"{"device_code":"private","user_code":"code","verification_uri":"https://invalid.invalid/approve","interval":1}"#
+            }))
+            .route("/oauth/token", post(async || {
+                r#"{"email":"user@example.invalid","access_token":"secret"}"#
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+        PlatformClient::new(PlatformConfig::new(&url, "test").unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn browser_login_reports_only_static_messages_and_stores_before_success() {
+        let (_tmp, store) = store();
+        let client = fake_platform().await;
+        let mut bytes = Vec::new();
+        run_login(None, Some(&mut bytes), std::future::pending(), || {
+            Ok((store.clone(), client))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(store.load().unwrap().is_some());
+        assert_eq!(
+            bytes,
+            records(&[
+                ("working", "Logging in"),
+                ("blocked:kind=auth", "Approve login in browser"),
+                ("working", "Saving credentials"),
+                ("done", "Logged in"),
+            ]),
+        );
+    }
+
+    #[tokio::test]
+    async fn supplied_key_never_blocks_and_a_failed_store_never_reports_success() {
+        let (_tmp, store) = store();
+        std::fs::create_dir(store.path()).unwrap();
+        let client = fake_platform().await;
+        let mut bytes = Vec::new();
+        let result = run_login(
+            Some(Some("key".into())),
+            Some(&mut bytes),
+            std::future::pending(),
+            || Ok((store, client)),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            result,
+            Err(CommandError::Auth(AuthError::Credentials(_)))
+        ));
+        assert_eq!(
+            bytes,
+            records(&[("working", "Logging in"), ("error", "Login failed")]),
+        );
+    }
+
+    #[tokio::test]
+    async fn interrupt_is_armed_before_setup_and_wins_if_queued_during_storage() {
+        let (_tmp, store) = store();
+        let client = fake_platform().await;
+        let mut bytes = Vec::new();
+        let armed = std::cell::Cell::new(false);
+        let interrupt = std::future::poll_fn(|_| {
+            armed.set(true);
+            if store.path().is_file() {
+                std::task::Poll::Ready(Ok(()))
+            } else {
+                std::task::Poll::Pending
+            }
+        });
+        let result = run_login(
+            Some(Some("key".into())),
+            Some(&mut bytes),
+            interrupt,
+            || {
+                assert!(armed.get());
+                Ok((store.clone(), client))
+            },
+        )
+        .await;
+        assert!(result.is_none());
+        assert_eq!(
+            bytes,
+            records(&[("working", "Logging in"), ("idle", "Login cancelled")]),
+        );
     }
 
     #[test]

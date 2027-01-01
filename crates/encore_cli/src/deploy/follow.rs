@@ -180,6 +180,7 @@ pub(crate) fn follow(
     options: Options,
     cloud: &dyn Cloud,
     out: &mut dyn Out,
+    observe: &dyn Fn(&Rollout),
 ) -> Result<Rollout, DeployError> {
     let deadline = options.timeout.map(|timeout| Instant::now() + timeout);
     let timed_out = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
@@ -189,6 +190,7 @@ pub(crate) fn follow(
     let mut rollout = first;
 
     loop {
+        observe(&rollout);
         if options.narrate {
             narrator.update(app, &rollout, out);
         }
@@ -743,7 +745,7 @@ pub(crate) mod tests {
     ) -> (Collected, Result<Rollout, DeployError>) {
         let mut out = Collected::default();
         let first = cloud.rollout("shop", "roll_00tt").unwrap();
-        let result = follow("shop", first, options, cloud, &mut out);
+        let result = follow("shop", first, options, cloud, &mut out, &|_| {});
         (out, result)
     }
 

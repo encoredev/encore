@@ -21,12 +21,32 @@ use crate::daemon::pb::{
     CheckMessage, CurlCommand, SpecCommand, SpecCommandResult, SpecComplete, check_message,
     curl_command, spec_command,
 };
+use crate::term::status::ProgramStatus;
 use encore_daemon_api as v3;
 
 /// Runs `encore check` and returns the process exit code: 0 when every command
 /// exited 0, 1 when the app failed to start or any command failed, 130 on
 /// interrupt. A malformed spec exits 2 before contacting the daemon.
 pub fn run(
+    spec: Option<String>,
+    timeout: u32,
+    gateway: Option<String>,
+    service: Option<String>,
+) -> anyhow::Result<i32> {
+    let mut status = ProgramStatus::for_terminal();
+    let result = crate::interruptible(status.is_active(), async {
+        status.working("Checking");
+        check(spec, timeout, gateway, service).await
+    });
+    match result {
+        Ok(0) => status.done("Check passed"),
+        Ok(130) => status.idle("Check cancelled"),
+        _ => status.error("Check failed"),
+    }
+    result
+}
+
+async fn check(
     spec: Option<String>,
     timeout: u32,
     gateway: Option<String>,
@@ -64,55 +84,53 @@ pub fn run(
     let socket_path = crate::daemon::default_socket_path()?;
     let app_root = crate::find_app_root()?;
 
-    crate::runtime()?.block_on(async {
-        let api = crate::daemon_api(&socket_path).await?;
-        let mut stream = api
-            .builds
-            .check(v3::CheckRequest {
-                workspace: crate::workspace(&app_root, None),
-                // The spec is parsed into the daemon's own commands, which
-                // these are on the wire.
-                commands: commands.iter().map(api::up).collect(),
-                ready_timeout_seconds: timeout,
-                // The daemon renders diagnostics, so it can't see our terminal;
-                // tell it whether to use ANSI color based on ours.
-                color: crate::term::colors_enabled_stderr(),
-                // Our environment, for the daemon to start the instance in
-                // (see BuildRequest.environ).
-                environ: std::env::vars().map(|(k, v)| format!("{k}={v}")).collect(),
-                ..Default::default()
-            })
-            .await
-            .map_err(|err| crate::api_error("Builds.Check", err))?;
+    let api = crate::daemon_api(&socket_path).await?;
+    let mut stream = api
+        .builds
+        .check(v3::CheckRequest {
+            workspace: crate::workspace(&app_root, None),
+            // The spec is parsed into the daemon's own commands, which
+            // these are on the wire.
+            commands: commands.iter().map(api::up).collect(),
+            ready_timeout_seconds: timeout,
+            // The daemon renders diagnostics, so it can't see our terminal;
+            // tell it whether to use ANSI color based on ours.
+            color: crate::term::colors_enabled_stderr(),
+            // Our environment, for the daemon to start the instance in
+            // (see BuildRequest.environ).
+            environ: std::env::vars().map(|(k, v)| format!("{k}={v}")).collect(),
+            ..Default::default()
+        })
+        .await
+        .map_err(|err| crate::api_error("Builds.Check", err))?;
 
-        let mut stdout = std::io::stdout();
-        let mut stderr = std::io::stderr();
-        loop {
-            tokio::select! {
-                // Interrupt: returning drops the stream, which the daemon
-                // observes and shuts the app instance down.
-                _ = encore_os::signal::interrupt() => return anyhow::Ok(130), // 128 + SIGINT
-                msg = stream.message() => match msg.context("read Check output")? {
-                    Some(msg) => match api::down::<_, CheckMessage>(&msg.to_owned_message()).msg {
-                        Some(check_message::Msg::Output(out)) => {
-                            // Daemon and app log noise routes to *our* stderr —
-                            // stdout is for command results only.
-                            stderr.write_all(&out.stderr)?;
-                            stderr.write_all(&out.stdout)?;
-                            stderr.flush()?;
-                        }
-                        Some(check_message::Msg::Result(r)) => render_result(&mut stdout, &r)?,
-                        Some(check_message::Msg::Complete(c)) => return anyhow::Ok(render_complete(&c)),
-                        None => {}
-                    },
-                    None => {
-                        eprintln!("check: stream closed unexpectedly without a completion message");
-                        return anyhow::Ok(1);
+    let mut stdout = std::io::stdout();
+    let mut stderr = std::io::stderr();
+    loop {
+        tokio::select! {
+            // Interrupt: returning drops the stream, which the daemon
+            // observes and shuts the app instance down.
+            _ = encore_os::signal::interrupt() => return anyhow::Ok(130), // 128 + SIGINT
+            msg = stream.message() => match msg.context("read Check output")? {
+                Some(msg) => match api::down::<_, CheckMessage>(&msg.to_owned_message()).msg {
+                    Some(check_message::Msg::Output(out)) => {
+                        // Daemon and app log noise routes to *our* stderr —
+                        // stdout is for command results only.
+                        stderr.write_all(&out.stderr)?;
+                        stderr.write_all(&out.stdout)?;
+                        stderr.flush()?;
                     }
+                    Some(check_message::Msg::Result(r)) => render_result(&mut stdout, &r)?,
+                    Some(check_message::Msg::Complete(c)) => return anyhow::Ok(render_complete(&c)),
+                    None => {}
                 },
-            }
+                None => {
+                    eprintln!("check: stream closed unexpectedly without a completion message");
+                    return anyhow::Ok(1);
+                }
+            },
         }
-    })
+    }
 }
 
 /// Prints one command's result to stdout, framed by `=== [i/N] ... ===` lines
@@ -535,6 +553,11 @@ mod tests {
         assert!(err.contains("unsupported command \"wget\""), "{err}");
         let err = parse_spec("curl gateway://api/a --next -w x", "<spec>", None).unwrap_err();
         assert!(err.contains("--next is not supported"), "{err}");
+    }
+
+    #[test]
+    fn invalid_spec_exits_two_before_connecting() {
+        assert_eq!(run(Some("not a command".into()), 1, None, None).unwrap(), 2);
     }
 
     #[test]

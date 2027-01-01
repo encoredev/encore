@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use clap::Args;
+use encore_platform::rollout::Rollout;
 
 use super::follow::{self, Cloud, LogOutput, Options};
 use super::{DeployError, target};
@@ -35,18 +36,26 @@ pub struct Logs {
 }
 
 /// Runs `encore deploy logs`.
-pub(super) fn run(cwd: &Path, args: &Logs) -> Result<(), DeployError> {
+pub(super) fn run(cwd: &Path, args: &Logs, observe: &dyn Fn(&Rollout)) -> Result<(), DeployError> {
     let (app, id) = target::resolve(cwd, args.app.as_deref(), args.deploy.as_deref())?;
     let cloud = Session::connect::<DeployError>()?;
-    execute(&app, id.as_deref(), args, &cloud, &mut Streams::detect())
+    execute(
+        &app,
+        id.as_deref(),
+        args,
+        &cloud,
+        &mut Streams::detect(),
+        observe,
+    )
 }
 
-fn execute(
+pub(super) fn execute(
     app: &str,
     id: Option<&str>,
     args: &Logs,
     cloud: &dyn Cloud,
     out: &mut dyn Out,
+    observe: &dyn Fn(&Rollout),
 ) -> Result<(), DeployError> {
     let first = match id {
         Some(id) => cloud.rollout(app, id)?,
@@ -67,7 +76,7 @@ fn execute(
         narrate: false,
         timeout: None,
     };
-    let rollout = follow::follow(app, first, options, cloud, out)?;
+    let rollout = follow::follow(app, first, options, cloud, out, observe)?;
     if !args.json && rollout.progress() == encore_platform::rollout::Progress::Succeeded {
         super::wait::show_routes(app, &rollout, cloud, out);
     }
@@ -104,7 +113,7 @@ mod tests {
             vec![Ok(vec![line("1", "compile", "error: nope"), done()])],
         );
         let mut out = Collected::default();
-        execute("shop", Some("00tt"), &args(), &cloud, &mut out).unwrap();
+        execute("shop", Some("00tt"), &args(), &cloud, &mut out, &|_| {}).unwrap();
         assert_eq!(out.lines, ["10:00:01 compile   error: nope"]);
         assert!(out.notices.is_empty());
     }
@@ -116,7 +125,8 @@ mod tests {
             rollouts: vec![rollout("completed", "success", &[])],
             total: 1,
         });
-        execute("shop", None, &args(), &cloud, &mut Collected::default()).unwrap();
+        let mut out = Collected::default();
+        execute("shop", None, &args(), &cloud, &mut out, &|_| {}).unwrap();
         assert_eq!(*cloud.queries.borrow(), ["env=None state=None limit=1"]);
     }
 
@@ -127,7 +137,8 @@ mod tests {
             env: Some("prod".into()),
             ..args()
         };
-        let err = execute("shop", None, &args, &cloud, &mut Collected::default()).unwrap_err();
+        let mut out = Collected::default();
+        let err = execute("shop", None, &args, &cloud, &mut out, &|_| {}).unwrap_err();
         assert_eq!(
             err.to_string(),
             "nothing has been deployed to shop's \"prod\" environment"

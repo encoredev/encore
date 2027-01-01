@@ -172,17 +172,8 @@ impl Platform for Session {
     }
 }
 
-/// Runs `encore deploy new`.
-pub fn run(args: New) -> anyhow::Result<()> {
-    let cwd = std::env::current_dir()?;
-    match execute(&cwd, &args) {
-        Ok(()) => Ok(()),
-        Err(err) => crate::report::fail(&err),
-    }
-}
-
 /// Resolves the app, connects, and starts the rollout.
-fn execute(cwd: &Path, args: &New) -> Result<(), DeployError> {
+pub(super) fn run(cwd: &Path, args: &New, observe: &dyn Fn(&Rollout)) -> Result<(), DeployError> {
     // Both resolved before connecting: a malformed SHA, or a directory that is
     // not a linked app, should not need a network round trip to find out.
     let target = target_of(cwd, args)?;
@@ -211,7 +202,7 @@ fn execute(cwd: &Path, args: &New) -> Result<(), DeployError> {
         return Ok(());
     }
     let options = super::wait::options(args.logs, args.format, args.timeout);
-    let rollout = follow::follow(&target.app, rollout, options, &cloud, &mut out)?;
+    let rollout = follow::follow(&target.app, rollout, options, &cloud, &mut out, observe)?;
     super::wait::conclude(&target.app, &rollout, args.format, &cloud, &mut out)
 }
 
@@ -767,7 +758,7 @@ mod tests {
         (out, result)
     }
 
-    /// The target these tests deploy, resolved as `execute` resolves it — but
+    /// The target these tests deploy, resolved as `run` resolves it — but
     /// falling back to a fixed app id, so a test needs an `encore.app.json` only
     /// when it is about one.
     fn target_for(cwd: &Path, args: &New) -> Result<Target, DeployError> {

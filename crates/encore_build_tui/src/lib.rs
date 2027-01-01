@@ -25,6 +25,7 @@ mod view;
 
 use std::io;
 use std::io::Write;
+use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyEventKind};
@@ -47,16 +48,28 @@ pub async fn run_plain(events: mpsc::Receiver<BuildEvent>) -> i32 {
     plain::run(events).await
 }
 
-/// Runs the interactive TUI against a [`BuildEvent`] stream, reporting user
-/// intentions (abort, quit) to the host over `commands`. Returns the build's
+/// Runs the interactive TUI against a [`BuildEvent`] stream, reporting
+/// completion, abort and quit to the host over `commands`. Returns the build's
 /// exit code once the user quits.
 ///
 /// The host owns the terminal only for the duration of this call: `ratatui::init`
 /// installs a panic hook that restores it, and it is restored explicitly on the
 /// way out.
 pub async fn run(
+    events: mpsc::Receiver<BuildEvent>,
+    commands: mpsc::UnboundedSender<TuiCommand>,
+) -> io::Result<i32> {
+    run_with_interrupt(events, commands, Box::pin(encore_os::signal::interrupt())).await
+}
+
+type Interrupt<'a> = Pin<Box<dyn Future<Output = io::Result<()>> + Send + 'a>>;
+
+/// Continue listening for interrupts from the host's setup phase, including
+/// while terminal detection and drawing are blocking the input loop.
+pub async fn run_with_interrupt(
     mut events: mpsc::Receiver<BuildEvent>,
     commands: mpsc::UnboundedSender<TuiCommand>,
+    interrupt: Interrupt<'_>,
 ) -> io::Result<i32> {
     // Before anything reads input: the terminal answers on stdin.
     theme::detect();
@@ -66,7 +79,7 @@ pub async fn run(
     // drags become text selections copied via OSC 52. Holding Shift/Option while
     // dragging still yields the terminal's own native selection.
     let _ = execute!(io::stdout(), EnableMouseCapture);
-    let result = run_loop(&mut terminal, &mut events, &commands).await;
+    let result = run_loop(&mut terminal, &mut events, &commands, interrupt).await;
     let _ = execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result
@@ -76,6 +89,7 @@ async fn run_loop(
     terminal: &mut ratatui::DefaultTerminal,
     events: &mut mpsc::Receiver<BuildEvent>,
     commands: &mpsc::UnboundedSender<TuiCommand>,
+    mut interrupt: Interrupt<'_>,
 ) -> io::Result<i32> {
     let mut model = Model::default();
     let mut input = EventStream::new();
@@ -109,13 +123,20 @@ async fn run_loop(
         // What woke us. Kept as an owned value so all model mutation happens
         // after the await, never inside a branch that overlaps another's borrow.
         let wake = tokio::select! {
-            maybe_ev = events.recv(), if stream_open => Wake::Build(maybe_ev),
+            // Honor an interrupt received during startup or a draw before
+            // accepting an Exit that is still in the event queue.
+            biased;
+            _ = &mut interrupt => Wake::Signal,
             maybe_input = input.next() => Wake::Input(maybe_input),
+            maybe_ev = events.recv(), if stream_open => Wake::Build(maybe_ev),
             _ = ticker.tick() => Wake::Tick,
-            _ = encore_os::signal::interrupt() => Wake::Signal,
         };
 
         match wake {
+            Wake::Build(Some(BuildEvent::Exit(code))) if !model.finished => {
+                model.apply(BuildEvent::Exit(code));
+                let _ = commands.send(TuiCommand::Finished(code));
+            }
             Wake::Build(Some(ev)) => model.apply(ev),
             Wake::Build(None) => stream_open = false,
             Wake::Input(Some(Ok(Event::Key(key)))) if key.kind == KeyEventKind::Press => {
@@ -153,6 +174,7 @@ async fn run_loop(
             Wake::Input(Some(Err(_)) | None) => break, // input closed
             Wake::Tick => model.tick(),
             Wake::Signal => {
+                interrupt = Box::pin(encore_os::signal::interrupt());
                 let _ = commands.send(model.request_quit());
             }
         }

@@ -125,9 +125,11 @@ pub struct Diagnostic {
     pub fatal: bool,
 }
 
-/// A command the TUI asks its host (the CLI adapter, or the demo) to perform.
+/// Feedback from the renderer to its host (the CLI adapter, or the demo).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TuiCommand {
+    /// The renderer accepted an Exit, so quitting now dismisses the result.
+    Finished(i32),
     /// Abort the running build (first quit). The host drops the response stream,
     /// which the daemon observes and cancels — killing its child processes.
     /// Unlike `run`, no final `Exit` can arrive after this, so the model paints
