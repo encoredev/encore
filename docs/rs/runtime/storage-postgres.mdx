@@ -799,7 +799,7 @@ The statements, separated by semicolons, take no parameters:
 never build the query from untrusted input.
 
 ### DatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L426" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L427" />
 
 ```rust
 pub struct DatabaseRef { /* private fields */ }
@@ -1014,7 +1014,7 @@ The statements, separated by semicolons, take no parameters:
 never build the query from untrusted input.
 
 ### Connection
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L471" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L472" />
 
 ```rust
 pub struct Connection { /* private fields */ }
@@ -1259,7 +1259,7 @@ Executes a `COPY TO STDOUT` statement, returning a stream of
 the resulting data.
 
 ### Transaction
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L516" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L517" />
 
 ```rust
 pub struct Transaction<'c> { /* private fields */ }
@@ -1483,7 +1483,7 @@ Executes a `COPY TO STDOUT` statement, returning a stream of
 the resulting data.
 
 ### TransactionBuilder
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L562" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L563" />
 
 ```rust
 pub struct TransactionBuilder<'a> { /* private fields */ }
@@ -1648,7 +1648,7 @@ the table. See
 [https://www.postgresql.org/docs/current/errcodes-appendix.html](https://www.postgresql.org/docs/current/errcodes-appendix.html).
 
 ### Error
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L1477" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L1478" />
 
 ```rust
 #[non_exhaustive]
@@ -1717,7 +1717,7 @@ A sealed trait for values accepted as a query: a SQL string (`str`,
 `String`) or a prepared [`Statement`](#statement).
 
 ### Queryable
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L1060" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/rs/encore/src/storage/postgres/mod.rs#L1061" />
 
 ```rust
 pub trait Queryable: Send + Sync {

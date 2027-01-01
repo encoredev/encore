@@ -521,7 +521,9 @@ class DatabaseRef(Queryable):
 
     Obtain a reference from Database.read(), Database.write(), or
     Database.admin() so Encore can infer the service's required permissions.
-    References share the database's pool. A read reference runs on read-only
+    When Encore configures separate PostgreSQL roles, each role uses its own
+    client pool. References with the same role and target share a pool.
+    A read reference runs on read-only
     connections: a statement that writes fails with read_only_sql_transaction
     (SQLSTATE 25006), and the transactions it begins, and those of the
     connections it acquires, are read-only. A write or admin reference runs
@@ -679,8 +681,12 @@ class Database:
             lambda test: test._core().sql_database(name),
             what=f"database {name!r}",
         )
-        self._writer = DatabaseRef(self._handle.get, access="writer")
-        # The read handles' native handles, made on first use.
+        self._implicit = DatabaseRef(self._handle.get, access="writer")
+        # Role-specific native handles, made on first use.
+        self._writer = Handle(
+            lambda: self._with_access(_native.PostgresAccess.ReadWrite)
+        )
+        self._admin = Handle(lambda: self._with_access(_native.PostgresAccess.Admin))
         self._reader = Handle(lambda: self._with_access(_native.PostgresAccess.Read))
         self._primary_reader = Handle(
             lambda: self._with_access(_native.PostgresAccess.ReadPrimary)
@@ -714,17 +720,17 @@ class Database:
         """Create a handle that records admin access for this service.
 
         Returns:
-            A read-write reference sharing this database's pool.
+            A reference using the configured admin role when available.
         """
-        return DatabaseRef(self._handle.get, access="admin")
+        return DatabaseRef(self._admin.get, access="admin")
 
     def write(self) -> DatabaseRef:
         """Return a handle that records read-write access for this service.
 
         Returns:
-            A read-write reference sharing this database's pool.
+            A read-write reference using the default service role.
         """
-        return self._writer
+        return DatabaseRef(self._writer.get, access="writer")
 
     def read(self, primary: bool = False) -> DatabaseRef:
         """Create a handle that records reader access for this service.
@@ -737,7 +743,7 @@ class Database:
                 read-only pool on a replica if its runtime config has one.
 
         Returns:
-            A read-only reference sharing this database's pool.
+            A read-only reference using the configured reader role when available.
         """
         handle = self._primary_reader if primary else self._reader
         return DatabaseRef(handle.get, access="reader", primary=primary)
@@ -762,7 +768,7 @@ class Database:
             EncoreError: During iteration, the query can't run, such as for a
                 parameter of a type Postgres can't take.
         """
-        return self._writer.query(sql, *params)
+        return self._implicit.query(sql, *params)
 
     async def exec(self, sql: str, *params: Any) -> ExecResult:
         """Execute a statement and discard any returned rows.
@@ -781,7 +787,7 @@ class Database:
             EncoreError: The statement can't run, such as for a parameter of a
                 type Postgres can't take.
         """
-        return await self._writer.exec(sql, *params)
+        return await self._implicit.exec(sql, *params)
 
     @property
     def connection_string(self) -> str:
@@ -790,7 +796,7 @@ class Database:
         It connects read-write. A read reference's connects read-only: see
         DatabaseRef.connection_string.
         """
-        return self._writer.connection_string
+        return self._implicit.connection_string
 
     def begin(
         self,
@@ -823,7 +829,7 @@ class Database:
             DatabaseError: When awaited or entered, the database cannot be
                 reached or fails to begin the transaction.
         """
-        return self._writer.begin(
+        return self._implicit.begin(
             isolation=isolation, read_only=read_only, deferrable=deferrable
         )
 
@@ -840,7 +846,7 @@ class Database:
             DatabaseError: When awaited or entered, the database cannot be
                 reached.
         """
-        return self._writer.acquire()
+        return self._implicit.acquire()
 
 
 class Connection(Queryable):

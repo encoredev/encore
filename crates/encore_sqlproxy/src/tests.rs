@@ -37,13 +37,14 @@ fn database(pools: Vec<pb::SqlConnectionPool>) -> pb::SqlDatabase {
     }
 }
 
+#[allow(deprecated)] // legacy configuration fixtures
 fn pool(role_rid: &str, is_readonly: bool) -> pb::SqlConnectionPool {
     pb::SqlConnectionPool {
         is_readonly,
         role_rid: role_rid.into(),
         min_connections: 2,
         max_connections: 20,
-        service_roles: Default::default(),
+        ..Default::default()
     }
 }
 
@@ -135,14 +136,38 @@ fn a_role_without_a_password_sends_none() {
 }
 
 #[test]
-fn a_database_without_a_read_write_pool_is_skipped() {
+fn a_legacy_reader_can_be_the_only_configured_login() {
     let result = backend(
         &server("db.internal", None),
         &database(vec![pool("reader", true)]),
         &creds(vec![role("reader", "ro", None)]),
         &resolve_embedded,
     );
-    assert!(result.unwrap().is_none());
+    assert_eq!(result.unwrap().unwrap().config.get_user(), Some("ro"));
+}
+
+#[test]
+fn admin_can_be_the_only_pool_but_cannot_change_a_shared_login() {
+    let admin = pb::SqlConnectionPool {
+        access_mode: pb::SqlAccessMode::Admin as i32,
+        ..pool("other", false)
+    };
+    let mut db = database(vec![admin]);
+    let server = server("db.internal", None);
+    let creds = creds(vec![
+        role("writer", "app", None),
+        role("other", "other", None),
+    ]);
+    let admin = backend(&server, &db, &creds, &resolve_embedded)
+        .unwrap()
+        .unwrap();
+    assert_eq!(admin.config.get_user(), Some("other"));
+
+    db.conn_pools.push(pool("writer", false));
+    assert_eq!(
+        error(backend(&server, &db, &creds, &resolve_embedded)),
+        "database orders: primary pools must share a login"
+    );
 }
 
 #[test]

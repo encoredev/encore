@@ -746,6 +746,9 @@ pub fn for_infra_proxy(injected: &pb::RuntimeConfig) -> pb::RuntimeConfig {
     }
 }
 
+/// The service slice exposes a separate proxy route for replica traffic.
+pub const SQL_REPLICA_PROXY_SUFFIX: &str = "/infra-proxy-replica";
+
 /// Points every SQL cluster at the infra proxy, and swaps the SQL credentials
 /// for placeholders.
 ///
@@ -760,12 +763,27 @@ fn point_sql_at_proxy(cfg: &mut pb::RuntimeConfig, sql: &str) {
 
     if let Some(resources) = infra.resources.as_mut() {
         for cluster in &mut resources.sql_clusters {
+            let replica = cluster.servers.iter().any(|s| {
+                matches!(
+                    s.kind(),
+                    pb::ServerKind::ReadReplica | pb::ServerKind::HotStandby
+                )
+            });
             cluster.servers = vec![pb::SqlServer {
                 rid: format!("{}/infra-proxy", cluster.rid),
                 host: sql.to_string(),
                 kind: pb::ServerKind::Primary as i32,
                 tls_config: None,
             }];
+            if replica {
+                // Both targets use the same local listener with distinct database names.
+                cluster.servers.push(pb::SqlServer {
+                    rid: format!("{}{SQL_REPLICA_PROXY_SUFFIX}", cluster.rid),
+                    host: sql.to_string(),
+                    kind: pb::ServerKind::ReadReplica as i32,
+                    tls_config: None,
+                });
+            }
             for database in &mut cluster.databases {
                 // The proxy routes on the database's encore name.
                 database.cloud_name = database.encore_name.clone();

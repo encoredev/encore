@@ -222,7 +222,7 @@ type DatabaseConfig struct {
 DatabaseConfig specifies configuration for declaring a new database.
 
 ### DatabaseRef
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L63" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L64" />
 
 ```go
 type DatabaseRef struct {
@@ -235,7 +235,7 @@ DatabaseRef is a scoped handle to a [Database](#database) created by [Database.A
 Its methods mirror those on [Database](#database). On a read-only handle, queries run on read-only connections where writes fail with read\_only\_sql\_transaction (SQLSTATE 25006), and started transactions are always read-only. When no dedicated read-only pool is configured, read handles share the primary pool with default\_transaction\_read\_only enabled per checkout, which guards against accidental writes rather than untrusted SQL (a session can run SET default\_transaction\_read\_only = off). When a read-only pool is configured, its database role enforces read-only access.
 
 #### DatabaseRef.Begin
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L98" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L103" />
 
 ```go
 func (r DatabaseRef) Begin(ctx context.Context) (*Tx, error)
@@ -244,7 +244,7 @@ func (r DatabaseRef) Begin(ctx context.Context) (*Tx, error)
 Begin starts a new transaction. See [Database.Begin](#databasebegin). Transactions started on a read handle are always read-only.
 
 #### DatabaseRef.BeginTx
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L104" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L109" />
 
 ```go
 func (r DatabaseRef) BeginTx(ctx context.Context, opts TxOptions) (*Tx, error)
@@ -253,7 +253,7 @@ func (r DatabaseRef) BeginTx(ctx context.Context, opts TxOptions) (*Tx, error)
 BeginTx starts a new transaction with the given options. See [Database.BeginTx](#databasebegintx). Transactions started on a read handle are always read-only regardless of opts.
 
 #### DatabaseRef.ConnectionString
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L115" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L120" />
 
 ```go
 func (r DatabaseRef) ConnectionString() (string, error)
@@ -264,7 +264,7 @@ ConnectionString returns a connection string for this handle's access level. See
 Queries made through this connection string are not traced.
 
 #### DatabaseRef.Exec
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L81" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L86" />
 
 ```go
 func (r DatabaseRef) Exec(ctx context.Context, query string, args ...any) (ExecResult, error)
@@ -273,7 +273,7 @@ func (r DatabaseRef) Exec(ctx context.Context, query string, args ...any) (ExecR
 Exec executes a query without returning any rows. See [Database.Exec](#databaseexec).
 
 #### DatabaseRef.Query
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L86" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L91" />
 
 ```go
 func (r DatabaseRef) Query(ctx context.Context, query string, args ...any) (*Rows, error)
@@ -282,7 +282,7 @@ func (r DatabaseRef) Query(ctx context.Context, query string, args ...any) (*Row
 Query executes a query that returns rows. See [Database.Query](#databasequery).
 
 #### DatabaseRef.QueryRow
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L91" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L96" />
 
 ```go
 func (r DatabaseRef) QueryRow(ctx context.Context, query string, args ...any) *Row
@@ -392,7 +392,7 @@ const (
 ```
 
 ### Queryable
-<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L125" />
+<SymbolSource href="https://github.com/encoredev/encore/blob/main/sdk/go/storage/postgres/ref.go#L130" />
 
 ```go
 type Queryable interface {

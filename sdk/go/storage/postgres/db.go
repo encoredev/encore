@@ -86,7 +86,7 @@ func (db *Database) descriptions() *descCache { return &db.descs }
 //
 // Queries made through this connection string are not traced.
 func (db *Database) ConnectionString() (string, error) {
-	return db.connectionString(accessWrite)
+	return db.connectionString(accessImplicit)
 }
 
 // connectionString is the connection string for a handle with access (see
@@ -112,7 +112,7 @@ func (db *Database) connectionString(access access) (string, error) {
 //
 // See (*database/sql.DB).ExecContext() for additional documentation.
 func (db *Database) Exec(ctx context.Context, query string, args ...any) (ExecResult, error) {
-	return exec(ctx, target{db: db, access: accessWrite}, query, args)
+	return exec(ctx, target{db: db, access: accessImplicit}, query, args)
 }
 
 // Query executes a query that returns rows, typically a SELECT.
@@ -120,14 +120,14 @@ func (db *Database) Exec(ctx context.Context, query string, args ...any) (ExecRe
 //
 // See (*database/sql.DB).QueryContext() for additional documentation.
 func (db *Database) Query(ctx context.Context, query string, args ...any) (*Rows, error) {
-	return queryRows(ctx, target{db: db, access: accessWrite}, query, args)
+	return queryRows(ctx, target{db: db, access: accessImplicit}, query, args)
 }
 
 // QueryRow executes a query that is expected to return at most one row.
 //
 // See (*database/sql.DB).QueryRowContext() for additional documentation.
 func (db *Database) QueryRow(ctx context.Context, query string, args ...any) *Row {
-	rows, err := queryRows(ctx, target{db: db, access: accessWrite}, query, args)
+	rows, err := queryRows(ctx, target{db: db, access: accessImplicit}, query, args)
 	return &Row{rows: rows, err: err}
 }
 
@@ -135,7 +135,7 @@ func (db *Database) QueryRow(ctx context.Context, query string, args ...any) *Ro
 //
 // See (*database/sql.DB).Begin() for additional documentation.
 func (db *Database) Begin(ctx context.Context) (*Tx, error) {
-	return db.begin(ctx, accessWrite, TxOptions{})
+	return db.begin(ctx, accessImplicit, TxOptions{})
 }
 
 // BeginTx starts a new database transaction on its own connection with the
@@ -143,7 +143,7 @@ func (db *Database) Begin(ctx context.Context) (*Tx, error) {
 //
 // See (*database/sql.DB).BeginTx() for additional documentation.
 func (db *Database) BeginTx(ctx context.Context, opts TxOptions) (*Tx, error) {
-	return db.begin(ctx, accessWrite, opts)
+	return db.begin(ctx, accessImplicit, opts)
 }
 
 // IsolationLevel specifies the isolation level for a database transaction.

@@ -27,12 +27,13 @@ pub struct SQLDatabase {
 /// run on. See [`postgres::Access`].
 #[napi]
 pub enum SQLAccess {
-    /// Read and write, on the primary: a write or admin handle.
+    /// Read and write, on the primary: a write handle.
     ReadWrite,
     /// Read only, from a read replica if the database has a read-only pool on one.
     Read,
     /// Read only, from the primary.
     ReadPrimary,
+    Admin,
 }
 
 impl From<SQLAccess> for postgres::Access {
@@ -41,6 +42,7 @@ impl From<SQLAccess> for postgres::Access {
             SQLAccess::ReadWrite => Self::ReadWrite,
             SQLAccess::Read => Self::Read,
             SQLAccess::ReadPrimary => Self::ReadPrimary,
+            SQLAccess::Admin => Self::Admin,
         }
     }
 }
@@ -208,7 +210,7 @@ impl SQLDatabase {
         Self {
             db,
             shared: Arc::new(OnceLock::new()),
-            access: postgres::Access::ReadWrite,
+            access: postgres::Access::Implicit,
             pool: OnceLock::new(),
         }
     }
@@ -219,7 +221,7 @@ impl SQLDatabase {
         Self {
             db,
             shared: Arc::new(OnceLock::from(Marc::new(Ok(pool)))),
-            access: postgres::Access::ReadWrite,
+            access: postgres::Access::Implicit,
             pool: OnceLock::new(),
         }
     }
@@ -250,7 +252,10 @@ impl SQLDatabase {
     /// does: its transactions are read-only whatever their options say.
     #[napi]
     pub fn is_read_only(&self) -> bool {
-        self.access != postgres::Access::ReadWrite
+        matches!(
+            self.access,
+            postgres::Access::Read | postgres::Access::ReadPrimary
+        )
     }
 
     /// Begins a transaction, with `options` if given.

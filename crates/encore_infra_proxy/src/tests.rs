@@ -79,6 +79,63 @@ fn a_database_is_served_under_its_encore_name_as_its_role() {
 }
 
 #[test]
+fn logical_pools_share_the_writers_upstream_budget() {
+    let mut cfg = runtime("db.internal", None);
+    let resources = cfg.infra.as_mut().unwrap().resources.as_mut().unwrap();
+    let pools = &mut resources.sql_clusters[0].databases[0].conn_pools;
+    pools[0].access_mode = pb::SqlAccessMode::Write as i32;
+    for mode in [pb::SqlAccessMode::Read, pb::SqlAccessMode::Admin] {
+        pools.insert(
+            0,
+            pb::SqlConnectionPool {
+                access_mode: mode as i32,
+                role_rid: "role".into(),
+                ..Default::default()
+            },
+        );
+    }
+    let (config, _files) = mapped(&cfg);
+    assert_eq!(config.config.databases.len(), 1);
+    assert_eq!(config.users.users.len(), 1);
+    assert_eq!(config.config.databases[0].pool_size, Some(19));
+}
+
+#[test]
+fn replica_has_its_own_route_and_reader_budget() {
+    let mut cfg = runtime("primary.internal", None);
+    let cluster = &mut cfg
+        .infra
+        .as_mut()
+        .unwrap()
+        .resources
+        .as_mut()
+        .unwrap()
+        .sql_clusters[0];
+    cluster.servers.push(pb::SqlServer {
+        kind: pb::ServerKind::ReadReplica as i32,
+        host: "read.internal".into(),
+        ..Default::default()
+    });
+    let pools = &mut cluster.databases[0].conn_pools;
+    pools[0].access_mode = pb::SqlAccessMode::Write as i32;
+    pools.push(pb::SqlConnectionPool {
+        role_rid: "role".into(),
+        access_mode: pb::SqlAccessMode::Read as i32,
+        max_connections: 5,
+        ..Default::default()
+    });
+    let (config, _files) = mapped(&cfg);
+    let routes = &config.config.databases;
+    assert_eq!(routes.len(), 2);
+    assert_eq!(routes[0].pool_size, Some(19));
+    assert_eq!(routes[1].pool_size, Some(4));
+    assert_eq!(routes[1].name, "replica:users");
+    assert_eq!(routes[1].host, "read.internal");
+    assert_eq!(routes[1].database_name.as_deref(), Some("users_prod"));
+    assert_eq!(config.users.users[1].database, "replica:users");
+}
+
+#[test]
 fn clients_are_trusted_and_pooled_per_transaction() {
     let (config, _files) = mapped(&runtime("db.internal", None));
 

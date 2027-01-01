@@ -49,7 +49,7 @@ const PUB_SUB_CHANNEL_SIZE: usize = 4_096;
 /// the roles' client certificates are written under `files`: an existing
 /// directory only the proxy can reach, which PgDog reads them from. Fails if a
 /// credential cannot be resolved: the config is wrong, and no restart would fix
-/// it. A database with no read-write pool is skipped, as the SDK skips it.
+/// it. A database without configured access is skipped.
 pub fn pgdog_config(cfg: &pb::RuntimeConfig, files: &Path) -> anyhow::Result<ConfigAndUsers> {
     let infra = cfg.infra.clone().unwrap_or_default();
     let clusters = infra.resources.unwrap_or_default().sql_clusters;
@@ -73,59 +73,69 @@ pub fn pgdog_config(cfg: &pb::RuntimeConfig, files: &Path) -> anyhow::Result<Con
             else {
                 continue;
             };
-            anyhow::ensure!(
-                !target.is_unix_socket(),
-                "database {name:?}: its server is the Unix socket {}, and the infra proxy \
+            let mut routes = vec![(name.clone(), target)];
+            if let Some(replica) = encore_sqlproxy::read_only_server(cluster)
+                && let Some(pool) = encore_sqlproxy::replica_pool(db)
+            {
+                let target = encore_sqlproxy::pool_target(replica, db, pool, &creds, &resolve)
+                    .with_context(context)?;
+                routes.push((encore_sqlproxy::replica_name(name), target));
+            }
+            for (name, target) in routes {
+                anyhow::ensure!(
+                    !target.is_unix_socket(),
+                    "database {name:?}: its server is the Unix socket {}, and the infra proxy \
                  reaches servers over TCP only",
-                target.host
-            );
+                    target.host
+                );
 
-            let dir = files.join(format!("db-{}", databases.len()));
-            let mut database = json!({
-                "name": name,
-                "host": target.host,
-                "port": target.port,
-                "database_name": target.dbname,
-                "min_pool_size": target.pool.min_conns,
-            });
-            // The database's budget covers the pool and PgDog's own `LISTEN`
-            // connection; a budget of 1 still gets a pool of 1.
-            if target.pool.max_conns > 0 {
-                database["pool_size"] = json!(target.pool.max_conns.saturating_sub(1).max(1));
-            }
-            let tls = server_tls(target.tls.as_ref(), target.auth == Auth::GcpIam, &dir)
-                .with_context(context)?;
-            merge(&mut database, tls);
-            databases.push(database);
-
-            let mut user = json!({
-                "name": PLACEHOLDER_SQL_USERNAME,
-                "database": name,
-                // PgDog trusts the client, but refuses a user with no password.
-                "password": PLACEHOLDER_SQL_PASSWORD,
-                "server_user": target.user,
-            });
-            match &target.auth {
-                Auth::Password(Some(password)) => {
-                    let password = String::from_utf8(password.clone()).with_context(|| {
-                        format!("database {name:?}: the role's password is not UTF-8")
-                    })?;
-                    user["server_password"] = json!(password);
+                let dir = files.join(format!("db-{}", databases.len()));
+                let mut database = json!({
+                    "name": name,
+                    "host": target.host,
+                    "port": target.port,
+                    "database_name": target.dbname,
+                    "min_pool_size": target.pool.min_conns,
+                });
+                // The database's budget covers the pool and PgDog's own `LISTEN`
+                // connection; a budget of 1 still gets a pool of 1.
+                if target.pool.max_conns > 0 {
+                    database["pool_size"] = json!(target.pool.max_conns.saturating_sub(1).max(1));
                 }
-                Auth::Password(None) => {}
-                // PgDog fetches the token and keeps it fresh. A token is
-                // only accepted over TLS, and PgDog's own check of that looks
-                // at its global setting, not the database's.
-                Auth::GcpIam => {
-                    anyhow::ensure!(
-                        target.tls.is_some(),
-                        "database {name:?}: its role authenticates with Google Cloud IAM, which \
+                let tls = server_tls(target.tls.as_ref(), target.auth == Auth::GcpIam, &dir)
+                    .with_context(context)?;
+                merge(&mut database, tls);
+                databases.push(database);
+
+                let mut user = json!({
+                    "name": PLACEHOLDER_SQL_USERNAME,
+                    "database": name,
+                    // PgDog trusts the client, but refuses a user with no password.
+                    "password": PLACEHOLDER_SQL_PASSWORD,
+                    "server_user": target.user,
+                });
+                match &target.auth {
+                    Auth::Password(Some(password)) => {
+                        let password = String::from_utf8(password.clone()).with_context(|| {
+                            format!("database {name:?}: the role's password is not UTF-8")
+                        })?;
+                        user["server_password"] = json!(password);
+                    }
+                    Auth::Password(None) => {}
+                    // PgDog fetches the token and keeps it fresh. A token is
+                    // only accepted over TLS, and PgDog's own check of that looks
+                    // at its global setting, not the database's.
+                    Auth::GcpIam => {
+                        anyhow::ensure!(
+                            target.tls.is_some(),
+                            "database {name:?}: its role authenticates with Google Cloud IAM, which \
                          takes TLS, and its server has no TLS config"
-                    );
-                    user["server_auth"] = json!("gcp_iam");
+                        );
+                        user["server_auth"] = json!("gcp_iam");
+                    }
                 }
+                users.push(user);
             }
-            users.push(user);
         }
     }
 

@@ -161,8 +161,9 @@ message SQLDatabase {
 }
 
 message SQLConnectionPool {
-  // Whether this connection pool is for read-only servers.
-  bool is_readonly = 1;
+  // Legacy replica pool marker. Older runtimes use the first unmarked
+  // pool for primary traffic and the first marked pool for replica reads.
+  bool is_readonly = 1 [deprecated = true];
 
   // The role to use to authenticate.
   string role_rid = 2;
@@ -176,9 +177,24 @@ message SQLConnectionPool {
   // service starts the pool's connections with the role set (`-c role=...`),
   // as if by `SET ROLE`, and its sessions go back to it when reset; the role
   // the pool logs in as stays `session_user`. The pool's role must be a member
-  // of each, and each must exist, or every connection fails. A service
-  // without one, and a process hosting several, act as the pool's role.
+  // of each, and each must exist, or every connection fails. If any pool
+  // names service roles, a single hosted service needs a role for this
+  // database. Unscoped databases and processes without a single hosted
+  // service use the login role.
   map<string, string> service_roles = 5;
+
+  // Configured capability. Both kinds of read use READ credentials.
+  // The requested operation selects the server independently. Keep WRITE
+  // first for older runtimes. Managed pools share the container login.
+  SQLAccessMode access_mode = 6;
+}
+
+enum SQLAccessMode {
+  // Older configurations select the target solely by is_readonly.
+  SQL_ACCESS_MODE_UNSPECIFIED = 0;
+  SQL_ACCESS_MODE_WRITE = 1;
+  SQL_ACCESS_MODE_READ = 2;
+  SQL_ACCESS_MODE_ADMIN = 3;
 }
 
 // A ClickHouse deployment, reached over its HTTP interface.
