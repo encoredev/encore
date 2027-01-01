@@ -151,6 +151,47 @@ impl<T> Resource<T> {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("resource manager is shut down")]
+pub(crate) struct Closed;
+
+struct ManagedStream<T> {
+    terminal: Option<T>,
+    stream: Resource<std::pin::Pin<Box<dyn futures::Stream<Item = T> + Send>>>,
+    cancelled: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
+}
+impl<T> Unpin for ManagedStream<T> {}
+impl<T> futures::Stream for ManagedStream<T> {
+    type Item = T;
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<T>> {
+        if self.cancelled.as_mut().poll(cx).is_ready() {
+            return std::task::Poll::Ready(self.terminal.take());
+        }
+        let mut slot = self.stream.0.lock().unwrap();
+        let result = match slot.as_mut() {
+            Some(stream) => stream.as_mut().poll_next(cx),
+            None => std::task::Poll::Ready(None),
+        };
+        if matches!(result, std::task::Poll::Ready(None)) {
+            slot.take();
+            drop(slot);
+            self.terminal = None;
+        }
+        result
+    }
+}
+
+impl std::fmt::Debug for Lifecycle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Lifecycle")
+            .field("closed", &self.is_closed())
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,46 +331,5 @@ mod tests {
         });
         lifecycle.shutdown().await;
         assert!(weak.upgrade().is_none());
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("resource manager is shut down")]
-pub(crate) struct Closed;
-
-struct ManagedStream<T> {
-    terminal: Option<T>,
-    stream: Resource<std::pin::Pin<Box<dyn futures::Stream<Item = T> + Send>>>,
-    cancelled: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
-}
-impl<T> Unpin for ManagedStream<T> {}
-impl<T> futures::Stream for ManagedStream<T> {
-    type Item = T;
-    fn poll_next(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<T>> {
-        if self.cancelled.as_mut().poll(cx).is_ready() {
-            return std::task::Poll::Ready(self.terminal.take());
-        }
-        let mut slot = self.stream.0.lock().unwrap();
-        let result = match slot.as_mut() {
-            Some(stream) => stream.as_mut().poll_next(cx),
-            None => std::task::Poll::Ready(None),
-        };
-        if matches!(result, std::task::Poll::Ready(None)) {
-            slot.take();
-            drop(slot);
-            self.terminal = None;
-        }
-        result
-    }
-}
-
-impl std::fmt::Debug for Lifecycle {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Lifecycle")
-            .field("closed", &self.is_closed())
-            .finish()
     }
 }
