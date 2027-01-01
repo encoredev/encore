@@ -720,7 +720,7 @@ fn distribution(d: trace::Distribution) -> v3::Distribution {
 /// value in it.
 fn stats(stats: trace::WindowStats, window: &trace::Window) -> Option<v3::MetricStats> {
     let kept = window.kept_secs();
-    let per_sec = |n: f64| (kept > 0.0).then(|| n / kept);
+    let per_sec = |n: f64| if kept > 0.0 { Some(n / kept) } else { None };
     let span = window.secs() / window.buckets.max(1) as f64;
     let adds = stats.increase.is_some() || stats.distribution.is_some();
     if !adds && stats.last.is_none() {
