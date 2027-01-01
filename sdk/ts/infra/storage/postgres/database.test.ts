@@ -202,6 +202,27 @@ test('a Temporal.Duration parameter goes as its ISO 8601 string', async () => {
   ]);
 });
 
+test('a negative Temporal.Duration parameter has its sign on each part', async () => {
+  const db = new Database('test');
+  const {Temporal} = globalThis as unknown as {
+    Temporal: {Duration: {from(d: object): object}};
+  };
+  const days = Temporal.Duration.from({days: -7});
+  const mixed = Temporal.Duration.from({
+    months: -1,
+    hours: -2,
+    milliseconds: -1500,
+  });
+  await db.rawExec('SELECT $1::interval, $2::interval[]', days, [mixed]);
+  // PostgreSQL rejects '-P7D' and '-P1MT2H1.5S'.
+  expect(calls).toEqual([
+    {
+      sql: 'SELECT $1::interval, $2::interval[]',
+      params: ['P-7D', ['P-1MT-2H-1.5S']],
+    },
+  ]);
+});
+
 test('single-row queries accept zero or one and reject multiple rows', async () => {
   const db = new Database('orders');
   expect(await db.queryRow`SELECT 1`).toBeNull();

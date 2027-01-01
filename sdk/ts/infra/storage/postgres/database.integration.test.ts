@@ -282,6 +282,8 @@ test.skipIf(!process.env.ENCORE_TS_POSTGRES_TEST_HOST)(
           const d = await db.rawQueryRow("SELECT $1::interval AS v", Temporal.Duration.from({months: 1, hours: 2}));
           assert.equal(d.v, "P1MT2H");
           assert.equal(Temporal.Duration.from(d.v).toString(), "P1MT2H");
+          const ago = await db.rawQueryRow("SELECT $1::interval AS v", Temporal.Duration.from({days: -1, hours: -2}));
+          assert.equal(ago.v, "P-1DT-2H");
         }
         await assert.rejects(db.rawQueryRow("SELECT $1::interval AS v", 5), /number not supported/);
         // JSON data is JSON, whatever its keys are named.
