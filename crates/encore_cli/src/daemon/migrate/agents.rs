@@ -777,6 +777,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_bundled_registry_omits_withdrawn_agoragentic_acp() {
+        let registry = Registry::bundled();
+        assert!(
+            registry.get("agoragentic-acp").is_none(),
+            "the bundled registry should not include withdrawn agoragentic-acp"
+        );
+    }
+
     /// Puts a command `name` that does nothing in `dir`, as this platform
     /// finds one on `PATH`: on Windows, a `.cmd` script unless `name` says
     /// what it is. Returns its path.
