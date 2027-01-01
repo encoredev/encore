@@ -2,6 +2,8 @@
 //! runtime's own lines, printed by the core's console writer (see
 //! [`crate::log::console`]) on stderr in the Encore log format.
 
+use std::ffi::c_int;
+
 use super::abi::{EncoreBytesRef, bytes};
 use crate::telemetry::context::CONTEXT_BYTES_LEN;
 
@@ -12,6 +14,13 @@ use crate::telemetry::context::CONTEXT_BYTES_LEN;
 pub extern "C" fn encore_log_print_runtime_lines() {
     super::ensure_initialized();
     crate::log::console::print_runtime_lines();
+}
+
+/// 1 if the console prints records, 0 if disabled by ENCORE_LOG_FORMAT
+/// or ENCORE_NOLOG. Fixed on first use and safe to cache. Needs no runtime.
+#[unsafe(no_mangle)]
+pub extern "C" fn encore_log_enabled() -> c_int {
+    c_int::from(crate::log::console::enabled())
 }
 
 /// One log record for [`encore_log_emit`]. Strings are UTF-8, invalid

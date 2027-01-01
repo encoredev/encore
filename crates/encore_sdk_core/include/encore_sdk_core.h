@@ -1460,6 +1460,12 @@ int encore_config_wait(struct EncoreRuntime *rt,
 void encore_log_print_runtime_lines(void);
 
 /**
+ * 1 if the console prints records, 0 if disabled by ENCORE_LOG_FORMAT
+ * or ENCORE_NOLOG. Fixed on first use and safe to cache. Needs no runtime.
+ */
+int encore_log_enabled(void);
+
+/**
  * Prints `record` as a line in the Encore log format, on the calling
  * thread.
  *

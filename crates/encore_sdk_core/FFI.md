@@ -697,8 +697,11 @@ The core prints the host's log records and the runtime's own lines on stderr,
 in the Encore log format, through one console writer: the Rust programs' own,
 so `ENCORE_LOG_FORMAT` and `ENCORE_NOLOG` choose the format as for them. A
 line is written on the calling thread, in order with the process's other
-output: a host cannot wait for a queue on its way out. Neither call needs a
+output: a host cannot wait for a queue on its way out. These calls need no
 runtime handle, so records logged before the runtime starts print too.
+A host can call `encore_log_enabled()` before preparing a record. The
+first check or emission selects the console format for the process. The
+result is safe to cache and is zero when console output is off.
 
 ```c
 // From now on, and the up to 256 logged before: the runtime's own lines.
