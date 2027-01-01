@@ -32,6 +32,41 @@ pub struct Package {
     pub deps: Vec<(String, Option<String>)>,
 }
 
+/// Cargo discovers binaries at `src/bin/name.rs` and `src/bin/name/main.rs`.
+/// Group them once in file-index order, independent of manifest contents.
+#[salsa::tracked(returns(ref))]
+fn binary_roots(db: &dyn Db, ws: Workspace) -> HashMap<PathBuf, Vec<SourceFile>> {
+    let mut roots = HashMap::<PathBuf, Vec<SourceFile>>::new();
+    for (path, &file) in file_index(db, ws) {
+        let path = Path::new(path);
+        if path.extension().is_none_or(|ext| ext != "rs") {
+            continue;
+        }
+        let Some(parent) = path.parent() else {
+            continue;
+        };
+        let bin = if parent.ends_with("src/bin") {
+            parent
+        } else if path.file_name().is_some_and(|name| name == "main.rs")
+            && let Some(bin) = parent.parent()
+            && bin.ends_with("src/bin")
+        {
+            bin
+        } else {
+            continue;
+        };
+        roots.entry(bin.to_owned()).or_default().push(file);
+    }
+    roots
+}
+
+/// A change in the file set can add a crate root without changing any
+/// manifest. Reuse each manifest's parse independently of root discovery.
+#[salsa::tracked(returns(ref))]
+fn cargo_manifest(db: &dyn Db, file: SourceFile) -> Option<toml::Table> {
+    file.text(db).parse().ok()
+}
+
 /// The workspace's Cargo packages, from its `Cargo.toml`s (a virtual
 /// workspace manifest declares no package).
 #[salsa::tracked(returns(ref))]
@@ -42,7 +77,7 @@ pub fn rs_packages(db: &dyn Db, ws: Workspace) -> Vec<Package> {
         if manifest.role(db) != FileRole::CargoToml {
             continue;
         }
-        let Ok(toml) = manifest.text(db).parse::<toml::Table>() else {
+        let Some(toml) = cargo_manifest(db, manifest) else {
             continue;
         };
         let Some(package) = toml.get("package").and_then(|p| p.as_table()) else {
@@ -78,12 +113,9 @@ pub fn rs_packages(db: &dyn Db, ws: Workspace) -> Vec<Package> {
         } else {
             roots.extend(bins.into_iter().map(rel));
         }
-        let bin_dir = dir.join("src/bin");
-        roots.extend(index.keys().map(PathBuf::from).filter(|p| {
-            p.parent() == Some(bin_dir.as_path()) && p.extension().is_some_and(|x| x == "rs")
-                || p.file_name().is_some_and(|n| n == "main.rs")
-                    && p.parent().and_then(Path::parent) == Some(bin_dir.as_path())
-        }));
+        if let Some(bins) = binary_roots(db, ws).get(&dir.join("src/bin")) {
+            roots.extend(bins.iter().map(|file| PathBuf::from(file.path(db))));
+        }
         let build = package
             .get("build")
             .and_then(|b| b.as_str())
@@ -293,6 +325,60 @@ pub fn rs_direct_deps(db: &dyn Db, ws: Workspace, file: SourceFile) -> Option<Ve
 mod tests {
     use super::*;
     use crate::{Database, FileInput, build_workspace};
+
+    #[test]
+    fn binary_roots_follow_the_file_set_and_keep_index_order() {
+        use crate::testing::{assert_query_not_run, assert_query_ran, native_path};
+        use salsa::Setter;
+
+        let mut db = Database::with_event_log();
+        let manifest = |name| format!("[package]\nname = \"{name}\"\n");
+        let ws = build_workspace(
+            &mut db,
+            vec![
+                FileInput::new(
+                    native_path("app/Cargo.toml"),
+                    manifest("app"),
+                    FileRole::CargoToml,
+                ),
+                FileInput::new(
+                    native_path("lib/Cargo.toml"),
+                    manifest("lib"),
+                    FileRole::CargoToml,
+                ),
+                FileInput::rust(native_path("lib/src/bin/other.rs"), ""),
+                FileInput::rust(native_path("app/src/bin/z.rs"), ""),
+                FileInput::rust(native_path("app/src/bin/tool/helper.rs"), ""),
+                FileInput::rust(native_path("app/src/bin/deep/sub/main.rs"), ""),
+                FileInput::rust(native_path("app/examples/bin/main.rs"), ""),
+                FileInput::rust(native_path("app/src/bin/tool/main.rs"), ""),
+            ],
+        );
+        let packages = rs_packages(&db, ws);
+        let z = native_path("app/src/bin/z.rs");
+        let tool = native_path("app/src/bin/tool/main.rs");
+        assert_eq!(packages[0].roots, [tool.clone(), z.clone()]);
+        assert_eq!(packages[1].roots, [native_path("lib/src/bin/other.rs")]);
+        assert_query_ran(&db, binary_roots, ws, &db.take_events());
+
+        let mut files = ws.files(&db).clone();
+        files[0].set_text(&mut db).to(manifest("renamed"));
+        assert_eq!(rs_packages(&db, ws)[0].crate_name, "renamed");
+        let events = db.take_events();
+        assert_query_not_run(&db, binary_roots, ws, &events);
+        assert_query_ran(&db, cargo_manifest, files[0], &events);
+        assert_query_not_run(&db, cargo_manifest, files[1], &events);
+
+        let nested = files.pop().unwrap();
+        ws.set_files(&mut db).to(files.clone());
+        assert_eq!(rs_packages(&db, ws)[0].roots, [z.as_str()]);
+        let events = db.take_events();
+        assert_query_ran(&db, binary_roots, ws, &events);
+        assert_query_not_run(&db, cargo_manifest, files[0], &events);
+        files.push(nested);
+        ws.set_files(&mut db).to(files);
+        assert_eq!(rs_packages(&db, ws)[0].roots, [tool, z]);
+    }
 
     #[test]
     fn package_lookup_tracks_the_deepest_manifest() {
